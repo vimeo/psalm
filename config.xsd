@@ -281,6 +281,7 @@
             <xs:element name="AbstractMethodCall" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="AmbiguousConstantInheritance" type="ClassConstantIssueHandlerType" minOccurs="0" />
             <xs:element name="ArgumentTypeCoercion" type="ArgumentIssueHandlerType" minOccurs="0" />
+            <xs:element name="AssertTypeMismatch" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="AssignmentToVoid" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="CallableByReferenceMismatch" type="ArgumentIssueHandlerType" minOccurs="0" />
             <xs:element name="CheckType" type="IssueHandlerType" minOccurs="0" />
@@ -301,6 +302,7 @@
             <xs:element name="DeprecatedFunction" type="FunctionIssueHandlerType" minOccurs="0" />
             <xs:element name="DeprecatedInterface" type="ClassIssueHandlerType" minOccurs="0" />
             <xs:element name="DeprecatedMethod" type="MethodIssueHandlerType" minOccurs="0" />
+            <xs:element name="DeprecatedParameter" type="ArgumentIssueHandlerType" minOccurs="0" />
             <xs:element name="DeprecatedProperty" type="PropertyIssueHandlerType" minOccurs="0" />
             <xs:element name="DeprecatedSyntax" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="DeprecatedTrait" type="IssueHandlerType" minOccurs="0" />
@@ -317,6 +319,7 @@
             <xs:element name="DuplicateProperty" type="PropertyIssueHandlerType" minOccurs="0" />
             <xs:element name="DynamicPropertyAssignment" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="EmptyArrayAccess" type="IssueHandlerType" minOccurs="0" />
+            <xs:element name="ErrorCommentMismatch" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="ExtensionRequirementViolation" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="FalsableReturnStatement" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="FalseOperand" type="IssueHandlerType" minOccurs="0" />
@@ -402,6 +405,7 @@
             <xs:element name="LiteralKeyUnshapedArray" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="LoopInvalidation" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="LooseEqualityComparison" type="IssueHandlerType" minOccurs="0" />
+            <xs:element name="MagicReturnTypeMismatch" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="MethodSignatureMismatch" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="MethodSignatureMustOmitReturnType" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="MethodSignatureMustProvideReturnType" type="IssueHandlerType" minOccurs="0" />
@@ -458,6 +462,7 @@
             <xs:element name="NonStaticSelfCall" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="NonVariableReferenceReturn" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="NoValue" type="IssueHandlerType" minOccurs="0" />
+            <xs:element name="NoValueGivenDocblockType" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="NullableReturnStatement" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="NullArgument" type="ArgumentIssueHandlerType" minOccurs="0" />
             <xs:element name="NullArrayAccess" type="IssueHandlerType" minOccurs="0" />
@@ -581,6 +586,7 @@
             <xs:element name="TypeDoesNotContainType" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="UnanalyzedCode" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="UncaughtThrowInGlobalScope" type="IssueHandlerType" minOccurs="0" />
+            <xs:element name="UncheckedTest" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="UndefinedAttributeClass" type="ClassIssueHandlerType" minOccurs="0" />
             <xs:element name="UndefinedClass" type="ClassIssueHandlerType" minOccurs="0" />
             <xs:element name="UndefinedConstant" type="IssueHandlerType" minOccurs="0" />
@@ -606,12 +612,14 @@
             <xs:element name="UnimplementedInterfaceMethod" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="UninitializedProperty" type="PropertyIssueHandlerType" minOccurs="0" />
             <xs:element name="UnnecessaryVarAnnotation" type="IssueHandlerType" minOccurs="0" />
+            <xs:element name="UnreachableCatch" type="ClassIssueHandlerType" minOccurs="0" />
             <xs:element name="UnrecognizedExpression" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="UnrecognizedStatement" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="UnresolvableConstant" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="UnresolvableInclude" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="UnsafeGenericInstantiation" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="UnsafeInstantiation" type="IssueHandlerType" minOccurs="0" />
+            <xs:element name="UnsafeStaticAccess" type="ClassIssueHandlerType" minOccurs="0" />
             <xs:element name="UnsupportedPropertyReferenceUsage" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="UnsupportedReferenceUsage" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="UnusedBaselineEntry" type="IssueHandlerType" minOccurs="0" />
@@ -912,11 +920,17 @@
             <xs:enumeration value="gmp"/>
             <xs:enumeration value="ibm_db2"/>
             <xs:enumeration value="imagick"/>
+            <xs:enumeration value="inotify"/>
+            <xs:enumeration value="interbase"/>
             <xs:enumeration value="intl"/>
             <xs:enumeration value="ldap"/>
+            <xs:enumeration value="lz4"/>
+            <xs:enumeration value="mcrypt"/>
+            <xs:enumeration value="memcache"/>
             <xs:enumeration value="memcached"/>
             <xs:enumeration value="mongodb"/>
             <xs:enumeration value="mysqli"/>
+            <xs:enumeration value="oci8"/>
             <xs:enumeration value="openssl"/>
             <xs:enumeration value="pdo"/>
             <xs:enumeration value="pgsql"/>
@@ -925,8 +939,12 @@
             <xs:enumeration value="rdkafka"/>
             <xs:enumeration value="redis"/>
             <xs:enumeration value="simplexml"/>
+            <xs:enumeration value="snmp"/>
             <xs:enumeration value="soap"/>
+            <xs:enumeration value="sqlite"/>
+            <xs:enumeration value="sqlsrv"/>
             <xs:enumeration value="xdebug"/>
+            <xs:enumeration value="xhprof"/>
             <xs:enumeration value="zip"/>
             <xs:enumeration value="zstd"/>
         </xs:restriction>

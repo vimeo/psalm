@@ -253,7 +253,7 @@ final class VariableUseGraph extends DataFlowGraph
             $child_nodes = $new_parent_nodes;
         }
 
-        if ($child_nodes) {
+        if ($child_nodes !== []) {
             $origin_locations = [];
             Perf\Collector::cap('variable_use_graph.depth');
         }

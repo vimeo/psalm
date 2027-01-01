@@ -12,7 +12,7 @@ use Psalm\Tests\DeferredAnalyzerTestCase;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use Psalm\Tests\TestConfig;
 
-use function strpos;
+use function str_contains;
 
 final class ClassMoveTest extends DeferredAnalyzerTestCase
 {
@@ -28,7 +28,7 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
         array $migrations,
     ): void {
         $test_name = $this->getTestName();
-        if (strpos($test_name, 'SKIPPED-') !== false) {
+        if (str_contains($test_name, 'SKIPPED-')) {
             $this->markTestSkipped('Skipped due to a bug.');
         }
 
@@ -107,6 +107,31 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                     function f(Repo $r): int {
                         return $r->get()::C + (new B())::C;
                     }',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
+                ],
+            ],
+            'renameClassInPhpStormMetadata' => [
+                'input' => '<?php
+                    namespace PHPSTORM_META;
+
+                    use Ns\A;
+
+                    override(\Ns\make(0), map(["a" => A::class, "b" => \Ns\A::class]));
+
+                    namespace Ns;
+
+                    class A {}',
+                'output' => '<?php
+                    namespace PHPSTORM_META;
+
+                    use Ns\B;
+
+                    override(\Ns\make(0), map(["a" => B::class, "b" => B::class]));
+
+                    namespace Ns;
+
+                    class B {}',
                 'migrations' => [
                     'Ns\A' => 'Ns\B',
                 ],
@@ -312,6 +337,19 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                         use Tr;
                     }
 
+                    /** @template T of A|null super A = A */
+                    interface Bounded {}
+
+                    /**
+                     * @template T of A|null
+                     *     super A
+                     *     = A
+                     */
+                    interface BoundedOnSeveralLines {}
+
+                    /** @template T of array{a:' . "\t" . 'A} super array{a: A} */
+                    interface BoundedWithATab {}
+
                     /**
                      * @template T of A
                      * @template U of T
@@ -350,6 +388,19 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                     final class C {
                         use Tr;
                     }
+
+                    /** @template T of B|null super B = B */
+                    interface Bounded {}
+
+                    /**
+                     * @template T of B|null
+                     *     super B
+                     *     = B
+                     */
+                    interface BoundedOnSeveralLines {}
+
+                    /** @template T of array{a: B} super array{a: B} */
+                    interface BoundedWithATab {}
 
                     /**
                      * @template T of B
@@ -1128,6 +1179,137 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                     }',
                 'migrations' => [
                     'Ns\C' => 'Other\D',
+                ],
+            ],
+            'moveClassWithTheNamesInItsAnonymousClass' => [
+                'input' => '<?php
+                    namespace Ns {
+                        class A {
+                            public function make(D $d): object {
+                                $bound = (function (): D {
+                                    return new D();
+                                })->call(new class {});
+
+                                return new class ($d) extends D implements I {
+                                    use T;
+
+                                    public ?D $p = null;
+
+                                    /** @param D $x */
+                                    public function same(D $d, $x): D {
+                                        echo D::class;
+                                        $e = new class extends D {};
+                                        return new D();
+                                    }
+                                };
+                            }
+                        }
+                    }
+
+                    namespace Ns {
+                        interface I {}
+                        trait T {}
+                        class D {}
+                    }',
+                'output' => '<?php
+                    namespace Other {
+                        class A {
+                            public function make(\Ns\D $d): object {
+                                $bound = (function (): \Ns\D {
+                                    return new \Ns\D();
+                                })->call(new class {});
+
+                                return new class ($d) extends \Ns\D implements \Ns\I {
+                                    use \Ns\T;
+
+                                    public ?\Ns\D $p = null;
+
+                                    /** @param \Ns\D $x */
+                                    public function same(\Ns\D $d, $x): \Ns\D {
+                                        echo \Ns\D::class;
+                                        $e = new class extends \Ns\D {};
+                                        return new \Ns\D();
+                                    }
+                                };
+                            }
+                        }
+                    }
+
+                    namespace Ns {
+                        interface I {}
+                        trait T {}
+                        class D {}
+                    }',
+                'migrations' => [
+                    'Ns\A' => 'Other\A',
+                ],
+            ],
+            'moveClassKeepsSelfInItsAnonymousClass' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        public function make(): object {
+                            return new class {
+                                const C = 1;
+
+                                /**
+                                 * @param A $a
+                                 * @return self
+                                 */
+                                public function same(A $a): self {
+                                    echo self::C . static::class . A::class;
+                                    return new self();
+                                }
+                            };
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Other;
+
+                    class B {
+                        public function make(): object {
+                            return new class {
+                                const C = 1;
+
+                                /**
+                                 * @param B $a
+                                 * @return self
+                                 */
+                                public function same(B $a): self {
+                                    echo self::C . static::class . B::class;
+                                    return new self();
+                                }
+                            };
+                        }
+                    }',
+                'migrations' => [
+                    'Ns\A' => 'Other\B',
+                ],
+            ],
+            'renameClassNextToAFileClosureBoundToAnAnonymousObject' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {}
+                    class D {}
+
+                    $o = new class {};
+                    (function (): D {
+                        return new D();
+                    })->call($o);',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class B {}
+                    class D {}
+
+                    $o = new class {};
+                    (function (): D {
+                        return new D();
+                    })->call($o);',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
                 ],
             ],
             'renameClassKeepsTheWordsWrittenLikeAnImport' => [

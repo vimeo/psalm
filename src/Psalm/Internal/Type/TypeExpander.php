@@ -94,6 +94,7 @@ use function is_string;
 use function min;
 use function reset;
 use function str_contains;
+use function strcasecmp;
 use function strtolower;
 
 use const ARRAY_FILTER_USE_BOTH;
@@ -341,7 +342,7 @@ final class TypeExpander
                     return [new TMixed()];
                 }
 
-                $alias = self::getClassTypeAlias($codebase, $part, null);
+                $alias = self::getClassTypeAlias($codebase, $part);
                 $parts = [...$parts, ...($alias->replacement_atomic_types ?? [])];
             }
         }
@@ -376,11 +377,13 @@ final class TypeExpander
         foreach ($type->getAtomicTypes() as $atomic) {
             if ($atomic instanceof TTypeAlias && self::isRecursiveAlias($codebase, $atomic)) {
                 $is_recursive = true;
-                // the same alias whatever the case or the class_alias() its class is named with
+                // the same alias whatever the class it is imported from, or the case or the class_alias() of its class
+                $atomic = self::getDeclaredAlias($codebase, $atomic);
                 $class = $codebase->classlikes->getUnAliasedName($atomic->declaring_fq_classlike_name);
                 $parts[] = new TTypeAlias(
                     $codebase->classlikes->getStorageFor($class)->name ?? $class,
                     $atomic->alias_name,
+                    $atomic->type_params,
                 );
             } else {
                 $parts = [...$parts, ...self::expandAtomic($codebase, $atomic, null, null, null, true, true)];
@@ -527,7 +530,7 @@ final class TypeExpander
             }
 
             $type_alias = $return_type_part instanceof TTypeAlias
-                ? self::getClassTypeAlias($this->codebase, $return_type_part, $this->self_class)
+                ? self::getClassTypeAlias($this->codebase, $return_type_part)
                 : null;
             $is_int_mask = $return_type_part instanceof TIntMask
                 || $return_type_part instanceof TIntMaskOf
@@ -645,8 +648,9 @@ final class TypeExpander
     }
 
     /**
-     * The type with key-of<T> and value-of<T> replaced by their bound, the keys or values of T's `as`, also in the
-     * `as` of a template param, for the operations that read a template param through its `as`
+     * The type with key-of<T> and value-of<T> replaced by their bound, the keys or values of T's `as` (or what
+     * key-of or value-of properties-of<T> stands for), also in the `as` of a template param, for the operations that
+     * read a template param through its `as`
      */
     public static function expandTemplateKeyOfAndValueOf(Codebase $codebase, Union $type): Union
     {
@@ -670,13 +674,7 @@ final class TypeExpander
                 $atomic = $atomic->getValueOf() ?? $atomic;
             }
 
-            if (!$atomic instanceof TTemplateKeyOf && !$atomic instanceof TTemplateValueOf) {
-                continue;
-            }
-
-            $bound = $atomic instanceof TTemplateKeyOf
-                ? TKeyOf::getArrayKeyType($atomic->as)
-                : TValueOf::getValueType($atomic->as, $codebase);
+            $bound = TemplateKeyOrValueOf::getBound($atomic, $codebase);
 
             if ($bound === null) {
                 continue;
@@ -743,14 +741,37 @@ final class TypeExpander
      *
      * @psalm-mutation-free
      */
-    private static function getClassTypeAlias(
-        Codebase $codebase,
-        TTypeAlias $atomic,
-        ?string $self_class,
-    ): ?ClassTypeAlias {
-        $class_storage = self::getStorageOfAlias($codebase, $atomic, $self_class);
+    public static function getClassTypeAlias(Codebase $codebase, TTypeAlias $atomic): ?ClassTypeAlias
+    {
+        $atomic = self::getDeclaredAlias($codebase, $atomic);
+        $class_storage = self::getStorageOfAlias($codebase, $atomic);
 
         return $class_storage?->type_aliases[$atomic->alias_name] ?? null;
+    }
+
+    /**
+     * The alias in the class that declares it, with the same type arguments, for one named in a class that imports it
+     *
+     * @psalm-mutation-free
+     */
+    public static function getDeclaredAlias(Codebase $codebase, TTypeAlias $alias): TTypeAlias
+    {
+        $visited = [];
+
+        // classes that import the alias from each other are reported on the import
+        while (!isset($visited[$alias->getId()])) {
+            $visited[$alias->getId()] = true;
+            $storage = self::getStorageOfAlias($codebase, $alias);
+            $import = $storage?->type_aliases[$alias->alias_name]->import ?? null;
+
+            if ($import === null) {
+                break;
+            }
+
+            $alias = new TTypeAlias($import->declaring_fq_classlike_name, $import->alias_name, $alias->type_params);
+        }
+
+        return $alias;
     }
 
     /**
@@ -758,16 +779,9 @@ final class TypeExpander
      *
      * @psalm-mutation-free
      */
-    private static function getStorageOfAlias(
-        Codebase $codebase,
-        TTypeAlias $atomic,
-        ?string $self_class,
-    ): ?ClassLikeStorage {
-        $declaring_fq_classlike_name = $codebase->classlikes->getUnAliasedName(
-            $atomic->declaring_fq_classlike_name === 'self' && $self_class !== null
-                ? $self_class
-                : $atomic->declaring_fq_classlike_name,
-        );
+    private static function getStorageOfAlias(Codebase $codebase, TTypeAlias $atomic): ?ClassLikeStorage
+    {
+        $declaring_fq_classlike_name = $codebase->classlikes->getUnAliasedName($atomic->declaring_fq_classlike_name);
 
         return $codebase->classlikes->doesClassLikeExist(strtolower($declaring_fq_classlike_name))
             ? $codebase->classlikes->getStorageFor($declaring_fq_classlike_name)
@@ -836,6 +850,13 @@ final class TypeExpander
             || self::isCircularTypeAlias($codebase, $fq_classlike_name, $alias_name, true)
         ) {
             return null;
+        }
+
+        // its unfolded type would be kept without its arguments: `Node<T>` imports `Branch<T>`, which names `Node<T>`
+        $storage = $codebase->classlikes->getStorageFor($fq_classlike_name);
+
+        if (($storage->type_aliases[$alias_name]->template_params ?? []) !== []) {
+            return 'it has templates, so it cannot refer to itself';
         }
 
         if (self::namesStatic($codebase, $fq_classlike_name, $alias_name)) {
@@ -947,6 +968,14 @@ final class TypeExpander
             return [new TTypeVariable($return_type->name, $return_type->bounds, $return_type->from_docblock)];
         }
 
+        if ($return_type instanceof TNamedObject) {
+            $scalar = self::getScalarOfDocblockName($this->codebase, $return_type);
+
+            if ($scalar !== null) {
+                return [$scalar];
+            }
+        }
+
         if ($this->evaluate_class_constants && $return_type instanceof TNamedObject) {
             $constant = ConstFetchAnalyzer::getDocblockConstant($this->codebase, $return_type);
 
@@ -1003,7 +1032,26 @@ final class TypeExpander
             }
         }
 
-        if ($return_type instanceof TClassString
+        if ($return_type instanceof TTemplateParamClass
+            && $return_type->union_bound !== null
+        ) {
+            $new_union_bound = $this->expand($return_type->union_bound);
+
+            if ($new_union_bound !== $return_type->union_bound) {
+                $return_type = new TTemplateParamClass(
+                    $return_type->param_name,
+                    $return_type->as,
+                    $return_type->as_type,
+                    $return_type->defining_class,
+                    $return_type->from_docblock,
+                    $return_type->is_interface,
+                    $return_type->is_enum,
+                    $return_type->template_bound,
+                    $return_type->narrowed_bounds,
+                    $new_union_bound,
+                );
+            }
+        } elseif ($return_type instanceof TClassString
             && $return_type->as_type
         ) {
             $new_as_type = $return_type->as_type;
@@ -1071,7 +1119,25 @@ final class TypeExpander
                 return [$bound];
             }
 
-            $return_type = $return_type->replaceAs($new_as_type);
+            $super = $return_type->super ?? $this->codebase->type_template_lower_bounds->get(
+                $return_type->defining_class,
+                $return_type->param_name,
+            );
+
+            $return_type = $return_type->replaceAs($new_as_type)
+                ->replaceSuper($super === null ? null : $this->expand($super));
+        }
+
+        if ($return_type instanceof TLiteralClassString) {
+            if ($this->self_class !== null && strcasecmp($return_type->value, 'self') === 0) {
+                return [$return_type->setValue($this->self_class)];
+            }
+
+            if ($this->parent_class !== null && strcasecmp($return_type->value, 'parent') === 0) {
+                return [$return_type->setValue($this->parent_class)];
+            }
+
+            return [$return_type];
         }
 
         if ($return_type instanceof TClassConstant) {
@@ -1333,9 +1399,20 @@ final class TypeExpander
                 $shapes = [...$shapes, ...$this->expandPart($shape)];
             }
             if ($shapes !== $members) {
-                return array_values(TypeCombiner::combine($shapes, $this->codebase)->getAtomicTypes());
+                $types = TypeCombiner::combine($shapes, $this->codebase)->getAtomicTypes();
+                if (($types['array'] ?? null) instanceof TKeyedArray) {
+                    $types['array'] = $types['array']
+                        ->setRefinesNativeArray($return_type->refines_native_array)
+                        ->setFromDocblock($return_type->from_docblock);
+                }
+
+                return array_values($types);
             }
         } elseif ($return_type instanceof TKeyedArray) {
+            if (isset($return_type->class_strings['self']) || isset($return_type->class_strings['parent'])) {
+                $return_type = $this->replaceSelfAndParent($return_type);
+            }
+
             $properties = $return_type->properties;
             foreach ($properties as $k => $property_type) {
                 $expanded_type = $this->expand($property_type);
@@ -1424,6 +1501,24 @@ final class TypeExpander
         }
 
         return [$return_type];
+    }
+
+    /**
+     * The scalar a name like `Boolean` written in a docblock is, if no class has the name
+     */
+    public static function getScalarOfDocblockName(Codebase $codebase, TNamedObject $type): ?Atomic
+    {
+        if ($type->scalar === null
+            || $type::class !== TNamedObject::class
+            || $type->is_static
+            || $type->extra_types
+            || $codebase->classOrInterfaceOrEnumExists($type->value)
+            || ConstFetchAnalyzer::getDocblockConstant($codebase, $type) !== null
+        ) {
+            return null;
+        }
+
+        return Atomic::create($type->scalar, from_docblock: $type->from_docblock);
     }
 
     /**
@@ -1911,7 +2006,7 @@ final class TypeExpander
             $properties[$key] = $value;
         }
 
-        if (!$properties) {
+        if ($properties === []) {
             return $shape->type === 'object'
                 ? [new TObject($shape->from_docblock)]
                 : [new TArray(
@@ -2321,13 +2416,14 @@ final class TypeExpander
     }
 
     /**
-     * @template T of TClassConstant|TPropertiesOf
+     * @template T of TClassConstant|TKeyedArray|TPropertiesOf
      * @param T $type
      * @return T
      * @psalm-mutation-free
      */
-    private function replaceSelfAndParent(TClassConstant|TPropertiesOf $type): TClassConstant|TPropertiesOf
-    {
+    private function replaceSelfAndParent(
+        TClassConstant|TKeyedArray|TPropertiesOf $type,
+    ): TClassConstant|TKeyedArray|TPropertiesOf {
         if ($this->self_class !== null) {
             $type = $type->replaceClassLike('self', $this->self_class);
         }
@@ -2342,16 +2438,28 @@ final class TypeExpander
      */
     private function expandTypeAlias(TTypeAlias $return_type): array
     {
-        $class_storage = $this->evaluate_class_constants
-            ? self::getStorageOfAlias($this->codebase, $return_type, $this->self_class)
-            : null;
+        if (!$this->evaluate_class_constants) {
+            return [$return_type];
+        }
+
+        $return_type = self::getDeclaredAlias($this->codebase, $return_type);
+        $class_storage = self::getStorageOfAlias($this->codebase, $return_type);
 
         if ($class_storage === null) {
             return [$return_type];
         }
 
         $type_alias_name = $return_type->alias_name;
-        $replacement_atomic_types = $class_storage->type_aliases[$type_alias_name]->replacement_atomic_types ?? [];
+        $type_alias = $class_storage->type_aliases[$type_alias_name] ?? null;
+        $replacement_atomic_types = $type_alias === null
+            ? []
+            : self::getTypesOfAlias(
+                $this->codebase,
+                $type_alias,
+                $class_storage->name,
+                $type_alias_name,
+                $return_type->type_params,
+            );
 
         if ($replacement_atomic_types === []) {
             return [$return_type];
@@ -2394,6 +2502,43 @@ final class TypeExpander
         } finally {
             unset(self::$expanding_aliases[$type_alias_id]);
         }
+    }
+
+    /**
+     * The types of a class type alias, with the type arguments of `Name<arg>` in place of its templates, and the bounds
+     * of those it isn't given
+     *
+     * @param list<Union> $type_params
+     * @return list<Atomic>
+     */
+    private static function getTypesOfAlias(
+        Codebase $codebase,
+        ClassTypeAlias $type_alias,
+        string $fq_classlike_name,
+        string $alias_name,
+        array $type_params,
+    ): array {
+        if ($type_alias->template_params === [] || $type_alias->replacement_atomic_types === []) {
+            return $type_alias->replacement_atomic_types;
+        }
+
+        $defining_class = ClassTypeAlias::getTemplateDefiningClass($fq_classlike_name, $alias_name);
+        $lower_bounds = [];
+        $i = 0;
+
+        // a bound may use the templates before it
+        foreach ($type_alias->template_params as $template_param => $bound) {
+            $lower_bounds[$template_param] = [
+                $defining_class => $type_params[$i++]
+                    ?? TemplateInferredTypeReplacer::replace($bound, new TemplateResult([], $lower_bounds), $codebase),
+            ];
+        }
+
+        return array_values(TemplateInferredTypeReplacer::replace(
+            new Union($type_alias->replacement_atomic_types),
+            new TemplateResult([], $lower_bounds),
+            $codebase,
+        )->getAtomicTypes());
     }
 
     /**
@@ -2663,6 +2808,12 @@ final class TypeExpander
             );
         }
         $type = new Union(TypeCombiner::combineSharingKey($type_atomics, $this->codebase));
+
+        // the properties of a template are known once it is
+        if (TemplateKeyOrValueOf::holdsPropertiesOfATemplate($type)) {
+            return [$return_type];
+        }
+
         if ($return_type instanceof TKeyOf) {
             $new_return_types = TKeyOf::getArrayKeyType($type);
         } else {

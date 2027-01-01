@@ -117,7 +117,7 @@ final class FileStorageProvider
 
     /**
      * @return array<string, FileStorage>
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals
      */
     public function getNew(): array
     {
@@ -188,7 +188,7 @@ final class FileStorageProvider
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities write-globals
      */
     public static function deleteAll(): void
     {
@@ -196,7 +196,7 @@ final class FileStorageProvider
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities write-globals
      */
     public static function populated(): void
     {

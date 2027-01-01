@@ -92,7 +92,7 @@ final class DiagnosticTest extends AsyncTestCase
         </files>
         XML;
 
-    protected Codebase $codebase;
+    private Codebase $codebase;
     private FileReferenceCacheProvider $file_reference_cache;
     /** @psalm-suppress UnusedProperty used only by the parked jestRun helper */
     private int $increment = 0;
@@ -3045,7 +3045,7 @@ final class DiagnosticTest extends AsyncTestCase
             }',
         );
 
-        $this->assertEmpty($issues);
+        $this->assertCount(0, $issues);
 
         $issues = $this->changeFile(
             'somefile.php',
@@ -3161,7 +3161,7 @@ final class DiagnosticTest extends AsyncTestCase
             }',
         );
 
-        $this->assertEmpty($issues);
+        $this->assertCount(0, $issues);
     }
 
      /**

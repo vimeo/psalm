@@ -7,9 +7,6 @@ namespace Psalm\Tests\FileManipulation;
 use Override;
 use Psalm\Tests\TestConfig;
 
-/**
- * @psalm-immutable
- */
 final class ImmutableAnnotationAdditionTest extends FileManipulationTestCase
 {
     /**
@@ -52,6 +49,36 @@ final class ImmutableAnnotationAdditionTest extends FileManipulationTestCase
                     abstract class Event {
                         public string $name = "";
                     }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingImmutableAnnotation'],
+                'safe_types' => true,
+            ],
+            'addImmutableToClassesOnTheSameLine' => [
+                'input' => '<?php
+                    abstract class A { public string $name = ""; } abstract class B { public string $name = ""; }',
+                'output' => '<?php
+                    /**
+                     * @psalm-immutable
+                     */
+                    abstract class A { public string $name = ""; } /**
+                     * @psalm-immutable
+                     */
+                    abstract class B { public string $name = ""; }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingImmutableAnnotation'],
+                'safe_types' => true,
+            ],
+            'addDifferentAnnotationsToClassesOnTheSameLine' => [
+                'input' => '<?php
+                    abstract class A { public string $name = ""; } final class B { public int $i = 0; public function inc(): void { $this->i++; } }',
+                'output' => '<?php
+                    /**
+                     * @psalm-immutable
+                     */
+                    abstract class A { public string $name = ""; } /**
+                     * @psalm-capabilities read-props|write-this-props|write-refs
+                     */
+                    final class B { public int $i = 0; public function inc(): void { $this->i++; } }',
                 'php_version' => '8.2',
                 'issues_to_fix' => ['MissingImmutableAnnotation'],
                 'safe_types' => true,

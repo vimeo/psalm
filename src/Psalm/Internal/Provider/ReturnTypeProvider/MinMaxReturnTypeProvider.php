@@ -6,6 +6,7 @@ namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
 use PhpParser\Node\Arg;
+use PhpParser\Node\Expr\Cast\Int_;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Type\ArrayType;
@@ -80,7 +81,10 @@ final class MinMaxReturnTypeProvider implements FunctionReturnTypeProviderInterf
             return $combined_type;
         }
 
-        return self::getIntType($compared_types, $event->getFunctionId() === 'min');
+        return self::getIntType($compared_types, $event->getFunctionId() === 'min')->setProperties([
+            // the call returns one of the values it compares, whatever its type is
+            'kind_from_docblock' => $combined_type->from_docblock || $combined_type->kind_from_docblock,
+        ]);
     }
 
     /**
@@ -119,7 +123,11 @@ final class MinMaxReturnTypeProvider implements FunctionReturnTypeProviderInterf
                     return null;
                 }
 
-                $compared_types[] = [$arg_type, false];
+                // PHP guarantees that a cast gives an int, whatever the docblock says
+                $compared_types[] = [
+                    $arg->value instanceof Int_ ? $arg_type->setFromDocblock(false) : $arg_type,
+                    false,
+                ];
                 continue;
             }
 

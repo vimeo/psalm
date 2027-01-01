@@ -11,6 +11,7 @@ use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_intersect_key;
 
 /**
@@ -177,12 +178,6 @@ final class FunctionCallInfo
             return false;
         }
 
-        foreach ($this->function_params as $value) {
-            if ($value->by_ref) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any($this->function_params, static fn(FunctionLikeParameter $param): bool => $param->by_ref);
     }
 }

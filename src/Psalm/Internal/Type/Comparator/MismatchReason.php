@@ -14,7 +14,7 @@ use Psalm\Type\Union;
  * @internal
  * @psalm-immutable
  */
-final class MismatchReason
+final readonly class MismatchReason
 {
     /**
      * @param Atomic $owner the shape that has the key: the container for a key it requires or types differently, the
@@ -27,13 +27,13 @@ final class MismatchReason
      *                           value or the expected type may be give
      */
     public function __construct(
-        public readonly MismatchKind $kind,
-        public readonly int|string $name,
-        public readonly Atomic $owner,
-        public readonly ?Union $expected = null,
-        public readonly ?Union $provided = null,
-        public readonly ?array $because = null,
-        public readonly bool $among_others = false,
+        public MismatchKind $kind,
+        public int|string $name,
+        public Atomic $owner,
+        public ?Union $expected = null,
+        public ?Union $provided = null,
+        public ?array $because = null,
+        public bool $among_others = false,
     ) {
     }
 

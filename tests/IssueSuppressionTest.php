@@ -17,6 +17,8 @@ use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function getcwd;
 use function sort;
+use function str_pad;
+use function strpos;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -65,6 +67,36 @@ final class IssueSuppressionTest extends TestCase
         );
 
         $this->analyzeFile((string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'somefile.php', new Context());
+    }
+
+    public function testSuppressionOfAnIssueThatAGroupOfSwitchTrueCasesNoLongerHas(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('UnusedPsalmSuppress');
+
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /**
+                 * @param mixed $m
+                 * @psalm-suppress RedundantCondition
+                 */
+                function f($m): int {
+                    switch (true) {
+                        case is_int($m) && $m > 3:
+                        case is_string($m) && $m !== "":
+                        case is_array($m) && $m !== []:
+                        case $m === null:
+                            return 1;
+                        default:
+                            return 2;
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
     }
 
     public function testIssueSuppressedOnStatement(): void
@@ -572,6 +604,98 @@ final class IssueSuppressionTest extends TestCase
                 }',
             'child.php' => '<?php           /** @psalm-suppress MissingConstructor */
                 final class B extends A { public int $id; }',
+        ]));
+    }
+
+    public function testSuppressionOfATraitUseStatementAppliesToItOnly(): void
+    {
+        $this->assertSame(['DeprecatedTrait', 'UnusedPsalmSuppress'], $this->getIssueTypes([
+            'somefile.php' => '<?php
+                /** @deprecated */
+                trait Old {}
+
+                /** @deprecated */
+                trait Older {}
+
+                trait Current {}
+
+                final class A {
+                    /** @psalm-suppress DeprecatedTrait */
+                    use Old;
+                    use Older;
+
+                    /** @psalm-suppress DeprecatedTrait */
+                    use Current;
+                }',
+        ]));
+    }
+
+    public function testEachIssueOfATraitUseStatementUsesItsSuppression(): void
+    {
+        $this->assertSame(['InvalidDocblock', 'UnusedPsalmSuppress'], $this->getIssueTypes([
+            'somefile.php' => '<?php
+                trait Greeter {
+                    public function hello(): void {}
+                }
+
+                /** @template T */
+                trait Holder {
+                    /** @var T|null */
+                    public $value = null;
+                }
+
+                final class A {
+                    /** @psalm-suppress UndefinedMethod */
+                    use Greeter {
+                        missing as bye;
+                    }
+                }
+
+                final class B {
+                    /** @psalm-suppress MissingTemplateParam */
+                    use Holder;
+                }
+
+                final class C {
+                    /**
+                     * @use Greeter<int>
+                     * @psalm-suppress InvalidDocblock, MissingTemplateParam
+                     */
+                    use Holder;
+                }
+
+                final class D {
+                    /**
+                     * @use Holder<int>
+                     * @use Greeter<int>
+                     */
+                    use Holder;
+
+                    /** @psalm-suppress UndefinedMethod */
+                    public int $id = 1;
+                }',
+        ]));
+    }
+
+    public function testSuppressionsOfATraitUseStatementAndOfAClassAtTheSameOffsetOfTwoFiles(): void
+    {
+        $trait = '<?php
+            /** @deprecated */
+            trait Old {}
+
+            trait Outer {
+                /** @psalm-suppress DeprecatedTrait */
+                use Old, Missing;
+            }';
+        $suppression = '/** @psalm-suppress ';
+        $offset = (int) strpos($trait, $suppression);
+
+        $this->assertNotContains('UndefinedTrait', $this->getIssueTypes([
+            'outer.php' => $trait,
+            'somefile.php' => str_pad('<?php', $offset) . $suppression . 'UndefinedTrait */
+                final class A {
+                    use Outer;
+                }',
         ]));
     }
 
@@ -1474,6 +1598,114 @@ final class IssueSuppressionTest extends TestCase
                     /** @psalm-suppress UndefinedDocblockClass */
                     final class A {
                         use T;
+                    }',
+            ],
+            'issuesOfTheTraitsOfAUseStatement' => [
+                'code' => '<?php
+                    trait Counter {
+                        public int $count = 0;
+
+                        public function increment(): void {
+                            $this->count++;
+                        }
+                    }
+
+                    /** @deprecated */
+                    trait Old {}
+
+                    /** @psalm-require-extends Exception */
+                    trait ForExceptions {}
+
+                    /** @psalm-require-implements Countable */
+                    trait ForCountables {}
+
+                    trait UsesOld {
+                        /** @psalm-suppress DeprecatedTrait */
+                        use Old;
+                    }
+
+                    /** @psalm-immutable */
+                    final class A {
+                        /** @psalm-suppress MutableDependency Counts on purpose */
+                        use Counter;
+                    }
+
+                    final class B {
+                        use UsesOld;
+
+                        /** @psalm-suppress ExtensionRequirementViolation, ImplementationRequirementViolation */
+                        use ForExceptions, ForCountables;
+
+                        /** @psalm-suppress UndefinedTrait */
+                        use Missing;
+                    }',
+            ],
+            'issuesOfTheAdaptationsAndTypeArgumentsOfAUseStatement' => [
+                'code' => '<?php
+                    trait Greeter {
+                        public function hello(): void {}
+                    }
+
+                    /** @template T of array-key */
+                    trait Holder {
+                        /** @var T|null */
+                        public $key = null;
+                    }
+
+                    trait UsesGreeter {
+                        /** @psalm-suppress UndefinedMethod */
+                        use Greeter {
+                            missing as private;
+                        }
+                    }
+
+                    final class Aliases {
+                        /** @psalm-suppress UndefinedMethod */
+                        use Greeter {
+                            missing as bye;
+                        }
+                        use UsesGreeter;
+                    }
+
+                    final class MissesAnArgument {
+                        /** @psalm-suppress MissingTemplateParam */
+                        use Holder;
+                    }
+
+                    final class GivesTwoArguments {
+                        /**
+                         * @use Holder<int, string>
+                         * @psalm-suppress TooManyTemplateParams
+                         */
+                        use Holder;
+                    }
+
+                    final class IsOutOfTheBound {
+                        /**
+                         * @use Holder<float>
+                         * @psalm-suppress InvalidTemplateParam
+                         */
+                        use Holder;
+                    }
+
+                    final class NamesAnotherTrait {
+                        /**
+                         * @use Greeter<int>
+                         * @psalm-suppress InvalidDocblock, MissingTemplateParam
+                         */
+                        use Holder;
+                    }
+
+                    trait UsesHolder {
+                        /**
+                         * @use Holder<
+                         * @psalm-suppress InvalidDocblock
+                         */
+                        use Holder;
+                    }
+
+                    final class UsesUsesHolder {
+                        use UsesHolder;
                     }',
             ],
             'undefinedDocblockClassAtPropertyLevelOfAPromotedProperty' => [

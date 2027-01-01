@@ -26,6 +26,7 @@ use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\NativeClassTaintAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
+use Psalm\Internal\Analyzer\Statements\ReturnAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\MethodSignatureInheritor;
 use Psalm\Internal\MethodIdentifier;
@@ -34,6 +35,7 @@ use Psalm\Internal\PhpVisitor\FuncGetArgsVisitor;
 use Psalm\Internal\PhpVisitor\KeptReferenceVisitor;
 use Psalm\Internal\PhpVisitor\ThisReturnVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Internal\Scanner\FunctionDocblockComment;
 use Psalm\Internal\Scanner\ParsedDocblock;
@@ -77,6 +79,7 @@ use function array_values;
 use function count;
 use function end;
 use function in_array;
+use function is_array;
 use function is_string;
 use function spl_object_id;
 use function str_contains;
@@ -605,7 +608,7 @@ final class FunctionLikeNodeScanner
                 );
             }
 
-            $hints_php_version_id = TypeHintResolver::getPhpVersionIdOfHints($this->codebase, $this->file_path);
+            $hints_php_version_id = StatementsProvider::getPhpVersionIdOfFile($this->codebase, $this->file_path);
 
             if ($hints_php_version_id < 8_00_00) {
                 $classlike_storage->docblock_issues[] = new ParseError(
@@ -633,6 +636,7 @@ final class FunctionLikeNodeScanner
                 $this->file_storage,
                 $this->aliases,
                 $param_location,
+                $property_id,
             );
 
             if ($property_storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE) {
@@ -730,7 +734,7 @@ final class FunctionLikeNodeScanner
             $this->file_storage,
             $this->classlike_storage,
             $this->aliases,
-            TypeHintResolver::getPhpVersionIdOfHints($this->codebase, $this->file_path),
+            StatementsProvider::getPhpVersionIdOfFile($this->codebase, $this->file_path),
             $stmt instanceof PhpParser\Node\Expr\Closure || $stmt instanceof PhpParser\Node\Expr\ArrowFunction,
         );
     }
@@ -854,6 +858,15 @@ final class FunctionLikeNodeScanner
             $storage->docblock_issues,
             $this->file_storage->scan_issues,
         );
+    }
+
+    private static function isDeprecated(PhpParser\Node\Param $param): bool
+    {
+        $doc_comment = $param->getDocComment();
+
+        return $doc_comment !== null
+            && str_contains($doc_comment->getText(), '@deprecated')
+            && isset(DocComment::parsePreservingLength($doc_comment, true)->tags['deprecated']);
     }
 
     /**
@@ -1195,6 +1208,157 @@ final class FunctionLikeNodeScanner
         return ScopeAnalyzer::getControlActions($stmts, null, [], false) === [ScopeAnalyzer::ACTION_END];
     }
 
+    /**
+     * Whether a call of the body uses `new static` whatever happens: before any statement that may leave the body or
+     * skip it, not in a branch of an expression, and not in a generator, which doesn't run when called
+     *
+     * @param array<PhpParser\Node\Stmt> $stmts
+     */
+    private static function alwaysInstantiatesStatic(array $stmts): bool
+    {
+        foreach ($stmts as $stmt) {
+            if ($stmt instanceof PhpParser\Node\Stmt\Nop) {
+                continue;
+            }
+
+            if ($stmt instanceof PhpParser\Node\Stmt\Expression) {
+                $exprs = [$stmt->expr];
+            } elseif ($stmt instanceof PhpParser\Node\Stmt\Return_) {
+                $exprs = $stmt->expr !== null ? [$stmt->expr] : [];
+            } elseif ($stmt instanceof PhpParser\Node\Stmt\Echo_) {
+                $exprs = $stmt->exprs;
+            } else {
+                return false;
+            }
+
+            foreach ($exprs as $expr) {
+                if (self::alwaysEvaluatesNewStatic($expr)) {
+                    return !self::hasOutsideFunctions(
+                        $stmts,
+                        [PhpParser\Node\Expr\Yield_::class, PhpParser\Node\Expr\YieldFrom::class],
+                    );
+                }
+
+                if (self::hasOutsideFunctions(
+                    [$expr],
+                    [PhpParser\Node\Expr\Throw_::class, PhpParser\Node\Expr\Exit_::class],
+                )) {
+                    return false;
+                }
+            }
+
+            if ($stmt instanceof PhpParser\Node\Stmt\Return_) {
+                return false;
+            }
+        }
+
+        return false;
+    }
+
+    private static function alwaysEvaluatesNewStatic(PhpParser\Node $node): bool
+    {
+        if ($node instanceof PhpParser\Node\Expr\New_
+            && $node->class instanceof PhpParser\Node\Name
+            && $node->class->toLowerString() === 'static'
+        ) {
+            return true;
+        }
+
+        if ($node instanceof PhpParser\Node\FunctionLike || $node instanceof PhpParser\Node\Stmt\ClassLike) {
+            return false;
+        }
+
+        // only the first operand of what may skip the others
+        if ($node instanceof PhpParser\Node\Expr\Ternary || $node instanceof PhpParser\Node\Expr\Match_) {
+            return self::alwaysEvaluatesNewStatic($node->cond);
+        }
+
+        if ($node instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
+            || $node instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
+            || $node instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
+            || $node instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr
+            || $node instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
+        ) {
+            return self::alwaysEvaluatesNewStatic($node->left);
+        }
+
+        if ($node instanceof PhpParser\Node\Expr\AssignOp\Coalesce) {
+            return self::alwaysEvaluatesNewStatic($node->var);
+        }
+
+        // a nullsafe access skips the rest of its chain
+        if (($node instanceof PhpParser\Node\Expr\MethodCall
+                || $node instanceof PhpParser\Node\Expr\NullsafeMethodCall
+                || $node instanceof PhpParser\Node\Expr\PropertyFetch
+                || $node instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+                || $node instanceof PhpParser\Node\Expr\ArrayDimFetch)
+            && ReturnAnalyzer::isNullsafeChain($node)
+        ) {
+            return self::alwaysEvaluatesNewStatic($node->var);
+        }
+
+        if ($node instanceof PhpParser\Node\Expr\StaticCall
+            && $node->class instanceof PhpParser\Node\Expr
+            && ReturnAnalyzer::isNullsafeChain($node)
+        ) {
+            return self::alwaysEvaluatesNewStatic($node->class);
+        }
+
+        foreach ($node->getSubNodeNames() as $name) {
+            /** @var mixed $sub_node a sub node, a list of them or a scalar */
+            $sub_node = $node->{$name};
+
+            /** @var mixed $item */
+            foreach (is_array($sub_node) ? $sub_node : [$sub_node] as $item) {
+                if ($item instanceof PhpParser\Node && self::alwaysEvaluatesNewStatic($item)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether the nodes hold one of the classes, not counting the functions and classes they declare
+     *
+     * @param array<PhpParser\Node> $nodes
+     * @param list<class-string<PhpParser\Node>> $classes
+     */
+    private static function hasOutsideFunctions(array $nodes, array $classes): bool
+    {
+        foreach ($nodes as $node) {
+            foreach ($classes as $class) {
+                if ($node instanceof $class) {
+                    return true;
+                }
+            }
+
+            if ($node instanceof PhpParser\Node\FunctionLike || $node instanceof PhpParser\Node\Stmt\ClassLike) {
+                continue;
+            }
+
+            foreach ($node->getSubNodeNames() as $name) {
+                /** @var mixed $sub_node a sub node, a list of them or a scalar */
+                $sub_node = $node->{$name};
+                $sub_nodes = [];
+
+                /** @var mixed $item */
+                foreach (is_array($sub_node) ? $sub_node : [$sub_node] as $item) {
+                    if ($item instanceof PhpParser\Node) {
+                        $sub_nodes[] = $item;
+                    }
+                }
+
+                if (self::hasOutsideFunctions($sub_nodes, $classes)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     private function inferPropertyTypeFromConstructor(
         PhpParser\Node\Stmt\ClassMethod $stmt,
         MethodStorage $storage,
@@ -1240,7 +1404,7 @@ final class FunctionLikeNodeScanner
                 : $param->type;
         }
 
-        if (!$assigned_properties) {
+        if ($assigned_properties === []) {
             return;
         }
 
@@ -1448,7 +1612,10 @@ final class FunctionLikeNodeScanner
                 return $this->createMethodStorage($stmt);
             }
 
-            $storage = $this->storage = new MethodStorage();
+            $storage = new MethodStorage();
+            $this->storage = $storage;
+            $storage->stubbed = $this->codebase->register_stub_files
+                && $this->codebase->scanner->isStubFile($this->file_path);
             $storage->defining_fqcln = '';
             $storage->is_static = $stmt->isStatic();
             $storage->final = $this->classlike_storage && $this->classlike_storage->final;
@@ -1595,7 +1762,8 @@ final class FunctionLikeNodeScanner
             }
         }
 
-        $storage = $this->storage = new FunctionStorage();
+        $storage = new FunctionStorage();
+        $this->storage = $storage;
 
         return [$cased_function_id, $storage, $function_id, false, null];
     }
@@ -1665,7 +1833,8 @@ final class FunctionLikeNodeScanner
                 }
             }
 
-            $storage = $this->storage = $declared_storage;
+            $storage = $declared_storage;
+            $this->storage = $declared_storage;
             MethodSignatureInheritor::resetMethod($storage);
 
             // the `$this` return and the overloads refine the return type, so a docblock declaring the result
@@ -1677,7 +1846,8 @@ final class FunctionLikeNodeScanner
                 $storage->overloads = [];
             }
         } else {
-            $storage = $this->storage = new MethodStorage();
+            $storage = new MethodStorage();
+            $this->storage = $storage;
         }
 
         // a real file can be scanned during stub registration (a stub extending one of its classes)
@@ -1711,6 +1881,9 @@ final class FunctionLikeNodeScanner
             $stmt->stmts,
             static fn(PhpParser\Node\Stmt $s): bool => $s instanceof PhpParser\Node\Stmt\Nop,
         );
+        $storage->instantiates_static = $stmt->isStatic()
+            && $stmt->stmts !== null
+            && self::alwaysInstantiatesStatic($stmt->stmts);
         $storage->only_this_properties_used = $stmt->stmts !== null
             && !$storage->stubbed
             && NativeClassTaintAnalyzer::isObjectFlowMethod($method_name_lc)
@@ -1788,6 +1961,7 @@ final class FunctionLikeNodeScanner
             // the docblock of a promoted parameter is its property's, see addPromotedProperties()
             if (!$param->isPromoted()) {
                 $param_storage->taint_source_types = $this->getTaintSources($param, $storage) ?? 0;
+                $param_storage->deprecated = self::isDeprecated($param);
             }
 
             if (isset($overridden_params[$param_storage->name])) {
@@ -1797,6 +1971,7 @@ final class FunctionLikeNodeScanner
                 $param_storage->key_sinks = $overridden_param->key_sinks;
                 $param_storage->declares_sinks = $overridden_param->declares_sinks;
                 $param_storage->assert_untainted = $overridden_param->assert_untainted;
+                $param_storage->deprecated = $param_storage->deprecated || $overridden_param->deprecated;
             }
 
             $param_storage->attributes = $this->getAttributes($param->attrGroups);

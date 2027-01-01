@@ -19,15 +19,15 @@ use function str_replace;
  * @api
  * @psalm-immutable
  */
-final class PluginFileReads
+final readonly class PluginFileReads
 {
     /**
      * @param list<string> $paths
      */
     private function __construct(
-        public readonly array $paths,
-        public readonly string $nonFileState,
-        public readonly bool $exhaustive,
+        public array $paths,
+        public string $nonFileState,
+        public bool $exhaustive,
     ) {
     }
 

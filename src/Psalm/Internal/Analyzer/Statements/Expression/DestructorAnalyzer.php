@@ -201,7 +201,7 @@ final class DestructorAnalyzer
                 }
             }
 
-            return $property_types ? Type::combineUnionTypeArray($property_types, $codebase) : null;
+            return $property_types !== [] ? Type::combineUnionTypeArray($property_types, $codebase) : null;
         }
 
         if ($expr instanceof PhpParser\Node\Expr\ArrayDimFetch) {
@@ -232,7 +232,7 @@ final class DestructorAnalyzer
                 }
             }
 
-            return $value_types ? Type::combineUnionTypeArray($value_types, $codebase) : null;
+            return $value_types !== [] ? Type::combineUnionTypeArray($value_types, $codebase) : null;
         }
 
         return null;
@@ -318,7 +318,7 @@ final class DestructorAnalyzer
             }
         }
 
-        if (!$candidates) {
+        if ($candidates === []) {
             return;
         }
 

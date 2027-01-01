@@ -17,7 +17,7 @@ use Psalm\Type\Union;
  * @psalm-immutable
  * @psalm-import-type CapabilitySet from Capabilities
  */
-final class HighOrderFunctionArgInfo
+final readonly class HighOrderFunctionArgInfo
 {
     public const TYPE_FIRST_CLASS_CALLABLE = 'first-class-callable';
     public const TYPE_CLASS_CALLABLE = 'class-callable';
@@ -33,11 +33,11 @@ final class HighOrderFunctionArgInfo
      * @psalm-mutation-free
      */
     public function __construct(
-        private readonly string $type,
-        private readonly Union $function_type,
-        private readonly array $template_types,
-        private readonly ?string $callable_id = null,
-        public readonly bool $is_analysed_alone = false,
+        private string $type,
+        private Union $function_type,
+        private array $template_types,
+        private ?string $callable_id = null,
+        public bool $is_analysed_alone = false,
     ) {
     }
 

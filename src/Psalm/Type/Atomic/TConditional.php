@@ -111,21 +111,6 @@ final class TConditional extends Atomic
 
     /**
      * @param array<lowercase-string, string> $aliased_classes
-     * @return null
-     * @psalm-pure
-     */
-    #[Override]
-    public function toPhpString(
-        ?string $namespace,
-        array $aliased_classes,
-        ?string $this_class,
-        int $analysis_php_version_id,
-    ): ?string {
-        return null;
-    }
-
-    /**
-     * @param array<lowercase-string, string> $aliased_classes
      */
     #[Override]
     public function toNamespacedString(
@@ -162,23 +147,11 @@ final class TConditional extends Atomic
         return ['subject_type', 'conditional_type', 'if_type', 'else_type'];
     }
 
-    /**
-     * @psalm-pure
-     */
-    #[Override]
-    public function canBeFullyExpressedInPhp(int $analysis_php_version_id): bool
-    {
-        return false;
-    }
-
-    /**
-     * @return static
-     */
     #[Override]
     public function replaceTemplateTypesWithArgTypes(
         TemplateResult $template_result,
         ?Codebase $codebase,
-    ): self {
+    ): static {
         $conditional = TemplateInferredTypeReplacer::replace(
             $this->conditional_type,
             $template_result,
@@ -187,7 +160,7 @@ final class TConditional extends Atomic
         if ($conditional === $this->conditional_type) {
             return $this;
         }
-        return new static(
+        return new self(
             $this->param_name,
             $this->defining_class,
             $this->as_type,

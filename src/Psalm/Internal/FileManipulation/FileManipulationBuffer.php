@@ -16,8 +16,10 @@ use function preg_match;
 use function strlen;
 use function strpos;
 use function strrpos;
+use function strspn;
 use function substr;
 use function substr_replace;
+use function trim;
 
 /**
  * @internal
@@ -136,7 +138,7 @@ final class FileManipulationBuffer
 
     /**
      * @param CodeMigration[] $code_migrations
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals|write-globals
      */
     public static function addCodeMigrations(array $code_migrations): void
     {
@@ -145,7 +147,7 @@ final class FileManipulationBuffer
 
     /**
      * @return array{int, int}
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|read-globals
      */
     private static function getCodeOffsets(
         string $source_file_path,
@@ -237,17 +239,59 @@ final class FileManipulationBuffer
         $var_type_comment_start = $bounds[0] - $comment_start;
         $var_type_comment_end = $bounds[1] - $comment_start;
 
-        $var_start = strrpos($comment_text, '@var', $var_type_comment_start - strlen($comment_text));
-        $var_end = strpos($comment_text, "\n", $var_type_comment_end);
+        // the length of the type does not count the "\r" of its lines
+        for ($i = $var_type_comment_start; $i < $var_type_comment_end; ++$i) {
+            if ($comment_text[$i] === "\r") {
+                ++$var_type_comment_end;
+            }
+        }
 
-        if ($var_start && $var_end) {
-            $var_start = strrpos($comment_text, "\n", $var_start - strlen($comment_text)) ?: $var_start;
-            $comment_text = substr_replace($comment_text, '', $var_start, $var_end - $var_start);
-            if (preg_match('@^/\*\*\n(\s*\*\s*\n)*\s*\*?\*/$@', $comment_text)) {
-                $comment_text = '';
+        if (!preg_match(
+            '/@(?:psalm-)?var[\s*]*$/D',
+            substr($comment_text, 0, $var_type_comment_start),
+            $matches,
+        )) {
+            return;
+        }
+
+        $var_start = $var_type_comment_start - strlen($matches[0]);
+        $line_start = strrpos($comment_text, "\n", $var_start - strlen($comment_text));
+        $line_end = strpos($comment_text, "\n", $var_type_comment_end);
+
+        if ($line_end !== false) {
+            $annotation_start = $line_start === false ? $var_start : $line_start;
+            $annotation_end = $line_end;
+            $next_characters = "\n";
+
+            if ($line_start === false && $comment_text[$line_end - 1] === "\r") {
+                --$annotation_end;
+                $next_characters = "\r\n";
             }
         } else {
-            $comment_text = '';
+            // the closing of the docblock stays where the line started
+            $annotation_start = $line_start === false
+                ? $var_start
+                : $line_start + 1 + strspn($comment_text, " \t", $line_start + 1);
+            $annotation_end = strlen($comment_text) - 2;
+            $next_characters = '*/';
+        }
+
+        // the docblock without the annotations already removed from it
+        $new_comment_text = self::$file_manipulations[$code_location->file_path][$comment_start . ':' . $comment_end]
+            ->insertion_text ?? $comment_text;
+
+        $annotation = substr($comment_text, $annotation_start, $annotation_end - $annotation_start);
+        $annotation_start = strpos($new_comment_text, $annotation . $next_characters);
+
+        // another analysis of the code removed it
+        if ($annotation_start === false) {
+            return;
+        }
+
+        $new_comment_text = substr_replace($new_comment_text, '', $annotation_start, strlen($annotation));
+
+        if (trim($new_comment_text, "/* \t\r\n") === '') {
+            $new_comment_text = '';
         }
 
         self::add(
@@ -256,9 +300,9 @@ final class FileManipulationBuffer
                 new FileManipulation(
                     $comment_start,
                     $comment_end,
-                    $comment_text,
+                    $new_comment_text,
                     false,
-                    $comment_text === '',
+                    $new_comment_text === '',
                 ),
             ],
         );
@@ -266,7 +310,7 @@ final class FileManipulationBuffer
 
     /**
      * @return FileManipulation[]
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals
      */
     public static function getManipulationsForFile(string $file_path): array
     {
@@ -275,7 +319,7 @@ final class FileManipulationBuffer
 
     /**
      * @return array<string, FileManipulation[]>
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-capabilities read-props|write-props|read-globals
      */
     public static function getMigrationManipulations(FileProvider $file_provider): array
     {
@@ -288,13 +332,9 @@ final class FileManipulationBuffer
                 $code_migration->source_end,
             );
 
-            if (!isset($code_migration_manipulations[$code_migration->source_file_path])) {
-                $code_migration_manipulations[$code_migration->source_file_path] = [];
-            }
+            $code_migration_manipulations[$code_migration->source_file_path] ??= [];
 
-            if (!isset($code_migration_manipulations[$code_migration->destination_file_path])) {
-                $code_migration_manipulations[$code_migration->destination_file_path] = [];
-            }
+            $code_migration_manipulations[$code_migration->destination_file_path] ??= [];
 
             $delete_file_manipulation = new FileManipulation(
                 $code_migration->source_start + $start_offset,
@@ -329,7 +369,7 @@ final class FileManipulationBuffer
 
     /**
      * @return array<string, FileManipulation[]>
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals
      */
     public static function getAll(): array
     {

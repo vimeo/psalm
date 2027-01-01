@@ -178,7 +178,9 @@ final class CastAnalyzer
 
             $statements_analyzer->node_data->setType($stmt, self::stripCastTaints(
                 $statements_analyzer,
-                self::cantExist($resolved_type) ? Type::getNever() : self::getBoolCastType($resolved_type),
+                self::cantExist($resolved_type)
+                    ? self::getNeverFrom($resolved_type)
+                    : self::getBoolCastType($resolved_type),
                 $stmt,
                 $maybe_type->parent_nodes ?? [],
                 'bool',
@@ -238,7 +240,7 @@ final class CastAnalyzer
 
             $type = match (true) {
                 $stmt_expr_type === null => Type::getObject(),
-                self::cantExist($stmt_expr_type) => Type::getNever(),
+                self::cantExist($stmt_expr_type) => self::getNeverFrom($stmt_expr_type),
                 default => self::getObjectCastType($stmt_expr_type),
             };
 
@@ -272,7 +274,7 @@ final class CastAnalyzer
             $type = self::getArrayCastType($statements_analyzer, $stmt_expr_type, $stmt);
 
             if (self::cantExist($stmt_expr_type)) {
-                $type = Type::getNever()->setParentNodes($type->parent_nodes);
+                $type = self::getNeverFrom($stmt_expr_type)->setParentNodes($type->parent_nodes);
             }
 
             $statements_analyzer->node_data->setType($stmt, $type);
@@ -334,11 +336,24 @@ final class CastAnalyzer
      * Whether the value can't exist, which a cast of it can't either: not a `never` from a type variable, which stands
      * for any value a function the object was passed to may have added (see Atomic::$from_type_variable)
      *
+     * @psalm-assert-if-true =Union $type
      * @psalm-pure
      */
     public static function cantExist(?Union $type): bool
     {
         return $type !== null && $type->isNever() && !$type->isFromTypeVariable();
+    }
+
+    /**
+     * The never of an expression whose operand can't exist, which only a docblock says where it does of the operand
+     *
+     * @psalm-pure
+     */
+    public static function getNeverFrom(Union $operand_type): Union
+    {
+        return $operand_type->kind_from_docblock
+            ? Type::getNever()->setProperties(['kind_from_docblock' => true])
+            : Type::getNever();
     }
 
     /**
@@ -561,7 +576,7 @@ final class CastAnalyzer
         $stmt_type = self::resolveOperandType($stmt_type, $codebase);
 
         if (self::cantExist($stmt_type)) {
-            return Type::getNever()->setParentNodes($stmt_type->parent_nodes);
+            return self::getNeverFrom($stmt_type)->setParentNodes($stmt_type->parent_nodes);
         }
 
         $atomic_types = $stmt_type->getAtomicTypes();
@@ -610,7 +625,7 @@ final class CastAnalyzer
             $invalid_casts[] = $atomic_type->getId();
         }
 
-        if ($invalid_casts) {
+        if ($invalid_casts !== []) {
             // each type that can't be cast makes one of the numbers
             $issue_class = $castable_types !== [] || count($valid_numbers) > count($invalid_casts)
                 ? PossiblyInvalidCast::class
@@ -623,7 +638,7 @@ final class CastAnalyzer
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
-        } elseif ($risky_cast) {
+        } elseif ($risky_cast !== []) {
             IssueBuffer::maybeAdd(
                 new RiskyCast(
                     'Casting ' . $risky_cast[0] . ' to ' . $target . ' has possibly unintended value of '
@@ -799,7 +814,7 @@ final class CastAnalyzer
             }
         }
 
-        return $value_types ? Type::combineUnionTypeArray($value_types, null) : null;
+        return $value_types !== [] ? Type::combineUnionTypeArray($value_types, null) : null;
     }
 
     /**
@@ -873,7 +888,7 @@ final class CastAnalyzer
         $stmt_type = self::resolveOperandType($stmt_type, $codebase);
 
         if (self::cantExist($stmt_type)) {
-            return Type::getNever()->setParentNodes($stmt_type->parent_nodes);
+            return self::getNeverFrom($stmt_type)->setParentNodes($stmt_type->parent_nodes);
         }
 
         $atomic_types = $stmt_type->getAtomicTypes();
@@ -911,6 +926,7 @@ final class CastAnalyzer
 
             if ($atomic_type instanceof TNamedObject
                 || $atomic_type instanceof TObjectWithProperties
+                || $atomic_type instanceof TCallableObject
             ) {
                 foreach (self::getStringConvertedObjects([$atomic_type]) as $object) {
                     MethodCallPurityAnalyzer::signalImplicitToStringCall(
@@ -1118,11 +1134,11 @@ final class CastAnalyzer
      */
     public static function castObjectToString(
         Codebase $codebase,
-        TNamedObject|TObjectWithProperties $atomic_type,
+        TNamedObject|TObjectWithProperties|TCallableObject $atomic_type,
     ): ?Union {
         $return_types = AtomicTypeComparator::getToStringReturnTypes($codebase, $atomic_type);
 
-        return $return_types ? self::getNarrowestType($codebase, $return_types) : null;
+        return $return_types !== [] ? self::getNarrowestType($codebase, $return_types) : null;
     }
 
     /**
@@ -1430,7 +1446,7 @@ final class CastAnalyzer
             }
         }
 
-        $array_type = $permissible_atomic_types
+        $array_type = $permissible_atomic_types !== []
             ? TypeCombiner::combine($permissible_atomic_types)
             : Type::getArray();
 
@@ -1592,7 +1608,7 @@ final class CastAnalyzer
         };
 
         if ($type !== null && !$type->isNull() && self::cantExist($operand_type)) {
-            $type = Type::getNever()->setParentNodes($type->parent_nodes);
+            $type = self::getNeverFrom($operand_type)->setParentNodes($type->parent_nodes);
         }
 
         if ($type === null || $type->parent_nodes === [] || !($graph = $statements_analyzer->data_flow_graph)) {

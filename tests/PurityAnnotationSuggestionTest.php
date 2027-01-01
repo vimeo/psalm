@@ -6,6 +6,7 @@ namespace Psalm\Tests;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
 
 use function array_column;
@@ -93,7 +94,7 @@ final class PurityAnnotationSuggestionTest extends TestCase
 
         $issues = array_values(array_filter(
             IssueBuffer::getIssuesDataForFile($file_path),
-            static fn($issue): bool => in_array($issue->type, self::SUGGESTIONS, true),
+            static fn(IssueData $issue): bool => in_array($issue->type, self::SUGGESTIONS, true),
         ));
 
         $types = array_values(array_unique(array_column($issues, 'type')));
@@ -347,7 +348,7 @@ final class PurityAnnotationSuggestionTest extends TestCase
         $messages = array_column(
             array_filter(
                 IssueBuffer::getIssuesDataForFile($file_path),
-                static fn($issue): bool => $issue->type === 'MissingPureAnnotation',
+                static fn(IssueData $issue): bool => $issue->type === 'MissingPureAnnotation',
             ),
             'message',
         );

@@ -40,10 +40,12 @@ use Psalm\Node\Expr\VirtualFuncCall;
 use Psalm\Node\Expr\VirtualVariable;
 use Psalm\Node\Name\VirtualFullyQualified;
 use Psalm\Node\Scalar\VirtualInt;
+use Psalm\Node\Stmt\VirtualElseIf;
 use Psalm\Node\Stmt\VirtualIf;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualArrayItem;
 use Psalm\Type;
+use Psalm\Type\Atomic\DependentType;
 use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TDependentGetDebugType;
 use Psalm\Type\Atomic\TDependentGetType;
@@ -52,15 +54,20 @@ use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Reconciler;
 
 use function array_all;
+use function array_any;
 use function array_diff_key;
 use function array_filter;
 use function array_intersect;
 use function array_intersect_key;
 use function array_key_first;
+use function array_map;
+use function array_pop;
+use function array_reverse;
 use function array_slice;
 use function array_values;
 use function count;
@@ -84,6 +91,7 @@ final class SwitchCaseAnalyzer
 {
     /**
      * @param array<string> $case_actions
+     * @param non-falsy-string|null $switch_var_id
      * @return null|false
      */
     public static function analyze(
@@ -102,7 +110,8 @@ final class SwitchCaseAnalyzer
 
         $has_leaving_statements = ScopeAnalyzer::leavesScope($case_actions);
 
-        $case_context = clone $original_context;
+        $entry_context = $switch_scope->entry_context;
+        $case_context = clone $entry_context;
 
         if ($statements_analyzer->codebase->alter_code && $case_context->branch_point === null) {
             $case_context->branch_point = (int) $stmt->getAttribute('startFilePos');
@@ -142,80 +151,44 @@ final class SwitchCaseAnalyzer
             }
         }
 
-        if (count($switch_scope->negated_clauses) >= 50) {
-            Perf\Collector::cap('switch.too_many_negated_clauses');
-            $entry_negations = [];
-        } else {
-            $entry_negations = $switch_scope->negated_clauses;
-        }
-
-        // the default case reconciles all of them, which reports a default no value reaches
-        $entry_negations = [
-            ...$entry_negations,
-            ...($case->cond
-                ? self::getSwitchVarNegationsSimplifying(
-                    $switch_scope,
-                    $switch_var_id,
-                    [...$original_context->clauses, ...$entry_negations],
-                )
-                : array_values($switch_scope->switch_var_negations)),
-        ];
+        $entry_negations = self::getEntryNegations($switch_scope, $switch_var_id, $case);
 
         $entry_formula = $entry_negations
-            ? Algebra::simplifyCNF([...$original_context->clauses, ...$entry_negations])
-            : $original_context->clauses;
+            ? Algebra::simplifyCNF([...$entry_context->clauses, ...$entry_negations])
+            : $entry_context->clauses;
 
-        // a case is only compared once the ones before it didn't match
-        if ($case->cond && $switch_scope->switch_var_negations) {
-            [$case_context->vars_in_scope, $case_context->references_in_scope] = self::narrowBySwitchVarNegations(
-                $statements_analyzer,
-                $switch_scope,
-                $original_context,
-            );
-        }
-
-        if ($case->cond && $entry_negations) {
-            $negated_truths = Algebra::getTruthsFromFormula($entry_formula);
-
-            if ($negated_truths) {
-                $changed_var_ids = [];
-
-                [$case_context->vars_in_scope, $case_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
-                    $negated_truths,
-                    [],
-                    $case_context->vars_in_scope,
-                    $case_context->references_in_scope,
-                    $changed_var_ids,
-                    [],
-                    $statements_analyzer,
-                    [],
-                    $case_context->inside_loop,
-                );
-            }
-        }
+        self::applyEntryContext(
+            $statements_analyzer,
+            $switch_scope,
+            $case_context,
+            $case->cond !== null,
+            $entry_negations ? $entry_formula : [],
+        );
 
         $case_equality_expr = null;
+        $vars_before_cond = $case_context->vars_in_scope;
 
         // a call is compared through a temporary variable holding its value
         $switch_condition = $switch_var_id !== null && str_starts_with($switch_var_id, '$__tmp_switch__')
             ? new VirtualVariable(substr($switch_var_id, 1), $stmt->cond->getAttributes())
             : ExpressionIdentifier::getVariableHoldingValue($stmt->cond);
 
-        if ($case->cond) {
-            $was_inside_conditional = $case_context->inside_conditional;
-            $case_context->inside_conditional = true;
+        $context_before_cond = $switch_scope->fall_through_if?->stmts === []
+            && AssertionFinder::isBoolLiteral($switch_condition, true)
+                ? clone $case_context
+                : null;
 
+        if ($case->cond) {
             if (!self::analyzeCaseCondition(
                 $statements_analyzer,
                 $switch_scope,
+                $stmt->cond,
                 $case->cond,
                 $case_context,
                 $entry_formula,
             )) {
                 return false;
             }
-
-            $case_context->inside_conditional = $was_inside_conditional;
 
             self::addVarsChangedByCondition(
                 $statements_analyzer,
@@ -224,6 +197,7 @@ final class SwitchCaseAnalyzer
                 $context,
                 $original_context,
                 $case_context,
+                $vars_before_cond,
             );
 
             TimingComparisonAnalyzer::analyzeComparison(
@@ -245,28 +219,9 @@ final class SwitchCaseAnalyzer
             );
         }
 
-        $label_key = null;
-        $repeats_fall_through_label = false;
-
-        if ($case->cond && $case_equality_expr !== $case->cond) {
-            $label_type = $statements_analyzer->node_data->getType($case->cond);
-            $label_atomic_type = $label_type && $label_type->isSingleAtomic() ? $label_type->getSingleAtomic() : null;
-            $label_key = $label_atomic_type ? self::getLiteralKey($label_atomic_type) : null;
-
-            // a label repeated among the cases falling through to this one adds nothing to their condition
-            if ($label_atomic_type && $label_key !== null && isset($switch_scope->fall_through_labels[$label_key])) {
-                $repeats_fall_through_label = true;
-
-                IssueBuffer::maybeAdd(
-                    new RedundantCondition(
-                        'Case ' . $label_atomic_type->getId() . ' repeats a case that falls through to it',
-                        new CodeLocation($statements_analyzer, $case->cond),
-                        'case ' . $label_atomic_type->getId(),
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            }
-        }
+        [$label_key, $repeats_fall_through_label] = $case->cond && $case_equality_expr !== $case->cond
+            ? self::checkLabelIsNew($statements_analyzer, $case->cond, $switch_scope)
+            : [null, false];
 
         $fall_through_if = $switch_scope->fall_through_if;
         $case_stmts = $fall_through_if ? [$fall_through_if, ...$case->stmts] : $case->stmts;
@@ -307,31 +262,14 @@ final class SwitchCaseAnalyzer
             );
         }
 
-        if ($case_equality_expr
-            && $switch_condition instanceof PhpParser\Node\Expr\Variable
-            && is_string($switch_condition->name)
-            && isset($context->vars_in_scope['$' . $switch_condition->name])
-        ) {
-            $new_case_equality_expr = self::simplifyCaseEqualityExpression(
+        if ($case_equality_expr) {
+            $case_equality_expr = self::simplifyCaseCondition(
+                $statements_analyzer,
                 $case_equality_expr,
                 $switch_condition,
+                $context,
+                $case_context,
             );
-
-            if ($new_case_equality_expr) {
-                $was_inside_conditional = $case_context->inside_conditional;
-
-                $case_context->inside_conditional = true;
-
-                ExpressionAnalyzer::analyze(
-                    $statements_analyzer,
-                    $new_case_equality_expr->getArgs()[1]->value,
-                    $case_context,
-                );
-
-                $case_context->inside_conditional = $was_inside_conditional;
-
-                $case_equality_expr = $new_case_equality_expr;
-            }
         }
 
         $case_context->break_types[] = 'switch';
@@ -353,23 +291,25 @@ final class SwitchCaseAnalyzer
             $case_equality_expr,
         );
 
+        self::attachFallThroughRestoreVars($fall_through_if, $switch_scope, $original_context);
+
         // read before the body, which may assign the variable
         $is_impossible_default = !$case->cond
             && $switch_var_id !== null
             && ($case_context->vars_in_scope[$switch_var_id] ?? null)?->isNever() === true;
 
-        if ($fall_through_if
-            && $last_label_expr instanceof PhpParser\Node\Expr\BinaryOp\Identical
-            && $switch_var_id !== null
-            && isset($case_context->vars_in_scope[$switch_var_id])
-        ) {
-            $case_stmts = self::simplifyFallThroughStatements(
+        if ($fall_through_if) {
+            $case_stmts = self::simplifyFallThroughIf(
                 $statements_analyzer,
                 $case_stmts,
                 $fall_through_if,
                 $last_label_expr,
+                $switch_condition,
                 $switch_var_id,
-                $case_context->vars_in_scope[$switch_var_id],
+                $case_context,
+                $switch_scope,
+                $context_before_cond,
+                $entry_formula,
             );
         }
 
@@ -519,6 +459,7 @@ final class SwitchCaseAnalyzer
      * Sets the clauses known inside the case, and adds its negation to those of the cases after it
      *
      * @param list<Clause> $entry_formula
+     * @param non-falsy-string|null $switch_var_id
      */
     private static function addCaseClauses(
         StatementsAnalyzer $statements_analyzer,
@@ -672,7 +613,7 @@ final class SwitchCaseAnalyzer
      */
     private static function addMissingClauses(array $clauses, array $added_clauses): array
     {
-        if (!$added_clauses) {
+        if ($added_clauses === []) {
             return $clauses;
         }
 
@@ -780,10 +721,10 @@ final class SwitchCaseAnalyzer
     private static function narrowBySwitchVarNegations(
         StatementsAnalyzer $statements_analyzer,
         SwitchScope $switch_scope,
-        Context $original_context,
     ): array {
+        $entry_context = $switch_scope->entry_context;
         $narrowed = $switch_scope->narrowed_by_switch_var_negations
-            ?? [$original_context->vars_in_scope, $original_context->references_in_scope];
+            ?? [$entry_context->vars_in_scope, $entry_context->references_in_scope];
 
         $truths = [];
 
@@ -799,7 +740,7 @@ final class SwitchCaseAnalyzer
             }
         }
 
-        if ($truths) {
+        if ($truths !== []) {
             $changed_var_ids = [];
 
             $narrowed = Reconciler::reconcileKeyedTypes(
@@ -811,7 +752,7 @@ final class SwitchCaseAnalyzer
                 [],
                 $statements_analyzer,
                 [],
-                $original_context->inside_loop,
+                $entry_context->inside_loop,
             );
         }
 
@@ -848,6 +789,8 @@ final class SwitchCaseAnalyzer
 
     /**
      * Narrows the case context by what is known where its body runs
+     *
+     * @param non-falsy-string|null $switch_var_id
      */
     private static function reconcileCaseClauses(
         StatementsAnalyzer $statements_analyzer,
@@ -908,7 +851,7 @@ final class SwitchCaseAnalyzer
             $case_context->vars_possibly_in_scope[$var_id] = true;
         }
 
-        if ($changed_var_ids) {
+        if ($changed_var_ids !== []) {
             $case_context->clauses = AlgebraAnalyzer::removeReconciledClauses(
                 $case_context->clauses,
                 $changed_var_ids,
@@ -963,7 +906,11 @@ final class SwitchCaseAnalyzer
         $switch_scope->fall_through_if = new VirtualIf(
             $group_equality_expr,
             ['stmts' => $fall_through_if ? [$fall_through_if, ...$case->stmts] : $case->stmts],
-            [...$case->getAttributes(), 'switchFallthrough' => true],
+            [
+                ...$case->getAttributes(),
+                'switchFallthrough' => true,
+                'switchFallthroughCondVars' => $switch_scope->cond_vars_in_scope,
+            ],
         );
     }
 
@@ -996,11 +943,13 @@ final class SwitchCaseAnalyzer
     private static function analyzeCaseCondition(
         StatementsAnalyzer $statements_analyzer,
         SwitchScope $switch_scope,
+        PhpParser\Node\Expr $switch_cond,
         PhpParser\Node\Expr $cond,
         Context $case_context,
         array $entry_formula,
     ): bool {
         $vars_before_cond = $case_context->vars_in_scope;
+        $assigned_var_ids_before_cond = $case_context->assigned_var_ids;
         $vars_narrowed_for_cond = self::narrowForCaseCondition(
             $statements_analyzer,
             $switch_scope,
@@ -1008,9 +957,14 @@ final class SwitchCaseAnalyzer
             $entry_formula,
         );
 
+        $was_inside_conditional = $case_context->inside_conditional;
+        $case_context->inside_conditional = true;
+
         if (ExpressionAnalyzer::analyze($statements_analyzer, $cond, $case_context) === false) {
             return false;
         }
+
+        $case_context->inside_conditional = $was_inside_conditional;
 
         // the body can also be reached by falling through, where those conditions held
         foreach ($vars_narrowed_for_cond as $var_id => $narrowed_type) {
@@ -1023,6 +977,24 @@ final class SwitchCaseAnalyzer
             } else {
                 unset($case_context->vars_in_scope[$var_id]);
             }
+        }
+
+        self::recordCaseConditionAssignments(
+            $statements_analyzer,
+            $switch_scope,
+            $case_context,
+            $cond,
+            $assigned_var_ids_before_cond,
+        );
+
+        // any other switch compares the value of the condition, which may be true where the case doesn't match
+        if (AssertionFinder::isBoolLiteral($switch_cond, true)) {
+            $switch_scope->cond_types_where_false = IfConditionalAnalyzer::getTypesWhereFalse(
+                $statements_analyzer,
+                $cond,
+                $case_context,
+                $vars_before_cond,
+            );
         }
 
         return true;
@@ -1144,6 +1116,11 @@ final class SwitchCaseAnalyzer
 
         /** @var PhpParser\Node\Expr */
         $switch_condition = $traverser->traverse([$switch_condition])[0];
+
+        // the switch condition itself already reports a redundant `??`
+        if ($switch_condition instanceof PhpParser\Node\Expr\BinaryOp\Coalesce) {
+            $switch_condition->setAttribute('switchCaseCondition', true);
+        }
 
         if ($switch_condition instanceof PhpParser\Node\Expr\Variable
             && is_string($switch_condition->name)
@@ -1520,9 +1497,365 @@ final class SwitchCaseAnalyzer
         return null;
     }
 
+    /**
+     * What a value reaching this case is not, as no earlier case took it
+     *
+     * @return list<Clause>
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function getEntryNegations(
+        SwitchScope $switch_scope,
+        ?string $switch_var_id,
+        PhpParser\Node\Stmt\Case_ $case,
+    ): array {
+        if (count($switch_scope->negated_clauses) >= 50) {
+            Perf\Collector::cap('switch.too_many_negated_clauses');
+            $negations = [];
+        } else {
+            $negations = $switch_scope->negated_clauses;
+        }
+
+        // the default case reconciles all of them, which reports a default no value reaches
+        return [
+            ...$negations,
+            ...($case->cond
+                ? self::getSwitchVarNegationsSimplifying(
+                    $switch_scope,
+                    $switch_var_id,
+                    [...$switch_scope->entry_context->clauses, ...$negations],
+                )
+                : array_values($switch_scope->switch_var_negations)),
+        ];
+    }
+
+    /**
+     * @return array{?string, bool} the key of a literal label, and whether a case falling through to it has the same
+     */
+    private static function checkLabelIsNew(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $label,
+        SwitchScope $switch_scope,
+    ): array {
+        $label_type = $statements_analyzer->node_data->getType($label);
+        $label_atomic_type = $label_type && $label_type->isSingleAtomic() ? $label_type->getSingleAtomic() : null;
+        $label_key = $label_atomic_type ? self::getLiteralKey($label_atomic_type) : null;
+
+        // a label repeated among the cases falling through to this one adds nothing to their condition
+        if (!$label_atomic_type || $label_key === null || !isset($switch_scope->fall_through_labels[$label_key])) {
+            return [$label_key, false];
+        }
+
+        IssueBuffer::maybeAdd(
+            new RedundantCondition(
+                'Case ' . $label_atomic_type->getId() . ' repeats a case that falls through to it',
+                new CodeLocation($statements_analyzer, $label),
+                'case ' . $label_atomic_type->getId(),
+            ),
+            $statements_analyzer->getSuppressedIssues(),
+        );
+
+        return [$label_key, true];
+    }
+
+    /**
+     * @param array<PhpParser\Node\Stmt> $case_stmts starting with the statements the earlier cases fall through
+     * @param list<Clause> $entry_formula
+     * @return array<PhpParser\Node\Stmt>
+     */
+    private static function simplifyFallThroughIf(
+        StatementsAnalyzer $statements_analyzer,
+        array $case_stmts,
+        VirtualIf $fall_through_if,
+        ?PhpParser\Node\Expr $last_label_expr,
+        PhpParser\Node\Expr $switch_condition,
+        ?string $switch_var_id,
+        Context $case_context,
+        SwitchScope $switch_scope,
+        ?Context $context_before_cond,
+        array $entry_formula,
+    ): array {
+        if (AssertionFinder::isBoolLiteral($switch_condition, true)) {
+            // `||` and `elseif` don't give the variables their conditions assign the same types
+            if ($context_before_cond === null || $switch_scope->cond_vars_in_scope !== []) {
+                return $case_stmts;
+            }
+
+            self::splitFallThroughCondition($fall_through_if);
+            self::analyzeSplitFallThroughIf(
+                $statements_analyzer,
+                $fall_through_if,
+                $case_context,
+                $context_before_cond,
+                $entry_formula,
+            );
+
+            return array_slice($case_stmts, 1);
+        }
+
+        if ($switch_condition instanceof PhpParser\Node\Expr\BinaryOp\Coalesce) {
+            $switch_var_id = self::compareCoalescedVarInFallThroughIfs(
+                $statements_analyzer,
+                $fall_through_if,
+                $last_label_expr,
+                $switch_condition,
+                $case_context,
+            );
+        }
+
+        return $last_label_expr instanceof PhpParser\Node\Expr\BinaryOp\Identical
+            && $switch_var_id !== null
+            && isset($case_context->vars_in_scope[$switch_var_id])
+            ? self::simplifyFallThroughStatements(
+                $statements_analyzer,
+                $case_stmts,
+                $fall_through_if,
+                $last_label_expr,
+                $switch_var_id,
+                $case_context->vars_in_scope[$switch_var_id],
+            )
+            : $case_stmts;
+    }
+
+    /**
+     * Turns `if ($a || $b || $c) {}` into `if ($a) {} elseif ($b) {} elseif ($c) {}`, which evaluates the same
+     * conditions: the clauses of the chain, computed again for each operand, multiply with each `&&` in it
+     */
+    private static function splitFallThroughCondition(VirtualIf $fall_through_if): void
+    {
+        $conditions = self::getOredTerms($fall_through_if->cond);
+
+        $fall_through_if->cond = array_pop($conditions);
+        $fall_through_if->elseifs = array_map(
+            static fn(PhpParser\Node\Expr $condition): VirtualElseIf
+                => new VirtualElseIf($condition, [], $condition->getAttributes()),
+            array_reverse($conditions),
+        );
+    }
+
+    /**
+     * The context of the case knows that one of the conditions of the group is true: this narrows what the body gets,
+     * but makes a part of a condition redundant where the others can't be true. The conditions are checked without it.
+     *
+     * @param list<Clause> $entry_formula
+     */
+    private static function analyzeSplitFallThroughIf(
+        StatementsAnalyzer $statements_analyzer,
+        VirtualIf $fall_through_if,
+        Context $case_context,
+        Context $context_before_cond,
+        array $entry_formula,
+    ): void {
+        // the context of a `default` isn't narrowed by the earlier cases yet
+        self::narrowByClauses($statements_analyzer, $context_before_cond, $entry_formula);
+        $context_before_cond->clauses = $entry_formula;
+        $statements_analyzer->analyze([$fall_through_if], $context_before_cond);
+
+        // an issue that is dropped doesn't make a suppression used
+        $used_suppressions = IssueBuffer::getUsedSuppressions();
+        $edits_before = IssueBuffer::startDiscardedRecording();
+        $statements_analyzer->analyze([$fall_through_if], $case_context);
+        IssueBuffer::stopDiscardedRecording($edits_before);
+        IssueBuffer::restoreUsedSuppressions($used_suppressions);
+    }
+
+    /**
+     * In a group of cases that doesn't hold `D`, `$a ?? D` is always `$a`: the conditions of the statements the cases
+     * fall through compare `$a`, as they are analysed where it is known to be set.
+     *
+     * @return ?string the id of `$a`, null when nothing was changed
+     */
+    private static function compareCoalescedVarInFallThroughIfs(
+        StatementsAnalyzer $statements_analyzer,
+        VirtualIf $fall_through_if,
+        ?PhpParser\Node\Expr &$last_label_expr,
+        PhpParser\Node\Expr\BinaryOp\Coalesce $switch_condition,
+        Context $case_context,
+    ): ?string {
+        $var_id = ExpressionIdentifier::getExtendedVarId($switch_condition->left, null, $statements_analyzer);
+        $var_type = $var_id !== null ? $case_context->vars_in_scope[$var_id] ?? null : null;
+
+        // comparing `$a ?? D` reports a group that `$a` can't match
+        if ($last_label_expr === null
+            || $var_type === null
+            || $var_type->possibly_undefined
+            || $var_type->isNullable()
+            || $var_type->isNever()
+            || self::getLabelsOtherThanDefault(
+                $statements_analyzer,
+                $switch_condition,
+                [$last_label_expr, ...self::getOredTerms($fall_through_if->cond)],
+            ) === null
+        ) {
+            return null;
+        }
+
+        $last_label_expr = self::compareCoalescedVar($last_label_expr);
+        $if = $fall_through_if;
+
+        do {
+            $if->cond = self::compareCoalescedVar($if->cond);
+        } while ($if = self::getInnerFallThroughIf($if->stmts));
+
+        return $var_id;
+    }
+
+    /**
+     * Turns the `($a ?? D) === V || ...` condition of a group of cases into `$a === V || ...`
+     */
+    private static function compareCoalescedVar(PhpParser\Node\Expr $expr): PhpParser\Node\Expr
+    {
+        if ($expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr) {
+            return new VirtualBooleanOr(
+                self::compareCoalescedVar($expr->left),
+                self::compareCoalescedVar($expr->right),
+                $expr->getAttributes(),
+            );
+        }
+
+        return $expr instanceof PhpParser\Node\Expr\BinaryOp\Identical
+            && $expr->left instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
+            ? new VirtualIdentical($expr->left->left, $expr->right, $expr->getAttributes())
+            : $expr;
+    }
+
+    /**
+     * The labels of a group of cases of `$a ?? D`, when `D` and all of them are literals and none is `D`: such a group
+     * is only entered with `$a` set
+     *
+     * @param array<PhpParser\Node\Expr> $terms
+     * @return ?array<string, true>
+     * @psalm-capabilities read-props
+     */
+    private static function getLabelsOtherThanDefault(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\BinaryOp\Coalesce $value,
+        array $terms,
+    ): ?array {
+        $default = self::getLiteralLabelKey($statements_analyzer, $value->right);
+
+        if ($default === null
+            || !$value->left instanceof PhpParser\Node\Expr\Variable
+            || !is_string($value->left->name)
+        ) {
+            return null;
+        }
+
+        $labels = [];
+
+        foreach ($terms as $term) {
+            $label = $term instanceof PhpParser\Node\Expr\BinaryOp\Identical
+                ? self::getLiteralLabelKey($statements_analyzer, $term->right)
+                : null;
+
+            if ($label === null || $label === $default) {
+                return null;
+            }
+
+            $labels[$label] = true;
+        }
+
+        return $labels;
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function getLiteralLabelKey(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+    ): ?string {
+        $type = self::isLiteralOrConstant($expr) ? $statements_analyzer->node_data->getType($expr) : null;
+        $atomic_type = $type && $type->isSingleAtomic() ? $type->getSingleAtomic() : null;
+
+        return $atomic_type instanceof TLiteralString || $atomic_type instanceof TLiteralInt
+            ? self::getLiteralKey($atomic_type)
+            : null;
+    }
+
+    /**
+     * Whether one `in_array()` narrows `$a` as the comparisons of `$a ?? D` to each label do. When the labels are all
+     * that `$a` can be, it would only say that `$a` is set, and `case D` would be reported as already known.
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isNarrowedByInArray(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $value,
+        PhpParser\Node\Expr $case_equality_expr,
+    ): bool {
+        if (!$value instanceof PhpParser\Node\Expr\BinaryOp\Coalesce) {
+            return false;
+        }
+
+        $var_type = $statements_analyzer->node_data->getType($value->left);
+        $labels = self::getLabelsOtherThanDefault(
+            $statements_analyzer,
+            $value,
+            self::getOredTerms($case_equality_expr),
+        );
+
+        return $var_type !== null
+            && $labels !== null
+            && array_any(
+                $var_type->getAtomicTypes(),
+                static fn(Type\Atomic $atomic_type): bool => $atomic_type instanceof TMixed
+                    || $atomic_type::class === TString::class
+                    || $atomic_type::class === TInt::class
+                    || (($key = self::getLiteralKey($atomic_type)) !== null && !isset($labels[$key])),
+            );
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function isLiteralOrConstant(PhpParser\Node\Expr $expr): bool
+    {
+        return $expr instanceof PhpParser\Node\Scalar
+            || $expr instanceof PhpParser\Node\Expr\ConstFetch
+            || ($expr instanceof PhpParser\Node\Expr\ClassConstFetch && $expr->class instanceof PhpParser\Node\Name)
+            || ($expr instanceof PhpParser\Node\Expr\UnaryMinus && $expr->expr instanceof PhpParser\Node\Scalar);
+    }
+
+    /**
+     * Compares a value to a group of labels in one `in_array()`
+     */
+    private static function simplifyCaseCondition(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $case_equality_expr,
+        PhpParser\Node\Expr $switch_condition,
+        Context $context,
+        Context $case_context,
+    ): PhpParser\Node\Expr {
+        if ($switch_condition instanceof PhpParser\Node\Expr\Variable
+            ? !is_string($switch_condition->name) || !isset($context->vars_in_scope['$' . $switch_condition->name])
+            : !self::isNarrowedByInArray($statements_analyzer, $switch_condition, $case_equality_expr)
+        ) {
+            return $case_equality_expr;
+        }
+
+        $new_case_equality_expr = self::simplifyCaseEqualityExpression($case_equality_expr, $switch_condition);
+
+        if (!$new_case_equality_expr) {
+            return $case_equality_expr;
+        }
+
+        $was_inside_conditional = $case_context->inside_conditional;
+        $case_context->inside_conditional = true;
+
+        ExpressionAnalyzer::analyze(
+            $statements_analyzer,
+            $new_case_equality_expr->getArgs()[1]->value,
+            $case_context,
+        );
+
+        $case_context->inside_conditional = $was_inside_conditional;
+
+        return $new_case_equality_expr;
+    }
+
     private static function simplifyCaseEqualityExpression(
         PhpParser\Node\Expr $case_equality_expr,
-        PhpParser\Node\Expr\Variable $var,
+        PhpParser\Node\Expr $needle,
     ): ?PhpParser\Node\Expr\FuncCall {
         if (!$case_equality_expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr) {
             return null;
@@ -1532,8 +1865,8 @@ final class SwitchCaseAnalyzer
 
         foreach (self::getOredTerms($case_equality_expr) as $term) {
             if (!$term instanceof PhpParser\Node\Expr\BinaryOp\Identical
-                || !$term->left instanceof PhpParser\Node\Expr\Variable
-                || $term->left->name !== $var->name
+                || ($needle instanceof PhpParser\Node\Expr\Variable
+                    && (!$term->left instanceof PhpParser\Node\Expr\Variable || $term->left->name !== $needle->name))
             ) {
                 return null;
             }
@@ -1542,7 +1875,7 @@ final class SwitchCaseAnalyzer
         }
 
         return self::getInArrayCall(
-            $var,
+            $needle,
             $options,
             $case_equality_expr->getAttributes(),
             ['switchCaseCondition' => true],
@@ -1670,12 +2003,7 @@ final class SwitchCaseAnalyzer
             }
 
             if (ExpressionIdentifier::getExtendedVarId($term->left, null, $statements_analyzer) !== $switch_var_id
-                || !($term->right instanceof PhpParser\Node\Scalar
-                    || $term->right instanceof PhpParser\Node\Expr\ConstFetch
-                    || ($term->right instanceof PhpParser\Node\Expr\ClassConstFetch
-                        && $term->right->class instanceof PhpParser\Node\Name)
-                    || ($term->right instanceof PhpParser\Node\Expr\UnaryMinus
-                        && $term->right->expr instanceof PhpParser\Node\Scalar))
+                || !self::isLiteralOrConstant($term->right)
             ) {
                 return;
             }
@@ -1839,6 +2167,190 @@ final class SwitchCaseAnalyzer
         }
     }
 
+    /**
+     * Gives the context of a case what the conditions of the earlier ones assigned, and what holds as none matched
+     *
+     * @param list<Clause> $entry_formula empty when the earlier cases say nothing
+     */
+    private static function applyEntryContext(
+        StatementsAnalyzer $statements_analyzer,
+        SwitchScope $switch_scope,
+        Context $case_context,
+        bool $has_condition,
+        array $entry_formula,
+    ): void {
+        // a case is only compared once the ones before it didn't match
+        if ($has_condition && $switch_scope->switch_var_negations) {
+            [$case_context->vars_in_scope, $case_context->references_in_scope] = self::narrowBySwitchVarNegations(
+                $statements_analyzer,
+                $switch_scope,
+            );
+        }
+
+        self::narrowVarsWhereNotMatched($statements_analyzer, $switch_scope);
+
+        if ($switch_scope->cond_vars_in_scope) {
+            // one by one, which writes the references to them too
+            foreach ($switch_scope->cond_vars_in_scope as $cond_var_id => $cond_type) {
+                $case_context->vars_in_scope[$cond_var_id] = $cond_type;
+                $case_context->possibly_assigned_var_ids[$cond_var_id] = true;
+            }
+
+            $case_context->vars_possibly_in_scope = [
+                ...$case_context->vars_possibly_in_scope,
+                ...$switch_scope->cond_vars_possibly_in_scope,
+            ];
+            $case_context->assigned_var_ids = [
+                ...$case_context->assigned_var_ids,
+                ...$switch_scope->cond_assigned_var_ids,
+            ];
+        }
+
+        if ($has_condition) {
+            self::narrowByClauses($statements_analyzer, $case_context, $entry_formula);
+        }
+    }
+
+    /**
+     * @param list<Clause> $clauses
+     */
+    private static function narrowByClauses(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        array $clauses,
+    ): void {
+        $truths = Algebra::getTruthsFromFormula($clauses);
+
+        if (!$truths) {
+            return;
+        }
+
+        $changed_var_ids = [];
+
+        [$context->vars_in_scope, $context->references_in_scope] = Reconciler::reconcileKeyedTypes(
+            $truths,
+            [],
+            $context->vars_in_scope,
+            $context->references_in_scope,
+            $changed_var_ids,
+            [],
+            $statements_analyzer,
+            [],
+            $context->inside_loop,
+        );
+    }
+
+    /**
+     * Narrows what the condition of the last case analysed may assign, for what runs once it is false
+     */
+    public static function narrowVarsWhereNotMatched(
+        StatementsAnalyzer $statements_analyzer,
+        SwitchScope $switch_scope,
+    ): void {
+        $narrowed_types = IfConditionalAnalyzer::getNarrowedTypesWhereFalse(
+            $statements_analyzer,
+            $switch_scope->cond_types_where_false,
+            $switch_scope->cond_vars_in_scope,
+        );
+
+        foreach ($narrowed_types as $var_id => $type) {
+            $switch_scope->cond_vars_in_scope[$var_id] = $type;
+        }
+
+        $switch_scope->cond_types_where_false = [];
+    }
+
+    /**
+     * @param array<string, int> $assigned_var_ids_before_cond
+     */
+    private static function recordCaseConditionAssignments(
+        StatementsAnalyzer $statements_analyzer,
+        SwitchScope $switch_scope,
+        Context $case_context,
+        PhpParser\Node\Expr $case_cond,
+        array $assigned_var_ids_before_cond,
+    ): void {
+        $cond_assigned_var_ids = FormulaGenerator::getAssignedVarIds(
+            $case_cond,
+            $case_context->self,
+            $statements_analyzer->node_data,
+        );
+
+        foreach ($case_context->assigned_var_ids as $var_id => $offset) {
+            if (($assigned_var_ids_before_cond[$var_id] ?? null) !== $offset) {
+                $cond_assigned_var_ids[$var_id] = true;
+                $switch_scope->cond_assigned_var_ids[$var_id] = $offset;
+            }
+        }
+
+        foreach ($cond_assigned_var_ids as $var_id => $_) {
+            // the last one written comes last: it is the value of the references to the same variable
+            unset($switch_scope->cond_vars_in_scope[$var_id]);
+
+            if (isset($case_context->vars_in_scope[$var_id])) {
+                $switch_scope->cond_vars_in_scope[$var_id] = $case_context->vars_in_scope[$var_id];
+            }
+
+            if (isset($case_context->vars_possibly_in_scope[$var_id])) {
+                $switch_scope->cond_vars_possibly_in_scope[$var_id] = true;
+            }
+        }
+    }
+
+    /**
+     * Records on each fallthrough `VirtualIf` the pre-condition types of variables assigned in later case conditions,
+     * so the fallthrough path does not see assignments from conditions it skipped.
+     */
+    private static function attachFallThroughRestoreVars(
+        ?PhpParser\Node\Stmt $fall_through_if,
+        SwitchScope $switch_scope,
+        Context $original_context,
+    ): void {
+        if (!$fall_through_if instanceof VirtualIf || !$switch_scope->cond_vars_in_scope) {
+            return;
+        }
+
+        $current = $fall_through_if;
+
+        while (true) {
+            /** @var array<string, Type\Union> $snapshot */
+            $snapshot = $current->getAttribute('switchFallthroughCondVars', []);
+            $restore_vars = [];
+
+            foreach ($switch_scope->cond_vars_in_scope as $var_id => $cond_type) {
+                $restored_type = $snapshot[$var_id] ?? $original_context->vars_in_scope[$var_id] ?? null;
+
+                if ($restored_type === $cond_type) {
+                    continue;
+                }
+
+                $independent_type = $restored_type
+                    ? self::getTypeOnceChanged($restored_type, $switch_scope->vars_changed_by_conditions)
+                    : null;
+
+                // `$type = gettype($a)` is still the same value where only `$a` changed, which is restored itself
+                if ($independent_type === $restored_type || !$independent_type?->equals($cond_type)) {
+                    $restore_vars[$var_id] = $restored_type;
+                }
+            }
+
+            if ($restore_vars !== []) {
+                $current->setAttribute('switchFallthroughRestoreVars', $restore_vars);
+            }
+
+            $first_stmt = $current->stmts[0] ?? null;
+
+            if (!$first_stmt instanceof VirtualIf || !$first_stmt->getAttribute('switchFallthrough')) {
+                break;
+            }
+
+            $current = $first_stmt;
+        }
+    }
+
+    /**
+     * @param array<string, Type\Union> $vars_before_cond
+     */
     private static function addVarsChangedByCondition(
         StatementsAnalyzer $statements_analyzer,
         SwitchScope $switch_scope,
@@ -1846,13 +2358,16 @@ final class SwitchCaseAnalyzer
         Context $context,
         Context $original_context,
         Context $case_context,
+        array $vars_before_cond,
     ): void {
+        $entry_context = $switch_scope->entry_context;
         $changed_var_ids = [];
 
         foreach ($case_context->parent_remove_vars as $var_id => $stamp) {
-            if (($original_context->parent_remove_vars[$var_id] ?? null) !== $stamp) {
+            if (($entry_context->parent_remove_vars[$var_id] ?? null) !== $stamp) {
                 $changed_var_ids[$var_id] = true;
                 // the next cases and what follows the switch come after the condition too
+                $entry_context->forgetTypesMadeStale($var_id, $stamp);
                 $original_context->forgetTypesMadeStale($var_id, $stamp);
                 $context->forgetTypesMadeStale($var_id, $stamp);
             }
@@ -1894,5 +2409,104 @@ final class SwitchCaseAnalyzer
         }
 
         $switch_scope->vars_changed_by_conditions += $changed_var_ids;
+
+        self::updateVarsAssignedByEarlierConditions($switch_scope, $case_context, $changed_var_ids);
+        self::forgetItemsOfVarsChangedByCondition($switch_scope, $case_context, $vars_before_cond);
+    }
+
+    /**
+     * After `case ($x = foo()) && ...`, `$x->name` is a property of another object for the next cases and the code
+     * after the switch, even if the condition read it again
+     *
+     * @param array<string, Type\Union> $vars_before_cond
+     */
+    private static function forgetItemsOfVarsChangedByCondition(
+        SwitchScope $switch_scope,
+        Context $case_context,
+        array $vars_before_cond,
+    ): void {
+        $entry_context = $switch_scope->entry_context;
+
+        foreach ($vars_before_cond as $var_id => $type) {
+            $type_after_cond = $case_context->vars_in_scope[$var_id] ?? null;
+
+            if ($type_after_cond === $type
+                || !IfElseAnalyzer::isForgottenSince(
+                    $case_context->parent_remove_vars,
+                    $entry_context->parent_remove_vars,
+                    $var_id,
+                    false,
+                )
+            ) {
+                continue;
+            }
+
+            $entry_context->removePossibleReference($var_id);
+            $switch_scope->narrowed_by_switch_var_negations = null;
+            $switch_scope->narrowed_switch_var_negation_count = 0;
+
+            // unless the condition assigned the item itself, after its variable
+            if (($switch_scope->cond_vars_in_scope[$var_id] ?? null) !== $type_after_cond) {
+                unset($switch_scope->cond_vars_in_scope[$var_id]);
+            }
+        }
+
+        $entry_context->removeClausesOfVarsChangedIn($case_context);
+    }
+
+    /**
+     * With `$type = gettype($a)`, the type of `$type` once `$a` is changed: it isn't the type of `$a` anymore
+     *
+     * @param array<string, mixed> $changed_var_ids with a `#type ...` id for the variables whose type was read
+     * @psalm-pure
+     */
+    private static function getTypeOnceChanged(Type\Union $type, array $changed_var_ids): Type\Union
+    {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof DependentType && isset($changed_var_ids['#type ' . $atomic_type->getVarId()])) {
+                $type = Context::getTypeIndependentOf($type, $atomic_type->getVarId());
+            }
+        }
+
+        return $type;
+    }
+
+    /**
+     * A condition may change what an earlier one assigned out of sight: `$this->reset()` after `$this->foo = null`
+     *
+     * @param array<string, true> $changed_var_ids
+     */
+    private static function updateVarsAssignedByEarlierConditions(
+        SwitchScope $switch_scope,
+        Context $case_context,
+        array $changed_var_ids,
+    ): void {
+        foreach ($switch_scope->cond_vars_in_scope as $var_id => $type) {
+            // this condition assigned it, so its type is the one after the condition already
+            if (($case_context->vars_in_scope[$var_id] ?? null) === $type) {
+                continue;
+            }
+
+            $switch_scope->cond_vars_in_scope[$var_id] = self::getTypeOnceChanged($type, $changed_var_ids);
+        }
+
+        $changed_var_ids = array_intersect_key($changed_var_ids, $switch_scope->cond_vars_in_scope);
+
+        if ($changed_var_ids === []) {
+            return;
+        }
+
+        foreach ($changed_var_ids as $var_id => $_) {
+            if (isset($case_context->vars_in_scope[$var_id])) {
+                $switch_scope->cond_vars_in_scope[$var_id] = $case_context->vars_in_scope[$var_id];
+            } else {
+                unset($switch_scope->cond_vars_in_scope[$var_id]);
+            }
+        }
+
+        $switch_scope->negated_clauses = array_values(array_filter(
+            $switch_scope->negated_clauses,
+            static fn(Clause $clause): bool => !FormulaGenerator::mentionsAnyAssigned($clause, $changed_var_ids),
+        ));
     }
 }

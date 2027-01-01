@@ -21,6 +21,8 @@ use Psalm\Internal\Clause;
 use Psalm\Node\Stmt\VirtualExpression;
 use Psalm\Node\Stmt\VirtualIf;
 use Psalm\Storage\Assertion;
+use Psalm\Storage\Assertion\IsIsset;
+use Psalm\Storage\Assertion\IsNotIsset;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
@@ -198,7 +200,7 @@ final class AndAnalyzer
             self::addVarsAssignedWhereLeftHolds($statements_analyzer, $stmt->left, $pre_left_context, $right_context);
         }
 
-        if ($left_type_assertions) {
+        if ($left_type_assertions !== []) {
             // while in an and, we allow scope to boil over to support
             // statements of the form if ($x && $x->foo())
             [$right_context->vars_in_scope, $right_context->references_in_scope] =
@@ -415,7 +417,7 @@ final class AndAnalyzer
         array $clauses,
         array $reconciled_expression_clauses,
     ): array {
-        if (!$reconciled_expression_clauses) {
+        if ($reconciled_expression_clauses === []) {
             return $clauses;
         }
 
@@ -700,6 +702,36 @@ final class AndAnalyzer
     }
 
     /**
+     * The active assertions of a condition without the isset() of an item of a variable the condition assigns: the
+     * type of the variable assumes the whole condition, so it can't show that the item was set before
+     *
+     * @param array<string, array<int, array<int, Assertion>>> $active_assertions
+     * @param array<string, mixed> $assigned_var_ids
+     * @return array<string, array<int, array<int, Assertion>>>
+     * @psalm-pure
+     */
+    public static function removeIssetOfAssignedItems(array $active_assertions, array $assigned_var_ids): array
+    {
+        foreach ($active_assertions as $var_id => $orred_assertions_list) {
+            if (!BranchWrites::isItemOfAny($var_id, $assigned_var_ids)) {
+                continue;
+            }
+
+            foreach ($orred_assertions_list as $offset => $orred_assertions) {
+                if (array_any(
+                    $orred_assertions,
+                    static fn(Assertion $assertion): bool => $assertion instanceof IsIsset
+                        || $assertion instanceof IsNotIsset,
+                )) {
+                    unset($active_assertions[$var_id][$offset]);
+                }
+            }
+        }
+
+        return $active_assertions;
+    }
+
+    /**
      * The assertions of the left operand that the `&&` checks, without those an `&&` on the left reported already.
      * The pass of the whole condition (IfAnalyzer) leaves all of them to this `&&`.
      *
@@ -821,7 +853,7 @@ final class AndAnalyzer
 
         $if_body_context->vars_in_scope = [
             ...$if_body_context->vars_in_scope,
-            ...($deferred_placeholder_vars
+            ...($deferred_placeholder_vars !== []
                 ? array_diff_key($context->vars_in_scope, $deferred_placeholder_vars)
                 : $context->vars_in_scope
             ),
@@ -852,13 +884,13 @@ final class AndAnalyzer
             )[1],
         ];
 
-        if ($deferred_placeholder_vars) {
+        if ($deferred_placeholder_vars !== []) {
             [$reconciled_clauses] = Context::removeReconciledClauses($reconciled_clauses, $deferred_placeholder_vars);
         }
 
         $reconciled_hashes = array_map(static fn(Clause $c): string => $c->hash, $reconciled_clauses);
 
-        if ($right_assigned_var_ids) {
+        if ($right_assigned_var_ids !== []) {
             // but not the left side's clauses on a variable the right side reassigns, here or in a nested `&&`:
             // they are about its old value, and the clauses with the same hash are about the new one
             $old_value_hashes = array_map(

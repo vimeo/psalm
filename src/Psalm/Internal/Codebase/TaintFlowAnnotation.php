@@ -282,10 +282,7 @@ final class TaintFlowAnnotation
 
         $sources = [];
         foreach (preg_split('/\s*,\s*/', $list) ?: [] as $source) {
-            if (preg_match('/^\$(\w+(?:\(\))?)$/', $source, $matches) !== 1
-                || !isset($matches[1])
-                || $matches[1] === ''
-            ) {
+            if (preg_match('/^\$(\w+(?:\(\))?)$/', $source, $matches) !== 1) {
                 return null;
             }
 

@@ -31,6 +31,7 @@ use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
+use Psalm\Internal\Analyzer\Statements\Expression\SyntaxVersionAnalyzer;
 use Psalm\Internal\Codebase\PropertyMap;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\NodeDataProvider;
@@ -39,10 +40,12 @@ use Psalm\Internal\Scanner\ClassLikeDocblockComment;
 use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Internal\Scanner\ParsedDocblock;
+use Psalm\Internal\Scanner\TemplateTag;
 use Psalm\Internal\Scanner\UnresolvedConstant\TooDeepExpression;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
 use Psalm\Internal\Type\TemplateDefaults;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
+use Psalm\Internal\Type\TemplateLowerBoundDeclaration;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeAlias;
 use Psalm\Internal\Type\TypeAlias\ClassTypeAlias;
@@ -81,6 +84,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
@@ -88,6 +92,7 @@ use function array_column;
 use function array_diff;
 use function array_diff_key;
 use function array_fill_keys;
+use function array_key_exists;
 use function array_keys;
 use function array_map;
 use function array_merge;
@@ -172,6 +177,7 @@ final class ClassLikeNodeScanner
 
         $is_classlike_overridden = false;
         $is_overriding_stub = false;
+        $is_replacing_reflection = false;
         $is_stub_file = $this->codebase->register_stub_files
             && $this->codebase->scanner->isStubFile($this->file_path);
         $doc_comment = $node->getDocComment();
@@ -197,9 +203,10 @@ final class ClassLikeNodeScanner
             }
 
             if ($this->codebase->classlike_storage_provider->has($fq_classlike_name_lc)) {
-                $duplicate_storage = $replaced_storage = $this->codebase->classlike_storage_provider->get(
+                $duplicate_storage = $this->codebase->classlike_storage_provider->get(
                     $fq_classlike_name_lc,
                 );
+                $replaced_storage = $duplicate_storage;
 
                 // don't override data from files that are getting analyzed with data from stubs
                 // if the stubs contain the same class
@@ -273,11 +280,21 @@ final class ClassLikeNodeScanner
                     }
 
                     // we're overwriting some methods
-                    $storage = $this->storage = $duplicate_storage;
+                    $storage = $duplicate_storage;
+                    $this->storage = $duplicate_storage;
                     $this->codebase->classlike_storage_provider->makeNew($fq_classlike_name_lc);
                     $storage->populated = false;
-                    $storage->class_implements = []; // we do this because reflection reports
-                    $storage->parent_interfaces = [];
+
+                    // A stub keeps what it doesn't restate of the class. But reflection describes the class of the
+                    // running PHP version, with the inherited interfaces among its own: a bundled stub, written for the
+                    // analysed version, replaces that.
+                    if (!$duplicate_storage->location
+                        && (!$is_stub_file || $this->codebase->scanner->isBundledStubFile($this->file_path))
+                    ) {
+                        $is_replacing_reflection = true;
+                        $storage->class_implements = [];
+                        $storage->parent_interfaces = [];
+                    }
 
                     $this->repopulateDescendants($storage);
                 }
@@ -287,7 +304,8 @@ final class ClassLikeNodeScanner
         $this->file_storage->classlikes_in_file[$fq_classlike_name_lc] = $fq_classlike_name;
 
         if (!$storage) {
-            $this->storage = $storage = $this->codebase->classlike_storage_provider->create($fq_classlike_name);
+            $this->storage = $this->codebase->classlike_storage_provider->create($fq_classlike_name);
+            $storage = $this->storage;
 
             // the class-likes populated from the storage this one replaces recorded themselves on it (has_children,
             // dependent_classlikes)
@@ -325,10 +343,11 @@ final class ClassLikeNodeScanner
         $storage->aliases = $this->aliases;
 
         if ($node instanceof PhpParser\Node\Stmt\Class_) {
-            $storage->abstract = $node->isAbstract();
-            $storage->final = $node->isFinal();
+            $storage->abstract = $node->isAbstract() || ($storage->abstract && !$is_replacing_reflection);
+            $storage->final = $node->isFinal() || ($storage->final && !$is_replacing_reflection);
+            $storage->final_from_docblock = $storage->final_from_docblock && !$node->isFinal();
             $storage->anonymous = $node->name === null;
-            $storage->readonly = $node->isReadonly();
+            $storage->readonly = $node->isReadonly() || $storage->readonly;
 
             $this->codebase->classlikes->addFullyQualifiedClassName($fq_classlike_name, $this->file_path);
 
@@ -487,11 +506,11 @@ final class ClassLikeNodeScanner
                     },
                 );
 
-                // a recursive alias is named where it is used, like an imported one
+                // a recursive alias, or one with templates, is named where it is used, like an imported one
                 $used_type_aliases = $type_aliases;
 
                 foreach ($type_aliases as $alias_name => $type_alias) {
-                    if ($type_alias->is_recursive) {
+                    if ($type_alias->is_recursive || $type_alias->template_params !== []) {
                         $used_type_aliases[$alias_name] = new LinkableTypeAlias(
                             $fq_classlike_name,
                             $alias_name,
@@ -504,12 +523,17 @@ final class ClassLikeNodeScanner
 
                 $known_type_aliases = $this->type_aliases + $used_type_aliases;
 
-                foreach ($type_aliases as $type_alias) {
+                foreach ($type_aliases as $alias_name => $type_alias) {
                     // finds issues, if there are any; `_` is checked where the alias is used
                     TypeParser::parseTokens(
                         $type_alias->replacement_tokens,
                         null,
-                        [],
+                        self::getTypeAliasTemplateTypeMap(
+                            $type_alias,
+                            $fq_classlike_name,
+                            $alias_name,
+                            $known_type_aliases,
+                        ),
                         $known_type_aliases,
                         false,
                         true,
@@ -586,8 +610,8 @@ final class ClassLikeNodeScanner
                 }
             }
 
-            $storage->sealed_properties = $docblock_info->sealed_properties;
-            $storage->sealed_methods = $docblock_info->sealed_methods;
+            $storage->sealed_properties = $docblock_info->sealed_properties ?? $storage->sealed_properties;
+            $storage->sealed_methods = $docblock_info->sealed_methods ?? $storage->sealed_methods;
 
             if ($docblock_info->inheritors) {
                 try {
@@ -701,8 +725,8 @@ final class ClassLikeNodeScanner
                 }
             }
 
-            $storage->deprecated = $docblock_info->deprecated;
-            $storage->named_arguments = $docblock_info->named_arguments;
+            $storage->deprecated = $docblock_info->deprecated || $storage->deprecated;
+            $storage->named_arguments = $docblock_info->named_arguments ?? $storage->named_arguments;
 
             if (count($docblock_info->psalm_internal) !== 0) {
                 $storage->internal = $docblock_info->psalm_internal;
@@ -715,9 +739,8 @@ final class ClassLikeNodeScanner
                 $storage->final_from_docblock = true;
             }
 
-            $storage->preserve_constructor_signature = $docblock_info->consistent_constructor;
-
-            if ($storage->preserve_constructor_signature) {
+            if ($docblock_info->consistent_constructor) {
+                $storage->preserve_constructor_signature = true;
                 $has_constructor = false;
 
                 foreach ($node->stmts as $stmt) {
@@ -734,7 +757,8 @@ final class ClassLikeNodeScanner
                 }
             }
 
-            $storage->enforce_template_inheritance = $docblock_info->consistent_templates;
+            $storage->enforce_template_inheritance = $docblock_info->consistent_templates
+                || $storage->enforce_template_inheritance;
 
             foreach ($docblock_info->mixins as $mixin) {
                 try {
@@ -809,11 +833,12 @@ final class ClassLikeNodeScanner
             } else {
                 $storage->capabilities = $docblock_info->capabilities & $storage->capabilities;
             }
-            $storage->has_mutations_annotation = $docblock_info->has_mutations_annotation;
+            $storage->has_mutations_annotation = $docblock_info->has_mutations_annotation
+                || $storage->has_mutations_annotation;
             // `@psalm-capabilities pure` and `@psalm-capabilities read-props` are specialized like
             // the `@psalm-pure` and `@psalm-mutation-free` they spell
-            $storage->taint_specialize = $docblock_info->taint_specialize;
-            $storage->cli_only = $docblock_info->cli_only;
+            $storage->taint_specialize = $docblock_info->taint_specialize || $storage->taint_specialize;
+            $storage->cli_only = $docblock_info->cli_only || $storage->cli_only;
 
             if ($docblock_info->cli_only_instances) {
                 if ($node instanceof PhpParser\Node\Stmt\Class_) {
@@ -825,14 +850,17 @@ final class ClassLikeNodeScanner
                     );
                 }
             }
-            $storage->taint_property_bag = $docblock_info->taint_property_bag;
-            $storage->specialize_instance = $docblock_info->taint_specialize
+            $storage->taint_property_bag = $docblock_info->taint_property_bag ?? $storage->taint_property_bag;
+            $storage->specialize_instance = $storage->specialize_instance
+                || $docblock_info->taint_specialize
                 || ($docblock_info->has_mutations_annotation
                     && $deferred_capabilities === []
                     && Capabilities::allowsAnyOf(Capabilities::MUTATION_FREE, $docblock_info->capabilities));
 
-            $storage->override_property_visibility = $docblock_info->override_property_visibility;
-            $storage->override_method_visibility = $docblock_info->override_method_visibility;
+            $storage->override_property_visibility = $docblock_info->override_property_visibility
+                || $storage->override_property_visibility;
+            $storage->override_method_visibility = $docblock_info->override_method_visibility
+                || $storage->override_method_visibility;
 
             $storage->suppressed_issues = $docblock_info->suppressed_issues;
             $storage->docblock_suppressed_issues = $docblock_info->suppressed_issues;
@@ -841,7 +869,7 @@ final class ClassLikeNodeScanner
                 $storage->description = $docblock_info->description;
             }
 
-            $storage->public_api = $docblock_info->public_api;
+            $storage->public_api = $docblock_info->public_api || $storage->public_api;
         }
 
         foreach ($node->stmts as $node_stmt) {
@@ -971,13 +999,8 @@ final class ClassLikeNodeScanner
         $purity_templates = $docblock_info->purity_templates;
         usort(
             $docblock_info->templates,
-            /**
-             * @param array{string, ?string, ?string, TemplateVariance, int} $l
-             * @param array{string, ?string, ?string, TemplateVariance, int} $r
-             */
-            static fn(array $l, array $r): int
-                => [in_array($l[0], $purity_templates, true), $l[4]]
-                    <=> [in_array($r[0], $purity_templates, true), $r[4]],
+            static fn(TemplateTag $l, TemplateTag $r): int
+                => in_array($l->name, $purity_templates, true) <=> in_array($r->name, $purity_templates, true),
         );
 
         // but the bounds of the type templates may use them (`TIterator as Traversable[P]<K, V>`):
@@ -987,14 +1010,14 @@ final class ClassLikeNodeScanner
         // a bound may name a template declared after it
         $declared_template_types = [];
 
-        foreach ($docblock_info->templates as $template_map) {
-            $declared_template_types[$template_map[0]] = [$fq_classlike_name => Type::getMixed()];
+        foreach ($docblock_info->templates as $template) {
+            $declared_template_types[$template->name] = [$fq_classlike_name => Type::getMixed()];
 
-            if (in_array($template_map[0], $purity_templates, true) && $template_map[2] !== null) {
+            if (in_array($template->name, $purity_templates, true) && $template->upper_bound !== null) {
                 try {
-                    $purity_template_types[$template_map[0]] = [
+                    $purity_template_types[$template->name] = [
                         $fq_classlike_name => $this->parseDocblockType(
-                            CommentAnalyzer::sanitizeDocblockType($template_map[2]),
+                            CommentAnalyzer::sanitizeDocblockType($template->upper_bound),
                             [],
                         ),
                     ];
@@ -1006,16 +1029,16 @@ final class ClassLikeNodeScanner
 
         $dependent_bounds = [];
 
-        foreach ($docblock_info->templates as $i => $template_map) {
-            $template_name = $template_map[0];
+        foreach ($docblock_info->templates as $i => $template) {
+            $template_name = $template->name;
 
-            $storage->template_covariants[$i] = $template_map[3] === TemplateVariance::Covariant;
+            $storage->template_covariants[$i] = $template->variance === TemplateVariance::Covariant;
 
-            if ($template_map[3] === TemplateVariance::Contravariant) {
+            if ($template->variance === TemplateVariance::Contravariant) {
                 $storage->template_contravariants[$i] = true;
             }
 
-            if ($template_map[1] === null || $template_map[2] === null) {
+            if ($template->upper_bound === null) {
                 $storage->template_types[$template_name][$fq_classlike_name] = Type::getMixed();
                 continue;
             }
@@ -1027,13 +1050,13 @@ final class ClassLikeNodeScanner
                     : Type::getMixed(),
             ];
 
-            if (!trim($template_map[2])) {
+            if (trim($template->upper_bound) === '') {
                 $storage->docblock_issues[] = new InvalidDocblock('Template missing as type', $docblock_location);
                 continue;
             }
 
             try {
-                $type_string = ClassLikeDocblockParser::getTagType($template_map[2]);
+                $type_string = ClassLikeDocblockParser::getTagType($template->upper_bound);
                 $template_type = $this->parseDocblockType(
                     $type_string,
                     $storage->template_types + $purity_template_types + $declared_template_types,
@@ -1048,7 +1071,7 @@ final class ClassLikeNodeScanner
 
             $other_templates = array_map(
                 preg_quote(...),
-                array_diff(array_column($docblock_info->templates, 0), [$template_name]),
+                array_diff(array_column($docblock_info->templates, 'name'), [$template_name]),
             );
 
             if ($other_templates !== []
@@ -1100,7 +1123,7 @@ final class ClassLikeNodeScanner
 
         [$storage->template_defaults, $storage->template_default_locations, $default_issues]
             = TemplateDefaults::parseDefaults(
-                $docblock_info->template_defaults,
+                $docblock_info->templates,
                 $storage->template_types,
                 $storage->template_types,
                 $storage->purity_templates,
@@ -1113,6 +1136,21 @@ final class ClassLikeNodeScanner
                 new TypeScanner($this->codebase->scanner, $this->file_storage, $storage->template_types),
             );
         $storage->docblock_issues = [...$storage->docblock_issues, ...$default_issues];
+
+        // a stub declaring the templates of a class it overrides replaces their lower bounds too
+        [$storage->type_template_lower_bounds, $lower_bound_issues] = TemplateLowerBoundDeclaration::parse(
+            $docblock_info->templates,
+            $storage->template_types,
+            $storage->template_types,
+            $this->aliases,
+            $this->type_aliases,
+            $fq_classlike_name,
+            $storage->parent_class,
+            $docblock_location,
+            $fq_classlike_name,
+            new TypeScanner($this->codebase->scanner, $this->file_storage, $storage->template_types),
+        );
+        $storage->docblock_issues = [...$storage->docblock_issues, ...$lower_bound_issues];
 
         foreach ($purity_templates as $purity_template) {
             try {
@@ -1237,7 +1275,7 @@ final class ClassLikeNodeScanner
         $purity_template_map = array_fill_keys($docblock_info->purity_templates, ['' => Type::getImpure()]);
         // the class's other templates, for its parameter types
         $param_template_map = $purity_template_map
-            + array_fill_keys(array_column($docblock_info->templates, 0), true);
+            + array_fill_keys(array_column($docblock_info->templates, 'name'), true);
         $type_alias_names = array_fill_keys(array_keys($this->type_aliases), true);
 
         $methods = [];
@@ -1294,7 +1332,10 @@ final class ClassLikeNodeScanner
             }
             $file_path = $this->codebase->config->getComposerFilePathForClassLike($fq_classlike_name);
 
-            if (is_string($file_path) && file_exists($file_path)) {
+            if ((is_string($file_path) && file_exists($file_path))
+                || ($this->codebase->scanner->hasClassLikeFilePath(strtolower($fq_classlike_name))
+                    && !$this->codebase->classlikes->isReplacedByAlias($fq_classlike_name))
+            ) {
                 $this->codebase->scanner->queueClassLikeForScanning($fq_classlike_name, $analyze_too);
                 $this->codebase->scanner->queueClassLikeForScanning($aliased_classlike_name, $analyze_too, false);
 
@@ -1355,10 +1396,22 @@ final class ClassLikeNodeScanner
         $converted_aliases = [];
         foreach ($this->classlike_type_aliases as $key => $type) {
             try {
+                $template_type_map = self::getTypeAliasTemplateTypeMap(
+                    $type,
+                    $fq_classlike_name,
+                    $key,
+                    $this->type_aliases,
+                );
+                $template_defining_class = ClassTypeAlias::getTemplateDefiningClass($fq_classlike_name, $key);
+                $template_params = array_map(
+                    static fn(array $bounds): Union => $bounds[$template_defining_class],
+                    $template_type_map,
+                );
+
                 $union = TypeParser::parseTokens(
                     $type->replacement_tokens,
                     null,
-                    [],
+                    $template_type_map,
                     $this->type_aliases,
                     true,
                 );
@@ -1366,6 +1419,7 @@ final class ClassLikeNodeScanner
                 $converted_aliases[$key] = new ClassTypeAlias(
                     array_values($union->getAtomicTypes()),
                     $union->int_mask_bits,
+                    $template_params,
                 );
             } catch (TypeParseTreeException $e) {
                 $classlike_storage->docblock_issues[] = new InvalidDocblock(
@@ -1407,7 +1461,19 @@ final class ClassLikeNodeScanner
             );
         }
 
-        $classlike_storage->type_aliases = $converted_aliases;
+        $imports = [];
+
+        foreach ($this->type_aliases as $alias_name => $type_alias) {
+            // a recursive alias of the class itself is no import, and has no line
+            if ($type_alias instanceof LinkableTypeAlias && $type_alias->line_number !== 0) {
+                $this->file_storage->type_imports[$fq_classlike_name][] = $type_alias;
+
+                $import = new TTypeAlias($type_alias->declaring_fq_classlike_name, $type_alias->alias_name);
+                $imports[$alias_name] = new ClassTypeAlias([$import], import: $import);
+            }
+        }
+
+        $classlike_storage->type_aliases = $converted_aliases + $imports + $classlike_storage->type_aliases;
 
         return $classlike_storage;
     }
@@ -1511,7 +1577,7 @@ final class ClassLikeNodeScanner
             $storage->parent_classes + $storage->parent_interfaces,
         );
 
-        if ($counts) {
+        if ($counts !== []) {
             $storage->template_type_extends_count = [...$storage->template_type_extends_count ?? [], ...$counts];
         }
     }
@@ -1531,7 +1597,7 @@ final class ClassLikeNodeScanner
             $storage->class_implements,
         );
 
-        if ($counts) {
+        if ($counts !== []) {
             $storage->template_type_implements_count = [...$storage->template_type_implements_count ?? [], ...$counts];
         }
     }
@@ -1551,7 +1617,7 @@ final class ClassLikeNodeScanner
             $storage->used_traits,
         );
 
-        if ($counts) {
+        if ($counts !== []) {
             $storage->template_type_uses_count = [...$storage->template_type_uses_count ?? [], ...$counts];
         }
     }
@@ -1777,7 +1843,7 @@ final class ClassLikeNodeScanner
         string $fq_classlike_name,
     ): void {
         if ($storage->is_trait
-            && TypeHintResolver::getPhpVersionIdOfHints($this->codebase, $this->file_path) < 8_02_00
+            && StatementsProvider::getPhpVersionIdOfFile($this->codebase, $this->file_path) < 8_02_00
         ) {
             $this->file_storage->scan_issues[] = new ConstantDeclarationInTrait(
                 'Traits cannot declare constants until PHP 8.2.0',
@@ -1837,6 +1903,12 @@ final class ClassLikeNodeScanner
             && $this->codebase->register_stub_files
             && $this->codebase->scanner->isStubFile($this->file_path);
 
+        $hints_php_version_id = StatementsProvider::getPhpVersionIdOfFile($this->codebase, $this->file_path);
+        $typed_constant_message = $stmt->type === null ? null : SyntaxVersionAnalyzer::getMessage(
+            SyntaxVersionAnalyzer::TYPED_CLASS_CONSTANT,
+            $hints_php_version_id,
+        );
+
         foreach ($stmt->consts as $const) {
             // a stub gives a reflected constant the type its docblock declares: the value is the one of the running PHP
             if ($declared_by_stub
@@ -1881,8 +1953,15 @@ final class ClassLikeNodeScanner
                 $this->file_storage,
                 $storage,
                 $this->aliases,
-                TypeHintResolver::getPhpVersionIdOfHints($this->codebase, $this->file_path),
+                $hints_php_version_id,
             );
+
+            if ($typed_constant_message !== null) {
+                $storage->docblock_issues[] = new ParseError(
+                    $typed_constant_message . ', but ' . $fq_classlike_name . '::' . $const->name->name . ' uses it',
+                    new CodeLocation($this->file_scanner, $const),
+                );
+            }
 
             if ($inferred_type) {
                 $inferred_type = InstancePropertyAssignmentAnalyzer::getStoredType(
@@ -1912,6 +1991,7 @@ final class ClassLikeNodeScanner
             // the resolver can't express some values, like a concat of a cast: the inferred type is all
             $unresolved_node = $inferred_type
                 && !$this->hasOperationOfUnknownParts($const->value, $existing_constants, $fq_classlike_name)
+                && !($storage->is_trait && self::dependsOnUsingClass($const->value, $existing_constants))
                 ? null
                 : ExpressionResolver::getUnresolvedClassConstExpr(
                     $const->value,
@@ -2030,6 +2110,26 @@ final class ClassLikeNodeScanner
         }
 
         return false;
+    }
+
+    /**
+     * Whether the expression of a trait constant has a `self::class`, itself or in another constant of the trait: the
+     * class is only known where the trait is used
+     *
+     * @param array<string, ClassConstantStorage> $existing_constants
+     */
+    private static function dependsOnUsingClass(PhpParser\Node\Expr $expr, array $existing_constants): bool
+    {
+        return !ExpressionResolver::hasNoSubExpression($expr)
+            && (new NodeFinder())->findFirst(
+                $expr,
+                static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\ClassConstFetch
+                    && $node->class instanceof PhpParser\Node\Name
+                    && $node->class->toString() === 'self'
+                    && $node->name instanceof PhpParser\Node\Identifier
+                    && ($node->name->toLowerString() === 'class'
+                        || ($existing_constants[$node->name->name] ?? null)?->unresolved_node !== null),
+            ) !== null;
     }
 
     private function visitEnumDeclaration(
@@ -2262,7 +2362,7 @@ final class ClassLikeNodeScanner
             }
         }
 
-        $hints_php_version_id = TypeHintResolver::getPhpVersionIdOfHints($this->codebase, $this->file_path);
+        $hints_php_version_id = StatementsProvider::getPhpVersionIdOfFile($this->codebase, $this->file_path);
         $signature_type = null;
         $signature_type_location = null;
 
@@ -2439,6 +2539,7 @@ final class ClassLikeNodeScanner
                 $this->file_storage,
                 $this->aliases,
                 $stmt_line_location,
+                $property_id,
             );
 
             // Validate interface properties
@@ -2525,7 +2626,7 @@ final class ClassLikeNodeScanner
             }
 
             foreach ($node->getSubNodeNames() as $sub_node_name) {
-                if (self::nodesUseProperty([$node->$sub_node_name], $property_name)) {
+                if (self::nodesUseProperty([$node->{$sub_node_name}], $property_name)) {
                     return true;
                 }
             }
@@ -2599,7 +2700,8 @@ final class ClassLikeNodeScanner
                 continue;
             }
 
-            $type_alias_name = $as_alias_name = $imported_type_data[0];
+            $type_alias_name = $imported_type_data[0];
+            $as_alias_name = $imported_type_data[0];
             $declaring_classlike_name = $imported_type_data[2];
 
             if (count($imported_type_data) >= 4 && $imported_type_data[3] === 'as') {
@@ -2719,6 +2821,7 @@ final class ClassLikeNodeScanner
         array $template_names,
     ): array {
         $declarations = [];
+        $alias_template_params = [];
 
         foreach ($type_alias_comment_lines as $var_line) {
             $declaration = self::parseTypeAliasDeclarationLine($var_line);
@@ -2727,12 +2830,14 @@ final class ClassLikeNodeScanner
                 // Last declaration wins; dedupe before ordering so an earlier
                 // declaration can't be reordered after the winner and overwrite it.
                 $declarations[$declaration[0]] = $declaration[1];
+                $alias_template_params[$declaration[0]] = $declaration[2];
             }
         }
 
         $recursive_names = [];
         $declarations = self::orderTypeAliasDeclarationsByDependency(
             $declarations,
+            $alias_template_params,
             $aliases,
             $type_aliases,
             $self_fqcln,
@@ -2740,21 +2845,49 @@ final class ClassLikeNodeScanner
         );
 
         $type_alias_tokens = [];
-        $recursive_aliases = [];
+        // a recursive alias, or one with templates, is named where it is used, and expanded as an imported one: with
+        // its arguments if it has templates
+        $linked_aliases = [];
 
         if ($self_fqcln !== null) {
             foreach ($recursive_names as $name => $_) {
-                $recursive_aliases[$name] = new LinkableTypeAlias($self_fqcln, $name, 0, 0, 0);
+                $linked_aliases[$name] = new LinkableTypeAlias($self_fqcln, $name, 0, 0, 0);
             }
         }
 
         foreach ($declarations as $type_alias => $type_string) {
+            $own_template_params = $alias_template_params[$type_alias] ?? [];
+
+            if ($own_template_params !== [] && isset($recursive_names[$type_alias])) {
+                throw new DocblockParseException(
+                    'Type alias ' . $type_alias . ' has templates, so it cannot refer to itself',
+                );
+            }
+
+            if ($own_template_params !== [] && $self_fqcln === null) {
+                throw new DocblockParseException(
+                    'Type alias ' . $type_alias . ' has templates, which only a type alias of a class can have',
+                );
+            }
+            $template_param_tokens = [];
+
             try {
+                // a bound may use the templates before it
+                foreach ($own_template_params as $template_param => $bound) {
+                    $template_param_tokens[$template_param] = TypeTokenizer::getFullyQualifiedTokens(
+                        $bound,
+                        $aliases,
+                        $template_names + array_fill_keys(array_keys($template_param_tokens), true),
+                        $linked_aliases + $type_alias_tokens + $type_aliases,
+                        $self_fqcln,
+                    );
+                }
+
                 $type_tokens = TypeTokenizer::getFullyQualifiedTokens(
                     $type_string,
                     $aliases,
-                    $template_names,
-                    $recursive_aliases + $type_alias_tokens + $type_aliases,
+                    $template_names + array_fill_keys(array_keys($own_template_params), true),
+                    $linked_aliases + $type_alias_tokens + $type_aliases,
                     $self_fqcln,
                 );
             } catch (TypeParseTreeException $e) {
@@ -2790,6 +2923,7 @@ final class ClassLikeNodeScanner
                 }
 
                 if (isset($template_names[$type_token[0]])
+                    && !array_key_exists($type_token[0], $own_template_params)
                     && !in_array($type_token[0], array_column($bound_templates, 0), true)
                     && !TypeTokenizer::isShapeKey($type_tokens, $i)
                 ) {
@@ -2801,22 +2935,68 @@ final class ClassLikeNodeScanner
 
             $type_alias_tokens[$type_alias] = new InlineTypeAlias(
                 $type_tokens,
-                isset($recursive_aliases[$type_alias]),
+                isset($recursive_names[$type_alias]),
+                $template_param_tokens,
             );
+
+            if ($own_template_params !== [] && $self_fqcln !== null) {
+                $linked_aliases[$type_alias] = new LinkableTypeAlias($self_fqcln, $type_alias, 0, 0, 0);
+            }
         }
 
         return $type_alias_tokens;
     }
 
     /**
-     * @return array{0: string, 1: string}|null
+     * The templates of `@psalm-type Name<T of bound> = ...` with their bounds, a bound may use the templates before it
+     *
+     * @param array<string, TypeAlias> $type_aliases
+     * @return array<string, array<string, Union>>
+     */
+    private static function getTypeAliasTemplateTypeMap(
+        InlineTypeAlias $type_alias,
+        string $fq_classlike_name,
+        string $alias_name,
+        array $type_aliases,
+    ): array {
+        $template_type_map = [];
+        $defining_class = ClassTypeAlias::getTemplateDefiningClass($fq_classlike_name, $alias_name);
+
+        foreach ($type_alias->template_params as $template_param => $bound_tokens) {
+            $template_type_map[$template_param] = [
+                $defining_class => TypeParser::parseTokens(
+                    $bound_tokens,
+                    null,
+                    $template_type_map,
+                    $type_aliases,
+                    true,
+                ),
+            ];
+        }
+
+        return $template_type_map;
+    }
+
+    /**
+     * The name, the type and the templates of `@psalm-type Name<T, U of bound> = type`, with the bound of each
+     * (`mixed` if it has none)
+     *
+     * @return array{0: string, 1: string, 2: array<string, string>}|null
      * @throws DocblockParseException if there was a problem parsing the docblock
      * @psalm-pure
      */
     private static function parseTypeAliasDeclarationLine(string $var_line): ?array
     {
+        $var_line = trim($var_line);
+        $template_params = [];
+
+        if (preg_match('/^([^ =<]++)</', $var_line, $matches)) {
+            [$template_params, $end] = self::parseTypeAliasTemplateParams($matches[1], $var_line, strlen($matches[1]));
+            $var_line = $matches[1] . ' ' . ltrim(substr($var_line, $end + 1));
+        }
+
         // `Alias = type`, where the `=` is optional
-        if (!preg_match('/^(=|[^ =]++) *+=?+ *+(.+)$/s', trim($var_line), $matches)) {
+        if (!preg_match('/^(=|[^ =]++) *+=?+ *+(.+)$/s', $var_line, $matches)) {
             return null;
         }
 
@@ -2830,7 +3010,70 @@ final class ClassLikeNodeScanner
             throw new DocblockParseException($type_string . ' is not a valid type: '.$e->getMessage(), 0, $e);
         }
 
-        return [$type_alias, CommentAnalyzer::sanitizeDocblockType($type_string)];
+        return [$type_alias, CommentAnalyzer::sanitizeDocblockType($type_string), $template_params];
+    }
+
+    /**
+     * The templates between the `<` at $start and the `>` closing it, with their bounds, and the offset of the `>`
+     *
+     * @return array{array<string, string>, int}
+     * @throws DocblockParseException
+     * @psalm-pure
+     */
+    private static function parseTypeAliasTemplateParams(string $type_alias, string $var_line, int $start): array
+    {
+        $depth = 0;
+        $params = [];
+        $param_start = $start + 1;
+
+        for ($i = $start, $l = strlen($var_line); $i < $l; $i++) {
+            $char = $var_line[$i];
+
+            // a bracket or a comma of a string literal in a bound
+            if ($char === '\'' || $char === '"') {
+                $i = TypeTokenizer::findClosingQuote($var_line, $i);
+                continue;
+            }
+
+            if ($char === '<' || $char === '{' || $char === '(' || $char === '[') {
+                $depth++;
+            } elseif ($char === '>' || $char === '}' || $char === ')' || $char === ']') {
+                $depth--;
+            }
+
+            if (($depth === 1 && $char === ',') || $depth === 0) {
+                $params[] = trim(substr($var_line, $param_start, $i - $param_start));
+                $param_start = $i + 1;
+            }
+
+            if ($depth === 0) {
+                break;
+            }
+        }
+
+        if ($depth !== 0) {
+            throw new DocblockParseException('The templates of type alias ' . $type_alias . ' are not closed');
+        }
+
+        $template_params = [];
+
+        foreach ($params as $param) {
+            if (!preg_match('/^([A-Za-z_][A-Za-z0-9_]*+)(?:\s++(?:of|as)\s++(.++))?$/s', $param, $matches)) {
+                throw new DocblockParseException(
+                    'Type alias ' . $type_alias . ' has an invalid template ' . ($param === '' ? '(empty)' : $param),
+                );
+            }
+
+            if (isset($template_params[$matches[1]])) {
+                throw new DocblockParseException(
+                    'Type alias ' . $type_alias . ' declares the template ' . $matches[1] . ' twice',
+                );
+            }
+
+            $template_params[$matches[1]] = isset($matches[2]) ? trim($matches[2]) : 'mixed';
+        }
+
+        return [$template_params, $i];
     }
 
     /**
@@ -2873,9 +3116,10 @@ final class ClassLikeNodeScanner
 
     /**
      * Orders declarations so that each alias comes after the same-docblock aliases
-     * it references, keeping declaration order otherwise.
+     * it references, in its type or in the bounds of its templates, keeping declaration order otherwise.
      *
      * @param  array<string, string> $declarations alias name => type string
+     * @param  array<string, array<string, string>> $template_params alias name => its templates with their bounds
      * @param  array<string, TypeAlias>|null $type_aliases
      * @param  array<string, true> $recursive_names
      * @param-out array<string, true> $recursive_names
@@ -2884,6 +3128,7 @@ final class ClassLikeNodeScanner
      */
     private static function orderTypeAliasDeclarationsByDependency(
         array $declarations,
+        array $template_params,
         Aliases $aliases,
         ?array $type_aliases,
         ?string $self_fqcln,
@@ -2903,13 +3148,17 @@ final class ClassLikeNodeScanner
         $dependencies = [];
 
         foreach ($declarations as $name => $type_string) {
-            $dependencies[$name] = self::getLocalTypeAliasReferences(
-                $type_string,
-                $aliases,
-                $placeholders,
-                $type_aliases,
-                $self_fqcln,
-            );
+            $dependencies[$name] = [];
+
+            foreach ([$type_string, ...$template_params[$name] ?? []] as $type) {
+                $dependencies[$name] += self::getLocalTypeAliasReferences(
+                    $type,
+                    $aliases,
+                    $placeholders,
+                    $type_aliases,
+                    $self_fqcln,
+                );
+            }
         }
 
         $recursive_names = self::getSelfReferencingNames($dependencies);
@@ -3086,7 +3335,7 @@ final class ClassLikeNodeScanner
         if ($expr instanceof PhpParser\Node\Expr\ConstFetch) {
             $name = strtolower($expr->name->toString());
 
-            return $name === 'true' || $name === 'false' || $name === 'null' ? $name : null;
+            return in_array($name, ['true', 'false', 'null'], true) ? $name : null;
         }
 
         if (!$expr instanceof PhpParser\Node\Expr\Array_) {

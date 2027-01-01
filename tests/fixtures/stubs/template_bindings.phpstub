@@ -1,0 +1,15 @@
+<?php
+
+/** @template O = int */
+interface Pipe
+{
+    /** @return O */
+    public function out(): mixed;
+}
+
+/** @template T of SubFoo */
+interface Reader
+{
+    /** @return T */
+    public function read(): mixed;
+}

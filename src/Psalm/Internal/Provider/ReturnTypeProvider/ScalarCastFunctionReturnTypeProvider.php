@@ -9,7 +9,6 @@ use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
-use Psalm\Type;
 use Psalm\Type\Union;
 
 use function count;
@@ -49,7 +48,9 @@ final class ScalarCastFunctionReturnTypeProvider implements FunctionReturnTypePr
         $value_type = CastAnalyzer::resolveOperandType($value_type, $statements_source->getCodebase());
 
         $cast_type = $event->getFunctionId() === 'boolval'
-            ? (CastAnalyzer::cantExist($value_type) ? Type::getNever() : CastAnalyzer::getBoolCastType($value_type))
+            ? (CastAnalyzer::cantExist($value_type)
+                ? CastAnalyzer::getNeverFrom($value_type)
+                : CastAnalyzer::getBoolCastType($value_type))
             : CastAnalyzer::castNumericAttempt(
                 $statements_source,
                 $value_type,

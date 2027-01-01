@@ -20,6 +20,7 @@ use RuntimeException;
 use Symfony\Component\Filesystem\Path;
 use Throwable;
 
+use function array_any;
 use function array_column;
 use function array_map;
 use function array_reverse;
@@ -86,7 +87,7 @@ use const STDERR;
  * @psalm-type Frame = array{file: ?string, line: int, call: string}
  * @psalm-type Exception = array{class: string, message: string, file: string, line: int, frames: list<Frame>}
  */
-final class CrashReport
+final readonly class CrashReport
 {
     private const PSALM_ISSUES = 'https://github.com/vimeo/psalm/issues/new';
 
@@ -103,24 +104,24 @@ final class CrashReport
         'Read-only file system' => 'Psalm can not write to a read-only file system: check the cache directory',
     ];
 
-    private readonly CrashContext $context;
+    private CrashContext $context;
 
     /** @var non-empty-list<Exception> the exception that was thrown first, then the ones it wraps */
-    private readonly array $chain;
+    private array $chain;
 
     /** @var ?Package only guessed from the frames of the trace when the context has no handler */
-    private readonly ?array $plugin_package;
+    private ?array $plugin_package;
 
     /** The crash on a file that Analyzer and Pool report, with a report for the console */
-    private readonly ?TaskCrashedException $task_crash;
+    private ?TaskCrashedException $task_crash;
 
     /**
      * @param list<Package> $packages
      */
     public function __construct(
-        private readonly Throwable $throwable,
-        private readonly ?Config $config,
-        private readonly array $packages,
+        private Throwable $throwable,
+        private ?Config $config,
+        private array $packages,
     ) {
         $this->context = CrashContext::of($throwable);
         $this->chain = self::describeChain($throwable);
@@ -137,7 +138,8 @@ final class CrashReport
             $this->plugin_package = $this->guessPluginPackage();
         } elseif ($handler === Shepherd::class || str_starts_with($handler, 'Psalm\\Internal\\')) {
             // a hook that Config::initializePlugins() registers threw: no plugin did, even one around it in the trace
-            $this->context->hook = $this->context->handler = null;
+            $this->context->hook = null;
+            $this->context->handler = null;
             $this->plugin_package = null;
         } else {
             $handler_file = self::getClassFile($handler);
@@ -820,13 +822,11 @@ final class CrashReport
     private static function isInDirectory(string $file, string $directory): bool
     {
         $real_directory = realpath($directory);
-        foreach ([$directory, $real_directory === false ? $directory : $real_directory] as $candidate) {
-            if (Path::isBasePath($candidate, $file)) {
-                return true;
-            }
-        }
 
-        return false;
+        return array_any(
+            [$directory, $real_directory === false ? $directory : $real_directory],
+            static fn(string $candidate): bool => Path::isBasePath($candidate, $file),
+        );
     }
 
     /**

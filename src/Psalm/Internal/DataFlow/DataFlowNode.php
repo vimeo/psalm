@@ -7,11 +7,13 @@ namespace Psalm\Internal\DataFlow;
 use InvalidArgumentException;
 use Override;
 use Psalm\CodeLocation;
+use Psalm\Internal\Codebase\Functions;
 use Psalm\Internal\Codebase\Methods;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
+use Psalm\Storage\FunctionStorage;
 use Stringable;
 
 use function array_any;
@@ -214,14 +216,40 @@ final class DataFlowNode implements Stringable
     }
 
     /**
+     * The id of the function-like of $storage in data-flow and mutation-level nodes: a file-local user-declared free
+     * function includes a hash of its declaring file so that same-name functions in separate files do not share nodes.
+     *
+     * @return lowercase-string
+     * @psalm-mutation-free
+     */
+    public static function getFunctionLikeId(string $cased_method_id, FunctionLikeStorage $storage): string
+    {
+        if ($storage instanceof FunctionStorage
+            && !$storage->builtin
+            && $storage->cased_name !== null
+            && $storage->location !== null
+        ) {
+            /** @psalm-suppress ImpureMethodCall global function table is fixed after scanning */
+            if (!Functions::isGlobalFunction($storage->cased_name)) {
+                return strtolower($storage->cased_name . '@' . hash('xxh3', strtolower($storage->location->file_path)));
+            }
+        }
+
+        return strtolower($cased_method_id);
+    }
+
+    /**
      * What the static variable $var_id of the function-like $function_id holds, for all its calls as a static
      * property's: what one call leaves in it, the next ones read.
      *
-     * @psalm-pure
+     * @psalm-mutation-free
      */
-    public static function getForStaticVariable(string $function_id, string $var_id): self
-    {
-        $id = strtolower($function_id) . ' static ' . $var_id;
+    public static function getForStaticVariable(
+        string $function_id,
+        string $var_id,
+        FunctionLikeStorage $storage,
+    ): self {
+        $id = self::getFunctionLikeId($function_id, $storage) . ' static ' . $var_id;
 
         return self::make($id, $function_id . ' static ' . $var_id, null);
     }
@@ -413,7 +441,7 @@ final class DataFlowNode implements Stringable
         FunctionLikeStorage $storage,
         ?CodeLocation $specialization_location = null,
     ): self {
-        $method_id = strtolower($cased_method_id);
+        $method_id = self::getFunctionLikeId($cased_method_id, $storage);
         $arg_id = $method_id . '#' . ($argument_offset + 1) . (self::$method_suffixes[$method_id] ?? '');
 
         $label = $cased_method_id . '#' . ($argument_offset + 1);
@@ -456,6 +484,22 @@ final class DataFlowNode implements Stringable
     }
 
     /**
+     * Whether the node of the unspecialized id $id is one of what a call gives the body of a function-like: an argument
+     * (see getForMethodArgument()), or what a callable passed returns (see getForCallableParamReturn())
+     *
+     * @psalm-pure
+     */
+    public static function isGivenToBody(string $id): bool
+    {
+        // not what the body gives a callable: `f#1 call#1`
+        return preg_match(
+            '/(?<! call)#\d+(?: call|(?: for [^ ]+)?(?:' . self::VARIADIC_ARGUMENTS . ')?(?:'
+                . self::OBJECT_ARGUMENTS . ')?)$/D',
+            $id,
+        ) === 1;
+    }
+
+    /**
      * The id of the function-like $function_id, without the suffix of a body analyzed for an inheriting class (see
      * $method_suffixes): `a::m for B` => `a::m`
      *
@@ -486,7 +530,7 @@ final class DataFlowNode implements Stringable
 
         $param = self::getParameter($storage, $argument_offset);
 
-        $method_id = strtolower($cased_method_id);
+        $method_id = self::getFunctionLikeId($cased_method_id, $storage);
 
         return self::make(
             $method_id . '#' . ($argument_offset + 1) . (self::$method_suffixes[$method_id] ?? '') . ' out',
@@ -515,7 +559,7 @@ final class DataFlowNode implements Stringable
         $param = self::getParameter($storage, $argument_offset);
 
         return self::make(
-            strtolower($cased_method_id) . '#' . ($argument_offset + 1) . ' call',
+            self::getFunctionLikeId($cased_method_id, $storage) . '#' . ($argument_offset + 1) . ' call',
             $cased_method_id . '#' . ($argument_offset + 1) . ' call',
             $param?->location,
             $specialization_key,
@@ -544,7 +588,7 @@ final class DataFlowNode implements Stringable
         $suffix = '#' . ($argument_offset + 1) . ' call#' . ($callable_argument_offset + 1);
 
         return self::make(
-            strtolower($cased_method_id) . $suffix,
+            self::getFunctionLikeId($cased_method_id, $storage) . $suffix,
             $cased_method_id . $suffix,
             $param?->location,
             $specialization_key,
@@ -902,10 +946,19 @@ final class DataFlowNode implements Stringable
 
         $parent_nodes += $other_parent_nodes;
 
-        if (count($parent_nodes) === 1) {
-            return $parent_nodes;
-        }
+        return count($parent_nodes) === 1 ? $parent_nodes : self::withoutNodesOfOthers($parent_nodes);
+    }
 
+    /**
+     * $parent_nodes without the nodes combineParentNodes() leaves out. Combining many arrays of nodes one at a time
+     * goes through all the nodes held each time; leaving nodes out of all of them at the end gives the same nodes.
+     *
+     * @param array<string, self> $parent_nodes
+     * @return array<string, self>
+     * @psalm-pure
+     */
+    public static function withoutNodesOfOthers(array $parent_nodes): array
+    {
         foreach ($parent_nodes as $parent_node_id => $_) {
             $base_id = $parent_node_id;
 
@@ -1041,7 +1094,7 @@ final class DataFlowNode implements Stringable
             $specialization_key = self::getSpecializationKey($specialization_location);
         }
 
-        $method_id = strtolower($cased_method_id);
+        $method_id = self::getFunctionLikeId($cased_method_id, $storage);
 
         return self::make(
             $method_id . (self::$method_suffixes[$method_id] ?? ''),
@@ -1056,17 +1109,19 @@ final class DataFlowNode implements Stringable
      * What the callables given to the parameter at $param_offset of a function-like are called with from a store
      * (`@psalm-flow Store::$data[*] -> $callback()`): of the call specialized to its location, else shared by its calls
      *
-     * @psalm-pure
+     * @psalm-mutation-free
      */
     public static function getForCallableParamStoreRead(
         string $cased_method_id,
         int $param_offset,
         ?CodeLocation $specialization_location,
+        FunctionLikeStorage $storage,
     ): self {
         $label = 'store read for the callables of ' . $cased_method_id . '#' . ($param_offset + 1);
+        $method_id = self::getFunctionLikeId($cased_method_id, $storage);
 
         return self::make(
-            strtolower($label),
+            'store read for the callables of ' . $method_id . '#' . ($param_offset + 1),
             $label,
             null,
             $specialization_location ? self::getSpecializationKey($specialization_location) : null,
@@ -1113,7 +1168,7 @@ final class DataFlowNode implements Stringable
     public static function getForGeneratorSend(string $cased_method_id, FunctionLikeStorage $storage): self
     {
         return self::make(
-            strtolower($cased_method_id) . ' sent',
+            self::getFunctionLikeId($cased_method_id, $storage) . ' sent',
             'what is sent to ' . $cased_method_id,
             $storage->location,
         );
@@ -1124,11 +1179,9 @@ final class DataFlowNode implements Stringable
      */
     private static function getReturnLocation(FunctionLikeStorage $storage): ?CodeLocation
     {
-        $loc = $storage->return_type_location
+        return $storage->return_type_location
             ?: $storage->signature_return_type_location
             ?: $storage->location;
-
-        return $loc;
     }
 
     /**

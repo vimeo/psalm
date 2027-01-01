@@ -34,6 +34,7 @@ use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_diff_assoc;
 use function array_diff_key;
 use function array_filter;
@@ -255,7 +256,7 @@ final class OrAnalyzer
             );
         }
 
-        if ($negated_type_assertions) {
+        if ($negated_type_assertions !== []) {
             // while in an or, we allow scope to boil over to support
             // statements of the form if ($x === null || $x->foo())
             self::reconcileNegatedLeft(
@@ -504,7 +505,7 @@ final class OrAnalyzer
         $codebase = $statements_analyzer->codebase;
         $right_changed_vars = array_diff_assoc($right_context->parent_remove_vars, $pre_right_remove_vars);
 
-        if ($right_changed_vars) {
+        if ($right_changed_vars !== []) {
             $right_vars_in_scope = $right_context->vars_in_scope;
 
             self::applyClauses(
@@ -541,7 +542,7 @@ final class OrAnalyzer
         $if_body_context->released_references = $left_context->released_references;
 
         if (!$right_context->has_returned) {
-            if ($right_changed_vars) {
+            if ($right_changed_vars !== []) {
                 self::applyClauses(
                     $statements_analyzer,
                     $if_body_context,
@@ -806,11 +807,11 @@ final class OrAnalyzer
 
         unset($new_types[$var_id], $active_new_types[$var_id]);
 
-        if ($parts) {
+        if ($parts !== []) {
             $new_types[$var_id] = $parts;
         }
 
-        if ($active_parts) {
+        if ($active_parts !== []) {
             $active_new_types[$var_id] = $active_parts;
         }
     }
@@ -860,13 +861,10 @@ final class OrAnalyzer
      */
     private static function isInOtherKey(string $var_id, array $keys): bool
     {
-        foreach ($keys as $key => $_) {
-            if (ExpressionIdentifier::dependsOnVar($key, $var_id)) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any(
+            $keys,
+            static fn(mixed $_, string $key): bool => ExpressionIdentifier::dependsOnVar($key, $var_id),
+        );
     }
 
     /**
@@ -922,7 +920,7 @@ final class OrAnalyzer
     {
         $changed_vars = array_diff_key($changed_vars, array_filter($assigned_var_ids));
 
-        if (!$changed_vars) {
+        if ($changed_vars === []) {
             return $clauses;
         }
 

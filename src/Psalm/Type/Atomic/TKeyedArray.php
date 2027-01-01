@@ -574,15 +574,6 @@ final class TKeyedArray extends Atomic
         return 'array';
     }
 
-    /**
-     * @psalm-pure
-     */
-    #[Override]
-    public function canBeFullyExpressedInPhp(int $analysis_php_version_id): bool
-    {
-        return false;
-    }
-
     public function getGenericKeyType(bool $possibly_undefined = false): Union
     {
         $key_type = $this->getUnmarkedGenericKeyType($possibly_undefined);
@@ -1340,7 +1331,7 @@ final class TKeyedArray extends Atomic
                     ? '"' . str_replace('*/', '*\\057', (string) preg_replace_callback(
                         '/[\x00-\x1f\x7f\\\\"$]/',
                         static function (array $match): string {
-                            $char = $match[0] ?? '';
+                            $char = $match[0];
 
                             return match ($char) {
                                 "\n" => '\n',

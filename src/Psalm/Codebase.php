@@ -25,6 +25,7 @@ use Psalm\Exception\UnanalyzedFileException;
 use Psalm\Exception\UnpopulatedClasslikeException;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
+use Psalm\Internal\Analyzer\IncludedBodies;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\ForeachAnalyzer;
@@ -54,7 +55,9 @@ use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\Codebase\TaintValidations;
 use Psalm\Internal\Codebase\TaintedCall;
+use Psalm\Internal\Codebase\TypeTemplateLowerBounds;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\Deadline;
 use Psalm\Internal\LanguageServer\PHPMarkdownContent;
 use Psalm\Internal\LanguageServer\PositionConverter;
 use Psalm\Internal\LanguageServer\Reference;
@@ -257,6 +260,9 @@ final class Codebase
 
     public CodeUseGraph $code_use_graph;
 
+    /** @internal */
+    public TypeTemplateLowerBounds $type_template_lower_bounds;
+
     public ?TaintFlowGraph $taint_flow_graph = null;
 
     /**
@@ -282,8 +288,8 @@ final class Codebase
     }
 
     /**
-     * The `new` of each class (lowercase) in the classes scanned: the class making it and the starts of its arguments,
-     * built once they all are (see StringStartScanner)
+     * The calls of the constructor of each class (lowercase) in the code scanned: the class making it (none outside
+     * classes) and the starts of its arguments, built once it all is (see StringStartScanner)
      *
      * @internal
      * @var array<string, list<array{string, string}>>|null
@@ -450,9 +456,7 @@ final class Codebase
         Providers $providers,
         ?Progress $progress = null,
     ) {
-        if ($progress === null) {
-            $progress = new VoidProgress();
-        }
+        $progress ??= new VoidProgress();
         $this->file_storage_provider = $providers->file_storage_provider;
         $this->classlike_storage_provider = $providers->classlike_storage_provider;
         $this->project_cache_provider = $providers->project_cache_provider;
@@ -501,12 +505,15 @@ final class Codebase
             $this->classlikes,
         );
 
+        $this->type_template_lower_bounds = new TypeTemplateLowerBounds($this);
+
         $this->populator = new Populator(
             $providers->classlike_storage_provider,
             $providers->file_storage_provider,
             $this->classlikes,
             $providers->file_reference_provider,
             $progress,
+            $this->type_template_lower_bounds,
         );
 
         $this->loadAnalyzer();
@@ -1152,6 +1159,7 @@ final class Codebase
         GlobalAnalyzer::clearCache();
         ObjectHandOffAnalyzer::clearCache();
         ParamPropertyMutationResolver::clearCache();
+        IncludedBodies::clearCache();
         $project_analyzer->clearStatementsForMutations();
 
         if ($force || !$this->statements_provider->parser_cache_provider) {
@@ -1533,7 +1541,8 @@ final class Codebase
 
         Perf\Collector::stage('scan.populate');
 
-        if ($has_changes) {
+        // the deadline passed while scanning: what was scanned may name classes that weren't
+        if ($has_changes && !Deadline::hasStopped()) {
             $this->populateAfterScan($threads);
         }
 
@@ -1616,12 +1625,16 @@ final class Codebase
      */
     public function getStatementsForFile(string $file_path, ?Progress $progress = null): array
     {
+        $is_stub_file = $this->scanner->isStubFile($file_path);
+
         return $this->statements_provider->getStatementsForFile(
             $file_path,
             $this->analysis_php_version_id,
             $this->diff_methods || $this->diff_run || $this->language_server,
             $progress ?? $this->progress,
-            $this->scanner->isStubFile($file_path),
+            $is_stub_file,
+            $this->scanner->isLibraryFile($file_path),
+            $is_stub_file && !$this->scanner->isBundledStubFile($file_path),
         );
     }
 
@@ -1693,7 +1706,7 @@ final class Codebase
 
     /**
      * @return array<string, CodeLocation>
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-capabilities read-props
      */
     public function findReferencesToSymbol(string $symbol): array
     {
@@ -1767,7 +1780,7 @@ final class Codebase
 
     /**
      * @return array<string, CodeLocation>
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-capabilities read-props
      */
     public function findReferencesToClassConstant(string $const_id): array
     {
@@ -2154,6 +2167,8 @@ final class Codebase
 
     /**
      * Whether or not a given method exists
+     *
+     * @param non-falsy-string|MethodIdentifier|null $calling_method_id
      */
     public function methodExists(
         string|MethodIdentifier $method_id,
@@ -2238,6 +2253,7 @@ final class Codebase
     }
 
     /**
+     * @return non-falsy-string|null
      * @psalm-mutation-free
      */
     public function getDeclaringMethodId(string|MethodIdentifier $method_id): ?string
@@ -2250,6 +2266,7 @@ final class Codebase
     /**
      * Get the class this method appears in (vs is declared in, which could give a trait)
      *
+     * @return non-falsy-string|null
      * @psalm-mutation-free
      */
     public function getAppearingMethodId(string|MethodIdentifier $method_id): ?string
@@ -2916,13 +2933,11 @@ final class Codebase
         ?array $allow_visibilities = null,
         array $ignore_fq_class_names = [],
     ): array {
-        if ($allow_visibilities === null) {
-            $allow_visibilities = [
-                ClassLikeAnalyzer::VISIBILITY_PUBLIC,
-                ClassLikeAnalyzer::VISIBILITY_PROTECTED,
-                ClassLikeAnalyzer::VISIBILITY_PRIVATE,
-            ];
-        }
+        $allow_visibilities ??= [
+            ClassLikeAnalyzer::VISIBILITY_PUBLIC,
+            ClassLikeAnalyzer::VISIBILITY_PROTECTED,
+            ClassLikeAnalyzer::VISIBILITY_PRIVATE,
+        ];
         $allow_visibilities[] = null;
 
         $completion_items = [];

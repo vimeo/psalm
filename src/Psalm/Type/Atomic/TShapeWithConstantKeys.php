@@ -118,15 +118,6 @@ final class TShapeWithConstantKeys extends Atomic
     }
 
     /**
-     * @psalm-pure
-     */
-    #[Override]
-    public function canBeFullyExpressedInPhp(int $analysis_php_version_id): bool
-    {
-        return false;
-    }
-
-    /**
      * @psalm-mutation-free
      */
     #[Override]

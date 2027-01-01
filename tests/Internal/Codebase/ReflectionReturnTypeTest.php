@@ -8,6 +8,7 @@ use DateTimeImmutable;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\Reflection;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\FunctionStorage;
 use Psalm\Tests\Fixtures\NativeReturnTypeFixture;
 use Psalm\Tests\TestCase;
 use Random\Engine\Xoshiro256StarStar;
@@ -91,7 +92,7 @@ final class ReflectionReturnTypeTest extends TestCase
         $reflection = new Reflection($codebase->classlike_storage_provider, $codebase);
         $storage = $reflection->createFunctionStorage('mysqli_get_client_version');
 
-        self::assertNotNull($storage);
+        self::assertInstanceOf(FunctionStorage::class, $storage);
         self::assertSame('int', $storage->signature_return_type?->getId());
         self::assertSame('int', $storage->return_type?->getId());
         self::assertTrue($storage->builtin);

@@ -12,7 +12,7 @@ use Psalm\Tests\DeferredAnalyzerTestCase;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use Psalm\Tests\TestConfig;
 
-use function strpos;
+use function str_contains;
 
 final class PropertyMoveTest extends DeferredAnalyzerTestCase
 {
@@ -29,7 +29,7 @@ final class PropertyMoveTest extends DeferredAnalyzerTestCase
         ?string $php_version = null,
     ): void {
         $test_name = $this->getTestName();
-        if (strpos($test_name, 'SKIPPED-') !== false) {
+        if (str_contains($test_name, 'SKIPPED-')) {
             $this->markTestSkipped('Skipped due to a bug.');
         }
 

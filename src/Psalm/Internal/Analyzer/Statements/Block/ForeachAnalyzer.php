@@ -35,6 +35,7 @@ use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FunctionDocblockManipulator;
+use Psalm\Internal\FileManipulation\PropertyWrites;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\PhpVisitor\AssignmentMapVisitor;
 use Psalm\Internal\ReferenceConstraint;
@@ -67,6 +68,7 @@ use Psalm\Issue\MixedAssignment;
 use Psalm\Issue\MixedMethodCall;
 use Psalm\Issue\MixedPropertyFetch;
 use Psalm\Issue\NoValue;
+use Psalm\Issue\NoValueGivenDocblockType;
 use Psalm\Issue\NullIterator;
 use Psalm\Issue\ParadoxicalCondition;
 use Psalm\Issue\PossibleRawObjectIteration;
@@ -80,6 +82,7 @@ use Psalm\Issue\UnanalyzedCode;
 use Psalm\Issue\UndefinedClass;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualMethodCall;
+use Psalm\Node\Expr\VirtualPropertyFetch;
 use Psalm\Node\VirtualIdentifier;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Capabilities;
@@ -158,6 +161,7 @@ final class ForeachAnalyzer
         MixedPropertyFetch::class => true,
         UnanalyzedCode::class => true,
         NoValue::class => true,
+        NoValueGivenDocblockType::class => true,
         ParadoxicalCondition::class => true,
         RedundantCondition::class => true,
         TypeDoesNotContainType::class => true,
@@ -301,6 +305,19 @@ final class ForeachAnalyzer
                 $key_type,
                 $value_type,
             );
+        }
+
+        if ($codebase->alter_code && $stmt->byRef) {
+            PropertyWrites::record($statements_analyzer, $context, $stmt->valueVar);
+
+            // the value is a reference to each property of an object, unless that gives values of its own
+            if (array_any(
+                $stmt_expr_type?->getAtomicTypes() ?? [],
+                static fn(Atomic $type): bool => $type->isObjectType() && !$type->hasTraversableInterface($codebase),
+            )) {
+                $property = new VirtualPropertyFetch($stmt->expr, $stmt->valueVar);
+                PropertyWrites::record($statements_analyzer, $context, $property, null, '');
+            }
         }
 
         $entry_vars_in_scope = $context->vars_in_scope;
@@ -934,18 +951,27 @@ final class ForeachAnalyzer
             return;
         }
 
-        if ($array_var_id !== null && isset($context->vars_in_scope[$array_var_id])) {
+        $is_in_scope = $array_var_id !== null && isset($context->vars_in_scope[$array_var_id]);
+
+        if (!$is_in_scope && self::isItemOfAnObject($statements_analyzer, $stmt->expr)) {
+            return;
+        }
+
+        $array_type = $is_in_scope
+            ? $context->vars_in_scope[$array_var_id]
+            : $statements_analyzer->node_data->getType($stmt->expr);
+
+        if ($array_type !== null) {
             self::addItemsWrittenByRef(
                 $statements_analyzer,
                 $stmt,
-                $array_var_id,
+                $is_in_scope ? $array_var_id : null,
+                $array_type,
                 $value_var_id,
                 $context,
                 $inner_loop_context,
                 $loop_scope,
             );
-        } elseif (self::isItemOfAnObject($statements_analyzer, $stmt->expr)) {
-            return;
         }
 
         self::taintItemsWrittenByRef(
@@ -962,11 +988,14 @@ final class ForeachAnalyzer
      * The items of the array a foreach by reference iterates over may hold, after the loop, what the value variable
      * holds where an iteration ends or where the loop is left, under each of their keys. Not what it held before the
      * loop: the context after the loop has it where the loop was not entered, but then nothing was written.
+     *
+     * @param ?string $array_var_id null when the array is not in scope under an id (`$rows[f()]`)
      */
     private static function addItemsWrittenByRef(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Stmt\Foreach_ $stmt,
-        string $array_var_id,
+        ?string $array_var_id,
+        Union $array_type,
         string $value_var_id,
         Context $context,
         Context $inner_loop_context,
@@ -1002,16 +1031,17 @@ final class ForeachAnalyzer
             $statements_analyzer->node_data,
             $iterated_exprs,
         );
+        $value_var_name = substr($value_var_id, 1);
         // iterating an item by reference adds no key to it
-        $written_keys = self::getKeysWrittenToTheItem($written_exprs, substr($value_var_id, 1));
-
-        $array_type = $context->vars_in_scope[$array_var_id];
+        $written_keys = self::getKeysWrittenToTheItem($written_exprs, $value_var_name);
+        $may_detach_value = self::mayDetachTheValueVariable($stmt->stmts, $value_var_name);
 
         // a loop that is not left early visits every item, and an iteration that leaves the variable as it was
         // keeps the item's type in what it ends with: when an item's type isn't in the written type, every
         // iteration wrote the variable
-        $visits_every_item = !in_array(ScopeAnalyzer::ACTION_BREAK, $loop_scope->final_actions, true)
-            && !self::mayDetachTheValueVariable($stmt->stmts, substr($value_var_id, 1))
+        $visits_every_item = $array_var_id !== null
+            && !in_array(ScopeAnalyzer::ACTION_BREAK, $loop_scope->final_actions, true)
+            && !$may_detach_value
             && !self::mayWriteTheArrayOtherwise(
                 $statements_analyzer,
                 $stmt,
@@ -1068,8 +1098,25 @@ final class ForeachAnalyzer
             $atomic_types[] = $atomic_type;
         }
 
-        $context->vars_in_scope[$array_var_id] = $array_type->setTypes($atomic_types);
-        $context->removeDescendents($array_var_id, $array_type, null, $statements_analyzer, false);
+        $array_type_after_loop = $array_type->setTypes($atomic_types);
+
+        if ($array_var_id !== null) {
+            $context->vars_in_scope[$array_var_id] = $array_type_after_loop;
+            $context->removeDescendents($array_var_id, $array_type, null, $statements_analyzer, false);
+        }
+
+        // the type of an item of several keys or shapes is not that of each of them
+        if ($may_detach_value
+            || $written_keys !== []
+            || self::getKeysWrittenToTheItem($iterated_exprs, $value_var_name) !== []
+        ) {
+            ArrayAssignmentAnalyzer::updateArraysHoldingItemWrittenByRef(
+                $statements_analyzer,
+                $stmt->expr,
+                $array_type_after_loop,
+                $context,
+            );
+        }
     }
 
     /**
@@ -1935,7 +1982,7 @@ final class ForeachAnalyzer
                         new CodeLocation($statements_analyzer, $expr),
                         $context,
                         $statements_analyzer->getSuppressedIssues(),
-                        new ClassLikeNameOptions(true),
+                        new ClassLikeNameOptions(true, of_a_value: true),
                     ) === false) {
                         return false;
                     }
@@ -1990,7 +2037,7 @@ final class ForeachAnalyzer
             }
         }
 
-        if ($raw_object_types) {
+        if ($raw_object_types !== []) {
             $message = 'Possibly undesired iteration over regular object ' . reset($raw_object_types);
             $location = new CodeLocation($statements_analyzer, $expr);
 
@@ -2002,7 +2049,7 @@ final class ForeachAnalyzer
             );
         }
 
-        if ($invalid_iterator_messages) {
+        if ($invalid_iterator_messages !== []) {
             $message = $invalid_iterator_messages[0];
             $location = new CodeLocation($statements_analyzer, $expr);
 
@@ -2089,14 +2136,14 @@ final class ForeachAnalyzer
                     if ($iterator_value_type && !$iterator_value_type->isMixed()) {
                         $value_type = Type::combineUnionTypes(
                             $value_type,
-                            self::removeNullOfTheEnd($iterator_value_type, $type_params[1] ?? null),
+                            self::removeNullOfTheEnd($iterator_value_type, $type_params[1] ?? null, $codebase),
                         );
                     }
 
                     if ($iterator_key_type && !$iterator_key_type->isMixed()) {
                         $key_type = Type::combineUnionTypes(
                             $key_type,
-                            self::removeNullOfTheEnd($iterator_key_type, $type_params[0] ?? null),
+                            self::removeNullOfTheEnd($iterator_key_type, $type_params[0] ?? null, $codebase),
                         );
                     }
                 } elseif (self::classLikeIs($codebase, $context, $iterator_atomic_type->value, 'Iterator')) {
@@ -2123,14 +2170,14 @@ final class ForeachAnalyzer
                     if ($iterator_value_type && !$iterator_value_type->isMixed()) {
                         $value_type = Type::combineUnionTypes(
                             $value_type,
-                            self::removeNullOfTheEnd($iterator_value_type, $template_value_type),
+                            self::removeNullOfTheEnd($iterator_value_type, $template_value_type, $codebase),
                         );
                     }
 
                     if ($iterator_key_type && !$iterator_key_type->isMixed()) {
                         $key_type = Type::combineUnionTypes(
                             $key_type,
-                            self::removeNullOfTheEnd($iterator_key_type, $template_key_type),
+                            self::removeNullOfTheEnd($iterator_key_type, $template_key_type, $codebase),
                         );
                     }
                 } else {
@@ -2157,10 +2204,15 @@ final class ForeachAnalyzer
      * current() and key() return null past the end of the iterator, which a foreach never reaches
      *
      * @param ?Union $template_type the type the iterator is declared with, null if there is none
-     * @psalm-pure
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    private static function removeNullOfTheEnd(Union $type, ?Union $template_type): Union
+    private static function removeNullOfTheEnd(Union $type, ?Union $template_type, Codebase $codebase): Union
     {
+        if ($template_type !== null) {
+            // the type variables of an object built in this function stand for what was put into it
+            $template_type = TypeVariableResolver::resolveTopLevel($template_type, $codebase);
+        }
+
         if ($template_type === null
             || $template_type->isMixed()
             || $template_type->isNullable()
@@ -2893,7 +2945,13 @@ final class ForeachAnalyzer
         // the call is made on the whole iterated expression: its other parts (null, false, arrays…) are
         // reported by checkIteratorType()
         $added_suppressions = array_values(array_diff(
-            ['PossiblyInvalidMethodCall', 'PossiblyUndefinedMethod', 'PossiblyNullReference', 'PossiblyFalseReference'],
+            [
+                'PossiblyInvalidMethodCall',
+                'PossiblyUndefinedMethod',
+                'PossiblyNullReference',
+                'PossiblyFalseReference',
+                'UndefinedMagicMethod',
+            ],
             array_keys($statements_analyzer->getSuppressedIssues()),
         ));
 
@@ -2926,9 +2984,7 @@ final class ForeachAnalyzer
 
         $statements_analyzer->removeSuppressedIssues($added_suppressions);
 
-        $iterator_class_type = $statements_analyzer->node_data->getType($fake_method_call) ?? null;
-
-        return $iterator_class_type;
+        return $statements_analyzer->node_data->getType($fake_method_call) ?? null;
     }
 
     /**

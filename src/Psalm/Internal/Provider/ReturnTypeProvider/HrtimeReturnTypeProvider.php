@@ -41,7 +41,7 @@ final class HrtimeReturnTypeProvider implements FunctionReturnTypeProviderInterf
         ], null, null, true);
 
         $call_args = $event->getCallArgs();
-        if (!$call_args) {
+        if ($call_args === []) {
             return new Union([$keyed_array]);
         }
 

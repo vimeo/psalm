@@ -127,7 +127,7 @@ class FileProvider
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
      */
     public function setOpenContents(string $file_path, ?string $file_contents = null): void
     {
@@ -173,7 +173,7 @@ class FileProvider
     /**
      * @param ?string $file_contents the text that the editor has for the file, which may not be on disk yet; null for
      *                               what is on disk
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
      */
     public function openFile(string $file_path, ?string $file_contents = null): void
     {
@@ -221,7 +221,7 @@ class FileProvider
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|read-globals
      */
     public function isOpen(string $file_path): bool
     {
@@ -229,7 +229,7 @@ class FileProvider
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
      */
     public function closeFile(string $file_path): void
     {
@@ -267,7 +267,6 @@ class FileProvider
         if ($filter !== null) {
             $iterator = new RecursiveCallbackFilterIterator(
                 $iterator,
-                /** @param mixed $_ */
                 static function (
                     SplFileInfo|string $current,
                     mixed $_,

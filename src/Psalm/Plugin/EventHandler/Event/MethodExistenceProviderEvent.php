@@ -11,17 +11,17 @@ use Psalm\StatementsSource;
  * @psalm-immutable
  * @api
  */
-final class MethodExistenceProviderEvent
+final readonly class MethodExistenceProviderEvent
 {
     /**
      * @internal
      * @psalm-mutation-free
      */
     public function __construct(
-        private readonly string $fq_classlike_name,
-        private readonly string $method_name_lowercase,
-        private readonly ?StatementsSource $source = null,
-        private readonly ?CodeLocation $code_location = null,
+        private string $fq_classlike_name,
+        private string $method_name_lowercase,
+        private ?StatementsSource $source = null,
+        private ?CodeLocation $code_location = null,
     ) {
     }
 

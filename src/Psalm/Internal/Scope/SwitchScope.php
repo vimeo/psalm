@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Scope;
 
 use PhpParser;
+use Psalm\Context;
 use Psalm\Internal\Clause;
 use Psalm\Node\Stmt\VirtualIf;
 use Psalm\Type\Union;
@@ -107,6 +108,32 @@ final class SwitchScope
     public array $fall_through_negated_clauses = [];
 
     /**
+     * Variables assigned in earlier case conditions, which have already run before later conditions, default,
+     * or exiting the switch when no case matches
+     *
+     * @var array<string, Union>
+     */
+    public array $cond_vars_in_scope = [];
+
+    /**
+     * The types, where the condition of the last case analysed is false, of the variables it may assign. They only
+     * narrow $cond_vars_in_scope for what runs next, as the statements of the case run where the condition is true
+     *
+     * @var array<string, Union>
+     */
+    public array $cond_types_where_false = [];
+
+    /**
+     * @var array<string, bool>
+     */
+    public array $cond_vars_possibly_in_scope = [];
+
+    /**
+     * @var array<string, int>
+     */
+    public array $cond_assigned_var_ids = [];
+
+    /**
      * The variables that the analysis of the case conditions changed, those written out of sight included: through a
      * reference, or a global by a call
      *
@@ -149,6 +176,15 @@ final class SwitchScope
      * @var array<string, array{string, string}>|null
      */
     public ?array $released_references = null;
+
+    /**
+     * @param Context $entry_context what the next case starts from: the context before the switch, without what the
+     *     conditions analysed so far made stale
+     * @psalm-mutation-free
+     */
+    public function __construct(public readonly Context $entry_context)
+    {
+    }
 
     /**
      * @param array<string, true> $null_array_offsets_read

@@ -189,6 +189,10 @@ trait UnionTrait
             $properties['possibly_missing_offset'] = true;
         }
 
+        if ($this->offset_asserted_set) {
+            $properties['offset_asserted_set'] = true;
+        }
+
         if (!$this->initialized) {
             $properties['initialized'] = false;
         }
@@ -341,7 +345,9 @@ trait UnionTrait
     {
         if ($exact && $this->exact_id) {
             return $this->exact_id;
-        } elseif (!$exact && $this->id) {
+        }
+
+        if (!$exact && $this->id) {
             return $this->id;
         }
 
@@ -1841,7 +1847,9 @@ trait UnionTrait
 
         if ($ensure_source_equality
             && ($this->reference_free !== $other_type->reference_free
-                || $this->closure_state !== $other_type->closure_state)
+                || $this->closure_state !== $other_type->closure_state
+                || $this->ignore_nullable_issues !== $other_type->ignore_nullable_issues
+                || $this->ignore_falsable_issues !== $other_type->ignore_falsable_issues)
         ) {
             return false;
         }

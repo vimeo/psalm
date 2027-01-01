@@ -7,6 +7,7 @@ namespace Psalm\Internal\Analyzer\Statements\Expression;
 use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\ConditionIssueFactory;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\AndAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\CoalesceAnalyzer;
@@ -16,6 +17,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\OrAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\PipeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
@@ -27,12 +29,8 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Type\Comparator\ClassLikeStringComparator;
 use Psalm\Internal\Type\LiteralCast;
 use Psalm\Internal\Type\TypeCombiner;
-use Psalm\Issue\DocblockTypeContradiction;
 use Psalm\Issue\InvalidOperand;
 use Psalm\Issue\InvalidStringClass;
-use Psalm\Issue\RedundantCondition;
-use Psalm\Issue\RedundantConditionGivenDocblockType;
-use Psalm\Issue\TypeDoesNotContainType;
 use Psalm\IssueBuffer;
 use Psalm\Type;
 use Psalm\Type\Atomic\Scalar;
@@ -513,17 +511,16 @@ final class BinaryOpAnalyzer
             $location = new CodeLocation($statements_analyzer, $stmt);
             $dupe_key = "strlen($literal_id) > $string_length";
 
-            if ($is_equality) {
-                $issue = $literal->from_docblock
-                    ? new DocblockTypeContradiction($message, $location, $dupe_key)
-                    : new TypeDoesNotContainType($message, $location, $dupe_key);
-            } else {
-                $issue = $literal->from_docblock
-                    ? new RedundantConditionGivenDocblockType($message, $location, $dupe_key)
-                    : new RedundantCondition($message, $location, $dupe_key);
-            }
-
-            IssueBuffer::maybeAdd($issue, $statements_analyzer->getSuppressedIssues());
+            IssueBuffer::maybeAdd(
+                ConditionIssueFactory::create(
+                    !$is_equality,
+                    $literal->from_docblock,
+                    $message,
+                    $location,
+                    $dupe_key,
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
         }
     }
 
@@ -877,6 +874,17 @@ final class BinaryOpAnalyzer
 
         if ($context->inside_conditional && self::isCallComparedToFalse($stmt, $operand, $other_operand)) {
             $context->inside_negation = !$was_inside_negation;
+        }
+
+        if ($operand instanceof PhpParser\Node\Expr\PropertyFetch
+            && $other_operand instanceof PhpParser\Node\Expr\ConstFetch
+            && $other_operand->name->toLowerString() === 'null'
+            && ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Identical
+                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical
+                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal
+                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\NotEqual)
+        ) {
+            $operand->setAttribute(InstancePropertyFetchAnalyzer::COMPARED_TO_NULL, true);
         }
 
         $result = ExpressionAnalyzer::analyze($statements_analyzer, $operand, $context);
