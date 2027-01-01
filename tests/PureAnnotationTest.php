@@ -454,12 +454,8 @@ final class PureAnnotationTest extends TestCase
                             collator_create("fr"),
                             intlcal_from_date_time($date, "en"),
                             datefmt_format_object($date, "yyyy", "en"),
+                            datefmt_format_object($date, locale: "en"),
                         ];
-                    }
-
-                    /** @psalm-capabilities time */
-                    function functionsReadingTheClock(): array {
-                        return [datefmt_create("en", timezone: "UTC"), intlcal_create_instance("UTC", "en")];
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],

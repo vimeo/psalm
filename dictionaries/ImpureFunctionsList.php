@@ -504,6 +504,8 @@ return [
     'date_create_immutable' => Capabilities::TIME,
     'intlcal_get_now' => Capabilities::TIME,
     // a new calendar is set to the current time, or to a date in the default timezone
+    'datefmt_create' => Capabilities::TIME | Capabilities::READ_GLOBALS,
+    'intlcal_create_instance' => Capabilities::TIME | Capabilities::READ_GLOBALS,
     'intlgregcal_create_instance' => Capabilities::TIME | Capabilities::READ_GLOBALS,
     'uniqid' => Capabilities::IO,
     'lcg_value' => Capabilities::IO,

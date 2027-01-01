@@ -279,6 +279,9 @@ class IntlDateFormatter
     public function setTimeZone(DateTimeZone|IntlTimeZone|string|null $timezone): bool {}
 }
 
+/**
+ * sort() and asort() call the __toString() of the objects they compare.
+ */
 class Collator
 {
     public const FRENCH_COLLATION = 0;
@@ -312,6 +315,7 @@ class Collator
     /**
      * @param array<array-key, mixed> $array
      * @psalm-capabilities read-props|write-this-props|write-refs
+     * @psalm-capabilities ($array is array<array-key, scalar|null> ? pure : impure)
      */
     public function asort(array &$array, int $flags = 0): bool {}
 
@@ -346,6 +350,7 @@ class Collator
     /**
      * @param array<array-key, mixed> $array
      * @psalm-capabilities read-props|write-this-props|write-refs
+     * @psalm-capabilities ($array is array<array-key, scalar|null> ? pure : impure)
      */
     public function sort(array &$array, int $flags = 0): bool {}
 
@@ -805,35 +810,3 @@ final class IntlListFormatter
     /** @psalm-capabilities read-props */
     public function getErrorMessage(): string {}
 }
-
-/** @psalm-capabilities ($locale is '' ? read-globals : pure) */
-function numfmt_create(string $locale, int $style, ?string $pattern = null): ?NumberFormatter {}
-
-/** @psalm-capabilities ($locale is '' ? read-globals : pure) */
-function collator_create(string $locale): ?Collator {}
-
-/**
- * @psalm-capabilities time
- * @psalm-capabilities ($locale is null|'' ? read-globals : pure)
- * @psalm-capabilities ($calendar is IntlCalendar ? pure : ($timezone is null ? read-globals : pure))
- */
-function datefmt_create(?string $locale, int $dateType = 0, int $timeType = 0, DateTimeZone|IntlTimeZone|string|null $timezone = null, IntlCalendar|int|null $calendar = null, ?string $pattern = null): ?IntlDateFormatter {}
-
-/**
- * @psalm-capabilities ($format is null|string ? pure : time)
- * @psalm-capabilities ($locale is null ? read-globals : pure)
- */
-function datefmt_format_object(object $datetime, mixed $format = null, ?string $locale = null): string|false {}
-
-/**
- * @psalm-capabilities time
- * @psalm-capabilities ($timezone is null ? read-globals : pure)
- * @psalm-capabilities ($locale is null ? read-globals : pure)
- */
-function intlcal_create_instance(DateTimeZone|IntlTimeZone|string|null $timezone = null, ?string $locale = null): ?IntlCalendar {}
-
-/**
- * @psalm-capabilities ($datetime is string ? read-globals|time : pure)
- * @psalm-capabilities ($locale is null ? read-globals : pure)
- */
-function intlcal_from_date_time(DateTime|string $datetime, ?string $locale = null): ?IntlCalendar {}

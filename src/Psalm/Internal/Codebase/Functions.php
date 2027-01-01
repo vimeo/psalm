@@ -26,13 +26,19 @@ use Psalm\Internal\Provider\FunctionExistenceProvider;
 use Psalm\Internal\Provider\FunctionParamsProvider;
 use Psalm\Internal\Provider\FunctionReturnTypeProvider;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
+use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\NodeTypeProvider;
 use Psalm\StatementsSource;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FileStorage;
 use Psalm\Storage\FunctionStorage;
 use Psalm\Storage\MethodStorage;
+use Psalm\Type;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Union;
 use UnexpectedValueException;
 
 use function array_any;
@@ -775,6 +781,14 @@ final class Functions
             return Capabilities::TIME;
         }
 
+        if (in_array(
+            $function_id,
+            ['numfmt_create', 'collator_create', 'datefmt_format_object', 'intlcal_from_date_time'],
+            true,
+        )) {
+            return self::getIntlCapabilities($codebase, $function_id, $args, $type_provider);
+        }
+
         if ($function_id === 'assert') {
             $must_use = false;
             return Capabilities::NONE;
@@ -865,6 +879,64 @@ final class Functions
 
         // what this costs depends on the argument: see ByRefArgumentAnalyzer
         return $writes_refs ? $mutations | Capabilities::WRITE_REFS : $mutations;
+    }
+
+    /**
+     * What these intl functions read depends on their arguments, as the stub says for the methods they are aliases of
+     *
+     * @param ?list<Arg> $args
+     * @return CapabilitySet
+     */
+    private static function getIntlCapabilities(
+        Codebase $codebase,
+        string $function_id,
+        ?array $args,
+        ?NodeTypeProvider $type_provider,
+    ): int {
+        $type_of = /** @psalm-capabilities read-props */ static function (
+            int $offset,
+            string $name,
+        ) use (
+            $args,
+            $type_provider,
+        ): Union {
+            if ($args === null || array_any($args, static fn(Arg $arg): bool => $arg->unpack)) {
+                return Type::getMixed();
+            }
+
+            $arg = ArgumentsAnalyzer::getArgByPositionOrName($args, $offset, $name);
+
+            return $arg === null ? Type::getNull() : $type_provider?->getType($arg->value) ?? Type::getMixed();
+        };
+
+        if ($function_id === 'numfmt_create' || $function_id === 'collator_create') {
+            // an empty locale is the default one
+            return UnionTypeComparator::isContainedBy($codebase, $type_of(0, 'locale'), Type::getNonEmptyString())
+                ? Capabilities::NONE
+                : Capabilities::READ_GLOBALS;
+        }
+
+        if ($function_id === 'intlcal_from_date_time') {
+            $locale_type = $type_of(1, 'locale');
+            // a string is parsed like the constructor of DateTime does
+            $capabilities = CastAnalyzer::mayBeString($type_of(0, 'datetime'))
+                ? Capabilities::READ_GLOBALS | Capabilities::TIME
+                : Capabilities::NONE;
+        } else {
+            $locale_type = $type_of(2, 'locale');
+            // the styles may be relative to the current date
+            $capabilities = UnionTypeComparator::isContainedBy(
+                $codebase,
+                $type_of(1, 'format'),
+                new Union([new TString(), new TNull()]),
+            )
+                ? Capabilities::NONE
+                : Capabilities::TIME;
+        }
+
+        return $locale_type->isNullable() || $locale_type->hasMixed()
+            ? $capabilities | Capabilities::READ_GLOBALS
+            : $capabilities;
     }
 
     /**
