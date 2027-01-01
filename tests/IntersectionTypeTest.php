@@ -406,6 +406,73 @@ final class IntersectionTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'propertyOfTheSecondPartOfAnIntersectionKeepsItsTypeAfterAnEarlyReturnOnIt' => [
+                'code' => '<?php
+                    interface Plain {}
+
+                    final class Box implements Plain
+                    {
+                        public string $value = "";
+                    }
+
+                    /** @param Plain&Box $b */
+                    function interfaceFirst(Plain $b): string
+                    {
+                        if ($b->value === "a") {
+                            return "";
+                        }
+                        /** @psalm-check-type-exact $b->value = string */;
+                        return $b->value;
+                    }',
+            ],
+            'readonlyPropertyOfTheSecondPartOfAnIntersectionKeepsItsNarrowedTypeAfterACall' => [
+                'code' => '<?php
+                    interface Plain {}
+
+                    final class Box implements Plain
+                    {
+                        public function __construct(public readonly ?string $value) {}
+                    }
+
+                    function impure(): void {
+                        echo "x";
+                    }
+
+                    /** @param Plain&Box $b */
+                    function interfaceFirst(Plain $b): string
+                    {
+                        if ($b->value === null) {
+                            return "";
+                        }
+                        impure();
+                        return $b->value;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'hookedPropertyOfAnInterfaceInTheSecondPartOfAnIntersectionKeepsItsTypeAfterAnEarlyReturnOnIt' => [
+                'code' => '<?php
+                    interface Plain {}
+
+                    interface HasValue
+                    {
+                        public string $value { get; }
+                    }
+
+                    /** @param Plain&HasValue $b */
+                    function interfaceFirst(Plain $b): string
+                    {
+                        if ($b->value === "a") {
+                            return "";
+                        }
+                        /** @psalm-check-type-exact $b->value = string */;
+                        return $b->value;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'methodOfIntersectedInterfaceIsNotRoutedThroughMagicCall' => [
                 'code' => '<?php
                     interface MockObject {
