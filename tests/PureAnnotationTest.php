@@ -322,6 +322,184 @@ final class PureAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'intlMutatorsOfANewObject' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function price(float $amount): string|false {
+                        $formatter = new NumberFormatter("en", NumberFormatter::CURRENCY);
+                        $formatter->setAttribute(NumberFormatter::FRACTION_DIGITS, 0);
+                        $formatter->setSymbol(NumberFormatter::CURRENCY_SYMBOL, "E");
+                        return $formatter->formatCurrency($amount, "EUR");
+                    }
+
+                    /** @psalm-pure */
+                    function number(string $number): array {
+                        $formatter = new NumberFormatter("en", NumberFormatter::DECIMAL);
+                        $offset = 0;
+                        $value = $formatter->parse($number, NumberFormatter::TYPE_DOUBLE, $offset);
+                        return [$value, $offset];
+                    }
+
+                    /**
+                     * @param list<string> $words
+                     * @psalm-pure
+                     */
+                    function sorted(array $words): array {
+                        $collator = new Collator("fr");
+                        $collator->setStrength(Collator::PRIMARY);
+                        $collator->sort($words);
+                        return $words;
+                    }
+
+                    /** @psalm-capabilities read-globals */
+                    function day(): float|false {
+                        $calendar = new IntlGregorianCalendar(2024, 0, 1);
+                        $calendar->clear();
+                        $calendar->set(2025, 1, 2);
+                        $calendar->add(IntlCalendar::FIELD_DATE, 1);
+                        $calendar->setTimeZone("UTC");
+                        return $calendar->getTime();
+                    }
+
+                    /** @psalm-capabilities time */
+                    function tomorrow(): float|false {
+                        $calendar = new IntlGregorianCalendar("UTC", "en");
+                        $calendar->setFirstDayOfWeek(IntlCalendar::DOW_MONDAY);
+                        $calendar->roll(IntlCalendar::FIELD_DATE, 1);
+                        return $calendar->getTime();
+                    }
+
+                    /** @psalm-capabilities time */
+                    function formatted(IntlCalendar $calendar, int $timestamp): string|false {
+                        $formatter = new IntlDateFormatter("en", timezone: "UTC");
+                        $formatter->setCalendar($calendar);
+                        $formatter->setPattern("yyyy");
+                        return $formatter->format($timestamp);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedMethod'],
+                'php_version' => '8.1',
+            ],
+            'intlMutatorsOnlyWriteTheObjectTheyAreGiven' => [
+                'code' => '<?php
+                    /** @psalm-capabilities write-props */
+                    function calendar(IntlCalendar $calendar): void {
+                        $calendar->setTime(1.0);
+                        $calendar->setTimeZone("UTC");
+                        $calendar->setTimeZone(null);
+                    }
+
+                    /** @psalm-capabilities write-props|read-globals */
+                    function defaultTimeZone(IntlDateFormatter $formatter): void {
+                        $formatter->setTimeZone(null);
+                    }
+
+                    /** @psalm-capabilities write-props */
+                    function formatters(NumberFormatter $number, Collator $collator): array {
+                        return [$number->format(1), $collator->compare("a", "b")];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'collatorSortChangesTheTypeOfTheArray' => [
+                'code' => '<?php
+                    $collator = new Collator("en");
+                    $sorted = ["x" => "b", "y" => "a"];
+                    $collator->sort($sorted);
+                    $ordered = ["b", "a"];
+                    $collator->asort($ordered);',
+                'assertions' => [
+                    '$sorted===' => 'array<array-key, mixed>',
+                    '$ordered===' => 'array<array-key, mixed>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'intlFactoriesReadWhatTheirArgumentsLeaveOut' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function calendar(DateTime $date): ?IntlCalendar {
+                        return IntlCalendar::fromDateTime($date, "en");
+                    }
+
+                    /** @psalm-pure */
+                    function text(DateTimeInterface $date): string|false {
+                        return IntlDateFormatter::formatObject($date, "yyyy", "en");
+                    }
+
+                    /** @psalm-capabilities time */
+                    function now(): ?IntlCalendar {
+                        return IntlCalendar::createInstance("UTC", "en");
+                    }
+
+                    /** @psalm-capabilities time */
+                    function formatter(): ?IntlDateFormatter {
+                        return IntlDateFormatter::create("en", timezone: "UTC");
+                    }
+
+                    /** @psalm-capabilities time */
+                    function formatterOfACalendar(IntlCalendar $calendar): IntlDateFormatter {
+                        return new IntlDateFormatter("en", calendar: $calendar);
+                    }
+
+                    /** @psalm-pure */
+                    function number(): ?NumberFormatter {
+                        return NumberFormatter::create("en", NumberFormatter::DECIMAL);
+                    }
+
+                    /**
+                     * @param non-empty-string $locale
+                     * @psalm-pure
+                     */
+                    function collator(string $locale): ?Collator {
+                        return Collator::create($locale);
+                    }
+
+                    /** @psalm-capabilities read-globals */
+                    function defaults(): array {
+                        return [locale_get_default(), intltz_create_default()];
+                    }
+
+                    /** @psalm-pure */
+                    function pureFunctions(DateTime $date): array {
+                        return [
+                            numfmt_create("en", NumberFormatter::DECIMAL),
+                            collator_create("fr"),
+                            intlcal_from_date_time($date, "en"),
+                            datefmt_format_object($date, "yyyy", "en"),
+                            datefmt_format_object($date, locale: "en"),
+                        ];
+                    }
+
+                    /** @psalm-capabilities time */
+                    function functionsReadingTheClock(IntlCalendar $calendar): array {
+                        return [
+                            datefmt_create("en", 0, 0, "UTC"),
+                            datefmt_create("en", calendar: $calendar),
+                            intlcal_create_instance("UTC", "en"),
+                            intlgregcal_create_instance("UTC", "en"),
+                        ];
+                    }
+
+                    /** @psalm-capabilities write-props */
+                    function setters(IntlDateFormatter $formatter, IntlGregorianCalendar $calendar): void {
+                        datefmt_set_timezone($formatter, "UTC");
+                        datefmt_set_calendar($formatter, $calendar);
+                    }
+
+                    /** @psalm-capabilities time|write-props */
+                    function changedAfterItsCreation(): ?IntlCalendar {
+                        $calendar = intlcal_create_instance("UTC", "en");
+                        if ($calendar) {
+                            intlcal_set_time($calendar, 0.0);
+                        }
+                        return $calendar;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'intlStaticMethodsReadingTheirArguments' => [
                 'code' => '<?php
                     /** @psalm-pure */
@@ -1845,6 +2023,65 @@ final class PureAnnotationTest extends TestCase
                         }
                     }',
                 'error_message' => 'ImpurePropertyFetch',
+            ],
+            'fetchOfAPropertyTagOfAnArrayObjectIsNotPure' => [
+                'code' => '<?php
+                    /**
+                     * @property string $name
+                     * @extends ArrayObject<string, mixed>
+                     * @psalm-capabilities read-props|write-this-props
+                     */
+                    final class Bag extends ArrayObject {}
+
+                    /** @psalm-pure */
+                    function f(Bag $bag): string {
+                        return $bag->name;
+                    }',
+                'error_message' => 'ImpurePropertyFetch',
+            ],
+            'issetOfAPropertyTagOfAnArrayObjectIsNotPure' => [
+                'code' => '<?php
+                    /**
+                     * @property string $name
+                     * @extends ArrayObject<string, mixed>
+                     * @psalm-capabilities read-props|write-this-props
+                     */
+                    final class Bag extends ArrayObject {}
+
+                    /** @psalm-pure */
+                    function f(Bag $bag): bool {
+                        return isset($bag->name);
+                    }',
+                'error_message' => 'ImpurePropertyFetch',
+            ],
+            'writeOfAPropertyTagOfAnArrayObjectIsNotPure' => [
+                'code' => '<?php
+                    /**
+                     * @property string $name
+                     * @extends ArrayObject<string, mixed>
+                     * @psalm-capabilities read-props|write-this-props
+                     */
+                    final class Bag extends ArrayObject {}
+
+                    /** @psalm-pure */
+                    function f(Bag $bag): void {
+                        $bag->name = "a";
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+            ],
+            'fetchOfAPropertyTagWithAllowDynamicPropertiesIsNotPure' => [
+                'code' => '<?php
+                    /** @property string $name */
+                    #[AllowDynamicProperties]
+                    final class Bag {}
+
+                    /** @psalm-pure */
+                    function f(Bag $bag): string {
+                        return $bag->name;
+                    }',
+                'error_message' => 'ImpurePropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.2',
             ],
             'propertySetIsNotMutationFree' => [
                 'code' => '<?php

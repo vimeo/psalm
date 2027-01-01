@@ -3136,6 +3136,21 @@ final class Config
     }
 
     /**
+     * Whether finding the issues of the type is useless: the config suppresses them everywhere, and no plugin is told
+     * about them (BeforeAddIssueEvent)
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function isIssueDisabled(string $issue_type): bool
+    {
+        return isset($this->issue_handlers[$issue_type])
+            && $this->issue_handlers[$issue_type]->suppressesEverywhere()
+            && $this->isSuppressible($issue_type)
+            && !$this->eventDispatcher->hasBeforeAddIssueHandlers();
+    }
+
+    /**
      * @psalm-capabilities read-props
      */
     private static function canReportIssuesOfFile(ProjectAnalyzer $project_analyzer, string $file_path): bool
@@ -3816,9 +3831,7 @@ final class Config
             )
             : [];
         foreach ($available_library_stubs as $library_stub => [$classlikes, $functions, $version_constraint]) {
-            if ($version_constraint !== null
-                && !$this->libraryStubMatchesInstalledVersion($library_stub, $version_constraint)
-            ) {
+            if (!$this->libraryStubMatchesInstalledVersion($library_stub, $version_constraint)) {
                 continue;
             }
             if (array_any(
@@ -4004,8 +4017,8 @@ final class Config
     }
 
     /**
-     * The library stubs of $dir, `<vendor>/<package>.phpstub`, with the class-likes, the functions and the optional
-     * `@psalm-package-version` constraint each of them declares
+     * The library stubs of $dir, `<vendor>/<package>.phpstub` or `<vendor>/<package>@<suffix>.phpstub`, with their
+     * class-likes, functions and `@psalm-package-version` constraints
      *
      * @return array<string, array{list<string>, list<lowercase-string>, ?string}>
      */
@@ -4080,33 +4093,34 @@ final class Config
     }
 
     /**
-     * Whether a library stub's `@psalm-package-version` constraint matches the version of `<vendor>/<package>`
-     * installed in the project; returns true when the package or its numeric version is unknown (fail-open).
+     * A suffixed stub can add methods that only exist in some versions. Load it only with a confirmed version match.
+     * Unsuffixed stubs also load when the package version is unknown.
      */
-    private function libraryStubMatchesInstalledVersion(string $stub_path, string $version_constraint): bool
+    private function libraryStubMatchesInstalledVersion(string $stub_path, ?string $version_constraint): bool
     {
-        $package = strtolower(basename(dirname($stub_path)) . '/' . basename($stub_path, '.phpstub'));
+        $name_parts = explode('@', basename($stub_path, '.phpstub'), 2);
+        $allow_unknown_version = !isset($name_parts[1]);
+        if ($version_constraint === null) {
+            return $allow_unknown_version;
+        }
+
+        $package = strtolower(basename(dirname($stub_path)) . '/' . $name_parts[0]);
         $installed_version = $this->installed_composer_packages[$package]['version'] ?? null;
         if ($installed_version === null) {
-            return true;
+            return $allow_unknown_version;
         }
 
         $version_parser = new VersionParser();
         try {
             $normalized = $version_parser->normalize($installed_version);
-        } catch (UnexpectedValueException) {
-            return true;
-        }
+            if (!preg_match('/^\d+\./', $normalized)) {
+                return $allow_unknown_version;
+            }
 
-        if (!preg_match('/^\d+\./', $normalized)) {
-            return true;
-        }
-
-        try {
             return $version_parser->parseConstraints($version_constraint)
                 ->matches(new Constraint('==', $normalized));
         } catch (UnexpectedValueException) {
-            return true;
+            return $allow_unknown_version;
         }
     }
 
