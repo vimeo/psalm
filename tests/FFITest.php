@@ -27,6 +27,60 @@ final class FFITest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'cdataPropertiesAreReadAndWritten' => [
+                'code' => '<?php
+                    function getCData(): FFI\CData {
+                        return new FFI\CData;
+                    }
+
+                    $scalar = getCData();
+                    $scalar->cdata = 5;
+                    $struct = getCData();
+                    $struct->field = $scalar;
+
+                    $value = getCData()->cdata;',
+                'assertions' => [
+                    '$value===' => 'FFI\CData|null|scalar',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'cdataOfAFunctionPointerIsCalled' => [
+                'code' => '<?php
+                    function call(FFI $ffi, FFI\CData $pointer): mixed {
+                        $function = $ffi->cast("int (*)(int)", $pointer);
+                        if ($function === null) {
+                            return null;
+                        }
+                        array_map($function, [1, 2]);
+
+                        return $function(2);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'cdataMayBeCallableOrNot' => [
+                'code' => '<?php
+                    function call(FFI\CData $pointer): mixed {
+                        if (is_callable($pointer)) {
+                            return $pointer();
+                        }
+
+                        return FFI::isNull($pointer);
+                    }
+
+                    function release(Closure|FFI\CData $handler): mixed {
+                        if (!is_callable($handler)) {
+                            return FFI::isNull($handler);
+                        }
+
+                        return $handler();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'memcmpAcceptsValuesAndVariables' => [
                 'code' => '<?php
                     function getCData(): FFI\CData {

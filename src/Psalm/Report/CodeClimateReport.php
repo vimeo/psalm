@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Psalm\Report;
 
 use Override;
-use Psalm\Config;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Json\Json;
 use Psalm\Report;
@@ -43,35 +42,16 @@ final class CodeClimateReport extends Report
     }
 
     /**
-     * convert our own severity to CodeClimate format
-     * Values can be : info, minor, major, critical, or blocker
-     *
-     * @psalm-pure
-     */
-    private function convertSeverity(string $input): string
-    {
-        if (Config::REPORT_INFO === $input) {
-            return 'info';
-        }
-        if (Config::REPORT_ERROR === $input) {
-            return 'critical';
-        }
-        if (Config::REPORT_SUPPRESS === $input) {
-            return 'minor';
-        }
-
-        // unknown cases ? fallback
-        return 'critical';
-    }
-
-    /**
-     * calculate a unique fingerprint for a given issue
+     * calculate a unique fingerprint for a given issue, without the lines that explain a type mismatch: they change
+     * with the wording of a reason, not with the issue
      *
      * @psalm-mutation-free
      */
     private function calculateFingerprint(IssueData $issue): string
     {
-        return hash('xxh3', $issue->type.$issue->message.$issue->file_name.$issue->from.$issue->to);
+        $message = $issue->headline ?? $issue->message;
+
+        return hash('xxh3', $issue->type.$message.$issue->file_name.$issue->from.$issue->to);
     }
 
     /**
@@ -96,9 +76,11 @@ final class CodeClimateReport extends Report
         return [
             'type' => 'issue',
             'check_name' => $issue->type,
-            'description' => self::getMessageWithCwe($issue),
+            // a single line, as the spec requires
+            'description' => self::getSingleLineMessageWithCwe($issue),
             'categories' => [$issue->type],
-            'severity' => $this->convertSeverity($issue->severity),
+            // info, minor, major, critical, or blocker
+            'severity' => $issue->severity === IssueData::SEVERITY_INFO ? 'info' : 'critical',
             'fingerprint' => $this->calculateFingerprint($issue),
             'location' => [
                 'path' => $issue->file_name,

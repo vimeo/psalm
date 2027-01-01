@@ -7,6 +7,8 @@ namespace Psalm\Internal\PhpVisitor;
 use Closure;
 use Override;
 use PhpParser;
+use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\UnusedAssignmentRemover;
 
 use function is_string;
 
@@ -28,14 +30,7 @@ final class CheckTrivialExprVisitor extends PhpParser\NodeVisitorAbstract
 
     private function checkNonTrivialExpr(PhpParser\Node\Expr $node): bool
     {
-        if ($node instanceof PhpParser\Node\Expr\Assign
-            || $node instanceof PhpParser\Node\Expr\AssignOp
-            || $node instanceof PhpParser\Node\Expr\AssignRef
-            || $node instanceof PhpParser\Node\Expr\PreInc
-            || $node instanceof PhpParser\Node\Expr\PreDec
-            || $node instanceof PhpParser\Node\Expr\PostInc
-            || $node instanceof PhpParser\Node\Expr\PostDec
-        ) {
+        if (ExpressionIdentifier::isVarWrite($node)) {
             // a write to a local variable matters only if what it writes is read later
             return $node instanceof PhpParser\Node\Expr\AssignRef
                 || !$node->var instanceof PhpParser\Node\Expr\Variable
@@ -62,19 +57,7 @@ final class CheckTrivialExprVisitor extends PhpParser\NodeVisitorAbstract
             || $node instanceof PhpParser\Node\Expr\Print_
             || $node instanceof PhpParser\Node\Expr\Throw_
         ) {
-            if (($node instanceof PhpParser\Node\Expr\FuncCall
-                    || $node instanceof PhpParser\Node\Expr\MethodCall
-                    || $node instanceof PhpParser\Node\Expr\StaticCall)
-                && $node->getAttribute('pure', false)
-            ) {
-                return false;
-            }
-
-            if ($node instanceof PhpParser\Node\Expr\New_ && $node->getAttribute('external_mutation_free', false)) {
-                return false;
-            }
-
-            return true;
+            return !$node->getAttribute(UnusedAssignmentRemover::REMOVABLE_CALL_ATTRIBUTE, false);
         }
 
         return false;

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Psalm\Context;
+use Psalm\Internal\Codebase\TaintFlowGraph;
 
 use function getcwd;
 use function sort;
@@ -92,10 +93,13 @@ final class TaintDeterminismTest extends TestCase
         $file_path = (string) getcwd() . '/src/taint_determinism.php';
         $this->addFile($file_path, $code);
 
-        $this->analyzeFile($file_path, new Context(), false, true);
-
+        // the graph keeps its edges once resolved only for the dump (see TaintFlowGraph::$keep_edges)
+        $this->project_analyzer->trackTaintedInputs();
         $taint_flow_graph = $this->project_analyzer->getCodebase()->taint_flow_graph;
-        self::assertNotNull($taint_flow_graph);
+        self::assertInstanceOf(TaintFlowGraph::class, $taint_flow_graph);
+        $taint_flow_graph->keep_edges = true;
+
+        $this->analyzeFile($file_path, new Context(), false);
 
         $edges = $taint_flow_graph->summarizeEdges();
 

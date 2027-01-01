@@ -102,7 +102,7 @@ final class PurityTemplateParser
             return false;
         }
 
-        return isset($matches[2]) || !isset(Capabilities::NAMES[strtolower($matches[1] ?? '')]);
+        return isset($matches[2]) || !isset(Capabilities::NAMES[strtolower($matches[1])]);
     }
 
     /** @psalm-pure */

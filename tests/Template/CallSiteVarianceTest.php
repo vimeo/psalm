@@ -68,6 +68,48 @@ final class CallSiteVarianceTest extends TestCase
         final class SubBox extends Box {}
         ';
 
+    private const EVENT_SOURCE = '<?php
+        class Event {}
+        class OrderEvent extends Event {}
+        final class OrderPlaced extends OrderEvent {}
+
+        /** @template TEvent of Event */
+        interface Listener {}
+
+        /** @template-covariant TEvent of Event */
+        interface ScheduledEvent {}
+
+        /** @template TEvent of Event */
+        interface EventSource {
+            /** @param Listener<contravariant TEvent> $listener */
+            public function subscribe(Listener $listener): void;
+
+            /**
+             * @template TListener of Listener<contravariant TEvent>
+             * @param TListener $listener
+             */
+            public function unsubscribe(Listener $listener): void;
+
+            /** @param callable(Listener<contravariant TEvent>): void $visit */
+            public function forEachListener(callable $visit): void;
+
+            /** @param callable(EventSource<TEvent>): void $hook */
+            public function onClose(callable $hook): void;
+
+            /**
+             * @template TEvents of list<TEvent>
+             * @param TEvents $events
+             */
+            public function dispatchAll(array $events): void;
+
+            /**
+             * @template TScheduledEvent of ScheduledEvent<TEvent>
+             * @param TScheduledEvent $event
+             */
+            public function schedule(ScheduledEvent $event): void;
+        }
+        ';
+
     public function testAStarArgumentOfABoundedTemplateStandsForItsBound(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
@@ -581,6 +623,33 @@ final class CallSiteVarianceTest extends TestCase
                         takeAny($contravariant);
                     }',
             ],
+            'invariantArgumentIsThePlainArgument' => [
+                'code' => self::BOX . '
+                    /** @param Box<Node> $box */
+                    function takePlain(Box $box): void {}
+
+                    /** @param Box<invariant Node> $box */
+                    function takeInvariant(Box $box): void {}
+
+                    /**
+                     * @param Box<Node> $plain
+                     * @param Box<invariant Node> $invariant
+                     */
+                    function f(Box $plain, Box $invariant): void {
+                        takePlain($invariant);
+                        takeInvariant($plain);
+                    }
+
+                    /** @return Box<invariant Node> */
+                    function box(): Box {
+                        return new Box(new LeafNode());
+                    }
+
+                    $box = box();',
+                'assertions' => [
+                    '$box===' => 'Box<Node>',
+                ],
+            ],
             'covariantArgumentReadsTheTypeItHolds' => [
                 'code' => self::BOX . '
                     /** @return Box<covariant Node> */
@@ -602,6 +671,31 @@ final class CallSiteVarianceTest extends TestCase
                     '$copy===' => 'Box<covariant Node>',
                     '$mapped===' => 'Node',
                 ],
+            ],
+            'covariantArgumentForAParameterOfAFunctionTemplateBoundsTheTemplate' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Coll {}
+
+                    /**
+                     * @template T
+                     * @param Coll<T> $c
+                     * @return T
+                     */
+                    function first(Coll $c) {
+                        throw new Exception();
+                    }
+
+                    /** @var Coll<covariant Dog> */
+                    $cov = new Coll();
+                    $first = first($cov);',
+                'assertions' => [
+                    '$first===' => 'Dog',
+                ],
+                'ignored_issues' => ['ArgumentTypeCoercion'],
             ],
             'firstClassCallableGivenToAContravariantArgumentTakesTheBound' => [
                 'code' => '<?php
@@ -653,7 +747,6 @@ final class CallSiteVarianceTest extends TestCase
 
                         /**
                          * @param properties-of<T> $p
-                         * @psalm-suppress MismatchingDocblockParamType
                          */
                         public function props(array $p): void {}
                     }
@@ -771,6 +864,58 @@ final class CallSiteVarianceTest extends TestCase
                     '$widened===' => 'Cell<*>',
                     '$wider===' => 'Cell<*>|null',
                 ],
+            ],
+            'contravariantArgumentOfAParameterTakesWhatIsReadFromACovariantReceiver' => [
+                'code' => self::EVENT_SOURCE . '
+                    /**
+                     * @param EventSource<covariant OrderEvent> $orders
+                     * @param Listener<OrderEvent> $audit
+                     */
+                    function wire(EventSource $orders, Listener $audit): void
+                    {
+                        $orders->subscribe($audit);
+                    }',
+            ],
+            'templateBoundedByAContravariantArgumentTakesWhatIsReadFromACovariantReceiver' => [
+                'code' => self::EVENT_SOURCE . '
+                    /**
+                     * @param EventSource<covariant OrderEvent> $orders
+                     * @param Listener<OrderEvent> $audit
+                     */
+                    function wire(EventSource $orders, Listener $audit): void
+                    {
+                        $orders->unsubscribe($audit);
+                    }',
+            ],
+            'closureGivenACallableOfACovariantReceiverTakesWhatIsReadFromIt' => [
+                'code' => self::EVENT_SOURCE . '
+                    /** @param EventSource<covariant OrderEvent> $orders */
+                    function wire(EventSource $orders): void {
+                        $orders->forEachListener(function (Listener $listener): void {
+                            /** @psalm-check-type-exact $listener = Listener<*> */
+                        });
+                    }',
+            ],
+            'closureGivenACallableOfStaticTakesWhatIsReadFromIt' => [
+                'code' => '<?php
+                    class Event {}
+                    final class OrderEvent extends Event {}
+
+                    /**
+                     * @template T of Event
+                     * @template-contravariant U of Event
+                     */
+                    final class Source {
+                        /** @param callable(static<T, T>): void $f */
+                        public function each(callable $f): void {}
+                    }
+
+                    /** @param Source<covariant OrderEvent, Event> $source */
+                    function f(Source $source): void {
+                        $source->each(function ($inner): void {
+                            /** @psalm-check-type-exact $inner = Source<covariant OrderEvent, *> */
+                        });
+                    }',
             ],
             'covariantArgumentsOfOneTemplateBindItsUnion' => [
                 'code' => self::BOX . '
@@ -1104,6 +1249,52 @@ final class CallSiteVarianceTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'covariantArgumentForAParameterOfAFunctionTemplateIsACoercionToTheBound' => [
+                'code' => '<?php
+                    class Animal {}
+                    class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Coll {}
+
+                    /**
+                     * @template T
+                     * @param Coll<T> $c
+                     * @return T
+                     */
+                    function first(Coll $c) {
+                        throw new Exception();
+                    }
+
+                    /** @param Coll<covariant Dog> $cov */
+                    function test(Coll $cov): void {
+                        first($cov);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:31 - Argument 1 of first expects Coll<Dog>, but parent type Coll<covariant Dog> provided',
+            ],
+            'projectedArgumentBoundsTheTemplateAnotherArgumentBindsFromBelow' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+                    final class Cat extends Animal {}
+
+                    /** @template T */
+                    final class Coll {}
+
+                    /**
+                     * @template T
+                     * @param Coll<T> $c
+                     * @param T $v
+                     */
+                    function add(Coll $c, $v): void {}
+
+                    /** @param Coll<covariant Dog> $cov */
+                    function test(Coll $cov): void {
+                        add($cov, new Cat());
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:25 - Type Cat should be a subtype of Dog',
+                'error_levels' => ['ArgumentTypeCoercion'],
+            ],
             'boundTakingACallableOfAContravariantSiblingTakesNoWiderValue' => [
                 'code' => '<?php
                     class Animal {}
@@ -1224,6 +1415,23 @@ final class CallSiteVarianceTest extends TestCase
                     }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:28',
             ],
+            'projectedArgumentForAParameterOfAConcreteTypeArgumentIsInvalid' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Coll {}
+
+                    /** @param Coll<Animal> $c */
+                    function plain(Coll $c): void {}
+
+                    /** @param Coll<covariant Dog> $cov */
+                    function test(Coll $cov): void {
+                        plain($cov);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:31',
+            ],
             'contravariantArgumentOfAWrappedUnboundedTemplateIsUnknown' => [
                 'code' => '<?php
                     /** @template-covariant T */
@@ -1278,6 +1486,41 @@ final class CallSiteVarianceTest extends TestCase
                     }',
                 'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:58:25 - Type Node should be a subtype of LeafNode',
             ],
+            'namedClosureOfAVariadicLimitsTheTemplateOfTheReturnedObject' => [
+                'code' => '<?php
+                    class Animal {}
+                    class Dog extends Animal {}
+                    final class Puppy extends Dog {}
+
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+
+                        /** @param T $value */
+                        public function set(mixed $value): void { $this->value = $value; }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @param Closure(T): void ...$listeners
+                     * @return Box<T>
+                     */
+                    function box(mixed $value, Closure ...$listeners): Box {
+                        foreach ($listeners as $listener) {
+                            $listener($value);
+                        }
+
+                        return new Box($value);
+                    }
+
+                    $box = box(new Puppy, listener: function (Dog $_dog): void {});
+                    $box->set(new Animal);',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:30:31 - Type Animal should be a subtype of Dog',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'covariantArgumentRejectsAnotherArgument' => [
                 'code' => self::BOX . '
                     /** @param Box<covariant LeafNode> $box */
@@ -1323,6 +1566,47 @@ final class CallSiteVarianceTest extends TestCase
                         $box->set(new Node());
                     }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:49:35 - Argument 1 of SubBox::set expects never, but Node provided',
+            ],
+            'contravariantArgumentOfAParameterTakesNoNarrowerArgument' => [
+                'code' => self::EVENT_SOURCE . '
+                    /**
+                     * @param EventSource<covariant OrderEvent> $orders
+                     * @param Listener<OrderPlaced> $placed
+                     */
+                    function wire(EventSource $orders, Listener $placed): void {
+                        $orders->subscribe($placed);
+                    }',
+                'error_message' => 'Argument 1 of EventSource::subscribe expects Listener<contravariant OrderEvent>, but parent type Listener<OrderPlaced> provided',
+            ],
+            'closureGivenACallableOfACovariantReceiverTakesNoInvariantArgumentOfTheReadType' => [
+                'code' => self::EVENT_SOURCE . '
+                    /** @param EventSource<covariant OrderEvent> $orders */
+                    function wire(EventSource $orders): void {
+                        $orders->onClose(
+                            /** @param EventSource<OrderEvent> $source */
+                            function (EventSource $source): void {},
+                        );
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:46:29 - Argument 1 of EventSource::onClose expects callable[impure](EventSource<covariant OrderEvent>):void, but parent type Closure[pure](EventSource<OrderEvent>):void provided',
+            ],
+            'templateBoundedByAListTakesNoListOfTheReadType' => [
+                'code' => self::EVENT_SOURCE . '
+                    /** @param EventSource<covariant OrderEvent> $orders */
+                    function wire(EventSource $orders): void {
+                        $orders->dispatchAll([new OrderEvent()]);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:44:46 - Argument 1 of EventSource::dispatchAll expects array<never, never>, but list{OrderEvent} provided',
+            ],
+            'templateBoundedByACovariantArgumentTakesNoArgumentOfTheReadType' => [
+                'code' => self::EVENT_SOURCE . '
+                    /**
+                     * @param EventSource<covariant OrderEvent> $orders
+                     * @param ScheduledEvent<OrderEvent> $event
+                     */
+                    function wire(EventSource $orders, ScheduledEvent $event): void {
+                        $orders->schedule($event);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:47:43 - Argument 1 of EventSource::schedule expects ScheduledEvent<never>, but ScheduledEvent<OrderEvent> provided',
             ],
             'contravariantArgumentTakesNoWiderValue' => [
                 'code' => self::BOX . '

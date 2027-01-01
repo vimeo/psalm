@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace Psalm\Internal\Codebase;
 
 use PhpParser\Node\Arg;
+use PhpParser\Node\Expr\ConstFetch;
+use PhpParser\Node\Expr\FuncCall;
+use PhpParser\Node\Name;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\IntMask;
@@ -92,6 +95,19 @@ final class DecodingCalls
         'zlib_decode' => DataFlowGraph::DECODING_PATH_TYPE,
     ];
 
+    /**
+     * The encoders each decoder undoes. They also encode the character their encodings start with (`&`, `%`, ...), so
+     * the decoder finds no other encoded character in what they return.
+     */
+    private const ENCODERS = [
+        'base64_decode' => ['base64_encode'],
+        'html_entity_decode' => ['htmlentities', 'htmlspecialchars'],
+        'htmlspecialchars_decode' => ['htmlentities', 'htmlspecialchars'],
+        'rawurldecode' => ['rawurlencode', 'urlencode'],
+        'stripslashes' => ['addslashes'],
+        'urldecode' => ['rawurlencode', 'urlencode'],
+    ];
+
     /** The builtins whose text holds nothing of the string they are given until it is decoded */
     private const HARMLESS_ENCODERS = ['bin2hex' => true, 'sodium_bin2hex' => true];
 
@@ -149,6 +165,52 @@ final class DecodingCalls
     }
 
     /**
+     * The call of an encoder a call undoes, with the id of the encoder: `htmlspecialchars($s)` for
+     * `htmlspecialchars_decode(htmlspecialchars($s))`, which gives `$s` back
+     *
+     * @param array<int, Arg> $args
+     * @return array{non-empty-lowercase-string, FuncCall}|null
+     */
+    public static function getUndoneEncoding(
+        StatementsAnalyzer $statements_analyzer,
+        string $function_id,
+        array $args,
+    ): ?array {
+        $function_id = strtolower($function_id);
+        $encoding = isset(self::ENCODERS[$function_id])
+            ? ArgumentsAnalyzer::getArgByPositionOrName($args, 0, 'string')?->value
+            : null;
+
+        if (!$encoding instanceof FuncCall || !$encoding->name instanceof Name || $encoding->isFirstClassCallable()) {
+            return null;
+        }
+
+        $encoder_id = $statements_analyzer->codebase->functions->getCalledFunctionAmong(
+            $encoding->name,
+            $statements_analyzer,
+            self::ENCODERS[$function_id],
+        );
+        $encoder_args = $encoding->getArgs();
+
+        if ($encoder_id === null
+            || array_any($encoder_args, static fn(Arg $arg): bool => $arg->unpack)
+        ) {
+            return null;
+        }
+
+        // without double_encode, htmlspecialchars() leaves the `&lt;` of the string as it is
+        $double_encode = ArgumentsAnalyzer::getArgByPositionOrName($encoder_args, 3, 'double_encode')?->value;
+
+        if ($double_encode !== null
+            && (!$double_encode instanceof ConstFetch || strtolower($double_encode->name->toString()) !== 'true')
+        ) {
+            return null;
+        }
+
+        return [$encoder_id, $encoding];
+    }
+
+    /**
      * The type of the path of the decoded argument of a call, if not the one of any call of $function_id
      *
      * @param array<int, Arg> $args
@@ -160,6 +222,8 @@ final class DecodingCalls
         array $args,
         array $params,
     ): ?string {
+        $function_id = strtolower($function_id);
+
         if (!isset(self::PARAMS[$function_id])
             || array_any($args, static fn(Arg $arg): bool => $arg->unpack)
         ) {
@@ -306,12 +370,11 @@ final class DecodingCalls
     private static function getReplacements(?Union $search, ?Union $replace): array
     {
         $replacements = [];
+        $all_replacement_texts = self::getLiteralTexts($replace);
+        $replaces_by_position = $replace !== null && $replace->isArray();
 
         foreach (self::getLiteralTexts($search) as $position => $searched_texts) {
-            $replacement_texts = self::getLiteralTexts($replace);
-            $replacement_texts = $replace !== null && $replace->isArray()
-                ? $replacement_texts[$position] ?? []
-                : $replacement_texts[0] ?? [];
+            $replacement_texts = $all_replacement_texts[$replaces_by_position ? $position : 0] ?? [];
 
             foreach ($searched_texts as $searched) {
                 foreach ($replacement_texts as $replacement) {

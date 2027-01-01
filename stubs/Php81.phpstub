@@ -11,6 +11,13 @@ namespace {
         public function isEnum(): bool {}
     }
 
+    /** @psalm-immutable */
+    class ReflectionClassConstant implements Reflector
+    {
+        /** @return array|scalar|UnitEnum|null */
+        public function getValue(): mixed {}
+    }
+
     class ReflectionProperty implements Reflector
     {
         /**

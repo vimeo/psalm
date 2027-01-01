@@ -1,5 +1,6 @@
 <?php
 
+// @psalm-package-version ^2
 // The taints webmozart/assert 2 passes along: an assertion returns the value it is given (`@psalm-flow ($value) ->
 // return`), as do its nullOr*, all* and allNullOr* variants, and the assertions that aren't pure (e.g. those reading
 // the file system or looking up classes) are specialized per call (`@psalm-taint-specialize`), so that the taints of
@@ -492,7 +493,7 @@ class Assert
      *
      * @param string|callable():string $message
      *
-     * @return empty
+     * @return false|0|0.0|''|'0'|null|array{}
      *
      * @throws InvalidArgumentException
      *
@@ -2954,7 +2955,7 @@ trait Mixin
      *
      * @param string|callable():string $message
      *
-     * @return empty
+     * @return false|0|0.0|''|'0'|null|array{}
      *
      * @throws InvalidArgumentException
      *
@@ -2971,7 +2972,7 @@ trait Mixin
      *
      * @param string|callable():string $message
      *
-     * @return ($value is list ? list<empty> : ($value is array ? array<empty> : iterable<empty>))
+     * @return ($value is list ? list<false|0|0.0|''|'0'|null|array{}> : ($value is array ? array<false|0|0.0|''|'0'|null|array{}> : iterable<false|0|0.0|''|'0'|null|array{}>))
      *
      * @throws InvalidArgumentException
      *
@@ -2988,7 +2989,7 @@ trait Mixin
      *
      * @param string|callable():string $message
      *
-     * @return ($value is list ? list<empty|null> : ($value is array ? array<empty|null> : iterable<empty|null>))
+     * @return ($value is list ? list<false|0|0.0|''|'0'|null|array{}> : ($value is array ? array<false|0|0.0|''|'0'|null|array{}> : iterable<false|0|0.0|''|'0'|null|array{}>))
      *
      * @throws InvalidArgumentException
      *
@@ -6195,7 +6196,7 @@ trait Mixin
      * @psalm-pure
      *
      * @template T
-     * @psalm-assert iterable<array<string, T>|null> $array
+     * @psalm-assert iterable<non-empty-array<string, T>|null> $array
      *
      * @param iterable<array<string, T>|null> $array
      * @param string|callable():string        $message

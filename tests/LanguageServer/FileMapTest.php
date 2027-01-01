@@ -23,7 +23,7 @@ use function count;
 
 final class FileMapTest extends TestCase
 {
-    protected Codebase $codebase;
+    private Codebase $codebase;
 
     #[Override]
     public function setUp(): void
@@ -36,7 +36,7 @@ final class FileMapTest extends TestCase
 
         $providers = new Providers(
             $this->file_provider,
-            new ParserCacheProvider($config, '', CacheMode::Memory),
+            new ParserCacheProvider($config, CacheMode::Memory),
             null,
             null,
             new FileReferenceCacheProvider($config, '', CacheMode::Memory),
@@ -81,7 +81,7 @@ final class FileMapTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
         [ $type_map ] = $codebase->analyzer->getMapsForFile('somefile.php');
 
-        $this->assertTrue(!empty($type_map));
+        $this->assertNotEmpty($type_map);
 
         $codebase->file_provider->setOpenContents('somefile.php', '');
         $codebase->reloadFiles($this->project_analyzer, ['somefile.php']);
@@ -124,6 +124,94 @@ final class FileMapTest extends TestCase
             ],
             $type_map,
         );
+    }
+
+    public function testArrayMapPreservesEmptyArgumentType(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+            $empty = [];
+            $others = [1, 2];
+            array_map("max", $empty, $others);',
+        );
+
+        $codebase = $this->codebase;
+        $codebase->file_provider->openFile('somefile.php');
+        $codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
+        [, $type_map] = $codebase->analyzer->getMapsForFile('somefile.php');
+
+        // the second $empty
+        $this->assertSame('array<never, never>', $type_map[90][1] ?? null);
+    }
+
+    public function testAConstantIsReferencedByTheNameOfTheOneRead(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace App;
+
+                const OWN = 1;
+
+                echo OWN, PHP_EOL;',
+        );
+        $this->codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
+        [$reference_map] = $this->codebase->analyzer->getMapsForFile('somefile.php');
+
+        $this->assertSame(['App\OWN', 'PHP_EOL'], array_column($reference_map, 1));
+    }
+
+    public function testReferencesAreRecordedForLanguageServer(): void
+    {
+        $this->addReferencesFile();
+
+        [$reference_map] = $this->codebase->analyzer->getMapsForFile('somefile.php');
+        $references = array_column($reference_map, 1);
+
+        foreach (['ArrayAccess', 'Foo\I', 'Countable', 'ArrayObject', '$g', 'PHP_EOL', '$_GET'] as $reference) {
+            $this->assertContains($reference, $references);
+        }
+    }
+
+    public function testNoMapIsRecordedOutsideLanguageServer(): void
+    {
+        $this->codebase->store_node_types = false;
+
+        $this->addReferencesFile();
+
+        $this->assertSame([[], [], []], $this->codebase->analyzer->getMapsForFile('somefile.php'));
+        $this->assertSame([], $this->codebase->analyzer->getFileMaps());
+    }
+
+    private function addReferencesFile(): void
+    {
+        $this->codebase->config->throw_exception = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace Foo;
+
+                use ArrayAccess;
+
+                interface I {}
+
+                class A implements I {
+                    public function foo(?\ArrayObject $o): \Countable {
+                        global $g;
+                        echo \PHP_EOL;
+                        echo $_GET["a"];
+                        return $o ?? new \SplObjectStorage();
+                    }
+                }',
+        );
+
+        $this->codebase->file_provider->openFile('somefile.php');
+        $this->codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
     }
 
     public function testMapIsUpdatedAfterEditingMethod(): void
