@@ -638,6 +638,12 @@ function show_source($filename, bool $return = false) {}
 function php_strip_whitespace(string $filename) : string {}
 
 /**
+ * @psalm-pure
+ * @return non-empty-string
+ */
+function zend_version(): string {}
+
+/**
  * @param mixed $string
  * @return ($return is true ? string : bool)
  *
