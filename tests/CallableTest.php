@@ -11899,6 +11899,18 @@ final class CallableTest extends TestCase
                     takesValueCallable("bump");',
                 'error_message' => 'CallableByReferenceMismatch',
             ],
+            'byReferenceVariadicGivenWhereALaterParamIsAValueIsNotCallableWithValues' => [
+                'code' => '<?php
+                    /** @param Closure(int &$a, int $b): int $f */
+                    function take(Closure $f): int { $a = 1; return $f($a, 2); }
+
+                    function refs(int &...$xs): int { return count($xs); }
+
+                    take(refs(...));',
+                'error_message' => 'CallableByReferenceMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:26',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'stringNamingAFunctionForClosureParamOnly' => [
                 'code' => <<<'PHP'
                     <?php
