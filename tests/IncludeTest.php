@@ -4534,6 +4534,38 @@ final class IncludeTest extends TestCase
             'expected_issues' => [],
         ];
 
+        yield 'read by the file itself included by two files' => [
+            'files' => [
+                'inc.php' => '<?php
+                    echo $previous ?? "";
+                    $previous = "a";',
+                'main.php' => '<?php
+                    require __DIR__ . "/header.php";
+                    require __DIR__ . "/footer.php";',
+                'header.php' => '<?php
+                    require __DIR__ . "/inc.php";',
+                'footer.php' => '<?php
+                    require __DIR__ . "/inc.php";',
+            ],
+            'expected_issues' => [],
+        ];
+
+        yield 'not read again by a file two files include once' => [
+            'files' => [
+                'inc.php' => '<?php
+                    echo $previous ?? "";
+                    $previous = "a";',
+                'main.php' => '<?php
+                    require __DIR__ . "/header.php";
+                    require __DIR__ . "/footer.php";',
+                'header.php' => '<?php
+                    require_once __DIR__ . "/inc.php";',
+                'footer.php' => '<?php
+                    require_once __DIR__ . "/inc.php";',
+            ],
+            'expected_issues' => ['inc.php: UnusedVariable@3'],
+        ];
+
         yield 'not read again by a file included once' => [
             'files' => [
                 'inc.php' => '<?php

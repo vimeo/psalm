@@ -28,12 +28,13 @@ final class IncluderReads
 {
     /**
      * The scopes of each file that other files may share: the one of its top-level code, then those of the
-     * function-likes including files
+     * function-likes including files. Each has the variables it reads, true for any, and how many times it may run each
+     * file it includes: 0 for `include_once`, 2 in a loop.
      *
      * @var ?WeakMap<FileStorage, non-empty-list<array{
      *     reads: array<string, true>|true,
-     *     includes: array<string, bool>,
-     * }>> the variables each scope reads, true for any, and the files it includes, with whether it does so repeatedly
+     *     includes: array<string, int>,
+     * }>>
      */
     private static ?WeakMap $scopes = null;
 
@@ -56,6 +57,8 @@ final class IncluderReads
         $included_file_path_lc = strtolower($included_file_path);
         $included_file_storage = $file_storage_provider->get($included_file_path);
         $checked_files = [$included_file_path_lc => true];
+        $is_included_without_once = false;
+        $is_reached_again = false;
 
         foreach ($included_file_storage->required_by_file_paths as $includer_path) {
             if (!$file_storage_provider->has($includer_path)) {
@@ -76,57 +79,49 @@ final class IncluderReads
 
                 $checked_files[$file_path_lc] = true;
 
-                if (!$file_storage_provider->has($file_path)
-                    || self::fileMayRead(
-                        $codebase,
-                        $file_storage_provider->get($file_path),
-                        $included_file_storage,
-                        $var_id,
-                    )
+                if (!$file_storage_provider->has($file_path)) {
+                    return true;
+                }
+
+                $file_storage = $file_storage_provider->get($file_path);
+
+                if ($file_storage->has_dynamic_global
+                    || isset($file_storage->global_variables[substr($var_id, 1)])
                 ) {
                     return true;
                 }
-            }
-        }
 
-        return false;
-    }
+                foreach (self::getScopes($codebase, $file_storage) as $i => $scope) {
+                    $runs = null;
 
-    private static function fileMayRead(
-        Codebase $codebase,
-        FileStorage $file_storage,
-        FileStorage $included_file_storage,
-        string $var_id,
-    ): bool {
-        if ($file_storage->has_dynamic_global || isset($file_storage->global_variables[substr($var_id, 1)])) {
-            return true;
-        }
+                    foreach ($scope['includes'] as $path => $path_runs) {
+                        $path_lc = strtolower($path);
 
-        foreach (self::getScopes($codebase, $file_storage) as $i => ['reads' => $reads, 'includes' => $includes]) {
-            $includes_file = false;
+                        if ($path_lc === $included_file_path_lc) {
+                            $is_included_without_once = $is_included_without_once || $path_runs > 0;
+                        } elseif (!isset(
+                            $file_storage_provider->get($path)->required_file_paths[$included_file_path_lc],
+                        )) {
+                            continue;
+                        }
 
-            foreach ($includes as $file_path => $is_repeated) {
-                if (!self::leadsTo($codebase, $file_path, $included_file_storage)) {
-                    continue;
-                }
+                        $runs = ($runs ?? 0) + $path_runs;
+                    }
 
-                $includes_file = true;
+                    // a function-like that doesn't include the file has other variables
+                    if (($i === 0 || $runs !== null) && self::reads($scope['reads'], $var_id)) {
+                        return true;
+                    }
 
-                // the file may read what it left the time before
-                if ($is_repeated
-                    && self::reads(self::getScopes($codebase, $included_file_storage)[0]['reads'], $var_id)
-                ) {
-                    return true;
+                    $is_reached_again = $is_reached_again || ($runs !== null && $runs > 1);
                 }
             }
-
-            // a function-like that doesn't include the file has other variables
-            if (($i === 0 || $includes_file) && self::reads($reads, $var_id)) {
-                return true;
-            }
         }
 
-        return false;
+        // the file may read what it left the time before
+        return $is_reached_again
+            && $is_included_without_once
+            && self::reads(self::getScopes($codebase, $included_file_storage)[0]['reads'], $var_id);
     }
 
     /**
@@ -138,16 +133,8 @@ final class IncluderReads
         return $reads === true || isset($reads[$var_id]);
     }
 
-    private static function leadsTo(Codebase $codebase, string $file_path, FileStorage $included_file_storage): bool
-    {
-        $included_file_path_lc = strtolower($included_file_storage->file_path);
-
-        return strtolower($file_path) === $included_file_path_lc
-            || isset($codebase->file_storage_provider->get($file_path)->required_file_paths[$included_file_path_lc]);
-    }
-
     /**
-     * @return non-empty-list<array{reads: array<string, true>|true, includes: array<string, bool>}>
+     * @return non-empty-list<array{reads: array<string, true>|true, includes: array<string, int>}>
      */
     private static function getScopes(Codebase $codebase, FileStorage $file_storage): array
     {
@@ -155,7 +142,7 @@ final class IncluderReads
             /**
              * @var WeakMap<FileStorage, non-empty-list<array{
              *     reads: array<string, true>|true,
-             *     includes: array<string, bool>,
+             *     includes: array<string, int>,
              * }>>
              */
             self::$scopes = new WeakMap();
@@ -165,7 +152,7 @@ final class IncluderReads
     }
 
     /**
-     * @return non-empty-list<array{reads: array<string, true>|true, includes: array<string, bool>}>
+     * @return non-empty-list<array{reads: array<string, true>|true, includes: array<string, int>}>
      */
     private static function findScopes(Codebase $codebase, FileStorage $file_storage): array
     {
@@ -216,7 +203,7 @@ final class IncluderReads
     /**
      * @param array<PhpParser\Node\Stmt> $stmts
      * @param array<int, true> $includes_in_loops by object id
-     * @return array{reads: array<string, true>|true, includes: array<string, bool>}
+     * @return array{reads: array<string, true>|true, includes: array<string, int>}
      */
     private static function getScope(
         Codebase $codebase,
@@ -245,9 +232,11 @@ final class IncluderReads
                     continue;
                 }
 
-                $includes[$file_path] = !$is_once
-                    && (isset($includes[$file_path]) || isset($includes_in_loops[spl_object_id($include)]))
-                    || ($includes[$file_path] ?? false);
+                $includes[$file_path] = ($includes[$file_path] ?? 0) + match (true) {
+                    $is_once => 0,
+                    isset($includes_in_loops[spl_object_id($include)]) => 2,
+                    default => 1,
+                };
             }
         }
 
