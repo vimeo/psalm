@@ -15743,6 +15743,24 @@ final class FunctionTemplateTest extends TestCase
                     }',
                 'error_message' => 'InvalidArgument',
             ],
+            'invariantListOfClassStringsArgumentWithoutATemplateGivenAShape' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Inv {}
+
+                    /**
+                     * @template T
+                     * @param Inv<list<class-string>> $a
+                     * @param T $b
+                     */
+                    function take(Inv $a, $b): void {}
+
+                    /** @param Inv<list{class-string, class-string}> $a */
+                    function give(Inv $a): void {
+                        take($a, 1);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
             'recursiveCallGivenAConflictingReference' => [
                 'code' => '<?php
                     /** @template T */

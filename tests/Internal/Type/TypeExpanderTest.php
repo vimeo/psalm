@@ -307,14 +307,17 @@ final class TypeExpanderTest extends TestCase
         $this->scan('<?php
             /** @template T */
             class Box {}');
-        $type = Type::parseString('Box<int>');
-        $this->assertSame($type, $this->expand($type));
 
         $hook = new class implements AfterCodebasePopulatedInterface {
+            public static ?Union $type = null;
+
             #[Override]
             public static function afterCodebasePopulated(AfterCodebasePopulatedEvent $event): void
             {
-                $storage = $event->getCodebase()->classlike_storage_provider->get('Box');
+                $codebase = $event->getCodebase();
+                self::$type = TypeExpander::expandUnion($codebase, Type::parseString('Box<int>'), null, null, null);
+
+                $storage = $codebase->classlike_storage_provider->get('Box');
                 $storage->template_types['U'] = ['Box' => Type::getMixed()];
                 $storage->template_defaults['U'] = Type::getString();
             }
@@ -324,7 +327,8 @@ final class TypeExpanderTest extends TestCase
         $this->project_analyzer->checkPaths([self::getPath('somefile.php')]);
         ob_end_clean();
 
-        $this->assertSame('Box<int, string>', $this->expand($type)->getId());
+        $this->assertSame('Box<int>', $hook::$type?->getId());
+        $this->assertSame('Box<int, string>', $this->expand($hook::$type)->getId());
     }
 
     public function testExpandsANameLeftAsAClassWithoutTheConstantsAgain(): void
