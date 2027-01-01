@@ -22,6 +22,7 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\PropertyWrites;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Type\AtomicParts;
+use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TypeCombiner;
@@ -75,6 +76,7 @@ use function filter_var;
 use function is_int;
 use function is_string;
 use function preg_match;
+use function strtolower;
 use function substr;
 
 use const FILTER_VALIDATE_INT;
@@ -150,6 +152,17 @@ final class ArrayAnalyzer
         if ($shape_creation_infos !== null) {
             $array_type = self::getShapeArrayType($statements_analyzer, $shape_creation_infos, $stmt, $codebase)
                 ?? $array_type;
+        }
+
+        // a pair naming a method that a method_exists() or is_callable() check holding here proves is callable
+        if ($array_type instanceof TKeyedArray
+            && isset($array_type->properties[1])
+            && CallableTypeComparator::isLiteralPairOfNoMethod($codebase, $array_type)
+            && isset($context->phantom_functions[
+                '::' . strtolower($array_type->properties[1]->getSingleStringLiteral()->value)
+            ])
+        ) {
+            $array_type = $array_type->setIsCallable(true);
         }
 
         $statements_analyzer->node_data->setType(
