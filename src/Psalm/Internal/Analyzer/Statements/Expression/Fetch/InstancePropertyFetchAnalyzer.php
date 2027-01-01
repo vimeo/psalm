@@ -679,6 +679,18 @@ final class InstancePropertyFetchAnalyzer
             $context->vars_in_scope[$var_id] = $stmt_type;
         }
 
+        $prop_name = self::getPropertyName($statements_analyzer, $stmt);
+        $stmt_var_type = $statements_analyzer->node_data->getType($stmt->var);
+
+        if ($prop_name !== null && $stmt_var_type !== null) {
+            $stmt_type = AtomicPropertyFetchAnalyzer::narrowToEnumCases(
+                $statements_analyzer->codebase,
+                $stmt_type,
+                $stmt_var_type,
+                $prop_name,
+            );
+        }
+
         $was_initialized = $stmt_type->initialized;
 
         // we don't need to check anything
@@ -687,9 +699,6 @@ final class InstancePropertyFetchAnalyzer
         $statements_analyzer->countMixed($context, false);
 
         self::addNodeType($statements_analyzer, $stmt, $context, $stmt_type);
-
-        $prop_name = self::getPropertyName($statements_analyzer, $stmt);
-        $stmt_var_type = $statements_analyzer->node_data->getType($stmt->var);
 
         if ($prop_name !== null && $stmt_var_type !== null) {
             $object_types = self::getObjects($stmt_var_type);

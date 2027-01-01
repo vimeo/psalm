@@ -1540,6 +1540,43 @@ final class AtomicPropertyFetchAnalyzer
     }
 
     /**
+     * What is known of the `value` or `name` of an enum that was narrowed to some of its cases since it was read
+     */
+    public static function narrowToEnumCases(
+        Codebase $codebase,
+        Union $type,
+        Union $stmt_var_type,
+        string $prop_name,
+    ): Union {
+        if ($prop_name !== 'value' && $prop_name !== 'name') {
+            return $type;
+        }
+
+        $case_types = [];
+
+        foreach ($stmt_var_type->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type instanceof TEnumCase) {
+                return $type;
+            }
+
+            $case = $codebase->classlike_storage_provider->get($atomic_type->value)
+                ->enum_cases[$atomic_type->case_name] ?? null;
+
+            if ($case === null) {
+                return $type;
+            }
+
+            $case_types[] = $prop_name === 'name'
+                ? Type::getAtomicStringFromLiteral($atomic_type->case_name)
+                : $case->getValueType($codebase->classlikes);
+        }
+
+        $narrowed_type = Type::intersectUnionTypes($type, new Union($case_types), $codebase);
+
+        return $narrowed_type === null ? $type : $type->setTypes($narrowed_type->getAtomicTypes());
+    }
+
+    /**
      * The type of an enum's `value` or `name` fetch is that of every part of the receiver together. A part that is
      * mixed already has its own fetch reported, and its type must not make the enum's value mixed too.
      *
