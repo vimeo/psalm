@@ -25,7 +25,6 @@ use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\MixinLookup;
-use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\TemplateResult;
@@ -891,11 +890,12 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
         $cased_method_id = $fq_class_name . '::' . $stmt->name->name;
 
-        // in the body of an inherited method analyzed for a class inheriting it, `$this` is an object of that class
+        // not an object of a class extending this one, narrowed to it or as the body of an inherited method is analyzed
+        // for it: the method that runs is that of its class
         if ($lhs_var_id === '$this'
             && $context->self
             && $fq_class_name !== $context->self
-            && DataFlowNode::$body_suffix === null
+            && !$codebase->classExtends($fq_class_name, $context->self)
             && $codebase->methodExists(
                 new MethodIdentifier($context->self, $method_name_lc),
             )

@@ -202,6 +202,74 @@ final class TaintFlowGraphTest extends TestCase
     }
 
     /**
+     * The calls of a method and its body share its return node, which must be the same whichever file adds it.
+     *
+     * @param array<string, string> $files
+     */
+    #[DataProvider('providerCallsSharingAReturnNode')]
+    public function testReturnNodesAreTheSameInEveryFile(array $files): void
+    {
+        $forward = $this->analyzeWithMergeOrder($files, false);
+
+        $this->assertNotEmpty($forward);
+        $this->assertSame($forward, $this->analyzeWithMergeOrder($files, true));
+    }
+
+    /**
+     * @return iterable<string, array{array<string, string>}>
+     * @psalm-pure
+     */
+    public static function providerCallsSharingAReturnNode(): iterable
+    {
+        yield 'methodCalledInAnotherCase' => [[
+            'Preview.php' => '<?php
+                class Preview {
+                    public string $type = "";
+                    /** @psalm-impure */
+                    public function getMimeType(): string { return $this->type; }
+                }
+                function fill(Preview $preview): void { $preview->type = (string) $_GET["type"]; }',
+            'show.php' => '<?php
+                function show(Preview $preview): void { echo $preview->getMimetype(); }',
+        ]];
+
+        yield 'thisNarrowedToASubclassOverridingTheMethod' => [[
+            'Container.php' => '<?php
+                class Container {
+                    public function get(): string { return $this->resolve(); }
+                    public function make(): string { return $this instanceof Application ? $this->resolve() : ""; }
+                    /** @psalm-impure */
+                    protected function resolve(): string { return (string) $_GET["id"]; }
+                }',
+            'Application.php' => '<?php
+                class Application extends Container {
+                    /** @psalm-impure */
+                    protected function resolve(): string { return parent::resolve(); }
+                }',
+            'show.php' => '<?php
+                function show(Application $app): void { echo $app->make(); }',
+        ]];
+
+        yield 'aliasOfAMethodOfATraitTheClassHasAnotherOf' => [[
+            'macro.php' => '<?php
+                class Child extends Relation {}
+                function macro(Child $child): void { echo $child->readMacro(); }',
+            'Relation.php' => '<?php
+                trait Macroable {
+                    /** @psalm-impure */
+                    public function read(): string { return (string) $_GET["macro"]; }
+                }
+                class Relation {
+                    use Macroable { read as readMacro; }
+                    /** @psalm-impure */
+                    public function read(): string { return (string) $_GET["id"]; }
+                }',
+            'show.php' => '<?php
+                function show(Relation $relation): void { echo $relation->read(); }',
+        ]];
+    }
+
+    /**
      * Analyzes the files of each worker into a graph of its own, one after another, merges the graphs and returns
      * the taint issues with their lines.
      *

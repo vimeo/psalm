@@ -18651,6 +18651,58 @@ final class TaintTest extends TestCase
                     echo $format("safe");',
                 'php_version' => '8.1',
             ],
+            'dontTaintAPrivateMethodCalledOnASubclassWithAMethodOfTheSameName' => [
+                'code' => '<?php
+                    class A {
+                        public static function run(B $b): void { echo $b->m(); }
+                        /** @psalm-impure */
+                        private function m(): string { return "safe"; }
+                    }
+
+                    class B extends A {
+                        /** @psalm-impure */
+                        public function m(): string { return (string) $_GET["a"]; }
+                    }
+
+                    A::run(new B());',
+            ],
+            'dontTaintAMethodOfATraitCalledByItsAliasOnASubclass' => [
+                'code' => '<?php
+                    trait Macroable {
+                        /** @psalm-impure */
+                        public function read(): string { return "safe"; }
+                    }
+
+                    class Relation {
+                        use Macroable { read as readMacro; }
+
+                        /** @psalm-impure */
+                        public function read(): string { return (string) $_GET["a"]; }
+                    }
+
+                    class Child extends Relation {}
+
+                    echo (new Child())->readMacro();',
+            ],
+            'dontTaintAMethodCalledOnThisNarrowedToASubclassOverridingIt' => [
+                'code' => '<?php
+                    class A {
+                        public function run(): void {
+                            if ($this instanceof B) {
+                                echo $this->m();
+                            }
+                        }
+                        /** @psalm-impure */
+                        public function m(): string { return (string) $_GET["a"]; }
+                    }
+
+                    class B extends A {
+                        /** @psalm-impure */
+                        public function m(): string { return "safe"; }
+                    }
+
+                    (new B())->run();',
+            ],
             'dontTaintTheOverridesOfSiblingsThroughACallOfTheParentMethod' => [
                 'code' => '<?php // --taint-analysis
                     abstract class Mapper {
