@@ -480,13 +480,15 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
             $array_type = $array_arg ? $statements_source->node_data->getType($array_arg->value) : null;
             $arrays = $array_type ? ArrayMapReturnTypeProvider::getArrays($statements_source, $array_type) : null;
 
-            // the callback is not called on a value that is never an array
-            if ($array_type && !$arrays) {
+            // the callback is not called on a value that is never an array, nor without elements
+            if ($array_type
+                && (!$arrays || ($arrays->isEmptyArray() && !$arrays->possibly_filled_by_include))
+            ) {
                 return $type;
             }
 
-            // the values, or an array that is not a variable (a call) or that may be something else, are stood in for
-            // by a variable holding them, whose offsets the callback is asserted on
+            // the values, or an array that is not a variable (a call) or that may be something other than an array, are
+            // stood in for by a variable holding them, whose offsets the callback is asserted on
             if ($called_array_arg === null || $array_var_id === null || $arrays !== $array_type) {
                 $fake_array_var_name = "__fake_{$fake_var_discriminator}_array_var__";
                 $array_var_id = '$' . $fake_array_var_name;

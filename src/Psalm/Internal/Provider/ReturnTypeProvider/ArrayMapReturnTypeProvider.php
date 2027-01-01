@@ -160,7 +160,10 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             [],
         );
 
-        return $arrays->isNever() ? null : $arrays->setParentNodes($type->parent_nodes);
+        return $arrays->isNever() ? null : $arrays->setProperties([
+            'parent_nodes' => $type->parent_nodes,
+            'possibly_filled_by_include' => $type->possibly_filled_by_include,
+        ]);
     }
 
     /**
@@ -1016,8 +1019,9 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
         // graph nodes built from them) are the same across runs and threads.
         $fake_var_discriminator = $function_call_arg->getStartFilePos();
 
-        // an argument that may be something else than an array is stood in for by a variable holding its arrays
+        // an argument that may be something other than an array is stood in for by a variable holding its arrays
         $array_vars = [];
+        $original_array_args = $array_args;
 
         foreach ($array_args as $i => $array_arg) {
             $array_type = $array_arg->unpack ? null : $statements_source->node_data->getType($array_arg->value);
@@ -1037,12 +1041,19 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             $array_vars['$' . $array_var_name] = $arrays;
             self::recordArray($statements_source->getFilePath(), $array_var_discriminator, $array_arg->value);
 
-            $array_args[$i] = new VirtualArg(
-                new VirtualVariable($array_var_name, $array_arg->value->getAttributes()),
-                false,
-                false,
-                $array_arg->getAttributes(),
-            );
+            $array_var = new VirtualVariable($array_var_name, $array_arg->value->getAttributes());
+            // createFakeCall() pads an empty array with null
+            $statements_source->node_data->setType($array_var, $arrays);
+            $array_args[$i] = new VirtualArg($array_var, false, false, $array_arg->getAttributes());
+        }
+
+        // the callback is not called without elements
+        if (array_all(
+            $array_args,
+            static fn(PhpParser\Node\Arg $arg): bool => !$arg->unpack
+                && self::isKnownEmptyArray($statements_source->node_data->getType($arg->value)),
+        )) {
+            return Type::getNever();
         }
 
         $context->vars_in_scope += $array_vars;
@@ -1117,9 +1128,12 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
         // The synthetic padding variables share the original arguments' source locations.
         $codebase = $statements_source->codebase;
         if ($codebase->store_node_types && !$context->collect_initializations) {
-            foreach ($array_args as $array_arg) {
+            foreach ($original_array_args as $i => $array_arg) {
                 $array_type = $statements_source->node_data->getType($array_arg->value);
-                if (!$array_arg->unpack && self::isKnownEmptyArray($array_type)) {
+                if ($array_type !== null
+                    && !$array_arg->unpack
+                    && self::isKnownEmptyArray($statements_source->node_data->getType($array_args[$i]->value))
+                ) {
                     $codebase->analyzer->addNodeType(
                         $statements_source->getFilePath(),
                         $array_arg->value,
