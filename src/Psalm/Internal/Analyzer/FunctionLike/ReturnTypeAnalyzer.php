@@ -33,6 +33,7 @@ use Psalm\Internal\Analyzer\Statements\TypeMismatch\TypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\FileManipulation\FunctionDocblockManipulator;
+use Psalm\Internal\PhpVisitor\ReturnVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -73,6 +74,7 @@ use Psalm\Type\Union;
 
 use function array_any;
 use function array_diff;
+use function array_diff_key;
 use function array_filter;
 use function array_values;
 use function count;
@@ -542,11 +544,39 @@ final class ReturnTypeAnalyzer
         }
 
         // Psalter can be given a path with ignored files, and a method may come from an ignored trait
-        $write_return_type = static fn(
+        $write_return_type = static function (
             Union $type,
             bool $docblock_only = false,
-        ): bool => $codebase->config->mustBeIgnored($source->getFilePath())
-            || self::addOrUpdateReturnType(
+        ) use (
+            $codebase,
+            $function,
+            $function_like_storage,
+            $function_stmts,
+            $has_yield,
+            $project_analyzer,
+            $source,
+            $unsafe_return_type,
+        ): bool {
+            if ($codebase->config->mustBeIgnored($source->getFilePath())) {
+                return true;
+            }
+
+            // PHP checks the returns that are never reached too. One with a value often means that a wrong docblock
+            // elsewhere makes it unreachable, so void and never are not written in the docblock either.
+            if (!$has_yield) {
+                $returns = ReturnVisitor::visit($function_stmts);
+
+                if ($returns->returns_a_value
+                    // PHP accepts never for an arrow function, whose body is a return here
+                    && ($type->isVoid() || ($type->isNever() && !$function instanceof ArrowFunction))
+                ) {
+                    return false;
+                }
+
+                $docblock_only = $docblock_only || ($returns->returns_without_value && !$type->isVoid());
+            }
+
+            return self::addOrUpdateReturnType(
                 $function,
                 $project_analyzer,
                 $type,
@@ -554,6 +584,7 @@ final class ReturnTypeAnalyzer
                 $docblock_only || self::isDocblockOnlyFix($project_analyzer, $unsafe_return_type, $type),
                 $function_like_storage,
             );
+        };
 
         if (!$return_type) {
             if ($function instanceof Closure || $function instanceof ArrowFunction) {
@@ -1495,7 +1526,8 @@ final class ReturnTypeAnalyzer
 
     /**
      * @param Closure|Function_|ClassMethod|ArrowFunction $function
-     * @return bool false if PHP would not load the class with the type, which is not written then
+     * @return bool false if the type is not written: PHP would not load the class with it, or it names a class that
+     *              does not exist and contradicts the native type
      */
     private static function addOrUpdateReturnType(
         FunctionLike $function,
@@ -1542,6 +1574,16 @@ final class ReturnTypeAnalyzer
                 $codebase->analysis_php_version_id,
             );
 
+            $names_missing_class = $php_type !== null && self::namesMissingClass(
+                $codebase,
+                self::getNativeType($codebase, $inferred_return_type, $fqcln),
+                $signature_return_type,
+            );
+
+            if ($names_missing_class) {
+                $php_type = null;
+            }
+
             // an empty string removes the native type
             if ($php_type === null
                 && !self::isAcceptedAsIs(
@@ -1551,6 +1593,10 @@ final class ReturnTypeAnalyzer
                     $source,
                 )
             ) {
+                if ($names_missing_class && $signature_return_type !== null) {
+                    return false;
+                }
+
                 $php_type = '';
             }
 
@@ -1661,6 +1707,47 @@ final class ReturnTypeAnalyzer
             TypeTokenizer::getFullyQualifiedTokens($php_type, new Aliases()),
             $codebase->analysis_php_version_id,
         );
+    }
+
+    /**
+     * Whether the native type $type names a class that does not exist, as `number` in a docblock does, and that the
+     * current native type $signature_type does not name
+     */
+    public static function namesMissingClass(Codebase $codebase, Union $type, ?Union $signature_type = null): bool
+    {
+        $classes = array_diff_key(
+            self::getClassNames($type),
+            ['self' => true, 'static' => true],
+            $signature_type === null ? [] : self::getClassNames($signature_type),
+        );
+
+        return array_any(
+            $classes,
+            static fn(string $class): bool => !$codebase->classlikes->classOrInterfaceOrEnumExists($class),
+        );
+    }
+
+    /**
+     * @return array<lowercase-string, string>
+     * @psalm-pure
+     */
+    private static function getClassNames(Union $native_type): array
+    {
+        $classes = [];
+
+        foreach ($native_type->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type instanceof TNamedObject) {
+                continue;
+            }
+
+            foreach ([$atomic_type, ...array_values($atomic_type->extra_types)] as $part) {
+                if ($part instanceof TNamedObject) {
+                    $classes[strtolower($part->value)] = $part->value;
+                }
+            }
+        }
+
+        return $classes;
     }
 
     /**
