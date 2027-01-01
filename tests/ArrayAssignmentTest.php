@@ -5634,6 +5634,125 @@ final class ArrayAssignmentTest extends TestCase
                         /** @psalm-check-type-exact $a = list{array{x: list{"z"}|non-empty-string, y?: int}} */;
                     }',
             ],
+            'nestedWriteUnderOneOfSeveralKeysCanCreateAnArrayUnderAnOptionalStringKey' => [
+                'code' => '<?php
+                    /**
+                     * @param array{x?: string} $a
+                     * @param "x"|"y" $k
+                     */
+                    function f(array $a, string $k): string {
+                        $a[$k][0] = "z";
+                        if (isset($a["x"]) && is_array($a["x"])) {
+                            return "array";
+                        }
+                        return "no";
+                    }',
+            ],
+            'nestedWriteUnderOneOfSeveralKeysCreatesOnlyTheItemWrittenInEachDisjointShape' => [
+                'code' => '<?php
+                    /**
+                     * @param array{t: 1, x: string}|array{t: 2} $a
+                     * @param "x"|"y" $k
+                     */
+                    function f(array $a, string $k): void {
+                        $a[$k][0] = "z";
+                        /** @psalm-check-type-exact $a = array{t: 1, x: string, y?: list{"z"}}|array{t: 2, x?: list{"z"}, y?: list{"z"}} */;
+                    }',
+            ],
+            'nestedCharacterWriteUnderOneOfSeveralExistingKeysKeepsStringItems' => [
+                'code' => '<?php
+                    /**
+                     * @param array{x: string, y: string} $a
+                     * @param "x"|"y" $k
+                     */
+                    function f(array $a, string $k): string {
+                        $a[$k][0] = "z";
+                        return $a["x"] . $a["y"];
+                    }',
+            ],
+            'nestedCharacterWriteUnderAnIteratedOptionalKeyKeepsStringItems' => [
+                'code' => '<?php
+                    /**
+                     * @param array{x?: string, y?: string} $a
+                     */
+                    function f(array $a): string {
+                        foreach ($a as $k => $_) {
+                            $a[$k][0] = "z";
+                        }
+                        return $a["x"] ?? "";
+                    }
+
+                    /** @param array{x: string}|array{y: string} $a */
+                    function disjoint(array $a): string {
+                        foreach ($a as $k => $_) {
+                            $a[$k][0] = "z";
+                        }
+                        return ($a["x"] ?? "") . ($a["y"] ?? "");
+                    }',
+            ],
+            'nestedWriteUnderOneOfSeveralKeysIteratedFromAnotherArrayCanCreateTheItem' => [
+                'code' => '<?php
+                    /**
+                     * @param array{x?: string, y?: string} $a
+                     * @param list<"x"|"y"> $keys
+                     */
+                    function f(array $a, array $keys): string {
+                        foreach ($keys as $k) {
+                            $a[$k][0] = "z";
+                        }
+                        if (isset($a["x"]) && is_array($a["x"])) {
+                            return "array";
+                        }
+                        return "no";
+                    }',
+            ],
+            'nestedWriteUnderOneOfSeveralRemovedIterationKeysCanCreateTheItem' => [
+                'code' => '<?php
+                    /** @param array{x?: string, y?: string} $a */
+                    function f(array $a): string {
+                        foreach ($a as $k => $_) {
+                            unset($a[$k]);
+                            $a[$k][0] = "z";
+                        }
+                        if (isset($a["x"]) && is_array($a["x"])) {
+                            return "array";
+                        }
+                        return "no";
+                    }',
+            ],
+            'nestedWriteUnderOneOfSeveralReassignedIterationKeysCanCreateTheItem' => [
+                'code' => '<?php
+                    /** @param array{x?: string, y?: string} $a */
+                    function f(array $a): string {
+                        foreach ($a as $k => $_) {
+                            $k = rand(0, 1) ? "x" : "y";
+                            $a[$k][0] = "z";
+                        }
+                        if (isset($a["x"]) && is_array($a["x"])) {
+                            return "array";
+                        }
+                        return "no";
+                    }',
+            ],
+            'nestedWriteUnderAnOuterReassignedIterationKeyCanCreateTheItem' => [
+                'code' => '<?php
+                    /**
+                     * @param array{x?: string, y?: string} $a
+                     * @param list<int> $iterations
+                     */
+                    function f(array $a, array $iterations): string {
+                        foreach ($a as $k => $_) {
+                            $k = rand(0, 1) ? "x" : "y";
+                            foreach ($iterations as $i) {
+                                $a[$k][0] = "z";
+                            }
+                        }
+                        if (isset($a["x"]) && is_array($a["x"])) {
+                            return "array";
+                        }
+                        return "no";
+                    }',
+            ],
             'nestedWriteUnderAKeyEachDisjointShapeHasWritesTheItems' => [
                 'code' => '<?php
                     /** @param array{t: 1, x: array{k: int}}|array{t: 2, x: array{k: string}} $a */

@@ -348,44 +348,16 @@ final class ForeachAnalyzer
             IssueBuffer::startRecording();
         }
 
-        self::releaseValueVariable($statements_analyzer, $stmt, $value_type, $context, $foreach_context);
-
-        self::markDestructuredKeysChangedByLoop($statements_analyzer, $stmt, $foreach_context);
-
-        // PHP evaluates the iterated expression once, and it is analysed already
-        $statements_analyzer->node_data->markEvaluated([$stmt->expr]);
-
-        try {
-            AssignmentAnalyzer::analyze(
-                $statements_analyzer,
-                $stmt->valueVar,
-                $stmt->expr,
-                $value_type,
-                $foreach_context,
-                $doc_comment,
-                // the @var of another variable is checked before the iterated expression
-                AssignmentAnalyzer::getTargetVarIds($statements_analyzer, $stmt->valueVar),
-            );
-        } finally {
-            $statements_analyzer->node_data->unmarkEvaluated([$stmt->expr]);
-        }
-
-        self::bindToAnItem($statements_analyzer, $stmt, $var_id, $context, $foreach_context);
-
-        // PHP evaluates the iterated expression once, before it assigns the value and then a key of the same name
-        if ($stmt->keyVar) {
-            $key_type ??= Type::getMixed();
-
-            AssignmentAnalyzer::analyze(
-                $statements_analyzer,
-                $stmt->keyVar,
-                null,
-                $key_type,
-                $foreach_context,
-                $doc_comment,
-                AssignmentAnalyzer::getTargetVarIds($statements_analyzer, $stmt->keyVar),
-            );
-        }
+        self::assignIterationVariables(
+            $statements_analyzer,
+            $stmt,
+            $value_type,
+            $key_type,
+            $var_id,
+            $context,
+            $foreach_context,
+            $doc_comment,
+        );
 
         self::applyVarCommentsOfAssignedVars($statements_analyzer, $var_comments, $foreach_context);
 
@@ -396,12 +368,14 @@ final class ForeachAnalyzer
             $foreach_context,
         );
 
-        $loop_scope = new LoopScope($foreach_context, $context);
-        $loop_scope->body_start = ($stmt->keyVar ?? $stmt->valueVar)->getStartFilePos();
-        $loop_scope->iteration_var_ids = AssignmentAnalyzer::getTargetVarIds($statements_analyzer, $stmt->valueVar)
-            + ($stmt->keyVar ? AssignmentAnalyzer::getTargetVarIds($statements_analyzer, $stmt->keyVar) : []);
-
-        $loop_scope->protected_var_ids = $context->protected_var_ids;
+        $loop_scope = self::createLoopScope(
+            $statements_analyzer,
+            $stmt,
+            $foreach_context,
+            $context,
+            $var_id,
+            $iterator_type,
+        );
 
         $stmt->setAttribute('alwaysEntered', $iterator_type !== null && $always_non_empty_array);
 
@@ -452,6 +426,86 @@ final class ForeachAnalyzer
         );
 
         return null;
+    }
+
+    private static function assignIterationVariables(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Stmt\Foreach_ $stmt,
+        Union $value_type,
+        ?Union $key_type,
+        ?string $var_id,
+        Context $context,
+        Context $foreach_context,
+        ?PhpParser\Comment\Doc $doc_comment,
+    ): void {
+        self::releaseValueVariable($statements_analyzer, $stmt, $value_type, $context, $foreach_context);
+
+        self::markDestructuredKeysChangedByLoop($statements_analyzer, $stmt, $foreach_context);
+
+        // PHP evaluates the iterated expression once, and it is analysed already
+        $statements_analyzer->node_data->markEvaluated([$stmt->expr]);
+
+        try {
+            AssignmentAnalyzer::analyze(
+                $statements_analyzer,
+                $stmt->valueVar,
+                $stmt->expr,
+                $value_type,
+                $foreach_context,
+                $doc_comment,
+                // the @var of another variable is checked before the iterated expression
+                AssignmentAnalyzer::getTargetVarIds($statements_analyzer, $stmt->valueVar),
+            );
+        } finally {
+            $statements_analyzer->node_data->unmarkEvaluated([$stmt->expr]);
+        }
+
+        self::bindToAnItem($statements_analyzer, $stmt, $var_id, $context, $foreach_context);
+
+        // The key is written after the value, including when both use the same variable.
+        if ($stmt->keyVar !== null) {
+            AssignmentAnalyzer::analyze(
+                $statements_analyzer,
+                $stmt->keyVar,
+                null,
+                $key_type ?? Type::getMixed(),
+                $foreach_context,
+                $doc_comment,
+                AssignmentAnalyzer::getTargetVarIds($statements_analyzer, $stmt->keyVar),
+            );
+        }
+    }
+
+    private static function createLoopScope(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Stmt\Foreach_ $stmt,
+        Context $foreach_context,
+        Context $context,
+        ?string $var_id,
+        ?Union $iterator_type,
+    ): LoopScope {
+        $loop_scope = new LoopScope($foreach_context, $context);
+        $loop_scope->body_start = ($stmt->keyVar ?? $stmt->valueVar)->getStartFilePos();
+        $loop_scope->iteration_var_ids = AssignmentAnalyzer::getTargetVarIds($statements_analyzer, $stmt->valueVar)
+            + ($stmt->keyVar ? AssignmentAnalyzer::getTargetVarIds($statements_analyzer, $stmt->keyVar) : []);
+
+        $key_var_id = self::getPlainVarId($stmt->keyVar);
+        if ($var_id !== null
+            && $key_var_id !== null
+            && $iterator_type?->isArray()
+            && isset($foreach_context->list_key_bound_lists[$var_id])
+            && !isset($loop_scope->iteration_var_ids[$var_id])
+        ) {
+            $loop_scope->iterated_array_key = [
+                $var_id,
+                $key_var_id,
+                $foreach_context->parent_remove_vars['#keys ' . $var_id] ?? null,
+            ];
+        }
+
+        $loop_scope->protected_var_ids = $context->protected_var_ids;
+
+        return $loop_scope;
     }
 
     /**

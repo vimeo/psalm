@@ -58,6 +58,13 @@ final class LoopScope
     public array $iteration_var_ids = [];
 
     /**
+     * The array and its key variable in a foreach, with the stamp that tracks removal of the array's keys.
+     *
+     * @var array{string, string, int|null}|null
+     */
+    public ?array $iterated_array_key = null;
+
+    /**
      * The latest stamps (see Context::$parent_remove_vars) of the variables changed before a `break` or `continue`
      *
      * @var array<string, int>
