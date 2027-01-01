@@ -19,18 +19,14 @@ use Psalm\Internal\CacheMode;
 use Psalm\Internal\CliUtils;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\ReferenceMapGenerator;
-use Psalm\Internal\Composer;
 use Psalm\Internal\Deadline;
 use Psalm\Internal\ErrorHandler;
 use Psalm\Internal\Fork\ThreadCount;
 use Psalm\Internal\IncludeCollector;
+use Psalm\Internal\Init\NewConfig;
 use Psalm\Internal\Mcp\ProcessGroup;
 use Psalm\Internal\Perf;
-use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
 use Psalm\Internal\Provider\FileProvider;
-use Psalm\Internal\Provider\FileReferenceCacheProvider;
-use Psalm\Internal\Provider\FileStorageCacheProvider;
-use Psalm\Internal\Provider\ParserCacheProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\Stubs\Generator\StubsGenerator;
 use Psalm\Internal\Testing\TestRun;
@@ -45,10 +41,12 @@ use Psalm\Report;
 use Psalm\Report\ReportOptions;
 use ReflectionClass;
 use RuntimeException;
+use SimpleXMLElement;
 use Symfony\Component\Filesystem\Exception\IOException;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Filesystem\Path;
 use Throwable;
+use UnexpectedValueException;
 
 use function array_filter;
 use function array_key_exists;
@@ -88,6 +86,7 @@ use function number_format;
 use function opcache_get_status;
 use function parse_url;
 use function preg_match;
+use function preg_replace;
 use function realpath;
 use function setlocale;
 use function sort;
@@ -105,6 +104,7 @@ use const PHP_EOL;
 use const PHP_URL_SCHEME;
 use const PHP_VERSION;
 use const STDERR;
+use const STDOUT;
 
 // phpcs:disable PSR1.Files.SideEffects
 
@@ -117,6 +117,7 @@ require_once __DIR__ . '/../../IssueBuffer.php';
 require_once __DIR__ . '/../../Report.php';
 require_once __DIR__ . '/IdeDetector.php';
 require_once __DIR__ . '/OverlayExitGuard.php';
+require_once __DIR__ . '/TestExitGuard.php';
 require_once __DIR__ . '/../Perf/Collector.php';
 require_once __DIR__ . '/../Mcp/ProcessGroup.php';
 
@@ -227,7 +228,7 @@ final class Psalm
         ErrorHandler::install($argv);
 
         $overlay_mode = OverlayExitGuard::installIfRequested($argv);
-        // overlay paths are relative to where psalm was started, before it changes to the project root
+        // where psalm was started, before it changes to the project root: overlay paths are relative to it
         $overlay_cwd = (string) getcwd();
 
         $args = array_slice($argv, 1);
@@ -290,6 +291,11 @@ final class Psalm
             exit(1);
         }
 
+        if (isset($options['f'], $options['i'])) {
+            fwrite(STDERR, '-f cannot be combined with --init, which analyzes the whole project' . PHP_EOL);
+            exit(1);
+        }
+
         if (array_key_exists('h', $options)) {
             echo self::getHelpText();
             exit;
@@ -301,6 +307,8 @@ final class Psalm
             self::explainIssue($options['explain']);
         }
 
+        self::rejectTestOptions($options, $args);
+
         $current_dir = CliUtils::getCurrentDir($options);
 
         if (array_key_exists('init-ci', $options)) {
@@ -311,6 +319,8 @@ final class Psalm
         $path_to_config = CliUtils::getPathToConfig($options);
 
         $vendor_dir = CliUtils::getVendorDir($current_dir);
+
+        self::armTestExitGuard($options);
 
         // capture environment before registering autoloader (it may destroy it)
         IssueBuffer::captureServer($_SERVER);
@@ -335,7 +345,7 @@ final class Psalm
 
         Perf\Collector::step('config');
 
-        [$config, $init_source_dir] = self::initConfig(
+        [$config, $new_config] = self::initConfig(
             $current_dir,
             $args,
             $vendor_dir,
@@ -380,34 +390,31 @@ final class Psalm
 
         if (isset($options['set-baseline'])) {
             if (is_array($options['set-baseline'])) {
-                fwrite(STDERR, 'Only one baseline file can be created at a time' . PHP_EOL);
-                exit(1);
+                CliUtils::rejectUsage('Only one baseline file can be created at a time');
             }
 
             if (!$config->allow_add_baseline_entries) {
-                fwrite(
-                    STDERR,
+                CliUtils::rejectUsage(
                     'Cannot create the baseline: the config sets allowAddBaselineEntries="false". Fix the issues'
-                        . ' instead; --update-baseline removes the fixed ones from the baseline' . PHP_EOL,
+                        . ' instead; --update-baseline removes the fixed ones from the baseline',
                 );
-                exit(1);
             }
         }
 
         // creating or updating the baseline is maintenance, so it doesn't check the type coverage
         if (isset($options['set-baseline']) || isset($options['update-baseline'])) {
             if ($min_type_coverage !== null) {
-                fwrite(
-                    STDERR,
-                    'Cannot check the minimum type coverage when creating or updating the baseline' . PHP_EOL,
-                );
-                exit(1);
+                CliUtils::rejectUsage('Cannot check the minimum type coverage when creating or updating the baseline');
             }
 
             $config->min_type_coverage = null;
         }
 
-        $paths_to_check = CliUtils::getPathsToCheck($options['f'] ?? null, !$overlay_mode);
+        // the arguments of --init are its source directory and level: checking them as paths would skip the checks
+        // that need the whole project, and `.` would analyze vendor/
+        $paths_to_check = isset($options['i'])
+            ? null
+            : CliUtils::getPathsToCheck($options['f'] ?? null, !$overlay_mode);
 
         if ($overlay_mode && $paths_to_check !== null) {
             OverlayExitGuard::fail(
@@ -416,11 +423,10 @@ final class Psalm
             );
         }
 
-        $receipt_path = self::initTest($options, $paths_to_check !== null, $overlay_cwd);
+        $receipt_path = self::initTest($options, $overlay_cwd);
 
         if ($paths_to_check !== null && isset($options['min-type-coverage'])) {
-            fwrite(STDERR, 'Cannot check the minimum type coverage when checking specific files' . PHP_EOL);
-            exit(1);
+            CliUtils::rejectUsage('Cannot check the minimum type coverage when checking specific files');
         }
 
         if ($config->resolve_from_config_file) {
@@ -462,7 +468,7 @@ final class Psalm
         }
 
         if (isset($options['consolidate-cache'])) {
-            self::consolidateCache($config, $current_dir);
+            self::consolidateCache($options, $config, $current_dir);
         }
 
         if (isset($options['clear-global-cache'])) {
@@ -490,12 +496,10 @@ final class Psalm
         if (isset($options['record-references'])
             && ($paths_to_check !== null || !$providers->file_reference_provider->cache?->writesToDisk())
         ) {
-            fwrite(
-                STDERR,
+            CliUtils::rejectUsage(
                 '--record-references needs a full run that writes the cache: no paths, no --init, no --no-cache or'
-                    . ' --no-reference-cache, no noCache="true" in the config' . PHP_EOL,
+                    . ' --no-reference-cache, no noCache="true" in the config',
             );
-            exit(1);
         }
 
         if ($config->read_only_cache && $providers->file_storage_provider->cache?->isCold() === true) {
@@ -510,12 +514,21 @@ final class Psalm
             $report_file_paths = [$report_file_paths];
         }
 
-        $file_report_options = ProjectAnalyzer::getFileReportOptions(
-            $report_file_paths,
-            isset($options['report-show-info'])
-                ? $options['report-show-info'] !== 'false' && $options['report-show-info'] !== '0'
-                : true,
-        );
+        try {
+            $file_report_options = ProjectAnalyzer::getFileReportOptions(
+                $report_file_paths,
+                isset($options['report-show-info'])
+                    ? $options['report-show-info'] !== 'false' && $options['report-show-info'] !== '0'
+                    : true,
+            );
+        } catch (UnexpectedValueException $e) {
+            fwrite(
+                STDERR,
+                $e->getMessage() . '. Available extensions: ' . implode(', ', array_keys(Report::getMapping()))
+                    . PHP_EOL,
+            );
+            exit(1);
+        }
 
         $project_analyzer = ProjectBootstrap::createProjectAnalyzer(
             $options,
@@ -532,9 +545,13 @@ final class Psalm
 
         $project_analyzer->record_references = isset($options['record-references']);
 
-        $project_analyzer->test_run = isset($options['test'])
-            ? new TestRun($project_analyzer->getCodebase(), $receipt_path)
-            : null;
+        $files_to_test = null;
+
+        if (isset($options['test'])) {
+            $test_run = new TestRun($project_analyzer->getCodebase(), $receipt_path, $paths_to_check);
+            $files_to_test = $test_run->selectFiles($project_analyzer->initProjectFiles());
+            $project_analyzer->test_run = $test_run;
+        }
 
         $start_time = microtime(true);
 
@@ -609,11 +626,22 @@ final class Psalm
         // Prime cache
         InternalCallMapHandler::getCallMap();
 
-        if ($paths_to_check === null) {
-            $project_analyzer->check($current_dir, $is_diff);
+        if (isset($options['i'])) {
+            ErrorHandler::setNoteOfUnfinishedRun(
+                'No config was written: the analysis that picks the errorLevel did not finish.' . PHP_EOL
+                    . 'To write one without analyzing the project, run: '
+                    . CliUtils::getCommand($argv[0] ?? '', $overlay_cwd)
+                    . self::getInitArgumentsWithLevel($options, $new_config['source_dir'] ?? null),
+            );
+        }
+
+        if ($paths_to_check === null || $files_to_test !== null) {
+            $project_analyzer->check($current_dir, $is_diff, $files_to_test);
         } else {
             $project_analyzer->checkPaths($paths_to_check);
         }
+
+        ErrorHandler::setNoteOfUnfinishedRun(null);
 
         Perf\Collector::stage('post');
 
@@ -649,13 +677,13 @@ final class Psalm
                     $issue_baseline,
                 ),
             );
-        } else {
+        } elseif ($new_config !== null) {
             self::autoGenerateConfig(
                 $project_analyzer,
                 $current_dir,
-                $init_source_dir,
-                $vendor_dir,
-                isset($options['force']),
+                $new_config,
+                $options,
+                CliUtils::getCommand($argv[0] ?? '', $overlay_cwd),
             );
         }
     }
@@ -757,12 +785,10 @@ final class Psalm
         $threads = is_string($options[$name]) ? ThreadCount::parse($options[$name]) : null;
 
         if ($threads === null) {
-            fwrite(
-                STDERR,
+            CliUtils::rejectUsage(
                 '--' . $name . ' must be ' . ThreadCount::VALUES . ', got '
-                    . (is_string($options[$name]) ? '"' . $options[$name] . '"' : 'several values') . PHP_EOL,
+                    . (is_string($options[$name]) ? '"' . $options[$name] . '"' : 'several values'),
             );
-            exit(1);
         }
 
         return $threads;
@@ -828,11 +854,45 @@ final class Psalm
     }
 
     /**
+     * What initTest() would refuse too late: --init-ci and --init write their files before
+     *
+     * @param list<string> $args
+     */
+    private static function rejectTestOptions(array $options, array $args): void
+    {
+        $is_empty = in_array(
+            '--test',
+            CliUtils::getDroppedOptions($args, self::SHORT_OPTIONS, self::LONG_OPTIONS),
+            true,
+        );
+
+        // --version comes before all but --init-ci
+        if ((!$is_empty && !isset($options['test'])) || (isset($options['v']) && !isset($options['init-ci']))) {
+            return;
+        }
+
+        if ($is_empty || self::hasValue($options['test'] ?? null)) {
+            CliUtils::rejectUsage('--test takes no value');
+        }
+
+        if (isset($options['i']) || isset($options['init-ci'])) {
+            CliUtils::rejectUsage('--test cannot be combined with --init or --init-ci');
+        }
+    }
+
+    private static function armTestExitGuard(array $options): void
+    {
+        if (isset($options['test']) && !isset($options['v'])) {
+            TestExitGuard::arm();
+        }
+    }
+
+    /**
      * @param array<string, false|list<false|string>|string> $options
      * @param-out array<string, false|list<false|string>|string> $options
      * @return ?string the absolute path of the receipt that `--test-receipt=PATH` asks for
      */
-    private static function initTest(array &$options, bool $has_paths, string $cwd): ?string
+    private static function initTest(array &$options, string $cwd): ?string
     {
         $test = $options['test'] ?? null;
         $receipt = $options['test-receipt'] ?? null;
@@ -844,20 +904,21 @@ final class Psalm
         $path = is_string($receipt) ? Path::makeAbsolute($receipt, $cwd) : null;
         $error = match (true) {
             $test === null => '--test-receipt needs --test',
-            $test !== false => '--test takes no value',
             $path === null && $receipt !== null => '--test-receipt takes one path',
             $path !== null && file_exists($path) => $path . ' already exists',
-            $has_paths || isset($options['set-baseline']) || isset($options['update-baseline'])
+            isset($options['set-baseline']) || isset($options['update-baseline'])
                 || isset($options['clear-cache']) || isset($options['clear-global-cache'])
                 || isset($options['consolidate-cache'])
-                => '--test cannot be combined with file paths, --set-baseline, --update-baseline, --clear-cache,'
+                => '--test cannot be combined with --set-baseline, --update-baseline, --clear-cache,'
                     . ' --clear-global-cache or --consolidate-cache',
+            // -f would replace the others
+            isset($options['f']) && CliUtils::getPathsToCheck(null, false) !== null
+                => '--test takes its paths with -f or as arguments, not both',
             default => null,
         };
 
         if ($error !== null) {
-            fwrite(STDERR, $error . PHP_EOL);
-            exit(1);
+            CliUtils::rejectUsage($error);
         }
 
         // the baseline hides errors, and a server must not reuse the issues of this run, which hold its witnesses
@@ -868,7 +929,7 @@ final class Psalm
     }
 
     /**
-     * @psalm-capabilities read-globals|io
+     * @psalm-capabilities read-globals|write-globals|io
      */
     private static function initOutputFormat(array $options): string
     {
@@ -879,12 +940,10 @@ final class Psalm
         $output_formats = self::getOutputFormats();
 
         if (!in_array($options['output-format'], $output_formats, true)) {
-            fwrite(
-                STDERR,
+            CliUtils::rejectUsage(
                 'Unknown --output-format ' . $options['output-format'] . '. Available formats: '
-                    . implode(', ', $output_formats) . PHP_EOL,
+                    . implode(', ', $output_formats),
             );
-            exit(1);
         }
 
         return $options['output-format'];
@@ -966,7 +1025,7 @@ final class Psalm
     {
         // a valueless `--show-info` is `--show-info=true`
         return isset($options['show-info'])
-            && ($options['show-info'] === false || $options['show-info'] === 'true' || $options['show-info'] === '1');
+            && in_array($options['show-info'], [false, 'true', '1'], true);
     }
 
     /*private static function initIsDiff(array $options): bool
@@ -988,17 +1047,20 @@ final class Psalm
     }
 
     /**
-     * Writes psalm.xml when the level is given. Otherwise returns the source directory, if there is one: the
-     * level comes from the issues that Psalm finds.
+     * Writes psalm.xml when the level is given. Otherwise returns the contents with level 1, as the level comes from
+     * the issues that Psalm finds with them, and what to tell the user about the plugins.
      *
      * @param list<string> $operands the source directory and the level, both optional
+     * @param list<ClassLoader> $autoloaders
+     * @return array{contents: string, report: string, source_dir: ?string}
      */
     private static function generateConfig(
         string $current_dir,
         array $operands,
         string $vendor_dir,
+        array $autoloaders,
         array $options,
-    ): ?string {
+    ): array {
         $force = isset($options['force']);
         self::getConfigToReplace($current_dir, $force);
 
@@ -1016,27 +1078,40 @@ final class Psalm
 
         $level = $operands[1] ?? $options['error-level'] ?? null;
 
-        if ($level !== null) {
-            if (!is_string($level) || !preg_match('/^[1-8]\z/', $level)) {
-                fwrite(
-                    STDERR,
-                    (isset($operands[1]) ? 'Config strictness must be a number between 1 and 8 inclusive'
-                        : '--error-level expects a number from 1 to 8') . PHP_EOL,
-                );
-                exit(1);
-            }
+        if ($level !== null && (!is_string($level) || !preg_match('/^[1-8]\z/', $level))) {
+            fwrite(
+                STDERR,
+                (isset($operands[1]) ? 'Config strictness must be a number between 1 and 8 inclusive'
+                    : '--error-level expects a number from 1 to 8') . PHP_EOL,
+            );
+            exit(1);
+        }
 
-            $init_level = (int) $level;
+        $init_level = $level === null ? null : (int) $level;
 
-            $config_name = self::writeConfig($current_dir, $init_source_dir, $init_level, $vendor_dir, $force);
+        try {
+            [$contents, $report] = NewConfig::create(
+                $current_dir,
+                $init_source_dir === '' ? null : $init_source_dir,
+                $init_level,
+                $vendor_dir,
+                $autoloaders,
+            );
+        } catch (ConfigCreationException $e) {
+            fwrite(STDERR, $e->getMessage() . PHP_EOL);
+            exit(1);
+        }
 
-            echo 'Created ' . $config_name . ' with errorLevel ' . $init_level
+        if ($init_level !== null) {
+            $config_name = self::writeConfig($current_dir, $contents, $force);
+
+            fwrite(STDOUT, 'Created ' . $config_name . ' with errorLevel ' . $init_level
                 . ' (1 is the strictest, 8 the most lenient)' . PHP_EOL
-                . self::getInitLevelNote($init_level) . 'Run Psalm again to analyze the project' . PHP_EOL;
+                . self::getInitLevelNote($init_level) . $report . 'Run Psalm again to analyze the project' . PHP_EOL);
             exit(0);
         }
 
-        return $init_source_dir;
+        return ['contents' => $contents, 'report' => $report, 'source_dir' => $init_source_dir];
     }
 
     /**
@@ -1064,20 +1139,8 @@ final class Psalm
     /**
      * @return string the name of the file: that of the config it replaces, or else psalm.xml
      */
-    private static function writeConfig(
-        string $current_dir,
-        ?string $source_dir,
-        int $level,
-        string $vendor_dir,
-        bool $force,
-    ): string {
-        try {
-            $contents = Creator::getContents($current_dir, $source_dir, $level, $vendor_dir);
-        } catch (ConfigCreationException $e) {
-            fwrite(STDERR, $e->getMessage() . PHP_EOL);
-            exit(1);
-        }
-
+    private static function writeConfig(string $current_dir, string $contents, bool $force): string
+    {
         // looked for again: a config may have appeared during the analysis
         $existing_path = self::getConfigToReplace($current_dir, $force);
         $name = $existing_path === null ? 'psalm.xml' : basename($existing_path);
@@ -1296,13 +1359,36 @@ final class Psalm
         );
     }
 
+    /**
+     * The arguments of this --init with a level, which needs no analysis
+     *
+     * @psalm-pure
+     */
+    private static function getInitArgumentsWithLevel(array $options, ?string $source_dir): string
+    {
+        $is_like_an_option = $source_dir !== null && str_starts_with($source_dir, '-');
+        $args = [
+            ...($source_dir === null || $is_like_an_option ? [] : [$source_dir]),
+            '--error-level=4',
+            ...(isset($options['force']) ? ['--force'] : []),
+            ...(is_string($options['r'] ?? null) ? ['--root=' . $options['r']] : []),
+            ...($is_like_an_option ? ['--', $source_dir] : []),
+        ];
+
+        return ' --init ' . implode(' ', array_map(CliUtils::escapeArgument(...), $args));
+    }
+
+    /**
+     * @param array{contents: string, report: string, source_dir: ?string} $new_config see generateConfig()
+     */
     private static function autoGenerateConfig(
         ProjectAnalyzer $project_analyzer,
         string $current_dir,
-        ?string $init_source_dir,
-        string $vendor_dir,
-        bool $force,
+        array $new_config,
+        array $options,
+        string $command,
     ): never {
+        ['contents' => $contents, 'report' => $report] = $new_config;
         $issues_by_file = IssueBuffer::getIssuesData();
 
         if ($issues_by_file === []) {
@@ -1314,16 +1400,31 @@ final class Psalm
             $init_level = Creator::getLevel(
                 array_merge(...array_values($issues_by_file)),
                 array_sum($mixed_counts),
+                // not those of Config, to which plugins add their own defaults
+                array_map(strval(...), array_keys((array) (new SimpleXMLElement($contents))->issueHandlers)),
             );
         }
 
-        $config_name = self::writeConfig($current_dir, $init_source_dir, $init_level, $vendor_dir, $force);
+        $config = $project_analyzer->getConfig();
+        $summary = InitSummary::fromIssues($config, array_merge([], ...array_values($issues_by_file)), $init_level);
 
-        echo 'Created ' . $config_name . ' with errorLevel ' . $init_level
+        // of the root element, however a plugin writes its value
+        $pattern = '/^(<\?xml[^>]*>\s*<psalm[^>]*\serrorLevel=")[^"]*/';
+        $contents = (string) preg_replace($pattern, '${1}' . $init_level, $contents);
+        $config_name = self::writeConfig($current_dir, $contents, isset($options['force']));
+
+        fwrite(STDOUT, 'Created ' . $config_name . ' with errorLevel ' . $init_level
             . ($issues_by_file !== [] ? ' (picked from the issues found' : ' (no issues found')
-            . '; 1 is the strictest, 8 the most lenient)' . "\n"
-            . self::getInitLevelNote($init_level)
-            . 'Run Psalm again to analyze the project' . "\n";
+            . '; 1 is the strictest, 8 the most lenient)' . PHP_EOL
+            . self::getInitLevelNote($init_level) . $report
+            . $summary->render(
+                $contents,
+                $config->getPluginNames(),
+                $command,
+                $options,
+                file_exists($current_dir . DIRECTORY_SEPARATOR . '.github' . DIRECTORY_SEPARATOR . 'workflows'
+                    . DIRECTORY_SEPARATOR . 'psalm.yml'),
+            ));
         exit(0);
     }
 
@@ -1393,16 +1494,15 @@ final class Psalm
     }
 
 
-    private static function consolidateCache(Config $config, string $current_dir): never
+    private static function consolidateCache(array $options, Config $config, string $current_dir): never
     {
-        $cache_directory = $config->getCacheDirectory();
-
-        if ($cache_directory !== null) {
-            $lock = Composer::getLockFile($current_dir);
-            (new ParserCacheProvider($config))->consolidate();
-            (new FileStorageCacheProvider($config, $lock))->consolidate();
-            (new ClassLikeStorageCacheProvider($config, $lock))->consolidate();
-            (new FileReferenceCacheProvider($config, $lock))->consolidate();
+        if ($config->getCacheDirectory() !== null) {
+            // the caches that a run with these options uses
+            $providers = ProjectBootstrap::initProviders($options, $config, $current_dir);
+            $providers->parser_cache_provider?->consolidate();
+            $providers->file_storage_provider->cache?->consolidate();
+            $providers->classlike_storage_provider->cache?->consolidate();
+            $providers->file_reference_provider->cache?->consolidate();
         }
         echo 'Cache consolidated' . PHP_EOL;
         exit;
@@ -1459,10 +1559,9 @@ final class Psalm
         $has_opcache = function_exists('opcache_get_status');
         $hasJit = $has_opcache && true === (opcache_get_status()['jit']['on'] ?? false);
         if ($force_jit && !$hasJit) {
-            fwrite(STDERR, 'JIT is not available, but --force-jit was set. ' . ($has_opcache
+            CliUtils::rejectUsage('JIT is not available, but --force-jit was set. ' . ($has_opcache
                 ? 'Please report this to https://github.com/vimeo/psalm with your OS and PHP configuration!'
-                : 'Install and enable the opcache extension to use JIT.') . PHP_EOL);
-            exit(1);
+                : 'Install and enable the opcache extension to use JIT.'));
         }
 
         $overcommit = null;
@@ -1490,6 +1589,7 @@ final class Psalm
             
             fwrite(STDERR, $err);
             if (getenv('PSALM_IGNORE_NO_OVERCOMMIT') !== '1') {
+                TestExitGuard::setExitStatus(1);
                 exit(1);
             }
         }
@@ -1555,7 +1655,8 @@ final class Psalm
     /**
      * @param list<string> $args
      * @param list<ClassLoader> $autoloaders
-     * @return array{Config,?string}
+     * @return array{Config, ?array{contents: string, report: string, source_dir: ?string}} the config, and that of
+     *      generateConfig() for --init
      */
     private static function initConfig(
         string $current_dir,
@@ -1569,30 +1670,22 @@ final class Psalm
     ): array {
         $skip_taint_analysis = isset($options['no-taint-analysis']);
         if ($skip_taint_analysis && ($run_taint_analysis || isset($options['dump-taint-graph']))) {
-            fwrite(
-                STDERR,
+            CliUtils::rejectUsage(
                 '--no-taint-analysis cannot be combined with --taint-analysis, --track-tainted-input,'
-                    . ' --security-analysis or --dump-taint-graph' . PHP_EOL,
+                    . ' --security-analysis or --dump-taint-graph',
             );
-            exit(1);
         }
 
-        $init_source_dir = null;
+        $new_config = null;
         if (isset($options['i'])) {
             // if this returns, we need to run Psalm once and generate the config based on the errors we find
-            $init_source_dir = self::generateConfig(
+            $new_config = self::generateConfig(
                 $current_dir,
                 CliUtils::getOperands($args, self::SHORT_OPTIONS, self::LONG_OPTIONS),
                 $vendor_dir,
+                $autoloaders,
                 $options,
             );
-
-            try {
-                Creator::createBareConfig($current_dir, $init_source_dir, $vendor_dir);
-            } catch (ConfigCreationException $e) {
-                fwrite(STDERR, $e->getMessage() . PHP_EOL);
-                exit(1);
-            }
 
             $config = Config::getInstance();
             $config->setComposerClassLoader($autoloaders);
@@ -1608,15 +1701,14 @@ final class Psalm
                     $options,
                 );
             } catch (ProjectBootstrapException $e) {
-                fwrite(STDERR, $e->getMessage() . PHP_EOL);
-                exit(1);
+                CliUtils::rejectUsage($e->getMessage());
             }
         }
 
         if ($skip_taint_analysis) {
             $config->run_taint_analysis = false;
         }
-        return [$config, $init_source_dir];
+        return [$config, $new_config];
     }
 
     /**
@@ -1629,8 +1721,7 @@ final class Psalm
     {
         if (isset($options['use-baseline'])) {
             if (!is_string($options['use-baseline'])) {
-                fwrite(STDERR, '--use-baseline must be a string' . PHP_EOL);
-                exit(1);
+                CliUtils::rejectUsage('--use-baseline must be a string');
             }
 
             $config->error_baseline = $options['use-baseline'];
@@ -1731,7 +1822,10 @@ final class Psalm
         if ($flow_graph !== null && $dump_taint_graph !== null) {
             file_put_contents($dump_taint_graph, "digraph Taints {\n\t".
                 implode("\n\t", array_map(
-                    static fn(array $edges): string => '"'.implode('" -> "', $edges).'"',
+                    static fn(array $edges): string => '"'.implode('" -> "', array_map(
+                        static fn(string $id): string => (string) preg_replace('/@[0-9a-f]{16}(?=$|[# ])/', '', $id),
+                        $edges,
+                    )).'"',
                     $flow_graph->summarizeEdges(),
                 )) .
                 "\n}\n");
@@ -1800,7 +1894,8 @@ final class Psalm
                 Use PHP-provided ini defaults for memory and error display
 
             --memory-limit=LIMIT
-                Use a specific memory limit. Cannot be combined with --use-ini-defaults
+                Use a specific memory limit for each process. Cannot be combined with --use-ini-defaults.
+                Without it, the PSALM_MEMORY_LIMIT environment variable sets the limit, else there is none
 
             --disable-extension=[extension]
                 Used to disable certain extensions while Psalm is running.
@@ -1891,6 +1986,8 @@ final class Psalm
                 Test a plugin or stubs: check the `// error: IssueType "text"` comments and the
                 Psalm\Testing\assertType() calls in fixtures/ next to the config.
                 Exits with 0 if they hold, 2 if not, 255 if not all was analyzed.
+                With paths in fixtures/ or support/, leaves out the other files in fixtures/. Such a run
+                doesn't report issues that need the whole project, like unused classes.
 
             --test-receipt=PATH
                 With --test: write what Psalm found to the new file PATH, as JSON for test runners.

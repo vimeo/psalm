@@ -25,6 +25,7 @@ use Psalm\Storage\FileStorage;
 use Psalm\Tests\TestConfig;
 use ReflectionClass;
 
+use function array_all;
 use function array_diff_key;
 use function array_fill_keys;
 use function array_filter;
@@ -328,13 +329,7 @@ final class MemoizedStubScanner extends FileScanner
      */
     private static function isNamed(string $name, array $words): bool
     {
-        foreach (explode('\\', $name) as $part) {
-            if (!isset($words[$part])) {
-                return false;
-            }
-        }
-
-        return true;
+        return array_all(explode('\\', $name), static fn(string $part): bool => isset($words[$part]));
     }
 
     /**
@@ -757,7 +752,7 @@ final class MemoizedStubScanner extends FileScanner
     {
         /** @var mixed $value */
         foreach (get_object_vars($from) as $name => $value) {
-            $to->$name = $value;
+            $to->{$name} = $value;
         }
     }
 }

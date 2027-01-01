@@ -48,6 +48,7 @@ use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_any;
 use function array_merge;
 use function array_shift;
@@ -423,7 +424,7 @@ final class InstancePropertyFetchAnalyzer
             $statements_analyzer->node_data->setType($stmt, $stmt_type);
         }
 
-        if ($invalid_fetch_types) {
+        if ($invalid_fetch_types !== []) {
             $lhs_type_part = $invalid_fetch_types[0];
 
             if ($has_valid_fetch_type) {
@@ -549,13 +550,12 @@ final class InstancePropertyFetchAnalyzer
             }
         }
 
-        foreach ($class_storages as $class_storage) {
-            if ($class_storage->methods['__construct']->this_property_mutations[$property_name] ?? false) {
-                return false;
-            }
-        }
-
-        return true;
+        return array_all(
+            $class_storages,
+            static fn(ClassLikeStorage $class_storage): bool => !(
+                $class_storage->methods['__construct']->this_property_mutations[$property_name] ?? false
+            ),
+        );
     }
 
     private static function isUndeclaredInterfaceProperty(
@@ -723,8 +723,12 @@ final class InstancePropertyFetchAnalyzer
         $statements_analyzer->node_data->setType($stmt, $stmt_type);
 
         // isset() on a property doesn't initialize it where it is false: the branch where it is true does (see
-        // SimpleAssertionReconciler), so the context keeps what it knew
+        // SimpleAssertionReconciler), so the context keeps what it knew, as after the read of a property that a write
+        // under another name may have initialized
         $context->vars_in_scope[$var_id] = $context->inside_isset
+            || (!$in_assignment
+                && $prop_name !== null
+                && InstancePropertyAssignmentAnalyzer::isPossiblyInitialized($context, $prop_name, false))
             ? $stmt_type->setProperties(['initialized' => $was_initialized])
             : $stmt_type;
     }
@@ -744,15 +748,6 @@ final class InstancePropertyFetchAnalyzer
         Union $stmt_type,
         bool $in_assignment,
     ): Union {
-        $source = $statements_analyzer->getSource();
-
-        if (!$source instanceof FunctionLikeAnalyzer
-            || $source->getMethodName() !== '__construct'
-            || $context->inside_unset
-        ) {
-            return $stmt_type;
-        }
-
         $codebase = $statements_analyzer->codebase;
         $property_id = null;
 
@@ -766,15 +761,42 @@ final class InstancePropertyFetchAnalyzer
             return $stmt_type;
         }
 
+        $property_storage = $codebase->properties->findStorage($property_id);
+
+        // the get hook gives the value
+        if ($property_storage?->is_virtual === true
+            && $property_storage->hook_get !== null
+            && !$context->inside_isset
+        ) {
+            return $stmt_type->setProperties(['initialized' => true]);
+        }
+
+        $source = $statements_analyzer->getSource();
+
+        if (!$source instanceof FunctionLikeAnalyzer
+            || $source->getMethodName() !== '__construct'
+            || $context->inside_unset
+        ) {
+            return $stmt_type;
+        }
+
         if ($context->inside_isset
             // writing an offset creates an uninitialized property that accepts an array, unless it is readonly
             || ($in_assignment
-                && ($stmt_type->hasArray() || $stmt_type->hasIterable())
-                && $codebase->properties->findStorage($property_id)?->native_readonly === false
+                && ($stmt_type->hasArray() || $stmt_type->hasIterable() || $stmt_type->hasMixed())
+                && $property_storage?->native_readonly === false
             )
             || ($context->inside_assignment && $stmt_type->isNullable())
         ) {
             return $stmt_type->setProperties(['initialized' => true, 'ignore_isset' => true]);
+        }
+
+        if (InstancePropertyAssignmentAnalyzer::isPossiblyInitialized(
+            $context,
+            $prop_name,
+            $property_storage?->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE,
+        )) {
+            return $in_assignment ? $stmt_type : $stmt_type->setProperties(['initialized' => true]);
         }
 
         IssueBuffer::maybeAdd(
@@ -787,7 +809,7 @@ final class InstancePropertyFetchAnalyzer
         );
 
         // reading a property with a native type throws, only one without starts as null
-        return $codebase->properties->findStorage($property_id)?->signature_type === null
+        return $property_storage?->signature_type === null
             ? $stmt_type->getBuilder()->addType(new TNull)->freeze()
             : $stmt_type;
     }
@@ -854,7 +876,11 @@ final class InstancePropertyFetchAnalyzer
             )
         ) {
             $property_id = $context->self . '::$' . $prop_name;
-        } elseif (!$is_class || !$property_exists || $is_read_by_getter) {
+        } elseif (!$is_class
+            || !$property_exists
+            || $is_read_by_getter
+            || PropertyAccessAnalyzer::isInheritedFromInterface($codebase, $object_type->value, $prop_name)
+        ) {
             $intersection_types = $object_type->getIntersectionTypes();
             $receiver = null;
 
@@ -966,7 +992,7 @@ final class InstancePropertyFetchAnalyzer
                 $stmt,
                 $property_id,
                 $property_storage,
-                $declaring_class_storage,
+                $class_storage,
             );
 
             PropertyAccessAnalyzer::checkDeprecation(

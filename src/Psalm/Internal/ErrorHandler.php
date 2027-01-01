@@ -16,6 +16,7 @@ use function error_get_last;
 use function error_reporting;
 use function fwrite;
 use function get_included_files;
+use function getmypid;
 use function implode;
 use function in_array;
 use function ini_set;
@@ -54,6 +55,11 @@ final class ErrorHandler
 
     private static bool $shutdown_function_registered = false;
 
+    /** What to say last if the process $note_pid ends now */
+    private static ?string $note = null;
+
+    private static int|false $note_pid = false;
+
     /**
      * @param array<int,string> $argv
      */
@@ -91,10 +97,7 @@ final class ErrorHandler
      */
     public static function runProjectCode(string $description, callable $f)
     {
-        if (!self::$shutdown_function_registered) {
-            self::$shutdown_function_registered = true;
-            register_shutdown_function(self::reportProjectCodeThatEndedTheProcess(...));
-        }
+        self::registerShutdownFunction();
 
         $outer_project_code = self::$project_code;
         self::$project_code = ['description' => $description, 'included_files' => count(get_included_files())];
@@ -116,8 +119,40 @@ final class ErrorHandler
     }
 
     /**
+     * Whatever ends this process, a crash, a fatal error or an exit(), it says the note last, until null is given
+     */
+    public static function setNoteOfUnfinishedRun(?string $note): void
+    {
+        self::registerShutdownFunction();
+        self::$note = $note;
+        self::$note_pid = getmypid();
+    }
+
+    private static function registerShutdownFunction(): void
+    {
+        if (!self::$shutdown_function_registered) {
+            self::$shutdown_function_registered = true;
+            register_shutdown_function(self::reportUnfinishedRun(...));
+        }
+    }
+
+    /**
      * Uses no class: loading one could run the autoloader that ended the process again
      */
+    private static function reportUnfinishedRun(): void
+    {
+        self::reportProjectCodeThatEndedTheProcess();
+
+        // a forked worker inherits the note
+        if (self::$note !== null && self::$note_pid === getmypid()) {
+            fwrite(STDERR, PHP_EOL . self::$note . PHP_EOL);
+        }
+
+        if (self::$project_code !== null) {
+            exit(1);
+        }
+    }
+
     private static function reportProjectCodeThatEndedTheProcess(): void
     {
         if (self::$project_code === null) {
@@ -141,8 +176,6 @@ final class ErrorHandler
         }
 
         fwrite(STDERR, PHP_EOL . $message . PHP_EOL);
-
-        exit(1);
     }
 
     /**

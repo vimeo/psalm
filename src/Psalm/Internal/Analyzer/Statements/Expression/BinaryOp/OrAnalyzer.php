@@ -34,6 +34,7 @@ use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_diff_assoc;
 use function array_diff_key;
 use function array_filter;
@@ -860,13 +861,10 @@ final class OrAnalyzer
      */
     private static function isInOtherKey(string $var_id, array $keys): bool
     {
-        foreach ($keys as $key => $_) {
-            if (ExpressionIdentifier::dependsOnVar($key, $var_id)) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any(
+            $keys,
+            static fn(mixed $_, string $key): bool => ExpressionIdentifier::dependsOnVar($key, $var_id),
+        );
     }
 
     /**

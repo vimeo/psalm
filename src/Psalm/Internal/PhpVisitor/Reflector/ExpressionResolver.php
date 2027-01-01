@@ -235,7 +235,7 @@ final class ExpressionResolver
 
             return $const_fq_class_name === null
                 ? null
-                : new ClassConstant($const_fq_class_name, $stmt->name->name);
+                : new ClassConstant($const_fq_class_name, $stmt->name->name, $stmt->class->toString() === 'self');
         }
 
         if ($stmt instanceof PhpParser\Node\Scalar\String_
@@ -307,6 +307,53 @@ final class ExpressionResolver
         }
 
         return null;
+    }
+
+    /**
+     * The expression of a trait constant as the class using the trait evaluates it
+     *
+     * @psalm-pure
+     */
+    public static function replaceSelf(
+        UnresolvedConstantComponent $c,
+        string $fq_class_name,
+    ): UnresolvedConstantComponent {
+        if ($c instanceof ArrayValue) {
+            $entries = [];
+
+            foreach ($c->entries as $entry) {
+                $entries[] = $entry instanceof ArraySpread
+                    ? new ArraySpread(self::replaceSelf($entry->array, $fq_class_name))
+                    : new KeyValuePair(
+                        $entry->key ? self::replaceSelf($entry->key, $fq_class_name) : null,
+                        self::replaceSelf($entry->value, $fq_class_name),
+                    );
+            }
+
+            return new ArrayValue($entries);
+        }
+
+        return match (true) {
+            $c instanceof ClassConstant && $c->is_self => new ClassConstant($fq_class_name, $c->name, true),
+            $c instanceof ArrayOffsetFetch => new ArrayOffsetFetch(
+                self::replaceSelf($c->array, $fq_class_name),
+                self::replaceSelf($c->offset, $fq_class_name),
+            ),
+            $c instanceof UnresolvedBinaryOp => new UnresolvedBinaryOp(
+                self::replaceSelf($c->left, $fq_class_name),
+                self::replaceSelf($c->right, $fq_class_name),
+                $c->operator,
+            ),
+            $c instanceof UnresolvedBitwiseNot => new UnresolvedBitwiseNot(
+                self::replaceSelf($c->operand, $fq_class_name),
+            ),
+            $c instanceof UnresolvedTernary => new UnresolvedTernary(
+                self::replaceSelf($c->cond, $fq_class_name),
+                $c->if ? self::replaceSelf($c->if, $fq_class_name) : null,
+                self::replaceSelf($c->else, $fq_class_name),
+            ),
+            default => $c,
+        };
     }
 
     /** @psalm-pure */
@@ -497,10 +544,20 @@ final class ExpressionResolver
 
         $reflection_function = new ReflectionFunction($arg->value);
 
+        if (!$reflection_function->isInternal()) {
+            $defining_file = (string) $reflection_function->getFileName();
+
+            // the autoloader loaded the function of a package: a file of the project may no longer declare its own once
+            // it is edited, and a stub describes the function it guards
+            return !$codebase->register_stub_files
+                && $defining_file !== $file_path
+                && isset($codebase->config->getPredefinedFunctions()[strtolower($reflection_function->getName())])
+                && $codebase->config->isLibraryFile($defining_file);
+        }
+
         // a native function the runtime has but the analysed PHP version does not, as
         // guarded by the polyfill of it
-        return $reflection_function->isInternal()
-            && InternalCallMapHandler::getIntroducingPhpVersionId($reflection_function->getName()) === null;
+        return InternalCallMapHandler::getIntroducingPhpVersionId($reflection_function->getName()) === null;
     }
 
     /**

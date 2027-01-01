@@ -8,6 +8,7 @@ use LogicException;
 use Override;
 
 use function floor;
+use function in_array;
 use function microtime;
 use function round;
 use function sprintf;
@@ -62,9 +63,7 @@ class LongProgress extends Progress
     {
         $threads = $threads === 1 ? '' : " ($threads threads)";
         $this->reportPhaseDuration($phase);
-        $this->fixed_size = $phase === Phase::ANALYSIS
-            || $phase === Phase::ALTERING
-            || $phase === Phase::MERGING_THREAD_RESULTS;
+        $this->fixed_size = in_array($phase, [Phase::ANALYSIS, Phase::ALTERING, Phase::MERGING_THREAD_RESULTS], true);
         $this->indeterminate = $phase === Phase::TAINT_GRAPH_RESOLUTION;
 
         if ($phase === Phase::PRELOADING || $phase === Phase::JIT_COMPILATION) {

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Analyzer\Statements\Expression;
 
 use PhpParser\Node\Expr;
+use Psalm\Internal\Type\TemplateKeyOrValueOf;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TKeyedArray;
@@ -12,6 +13,7 @@ use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNonEmptyMixed;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateValueOf;
+use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\Union;
 
 use function array_values;
@@ -126,6 +128,9 @@ enum NullsafeChainState
                 || ($atomic_type instanceof TTemplateValueOf
                     && ($value_type = self::getArrayValueType($atomic_type->as))
                     && self::canBeNull($value_type))
+                || ($atomic_type instanceof TValueOf
+                    && TemplateKeyOrValueOf::isOfPropertiesOfATemplate($atomic_type)
+                    && ($atomic_type->bound === null || self::canBeNull($atomic_type->bound)))
                 || $atomic_type instanceof TConditional
             ) {
                 return true;
@@ -137,7 +142,7 @@ enum NullsafeChainState
 
     /**
      * Whether the type holds null: `void` evaluates to null, and `value-of<T>` holds the values of the arrays in T's
-     * bound
+     * bound, `value-of<properties-of<T>>` what it was narrowed to
      *
      * @psalm-pure
      */
@@ -153,6 +158,10 @@ enum NullsafeChainState
                 || ($atomic_type instanceof TTemplateValueOf
                     && ($value_type = self::getArrayValueType($atomic_type->as))
                     && self::holdsNull($value_type))
+                || ($atomic_type instanceof TValueOf
+                    && TemplateKeyOrValueOf::isOfPropertiesOfATemplate($atomic_type)
+                    && $atomic_type->bound !== null
+                    && self::holdsNull($atomic_type->bound))
             ) {
                 return true;
             }

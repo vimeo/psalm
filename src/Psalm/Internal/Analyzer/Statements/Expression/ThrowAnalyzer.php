@@ -18,11 +18,13 @@ use Psalm\Issue\InvalidThrow;
 use Psalm\IssueBuffer;
 use Psalm\Type;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
 use function array_any;
 use function array_pop;
+use function is_string;
 use function strtolower;
 
 /**
@@ -36,6 +38,13 @@ final class ThrowAnalyzer
         Context $context,
     ): bool {
         $context->inside_throw = true;
+        // the null of a variable that may be undefined is reported where the variable is read
+        $variable_type = $stmt->expr instanceof PhpParser\Node\Expr\Variable && is_string($stmt->expr->name)
+            ? $context->vars_in_scope['$' . $stmt->expr->name] ?? null
+            : null;
+        $is_null_undefined = $variable_type !== null
+            && $variable_type->possibly_undefined
+            && !$variable_type->isNullable();
         // another part of the expression the throw is in may have stopped it
         $analysis_was_stopped = $statements_analyzer->analysis_stopped;
         $outer_stopping_exprs = $statements_analyzer->stopping_exprs;
@@ -64,6 +73,12 @@ final class ThrowAnalyzer
             && ($throw_type = $statements_analyzer->node_data->getType($stmt->expr))
             && !$throw_type->hasMixed()
         ) {
+            if ($is_null_undefined) {
+                $builder = $throw_type->getBuilder();
+                $builder->removeType('null');
+                $throw_type = $builder->freeze();
+            }
+
             $exception_type = new Union([new TNamedObject('Exception'), new TNamedObject('Throwable')]);
 
             $file_analyzer = $statements_analyzer->getFileAnalyzer();
@@ -73,6 +88,20 @@ final class ThrowAnalyzer
                 // a class that does not exist is reported where it is named, and may well be a Throwable
                 if ($throw_type_part instanceof TNamedObject
                     && !$codebase->classlikes->classOrInterfaceOrEnumExists($throw_type_part->value, null, $context)
+                ) {
+                    continue;
+                }
+
+                $bound_type = $throw_type_part;
+
+                while ($bound_type instanceof TTemplateParam && !$bound_type->extra_types) {
+                    $bound_type = $bound_type->as->getSingleAtomic();
+                }
+
+                // nothing is known of the class of `new $class()`
+                if ($bound_type instanceof TObject
+                    && $stmt->expr instanceof PhpParser\Node\Expr\New_
+                    && $stmt->expr->class instanceof PhpParser\Node\Expr
                 ) {
                     continue;
                 }

@@ -28,7 +28,7 @@ final class NestedAssertions extends Assertion
     }
 
     #[Override]
-    public function getNegation(): Assertion
+    public function getNegation(): NotNestedAssertions
     {
         return new NotNestedAssertions($this->assertions);
     }

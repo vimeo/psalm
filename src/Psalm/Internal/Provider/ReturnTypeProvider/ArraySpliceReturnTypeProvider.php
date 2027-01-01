@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArrayFunctionArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\ArrayType;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
@@ -58,13 +59,14 @@ final class ArraySpliceReturnTypeProvider implements FunctionReturnTypeProviderI
             return Type::getArray();
         }
 
-        // the removed elements are renumbered only when all keys are int
-        if ($array_type->type_params[0]->isInt(true)) {
-            $array_type = Type::getListAtomic($array_type->type_params[1]);
-        } elseif ($array_type instanceof TNonEmptyArray) {
+        if ($array_type instanceof TNonEmptyArray) {
+            // possibly nothing is removed
             $array_type = new TArray($array_type->type_params, $array_type->from_docblock);
         }
 
-        return new Union([$array_type]);
+        return new Union([ArrayFunctionArgumentsAnalyzer::renumberIntKeys(
+            $array_type,
+            $statements_source->getCodebase()->config->max_shaped_array_size,
+        )]);
     }
 }

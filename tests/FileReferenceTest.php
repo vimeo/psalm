@@ -54,6 +54,8 @@ final class FileReferenceTest extends TestCase
             $this->markTestSkipped('Skipped due to a bug.');
         }
 
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
         $context = new Context();
 
         $file_path = self::$src_dir_path . 'somefile.php';

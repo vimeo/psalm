@@ -149,7 +149,8 @@ final class LanguageServer
                     Look for dead code
 
                 --use-ini-defaults
-                    Use PHP-provided ini defaults for memory and error display
+                    Use PHP-provided ini defaults for memory and error display. Without it, the PSALM_MEMORY_LIMIT
+                    environment variable sets the memory limit of each process, else there is none
 
                 --use-baseline=PATH
                     Allows you to use a baseline other than the default baseline provided in your config

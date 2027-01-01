@@ -40,6 +40,8 @@ use function explode;
 use function file_put_contents;
 use function getcwd;
 use function implode;
+use function is_dir;
+use function json_encode;
 use function mkdir;
 use function rename;
 use function reset;
@@ -565,6 +567,62 @@ final class StubTest extends DeferredAnalyzerTestCase
         );
 
         $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testStubReplacesInheritedTemplateBindings(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm errorLevel="1">
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <stubs>
+                        <file name="tests/fixtures/stubs/template_bindings.phpstub" />
+                    </stubs>
+                </psalm>',
+            ),
+        );
+
+        $vendor = dirname(__DIR__) . '/vendor/interfaces.php';
+        $this->addFile(
+            $vendor,
+            '<?php
+                class Foo {}
+                class SubFoo extends Foo {}
+                /** @template O = string */
+                interface Pipe {
+                    /** @return O */
+                    public function out(): mixed;
+                }
+                /** @template T of Foo */
+                interface Reader {
+                    /** @return T */
+                    public function read(): mixed;
+                }',
+        );
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->scanner->addFileToShallowScan($vendor);
+        $codebase->scanFiles();
+
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                abstract class BarePipe implements Pipe {}
+                /** @psalm-suppress MissingTemplateParam */
+                abstract class BareReader implements Reader {}
+                /** @var BarePipe $pipe */
+                $out = $pipe->out();
+                /** @var BareReader $reader */
+                $read = $reader->read();',
+        );
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+        $this->assertContextVars(['$out===' => 'int', '$read===' => 'SubFoo'], $context);
     }
 
     private function analyzeStubPseudoMethodCode(string $code): Context
@@ -1152,21 +1210,18 @@ final class StubTest extends DeferredAnalyzerTestCase
                          * @return mixed
                          * 
                          * @psalm-mutation-free
-                         * @psalm-suppress InvalidReturnType
                          */
                         public function create(string $s) {}
 
                         /**
                          * @return mixed
                          * @psalm-mutation-free
-                         * @psalm-suppress InvalidReturnType
                          */
                         public function create2(string $s) {}
 
                         /**
                          * @return mixed
                          * @psalm-mutation-free
-                         * @psalm-suppress InvalidReturnType
                          */
                         public function create3(string $s) {}
 
@@ -1174,14 +1229,12 @@ final class StubTest extends DeferredAnalyzerTestCase
                          * @param mixed $s
                          * @return mixed
                          * @psalm-mutation-free
-                         * @psalm-suppress InvalidReturnType
                          */
                         public function foo($s) {}
 
                         /**
                          * @return mixed
                          * @psalm-mutation-free
-                         * @psalm-suppress InvalidReturnType
                          */
                         public function bar(array $a) {}
                     }
@@ -1190,14 +1243,12 @@ final class StubTest extends DeferredAnalyzerTestCase
                     /**
                      * @psalm-mutation-free
                      * @return mixed
-                     * @psalm-suppress InvalidReturnType
                      */
                     function create(string $s) {}
 
                     /**
                      * @psalm-mutation-free
                      * @return mixed
-                     * @psalm-suppress InvalidReturnType
                      */
                      function create2(string $s) {}
 
@@ -1205,14 +1256,12 @@ final class StubTest extends DeferredAnalyzerTestCase
                      * @psalm-mutation-free
                      * @param mixed $s
                      * @return mixed
-                     * @psalm-suppress InvalidReturnType
                      */
                     function foo($s) {}
 
                     /**
                      * @psalm-mutation-free
                      * @return mixed
-                     * @psalm-suppress InvalidReturnType
                      */
                     function bar(array $a) {}
 
@@ -2548,6 +2597,65 @@ final class StubTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, new Context());
     }
 
+    public function testBundledStubOfRdKafkaKnowsTheSignaturesOfVersion6(): void
+    {
+        $this->setUpWithStubFile('stubs/extensions/rdkafka.phpstub', '8.4');
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param list<RdKafka\TopicPartition> $partitions */
+                function consume(RdKafka\KafkaConsumer $consumer, RdKafka\Message $message, array $partitions): int
+                {
+                    $consumer->incrementalAssign($partitions);
+                    $consumer->incrementalUnassign($partitions);
+                    $consumer->commitAsync();
+                    $consumer->commitAsync($message);
+                    $consumer->commitAsync($partitions);
+
+                    return $consumer->poll(10) + $consumer->getControllerId(10);
+                }
+
+                function produce(RdKafka\ProducerTopic $topic): void
+                {
+                    $topic->produce(0, 0, null, null, "opaque");
+                    $topic->producev(partition: 0, msgflags: 0, payload: "a", msg_opaque: "opaque");
+                }
+
+                /** @param list<RdKafka\TopicPartition> $partitions */
+                function handle(RdKafka\Producer $producer, RdKafka\Queue $queue, array $partitions): int
+                {
+                    $producer->pausePartitions($partitions);
+                    $producer->resumePartitions($partitions);
+                    $producer->oauthbearerSetToken("token", 1000, "principal");
+                    $queue->consume(10);
+                    $partition = (new RdKafka\TopicPartition("topic", 0))->setOffset(5);
+
+                    return $producer->poll(10) + ($partition->getErr() ?? 0);
+                }
+
+                function describe(RdKafka\KafkaConsumer $consumer, RdKafka\Topic $topic): int
+                {
+                    $count = 0;
+                    foreach ($consumer->getMetadata(false, $topic, timeout_ms: 10)->getTopics() as $metadata) {
+                        $count += $metadata->getPartitions()->count();
+                        foreach ($metadata->getPartitions() as $partition) {
+                            $count += array_sum(iterator_to_array($partition->getReplicas()));
+                        }
+                    }
+
+                    $consumer->getCommittedOffsets(topic_partitions: [], timeout_ms: 10);
+                    echo rd_kafka_err2name($count) ?? count(rd_kafka_get_err_descs());
+
+                    return $count + rd_kafka_thread_cnt();
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
     public function testPropertyMapStillOverridesPropertyTypeOfRealSource(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
@@ -3083,6 +3191,157 @@ final class StubTest extends DeferredAnalyzerTestCase
                     function toModel(\Lib\Post $post): \Lib\Model { return $post; }',
                 'expected_issues' => [],
             ],
+            'replacesTheMethodsOfAClassNextToItsParent' => [
+                'library' => '<?php
+                    namespace Lib;
+
+                    abstract class Store {}
+
+                    /** @method static string tagged() */
+                    class Cache extends Store { public static function declared(): string { return "a"; } }',
+                'stubs' => ['<?php
+                    namespace Lib;
+
+                    /** @method static non-empty-string tagged() */
+                    class Cache extends Store {
+                        public static function tagged(): string {}
+
+                        /** @return non-empty-string */
+                        public static function declared(): string {}
+                    }'],
+                'code' => '<?php
+                    /** @return non-empty-string */
+                    function declared(): string { return \Lib\Cache::declared(); }
+
+                    /** @return non-empty-string */
+                    function tagged(): string { return \Lib\Cache::tagged(); }',
+                'expected_issues' => [],
+            ],
+            'replacesTheMethodsOfAClassNextToItsTrait' => [
+                'library' => '<?php
+                    namespace Lib;
+
+                    trait HasTags { public function tag(): string { return "a"; } }
+
+                    class Cache {
+                        use HasTags;
+
+                        public static function declared(): string { return "a"; }
+                    }',
+                'stubs' => ['<?php
+                    namespace Lib;
+
+                    class Cache {
+                        use HasTags;
+
+                        /** @return non-empty-string */
+                        public static function declared(): string {}
+                    }'],
+                'code' => '<?php
+                    /** @return non-empty-string */
+                    function declared(): string { return \Lib\Cache::declared(); }',
+                'expected_issues' => [],
+            ],
+            'replacesTheMethodsOfAClassNextToItsParentInACondition' => [
+                'library' => '<?php
+                    namespace Lib;
+
+                    abstract class Store {}
+
+                    class Cache extends Store { public static function declared(): string { return "a"; } }',
+                'stubs' => ['<?php
+                    namespace Lib;
+
+                    if (\PHP_VERSION_ID >= 80000) {
+                        class Cache extends Store {
+                            /** @return non-empty-string */
+                            public static function declared(): string {}
+                        }
+                    }'],
+                'code' => '<?php
+                    /** @return non-empty-string */
+                    function declared(): string { return \Lib\Cache::declared(); }',
+                'expected_issues' => [],
+            ],
+            'replacesTheMethodsOfAClassNextToItsParentAfterAnInvalidImport' => [
+                'library' => '<?php
+                    namespace Lib;
+
+                    abstract class Store {}
+
+                    class Cache extends Store { public static function declared(): string { return "a"; } }',
+                'stubs' => ['<?php
+                    namespace Lib;
+
+                    use Countable;
+                    use Countable;
+
+                    class Cache extends Store {
+                        /** @return non-empty-string */
+                        public static function declared(): string {}
+                    }'],
+                'code' => '<?php
+                    /** @return non-empty-string */
+                    function declared(): string { return \Lib\Cache::declared(); }',
+                'expected_issues' => [],
+            ],
+            'keepsTheReturnTypeOfAClassNextToItsParent' => [
+                'library' => '<?php
+                    namespace Lib;
+
+                    abstract class Store {}
+
+                    class Cache extends Store {
+                        /** @return non-empty-string */
+                        public static function declared(): string { return "a"; }
+                    }',
+                'stubs' => ['<?php
+                    namespace Lib;
+
+                    class Cache extends Store { public static function declared() {} }'],
+                'code' => '<?php
+                    /** @return non-empty-string */
+                    function declared(): string { return \Lib\Cache::declared(); }',
+                'expected_issues' => [],
+            ],
+            'keepsTheFunctionsAndConstantsNextToItsParent' => [
+                'library' => '<?php
+                    namespace Lib;
+
+                    \define("LIB_LIMIT", 1);
+
+                    abstract class Store {}
+
+                    class Cache extends Store {}
+
+                    function helper(int $limit): void {}',
+                'stubs' => ['<?php
+                    namespace Lib;
+
+                    class Cache extends Store {}'],
+                'code' => '<?php
+                    \Lib\helper(\LIB_LIMIT);',
+                'expected_issues' => [],
+            ],
+            'doesNotAddTheFunctionsNextToAParentInABranchThatIsSkipped' => [
+                'library' => '<?php
+                    namespace Lib;
+
+                    abstract class LegacyStore {}
+
+                    function legacy_helper(): void {}',
+                'stubs' => ['<?php
+                    namespace Lib;
+
+                    if (\PHP_VERSION_ID < 80000) {
+                        class Cache extends LegacyStore {}
+                    } else {
+                        class Cache {}
+                    }'],
+                'code' => '<?php
+                    \Lib\legacy_helper();',
+                'expected_issues' => ['2 UndefinedFunction'],
+            ],
             'keepsTheTypeAliases' => [
                 'library' => '<?php
                     namespace Lib;
@@ -3324,10 +3583,26 @@ final class StubTest extends DeferredAnalyzerTestCase
         $this->assertFalse($codebase->classlike_storage_provider->get('WeakReference')->final);
     }
 
+    public function testBundledStubWithASyntaxErrorIsNotReported(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(new TestConfig(), '8.3');
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $codebase = $this->project_analyzer->getCodebase();
+        $stub_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'bundled.phpstub';
+        $this->file_provider->registerFile($stub_path, '<?php function broken(: int {}');
+
+        $codebase->scanner->addStubFileToDeepScan($stub_path, true);
+        $codebase->register_stub_files = true;
+        $codebase->scanFiles();
+        $codebase->register_stub_files = false;
+
+        self::assertSame([], IssueBuffer::getIssuesDataForFile($stub_path));
+    }
+
     /**
-     * A stub that extends a class from an already scanned real file forces its rescan during stub registration.
+     * A stub that extends a class from an already scanned real file forces its rescan before the stubs are registered.
      */
-    public function testRealFileRescannedDuringStubRegistrationKeepsTheHeaderOfTheStub(): void
+    public function testRealFileRescannedForAStubKeepsTheHeaderOfTheStub(): void
     {
         $this->analyzeWithStubsOfALibrary(
             '<?php
@@ -3351,7 +3626,7 @@ final class StubTest extends DeferredAnalyzerTestCase
 
         $storage = $this->project_analyzer->getCodebase()->classlike_storage_provider->get('Lib\Money');
 
-        $this->assertSame('Lib.php', basename((string) $storage->location?->file_path));
+        $this->assertSame('stub0.phpstub', basename((string) $storage->location?->file_path));
         $this->assertSame(
             ['countable' => 'Countable', 'lib\hascurrency' => 'Lib\HasCurrency'],
             $storage->class_implements,
@@ -4265,6 +4540,24 @@ final class StubTest extends DeferredAnalyzerTestCase
         );
     }
 
+    public function testTemplatedPropertyOfStubbedParentKeepsItsArgumentAfterAParentConstructorCall(): void
+    {
+        $this->analyzeUserOfStubbedLibrary(
+            '<?php
+                namespace App;
+
+                /** @extends \Vendor\Box<int> */
+                final class IntBox extends \Vendor\Box {
+                    public function __construct() {
+                        parent::__construct(1);
+                        echo $this->content + 1;
+                    }
+                }
+
+                new IntBox();',
+        );
+    }
+
     public function testPropertyShadowingAPrivateOneOfStubbedParentIsNotInitialized(): void
     {
         $this->expectException(CodeException::class);
@@ -4406,6 +4699,15 @@ final class StubTest extends DeferredAnalyzerTestCase
                     }
                 }
 
+                class Box {
+                    /** @var mixed */
+                    protected $content;
+
+                    public function __construct(mixed $content) {
+                        $this->content = $content;
+                    }
+                }
+
                 class LabelledBase {
                     use Labelled;
 
@@ -4494,7 +4796,7 @@ final class StubTest extends DeferredAnalyzerTestCase
         self::assertSame('string', $context->vars_in_scope['$reformatted']->getId());
     }
 
-    public function testPreloadedStubWithASyntaxErrorOverridesTheClassItDeclares(): void
+    public function testPreloadedStubWithASyntaxErrorReportsItAndOverridesTheClassItDeclares(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
             TestConfig::loadFromXML(
@@ -4510,8 +4812,17 @@ final class StubTest extends DeferredAnalyzerTestCase
                 </psalm>',
             ),
         );
+        $this->project_analyzer->getConfig()->throw_exception = false;
         $codebase = $this->project_analyzer->getCodebase();
         $codebase->config->visitPreloadedStubFiles($codebase);
+
+        $stub_path = dirname(__DIR__) . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'fixtures'
+            . DIRECTORY_SEPARATOR . 'stubs' . DIRECTORY_SEPARATOR
+            . 'preloaded_library_class_override_with_a_syntax_error.phpstub';
+        self::assertSame(
+            ['ParseError'],
+            array_column(IssueBuffer::getIssuesDataForFile($stub_path), 'type'),
+        );
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -4526,6 +4837,44 @@ final class StubTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, $context);
 
         self::assertSame('non-empty-string', $context->vars_in_scope['$text']->getId());
+    }
+
+    public function testStubWithASyntaxErrorReportsIt(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm errorLevel="1">
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <stubs>
+                        <file name="tests/fixtures/stubs/stub_with_a_syntax_error.phpstub" />
+                    </stubs>
+                </psalm>',
+            ),
+        );
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+        $this->addFile($file_path, '<?php echo 1;');
+        $this->analyzeFile($file_path, new Context());
+
+        $stub_path = dirname(__DIR__) . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'fixtures'
+            . DIRECTORY_SEPARATOR . 'stubs' . DIRECTORY_SEPARATOR . 'stub_with_a_syntax_error.phpstub';
+        self::assertSame(
+            ['ParseError'],
+            array_column(IssueBuffer::getIssuesDataForFile($stub_path), 'type'),
+        );
+
+        IssueBuffer::clear();
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->visitStubFiles($codebase);
+        self::assertSame(
+            ['ParseError'],
+            array_column(IssueBuffer::getIssuesDataForFile($stub_path), 'type'),
+        );
     }
 
     public function testPreloadedStubWithAnUnknownPsalmAnnotationReportsIt(): void
@@ -5004,6 +5353,19 @@ final class StubTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, new Context());
     }
 
+    public function testRedeclaredStubMethodKeepsItsDeprecatedParameter(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('DeprecatedParameter - src/somefile.php:3');
+
+        $this->analyzeWithRedeclaredStubMethod(
+            '<?php
+                function run(StubRedeclaringASinkHolder $holder): void {
+                    $holder->run("a");
+                }',
+        );
+    }
+
     private function analyzeWithRedeclaredStubMethod(string $code): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
@@ -5335,7 +5697,7 @@ final class StubTest extends DeferredAnalyzerTestCase
             #[Override]
             public function loadLibraryStubIndex(string $dir, string $hash): ?array
             {
-                return [$this->stub_path => [['App\Used'], []]];
+                return [$this->stub_path => [['App\Used'], [], null]];
             }
         };
 
@@ -5358,7 +5720,7 @@ final class StubTest extends DeferredAnalyzerTestCase
             /** @var list<string> */
             public array $loaded_hashes = [];
 
-            /** @var array<string, array<string, array{list<string>, list<lowercase-string>}>> */
+            /** @var array<string, array<string, array{list<string>, list<lowercase-string>, ?string}>> */
             public array $saved = [];
 
             public function __construct()
@@ -5388,15 +5750,265 @@ final class StubTest extends DeferredAnalyzerTestCase
         $this->analyzeWithLibraryStub(dirname($stub_path, 2), $code, $parser_cache_provider);
         file_put_contents($stub_path, '<?php namespace LibraryStubCache; class Client {} function get(): void {}');
         $this->analyzeWithLibraryStub(dirname($stub_path, 2), $code, $parser_cache_provider);
+        file_put_contents(
+            $stub_path,
+            "<?php\n// @psalm-package-version ^2\nnamespace LibraryStubCache; class Client {} function get(): void {}",
+        );
+        $this->analyzeWithLibraryStub(dirname($stub_path, 2), $code, $parser_cache_provider);
 
-        $this->assertCount(2, $parser_cache_provider->loaded_hashes);
+        $this->assertCount(3, $parser_cache_provider->loaded_hashes);
         $this->assertSame(
             [
-                [$stub_path => [['LibraryStubCache\Client'], []]],
-                [$stub_path => [['LibraryStubCache\Client'], ['librarystubcache\get']]],
+                [$stub_path => [['LibraryStubCache\Client'], [], null]],
+                [$stub_path => [['LibraryStubCache\Client'], ['librarystubcache\get'], null]],
+                [$stub_path => [['LibraryStubCache\Client'], ['librarystubcache\get'], '^2']],
             ],
             array_values($parser_cache_provider->saved),
         );
+    }
+
+    public function testLibraryStubSkippedWhenInstalledPackageMajorVersionDiffers(): void
+    {
+        $project_dir = self::createTempComposerProject([
+            'vendor/composer/installed.json' => (string) json_encode([
+                'packages' => [
+                    [
+                        'name' => 'amphp/amp',
+                        'version' => 'v2.6.2',
+                        'version_normalized' => '2.6.2.0',
+                    ],
+                ],
+            ]),
+        ]);
+
+        $config = $this->analyzeInTempProject(
+            $project_dir,
+            '<?php
+                namespace Amp {
+                    function delay(int $ms): string
+                    {
+                        return (string) $ms;
+                    }
+                }
+                namespace App {
+                    echo strlen(\Amp\delay(5));
+                }',
+        );
+
+        $this->assertNotContains(self::getBundledLibraryStub('amphp', 'amp'), $config->internal_stubs);
+    }
+
+    public function testLibraryStubLoadedWhenInstalledPackageMajorVersionMatches(): void
+    {
+
+        foreach ([
+            ['version' => 'v3.1.0', 'version_normalized' => '3.1.0.0'],
+            ['version' => '3.x-dev', 'version_normalized' => '3.9999999.9999999.9999999-dev'],
+        ] as $package_version) {
+            $project_dir = self::createTempComposerProject([
+                'vendor/composer/installed.json' => (string) json_encode([
+                    'packages' => [
+                        ['name' => 'amphp/amp'] + $package_version,
+                    ],
+                ]),
+            ]);
+
+            $config = $this->analyzeInTempProject(
+                $project_dir,
+                '<?php
+                    namespace Amp {
+                        function delay(float $timeout, bool $reference = true): void {}
+                    }',
+            );
+
+            $this->assertContains(self::getBundledLibraryStub('amphp', 'amp'), $config->internal_stubs);
+        }
+    }
+
+    public function testGuzzleStubLoadedWithGuzzle8KeepsTheTypesOfItsPromises(): void
+    {
+        $project_dir = self::createTempComposerProject([
+            'vendor/composer/installed.json' => (string) json_encode([
+                'packages' => [
+                    ['name' => 'guzzlehttp/guzzle', 'version' => '8.0.0', 'version_normalized' => '8.0.0.0'],
+                    ['name' => 'guzzlehttp/promises', 'version' => '3.0.0', 'version_normalized' => '3.0.0.0'],
+                ],
+            ]),
+        ]);
+
+        $config = $this->analyzeInTempProject(
+            $project_dir,
+            '<?php
+                function get(\GuzzleHttp\ClientInterface $client): void
+                {
+                    $response = $client->requestAsync("GET", "/")->wait();
+                    /** @psalm-check-type-exact $response = \Psr\Http\Message\ResponseInterface */;
+                }',
+            '<?php
+                namespace Psr\Http\Message {
+                    interface RequestInterface {}
+                    interface ResponseInterface {}
+                    interface UriInterface {}
+                }
+                namespace GuzzleHttp\Promise {
+                    /**
+                     * @template-covariant TValue
+                     * @template-covariant TReason
+                     */
+                    interface PromiseInterface {
+                        /** @return ($unwrap is true ? TValue : null) */
+                        public function wait(bool $unwrap = true);
+                    }
+                }
+                namespace GuzzleHttp {
+                    use GuzzleHttp\Promise\PromiseInterface;
+                    use Psr\Http\Message\ResponseInterface;
+                    interface ClientInterface {
+                        /** @return PromiseInterface<ResponseInterface, mixed> */
+                        public function requestAsync(string $method, $uri, array $options = []): PromiseInterface;
+                    }
+                }',
+        );
+
+        $this->assertContains(self::getBundledLibraryStub('guzzlehttp', 'guzzle'), $config->internal_stubs);
+        $this->assertNotContains(self::getBundledLibraryStub('guzzlehttp', 'promises'), $config->internal_stubs);
+    }
+
+    public function testHttpClientContractsStubLoadedWithContracts2(): void
+    {
+        $project_dir = self::createTempComposerProject([
+            'vendor/composer/installed.json' => (string) json_encode([
+                'packages' => [
+                    [
+                        'name' => 'symfony/http-client-contracts',
+                        'version' => 'v2.5.5',
+                        'version_normalized' => '2.5.5.0',
+                    ],
+                ],
+            ]),
+        ]);
+
+        $config = $this->analyzeInTempProject(
+            $project_dir,
+            '<?php
+                namespace Symfony\Contracts\HttpClient;
+                interface ChunkInterface {}',
+        );
+
+        $this->assertContains(
+            self::getBundledLibraryStub('symfony', 'http-client-contracts'),
+            $config->internal_stubs,
+        );
+    }
+
+    public function testLibraryStubSkippedFromComposerLock(): void
+    {
+        $code = '<?php
+            namespace Amp {
+                function delay(int $ms): string
+                {
+                    return (string) $ms;
+                }
+            }
+            namespace App {
+                echo strlen(\Amp\delay(5));
+            }';
+
+        $lock_project_dir = self::createTempComposerProject([
+            'composer.lock' => (string) json_encode([
+                'packages' => [
+                    [
+                        'name' => 'amphp/amp',
+                        'version' => 'v2.6.2',
+                    ],
+                ],
+            ]),
+        ]);
+        $lock_config = $this->analyzeInTempProject($lock_project_dir, $code);
+        $this->assertNotContains(self::getBundledLibraryStub('amphp', 'amp'), $lock_config->internal_stubs);
+    }
+
+    public function testLibraryStubFailOpenWhenPackageVersionUnknown(): void
+    {
+        $code = '<?php
+            namespace Amp {
+                function delay(float $timeout, bool $reference = true): void {}
+            }';
+
+        // Package absent from installed.json
+        $absent_dir = self::createTempComposerProject([
+            'vendor/composer/installed.json' => (string) json_encode([
+                'packages' => [
+                    ['name' => 'other/package', 'version' => '1.0.0'],
+                ],
+            ]),
+        ]);
+        $this->assertContains(self::getBundledLibraryStub('amphp', 'amp'), $this->analyzeInTempProject($absent_dir, $code)->internal_stubs);
+
+        // Non-numeric branch version (dev-main)
+        $dev_dir = self::createTempComposerProject([
+            'vendor/composer/installed.json' => (string) json_encode([
+                'packages' => [
+                    ['name' => 'amphp/amp', 'version' => 'dev-main'],
+                ],
+            ]),
+        ]);
+        $this->assertContains(self::getBundledLibraryStub('amphp', 'amp'), $this->analyzeInTempProject($dev_dir, $code)->internal_stubs);
+    }
+
+    /** @psalm-pure */
+    private static function getBundledLibraryStub(string $vendor, string $package): string
+    {
+        return dirname(__DIR__) . DIRECTORY_SEPARATOR . 'stubs' . DIRECTORY_SEPARATOR . 'libraries'
+            . DIRECTORY_SEPARATOR . $vendor . DIRECTORY_SEPARATOR . $package . '.phpstub';
+    }
+
+    /**
+     * @param array<string, string> $files relative path => contents
+     */
+    private static function createTempComposerProject(array $files): string
+    {
+        $files['composer.json'] = '{}';
+        $dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'psalm-stub-version-' . uniqid('', true);
+        mkdir($dir . DIRECTORY_SEPARATOR . 'src', 0777, true);
+        foreach ($files as $rel_path => $contents) {
+            $full_path = $dir . DIRECTORY_SEPARATOR . $rel_path;
+            $parent = dirname($full_path);
+            if (!is_dir($parent)) {
+                mkdir($parent, 0777, true);
+            }
+            file_put_contents($full_path, $contents);
+        }
+
+        return $dir;
+    }
+
+    private function analyzeInTempProject(string $project_dir, string $code, ?string $library = null): Config
+    {
+        $config = TestConfig::loadFromXML(
+            $project_dir,
+            '<?xml version="1.0"?>
+            <psalm errorLevel="1">
+                <projectFiles>
+                    <directory name="src" />
+                </projectFiles>
+            </psalm>',
+        );
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig($config, '8.1');
+
+        if ($library !== null) {
+            // outside the project directories, as a stub doesn't override the classes of those
+            $this->addFile(
+                $project_dir . DIRECTORY_SEPARATOR . 'vendor' . DIRECTORY_SEPARATOR . 'library.php',
+                $library,
+            );
+        }
+
+        $file_path = $project_dir . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
+        $this->addFile($file_path, $code);
+        $this->analyzeFile($file_path, new Context());
+
+        return $config;
     }
 
     /**
@@ -5439,9 +6051,9 @@ final class StubTest extends DeferredAnalyzerTestCase
     }
 
     /**
-     * A stub that extends a class from an already scanned real file forces its rescan during stub registration.
+     * A stub that extends a class from an already scanned real file forces its rescan before the stubs are registered.
      */
-    public function testRealFileRescannedDuringStubRegistrationKeepsRealClassFlags(): void
+    public function testRealFileRescannedForAStubKeepsRealClassFlags(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
             TestConfig::loadFromXML(
@@ -5476,9 +6088,9 @@ final class StubTest extends DeferredAnalyzerTestCase
     }
 
     /**
-     * A stub that extends a class from an already scanned real file forces its rescan during stub registration.
+     * A stub that extends a class from an already scanned real file forces its rescan before the stubs are registered.
      */
-    public function testRealFileRescannedDuringStubRegistrationKeepsItsTrivialConstructor(): void
+    public function testRealFileRescannedForAStubKeepsItsTrivialConstructor(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
             TestConfig::loadFromXML(
@@ -5508,6 +6120,110 @@ final class StubTest extends DeferredAnalyzerTestCase
         );
         $this->assertFalse($constructor->stubbed);
         $this->assertSame(Capabilities::WRITE_THIS_PROPS, $constructor->capabilities);
+    }
+
+    /**
+     * Composer finds the file of the class only through what the class inherits from, which only the stub names
+     */
+    #[DataProvider('providerStubOfAClassNothingNamedBefore')]
+    public function testStubOfAClassNothingNamedBefore(string $stub, string $inherited, bool $preload_classes): void
+    {
+        $config = TestConfig::loadFromXML(
+            dirname(__DIR__),
+            '<?xml version="1.0"?>
+            <psalm errorLevel="1">
+                <projectFiles>
+                    <directory name="src" />
+                </projectFiles>
+
+                <stubs>
+                    <file
+                        name="tests/fixtures/stubs/' . $stub . '"
+                        preloadClasses="' . ($preload_classes ? 'true' : 'false') . '"
+                    />
+                </stubs>
+            </psalm>',
+        );
+        assert($config instanceof TestConfig);
+        $config->composer_files = [$inherited => dirname(__DIR__) . '/tests/fixtures/stub_dependency/Cache.php'];
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig($config);
+        $config->visitPreloadedStubFiles($this->project_analyzer->getCodebase());
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+        $this->addFile($file_path, '<?php $declared = \StubDependency\Cache::declared();');
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        $this->assertContextVars(['$declared===' => 'non-empty-string'], $context);
+    }
+
+    /**
+     * @return iterable<string, array{string, string, bool}>
+     * @psalm-pure
+     */
+    public static function providerStubOfAClassNothingNamedBefore(): iterable
+    {
+        yield 'interface' => ['stub_next_to_interface.phpstub', 'StubDependency\Contract', false];
+        yield 'preloaded parent' => ['stub_next_to_parent.phpstub', 'StubDependency\Store', true];
+    }
+
+    public function testClassNextToItsParentInAProjectFileWinsOverItsStub(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm errorLevel="1">
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+
+                    <stubs>
+                        <file name="tests/fixtures/stubs/stub_next_to_parent.phpstub" />
+                    </stubs>
+                </psalm>',
+            ),
+        );
+
+        // a file of the project this run doesn't analyze is scanned shallowly, like a library
+        $this->addFile(
+            (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'Cache.php',
+            '<?php
+                namespace StubDependency;
+
+                abstract class Store {}
+
+                class Cache extends Store { public static function declared(): string { return "a"; } }',
+        );
+
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
+        $this->addFile($file_path, '<?php $declared = \StubDependency\Cache::declared();');
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        $this->assertContextVars(['$declared===' => 'string'], $context);
+    }
+
+    /**
+     * The config checks the stubs it names, but not those of a plugin
+     */
+    public function testStubOfAPluginThatDoesNotExistIsSkipped(): void
+    {
+        $config = new TestConfig();
+        $config->addStubFile((string) getcwd() . DIRECTORY_SEPARATOR . 'missing.phpstub');
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig($config);
+
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
+        $this->addFile($file_path, '<?php $length = strlen("a");');
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        $this->assertArrayHasKey('$length', $context->vars_in_scope);
+
+        $config->reportUserStubIssues($this->project_analyzer->getCodebase());
     }
 
     /**
@@ -5596,6 +6312,7 @@ final class StubTest extends DeferredAnalyzerTestCase
                     </stubs>
                 </psalm>',
             ),
+            '8.1',
         );
 
         $file_path = (string) getcwd() . '/src/somefile.php';

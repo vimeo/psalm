@@ -79,6 +79,9 @@ function make(string $class): object { … } // a check `$service instanceof $cl
 - To accept `Collection<Child>` for `Collection<Parent>`: `@template-covariant T` on a class whose methods only return
   `T` (its constructor may take it), or `Collection<covariant Parent>` on one parameter. Any `Collection`: `Collection<*>`.
 - A callable with its own templates: `Closure<T>(T): T` (`docs/annotating_code/type_syntax/callable_types.md`).
+- A lower bound: `@template T super Cat` (with `of Animal` before or after it). A type argument must be a supertype of
+  `Cat`, and a call joins `Cat` with what the arguments give (`keep(1)` is `1|Cat`). `@template U super T` on a method
+  lets it add to an immutable `@template-covariant T` collection: `with(U $item): ImmutableList<U>`.
 
 ## Assertions and conditional types
 

@@ -75,7 +75,7 @@ final class TestConfig extends Config
     /**
      * @psalm-pure
      */
-    protected function getContents(): string
+    private function getContents(): string
     {
         return '<?xml version="1.0"?>
                 <projectFiles>

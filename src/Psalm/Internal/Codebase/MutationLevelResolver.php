@@ -100,7 +100,7 @@ final class MutationLevelResolver
         while (true) {
             self::propagate($infos, $callers, $default_callers, $levels, $queue, $default_checks);
 
-            if (!$default_checks) {
+            if ($default_checks === []) {
                 return $levels;
             }
 

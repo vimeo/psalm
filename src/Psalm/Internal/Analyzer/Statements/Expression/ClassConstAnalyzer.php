@@ -15,6 +15,7 @@ use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\AttributesAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\NewAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -22,6 +23,7 @@ use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
+use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\AmbiguousConstantInheritance;
@@ -61,6 +63,7 @@ use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
 use ReflectionProperty;
 
+use function array_any;
 use function array_intersect_key;
 use function array_values;
 use function assert;
@@ -94,33 +97,51 @@ final class ClassConstAnalyzer
         }
 
         $codebase = $statements_analyzer->codebase;
-        $trait_lc = strtolower($trait_analyzer->getFQCLN());
+        $traits = [strtolower($trait_analyzer->getFQCLN())];
         $types = [];
         $all_declared = true;
 
-        foreach ($codebase->classlike_storage_provider->getAll() as $user_storage) {
-            if (!isset($user_storage->used_traits[$trait_lc])) {
-                continue;
+        for ($i = 0; isset($traits[$i]); $i++) {
+            foreach ($codebase->classlike_storage_provider->getAll() as $user_storage) {
+                if (!isset($user_storage->used_traits[$traits[$i]])) {
+                    continue;
+                }
+
+                // `self` is never a trait: it is a class using the trait that uses this one
+                if ($user_storage->is_trait) {
+                    $user_trait_lc = strtolower($user_storage->name);
+
+                    if (!in_array($user_trait_lc, $traits, true)) {
+                        $traits[] = $user_trait_lc;
+                    }
+
+                    continue;
+                }
+
+                $user_constant = $user_storage->constants[$constant_name] ?? null;
+                $binds_late = $late_static_binding && !$user_storage->final && !$user_constant?->final;
+
+                $type = $codebase->classlikes->getClassConstantType(
+                    $user_storage->name,
+                    $constant_name,
+                    ReflectionProperty::IS_PRIVATE,
+                    $statements_analyzer,
+                    [],
+                    $binds_late,
+                );
+
+                if ($type === null) {
+                    return null;
+                }
+
+                $all_declared = $all_declared && (!$binds_late || self::hasDeclaredType($user_constant));
+                $types[] = TypeExpander::expandClassConstantType(
+                    $codebase,
+                    $type,
+                    $user_storage->name,
+                    $constant_name,
+                );
             }
-
-            $user_constant = $user_storage->constants[$constant_name] ?? null;
-            $binds_late = $late_static_binding && !$user_storage->final && !$user_constant?->final;
-
-            $type = $codebase->classlikes->getClassConstantType(
-                $user_storage->name,
-                $constant_name,
-                ReflectionProperty::IS_PRIVATE,
-                $statements_analyzer,
-                [],
-                $binds_late,
-            );
-
-            if ($type === null) {
-                return null;
-            }
-
-            $all_declared = $all_declared && (!$binds_late || self::hasDeclaredType($user_constant));
-            $types[] = TypeExpander::expandClassConstantType($codebase, $type, $user_storage->name, $constant_name);
         }
 
         if ($types === []) {
@@ -349,7 +370,9 @@ final class ClassConstAnalyzer
 
         $statements_analyzer->node_data->setType($stmt, Type::getMixed());
 
-        if ($stmt->name instanceof PhpParser\Node\Expr && $codebase->analysis_php_version_id < 8_03_00) {
+        if ($stmt->name instanceof PhpParser\Node\Expr
+            && StatementsProvider::getPhpVersionIdOfFile($codebase, $statements_analyzer->getFilePath()) < 8_03_00
+        ) {
             IssueBuffer::maybeAdd(
                 new ParseError(
                     'Dynamically fetching class constants and enums requires PHP 8.3',
@@ -493,44 +516,7 @@ final class ClassConstAnalyzer
         // ::class retrieves a class name; it is not a use of a string literal
         // instead of ::class. In particular, do not report a class-string made by Foo::class.
         if ($is_class_name) {
-            $class_string_types = [];
-
-            $has_mixed_or_object = false;
-
-            foreach ($lhs_type->getAtomicTypes() as $lhs_atomic_type) {
-                if ($lhs_atomic_type instanceof TNamedObject) {
-                    $class_string_types[] = new TClassString(
-                        $lhs_atomic_type->value,
-                        $lhs_atomic_type,
-                    );
-                } elseif ($lhs_atomic_type instanceof TTemplateParam) {
-                    // a class-string has one class
-                    if (!$lhs_atomic_type->as->isSingleAtomic()) {
-                        return true;
-                    }
-
-                    $bound = $lhs_atomic_type->as->getSingleAtomic();
-                    $bound_object = $bound instanceof TNamedObject ? $bound : null;
-
-                    $class_string_types[] = TTemplateParamClass::ofTemplateBoundedByTemplate($lhs_atomic_type)
-                        ?? new TTemplateParamClass(
-                            $lhs_atomic_type->param_name,
-                            $bound_object->value ?? 'object',
-                            $bound_object,
-                            $lhs_atomic_type->defining_class,
-                        );
-                } elseif ($lhs_atomic_type instanceof TObject
-                    || $lhs_atomic_type instanceof TMixed
-                ) {
-                    $has_mixed_or_object = true;
-                }
-            }
-
-            if ($has_mixed_or_object) {
-                $statements_analyzer->node_data->setType($stmt, new Union([new TClassString()]));
-            } elseif ($class_string_types !== []) {
-                $statements_analyzer->node_data->setType($stmt, new Union($class_string_types));
-            }
+            self::setClassNameTypeOfExpression($statements_analyzer, $stmt, $lhs_type);
 
             return true;
         }
@@ -538,6 +524,8 @@ final class ClassConstAnalyzer
         // Check all union members, not just the single-type variable case below.
         if (!$codebase->config->allow_string_standin_for_class) {
             foreach ($lhs_type->getAtomicTypes() as $lhs_atomic_type) {
+                $lhs_atomic_type = NewAnalyzer::getStringPart($lhs_atomic_type);
+
                 if ($lhs_atomic_type instanceof TString
                     && !$lhs_atomic_type instanceof TClassString
                     && !$lhs_atomic_type instanceof TDependentGetClass
@@ -649,6 +637,54 @@ final class ClassConstAnalyzer
         }
 
         return true;
+    }
+
+    /**
+     * Gives `$object::class` the class-strings of the objects $object may be
+     */
+    private static function setClassNameTypeOfExpression(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ClassConstFetch $stmt,
+        Union $lhs_type,
+    ): void {
+        $class_string_types = [];
+
+        $has_mixed_or_object = false;
+
+        foreach ($lhs_type->getAtomicTypes() as $lhs_atomic_type) {
+            if ($lhs_atomic_type instanceof TNamedObject) {
+                $class_string_types[] = new TClassString(
+                    $lhs_atomic_type->value,
+                    $lhs_atomic_type,
+                );
+            } elseif ($lhs_atomic_type instanceof TTemplateParam) {
+                // a class-string has one class
+                if (!$lhs_atomic_type->as->isSingleAtomic()) {
+                    return;
+                }
+
+                $bound = $lhs_atomic_type->as->getSingleAtomic();
+                $bound_object = $bound instanceof TNamedObject ? $bound : null;
+
+                $class_string_types[] = TTemplateParamClass::ofTemplateBoundedByTemplate($lhs_atomic_type)
+                    ?? new TTemplateParamClass(
+                        $lhs_atomic_type->param_name,
+                        $bound_object->value ?? 'object',
+                        $bound_object,
+                        $lhs_atomic_type->defining_class,
+                    );
+            } elseif ($lhs_atomic_type instanceof TObject
+                || $lhs_atomic_type instanceof TMixed
+            ) {
+                $has_mixed_or_object = true;
+            }
+        }
+
+        if ($has_mixed_or_object) {
+            $statements_analyzer->node_data->setType($stmt, new Union([new TClassString()]));
+        } elseif ($class_string_types !== []) {
+            $statements_analyzer->node_data->setType($stmt, new Union($class_string_types));
+        }
     }
 
     /**
@@ -868,6 +904,16 @@ final class ClassConstAnalyzer
             $fq_class_name,
             $const_name,
         );
+
+        if ($const_storage?->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE) {
+            ClassLikeAnalyzer::checkPrivateMemberThroughStatic(
+                $statements_analyzer,
+                $context,
+                $stmt->class,
+                'constant',
+                $const_name,
+            );
+        }
 
         $codebase->addReferenceToClassConstant(
             $fq_class_name_lc,
@@ -1236,7 +1282,8 @@ final class ClassConstAnalyzer
 
             if ($const_storage->stmt_location !== null
                 && $const_storage->final
-                && $codebase->analysis_php_version_id < 8_01_00
+                && StatementsProvider::getPhpVersionIdOfFile($codebase, $const_storage->stmt_location->file_path)
+                    < 8_01_00
             ) {
                 IssueBuffer::maybeAdd(
                     new ParseError(
@@ -1430,13 +1477,10 @@ final class ClassConstAnalyzer
      */
     private static function hasOverrideAttribute(array $attributes): bool
     {
-        foreach ($attributes as $attribute) {
-            if ($attribute->fq_class_name === 'Override') {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any(
+            $attributes,
+            static fn(AttributeStorage $attribute): bool => $attribute->fq_class_name === 'Override',
+        );
     }
 
     /**
@@ -1520,13 +1564,11 @@ final class ClassConstAnalyzer
         ?ClassConstantStorage $const_storage,
         Codebase $codebase,
     ): bool {
-        foreach (self::getInheritedConstants($class_storage, $const_name, $codebase) as $inherited) {
-            if ($inherited === $const_storage || $inherited->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any(
+            self::getInheritedConstants($class_storage, $const_name, $codebase),
+            static fn(ClassConstantStorage $inherited): bool => $inherited === $const_storage
+                || $inherited->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE,
+        );
     }
 
     /**
@@ -1553,7 +1595,7 @@ final class ClassConstAnalyzer
 
             if ($const_storage->location
                 && $const_storage !== $interface_const_storage
-                && $codebase->analysis_php_version_id < 8_01_00
+                && StatementsProvider::getPhpVersionIdOfFile($codebase, $const_storage->location->file_path) < 8_01_00
             ) {
                 $interface_overrides[strtolower($interface)] = new OverriddenInterfaceConstant(
                     "{$class_storage->name}::{$const_name} cannot override constant from $interface",

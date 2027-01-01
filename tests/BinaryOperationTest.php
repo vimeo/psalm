@@ -1339,6 +1339,92 @@ final class BinaryOperationTest extends TestCase
                     '$overflow===' => '2|4|float(9.223372036854776E+18)',
                 ],
             ],
+            'arithmeticOnALiteralOrAStringThatMayBeNumeric' => [
+                'code' => '<?php
+                    /** @var array<string, string> */
+                    $query = $GLOBALS["query"];
+                    $page = $query["page"] ?? 1;
+
+                    $offset = ($page - 1) * 20;
+                    $ratio = 1.5 * $page;
+                    $modulo = $page % 5;
+                    /** @var numeric-string */
+                    $digits = $GLOBALS["digits"];
+                    $check = $digits % 97;
+
+                    /** @var float|string */
+                    $price = $GLOBALS["price"];
+                    /** @var string */
+                    $tax = $GLOBALS["tax"];
+                    $sum = $price + $tax;
+                    $product = $tax * $price;',
+                'assertions' => [
+                    '$offset===' => 'float|int',
+                    '$sum===' => 'float|int',
+                    '$product===' => 'float|int',
+                    '$ratio===' => 'float',
+                    '$modulo===' => 'int<-4, 4>',
+                    '$check===' => 'int<-96, 96>',
+                ],
+                'ignored_issues' => ['InvalidOperand', 'PossiblyInvalidOperand'],
+            ],
+            'arithmeticOnAnArrayKeyIsAnInt' => [
+                'code' => '<?php
+                    /** @param array<string> $items */
+                    function insertAfter(array $items): void {
+                        $key = array_search("x", $items, true);
+                        if ($key !== false) {
+                            /** @psalm-check-type-exact $next = int */
+                            $next = $key + 1;
+                            array_splice($items, $next, 0, ["y"]);
+                        }
+                    }
+
+                    /** @param array<int|string, string> $items */
+                    function intOrStringKeys(array $items): void {
+                        foreach ($items as $i => $_) {
+                            /** @psalm-check-type-exact $next = int */
+                            $next = $i + 1;
+                        }
+                    }
+
+                    /** @param array<int<0, max>|string, string> $items */
+                    function rangeOrStringKeys(array $items): void {
+                        foreach ($items as $i => $_) {
+                            /** @psalm-check-type-exact $next = int<1, max> */
+                            $next = $i + 1;
+                        }
+                    }
+
+                    /** @param array<string> $items */
+                    function incrementedKeys(array $items): void {
+                        foreach ($items as $i => $_) {
+                            $i++;
+                            /** @psalm-check-type-exact $next = int */
+                            $next = $i + 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidOperand', 'StringIncrement'],
+            ],
+            'bitwiseOperationOnAnIntRangeOrAStringIsAnInt' => [
+                'code' => '<?php
+                    /** @var array<string, string> */
+                    $options = $GLOBALS["options"];
+                    /** @var int */
+                    $default = $GLOBALS["default"];
+
+                    $mode = $options["mode"] ?? ($default & 7);
+                    $flags = $mode ^ 1;
+                    $added = 8 | $mode;
+                    $masked = $mode & 12;',
+                'assertions' => [
+                    '$flags===' => 'int',
+                    '$added===' => 'int',
+                    '$masked===' => 'int',
+                ],
+                'ignored_issues' => ['PossiblyInvalidOperand'],
+            ],
             'arithmeticOnUnionsOfLiteralsWithMoreResultsThanTheLiteralLimit' => [
                 'code' => '<?php
                     /** @var ' . implode('|', range(0, 29)) . ' */
@@ -3384,6 +3470,7 @@ final class BinaryOperationTest extends TestCase
                     '$verbose===' => 'true',
                     '$quiet===' => 'false',
                 ],
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainType'],
             ],
             'comparisonOfConstantsOfAnotherClassInAConstantExpression' => [
                 'code' => '<?php
@@ -3419,6 +3506,7 @@ final class BinaryOperationTest extends TestCase
                     '$chained===' => 'true',
                     '$high===' => 'true',
                 ],
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainType'],
             ],
             'comparisonOfABuiltinConstantOfAnotherClassInAConstantExpression' => [
                 'code' => '<?php
@@ -3438,6 +3526,7 @@ final class BinaryOperationTest extends TestCase
                     '$verbose===' => 'bool',
                     '$big===' => 'true',
                 ],
+                'ignored_issues' => ['RedundantCondition'],
             ],
             'comparisonOfAConstantOfSeveralValuesIsABool' => [
                 'code' => '<?php
@@ -3599,7 +3688,7 @@ final class BinaryOperationTest extends TestCase
                         return $result;
                     }',
             ],
-            'comparisonOfConstantsInAConditionIsNotReported' => [
+            'comparisonOfConstantsInACondition' => [
                 'code' => '<?php
                     final class Settings {
                         public const LEVEL = 3;
@@ -3639,7 +3728,7 @@ final class BinaryOperationTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainType'],
                 'php_version' => '8.0',
             ],
             'comparisonOfAVariableThatMayBeUndefinedIsABool' => [
@@ -3675,7 +3764,7 @@ final class BinaryOperationTest extends TestCase
                     '$smaller===' => 'bool',
                 ],
             ],
-            'comparisonOfConstantsInALogicalOperandIsNotReported' => [
+            'comparisonOfConstantsInALogicalOperand' => [
                 'code' => '<?php
                     final class Settings {
                         public const LEVEL = 3;
@@ -3699,6 +3788,8 @@ final class BinaryOperationTest extends TestCase
                     {
                         return Settings::LEVEL < 2 || $b;
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainType'],
             ],
             'booleanXor' => [
                 'code' => '<?php
@@ -4012,11 +4103,11 @@ final class BinaryOperationTest extends TestCase
                     $concatenated = ($int . $digits) % 97;
                     PHP,
                 'assertions' => [
-                    '$string===' => 'int',
+                    '$string===' => 'int<-96, 96>',
                     '$bool===' => 'int',
                     '$divisor===' => 'int',
                     '$union===' => 'int<-2, 2>',
-                    '$concatenated===' => 'int',
+                    '$concatenated===' => 'int<-96, 96>',
                 ],
                 'ignored_issues' => ['InvalidOperand', 'PossiblyInvalidOperand'],
                 'php_version' => '8.3',
@@ -6082,7 +6173,7 @@ final class BinaryOperationTest extends TestCase
                     /** @var array{string} $parts */
                     $parts = ["a"];
 
-                    $a = mb_strlen(encoding: $enc, str: $s) > 0 ? $enc : "x";
+                    $a = mb_strlen(encoding: $enc, string: $s) > 0 ? $enc : "x";
                     $b = strlen(...$parts) > 0 ? $parts : ["x"];
                     $c = strlen(...) > 0;',
                 'assertions' => [
@@ -6090,6 +6181,8 @@ final class BinaryOperationTest extends TestCase
                     '$b===' => 'list{string}',
                     '$c===' => 'bool',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'stringLengthInConditionMatchesANonEmptyReturnType' => [
                 'code' => '<?php
@@ -6138,6 +6231,7 @@ final class BinaryOperationTest extends TestCase
                     '$o===' => 'string',
                     '$t===' => 'string',
                 ],
+                'ignored_issues' => ['RedundantConditionGivenDocblockType'],
             ],
             'stringLengthComparisonsThatImplyANonEmptyStringInOneBranch' => [
                 'code' => '<?php

@@ -38,6 +38,27 @@ final class CallableTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testFalseOfAnInternalFunctionGivenAsACallableIsReportedWhenItIsNotIgnored(): void
+    {
+        $this->testConfig->ignore_internal_falsable_issues = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param callable(string): string $callback */
+                function apply(callable $callback): void {
+                    echo $callback("a");
+                }
+
+                apply("file_get_contents");',
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('InvalidArgument');
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testStrictOptionalCallableParamsRejectsARequiredClosureParam(): void
     {
         $this->expectException(CodeException::class);
@@ -804,6 +825,27 @@ final class CallableTest extends TestCase
                         if (method_exists($f, "magic")) {
                             call([$f, "magic"]);
                         }
+                    }',
+            ],
+            'arrayCallableOnAnUnknownClassString' => [
+                'code' => '<?php
+                    /**
+                     * @param class-string $class
+                     * @param list<string> $items
+                     */
+                    function f(string $class, array $items, object $o): void {
+                        usort($items, [$class, "compare"]);
+                        usort($items, [get_class($o), "compare"]);
+                    }',
+            ],
+            'arrayCallableOnATemplateOfAnUnknownClassString' => [
+                'code' => '<?php
+                    /**
+                     * @template T of class-string
+                     * @param T $class
+                     */
+                    function f(string $class): callable {
+                        return [$class, "compare"];
                     }',
             ],
             'invokableObjectGivenForAnIntersectionWithACallableSignature' => [
@@ -1815,6 +1857,40 @@ final class CallableTest extends TestCase
                         return array_map([$x, "bar"], [1]);
                     }',
             ],
+            'sessionGcCallbackTakesAnInt' => [
+                'code' => '<?php
+                    declare(strict_types=1);
+
+                    session_set_save_handler(
+                        static fn(string $path, string $name): bool => $path !== $name,
+                        static fn(): bool => true,
+                        static fn(string $id): string => $id,
+                        static fn(string $id, string $data): bool => $id !== $data,
+                        static fn(string $id): bool => $id !== "",
+                        static fn(int $max_lifetime): int => $max_lifetime,
+                    );',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedFunction'],
+            ],
+            'sessionReadAndUpdateTimestampCallbacksHaveTheSignatureOfTheInterface' => [
+                'code' => '<?php
+                    declare(strict_types=1);
+
+                    session_set_save_handler(
+                        static fn(string $path, string $name): bool => $path !== $name,
+                        static fn(): bool => true,
+                        static fn(string $id): string|false => $id === "" ? false : $id,
+                        static fn(string $id, string $data): bool => $id !== $data,
+                        static fn(string $id): bool => $id !== "",
+                        static fn(): bool => true,
+                        static fn(): string => "id",
+                        static fn(string $id): bool => $id !== "",
+                        static fn(string $id, string $data): bool => $id !== $data,
+                    );',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedFunction'],
+                'php_version' => '8.0',
+            ],
             'nonPublicCallbackOfANativeFunctionWrittenInAnotherCase' => [
                 'code' => '<?php
                     final class A {
@@ -2079,6 +2155,69 @@ final class CallableTest extends TestCase
                             $c();
                         }
                     }',
+            ],
+            'closureReturningAValueWhoseNullOrFalseIsIgnoredFitsACallableReturningAString' => [
+                'code' => '<?php
+                    /**
+                     * @return string|null
+                     * @psalm-ignore-nullable-return
+                     */
+                    function clean(string $s) {
+                        return $s === "" ? null : $s;
+                    }
+
+                    /**
+                     * @return string|false
+                     * @psalm-ignore-falsable-return
+                     */
+                    function cleanOrFalse(string $s) {
+                        return $s === "" ? false : $s;
+                    }
+
+                    /** @param callable(string): string $callback */
+                    function apply(callable $callback): void {
+                        echo $callback("a");
+                    }
+
+                    apply(fn(string $s) => clean($s));
+                    apply(fn(string $s) => cleanOrFalse($s));
+                    apply(function (string $s) {
+                        return clean($s);
+                    });
+                    apply("clean");',
+            ],
+            'internalFunctionWhoseFalseIsIgnoredFitsACallableReturningAString' => [
+                'code' => '<?php
+                    /** @param callable(string): string $callback */
+                    function apply(callable $callback): void {
+                        echo $callback("a");
+                    }
+
+                    apply("file_get_contents");
+                    apply(file_get_contents(...));',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'internalFunctionWithSeveralSignaturesWhoseFalseIsIgnored' => [
+                'code' => '<?php
+                    /** @param callable(int, string): string $callback */
+                    function apply(callable $callback): void {
+                        echo $callback(LC_ALL, "a");
+                    }
+
+                    function takesString(string $s): void {
+                        echo $s;
+                    }
+
+                    apply("setlocale");
+                    apply(setlocale(...));
+
+                    $closure = setlocale(...);
+                    takesString($closure(LC_ALL, "a", "b"));',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'iterableFoundCallableIsACallable' => [
                 'code' => '<?php
@@ -3058,6 +3197,88 @@ final class CallableTest extends TestCase
                         call([Foo::class, "staticMagic"]);
                     }',
                 'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callableArrayOfATraitInstanceMethodAnnotationBindsSelfAndParent' => [
+                'code' => '<?php
+                    /** @method self me(parent $base) */
+                    trait Tags {
+                        public function __call(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    class Base {}
+
+                    class Item extends Base {
+                        use Tags;
+                    }
+
+                    final class Child extends Item {}
+
+                    /** @param callable(Base): Item $c */
+                    function take(callable $c): void {}
+
+                    function test(Child $item): void {
+                        take([$item, "me"]);
+                        $return = Closure::fromCallable([$item, "me"])(new Base());
+                        /** @psalm-check-type-exact $return = Item */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callableArrayOfATraitInstanceMethodAnnotationExpandsParentConstantInIntMask' => [
+                'code' => '<?php
+                    class Base {
+                        public const FLAG = 1;
+                    }
+
+                    /** @method int-mask<parent::FLAG> flags() */
+                    trait Tags {
+                        /** @param array<mixed> $args */
+                        public function __call(string $name, array $args): mixed {
+                            return 1;
+                        }
+                    }
+
+                    class Item extends Base {
+                        use Tags;
+                    }
+
+                    final class Child extends Item {}
+
+                    $child = new Child();
+                    $direct = $child->flags();
+                    $viaArray = Closure::fromCallable([$child, "flags"])();',
+                'assertions' => ['$direct===' => '0|1', '$viaArray===' => '0|1'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callableArrayOfATraitStaticMethodAnnotationBindsSelfAndParent' => [
+                'code' => '<?php
+                    /** @method static parent up(self $item) */
+                    trait Tags {
+                        public static function __callStatic(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    class Base {}
+
+                    class Item extends Base {
+                        use Tags;
+                    }
+
+                    final class Child extends Item {}
+
+                    /** @param callable(Item): Base $c */
+                    function take(callable $c): void {}
+
+                    take([Child::class, "up"]);
+                    $return = Closure::fromCallable([Child::class, "up"])(new Item());',
+                'assertions' => ['$return===' => 'Base'],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
@@ -4342,6 +4563,8 @@ final class CallableTest extends TestCase
                     '$byName===' => 'list<int>',
                     '$byFirstClassCallable===' => 'list<int>',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'arrayCallableOfAnIntersectionWithTheMethodInTheFirstPart' => [
                 'code' => '<?php
@@ -5627,6 +5850,9 @@ final class CallableTest extends TestCase
                             ];
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'inferTemplateOfHighOrderFunctionArgWrittenWithParent' => [
                 'code' => '<?php
@@ -5660,6 +5886,9 @@ final class CallableTest extends TestCase
                             return [map([1, 2], parent::wrap(...)), map([1, 2], parent::FN)];
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'inferTemplateOfAStringCallableNamingAnAliasOfAClassInheritingTheMethod' => [
                 'code' => '<?php
@@ -5751,6 +5980,8 @@ final class CallableTest extends TestCase
                     '$c===' => 'list<list<1|2>>',
                     '$d===' => 'list<list<1|2>>',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'highOrderMethodArgBindsTheTemplatesOfTheClassItExtends' => [
                 'code' => '<?php
@@ -7604,6 +7835,44 @@ final class CallableTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['RedundantCondition'],
             ],
+            'xmlHandlersNamedAfterMethodsOfTheObjectOfTheParser' => [
+                'code' => '<?php
+                    final class Reader {
+                        public function parse(string $xml): void {
+                            $parser = xml_parser_create();
+                            xml_set_object($parser, $this);
+                            xml_set_element_handler($parser, "onStart", "onEnd");
+                            xml_set_character_data_handler($parser, "onData");
+                            xml_parse($parser, $xml);
+                        }
+
+                        public function onStart(XMLParser $parser, string $name): void {}
+                        public function onEnd(XMLParser $parser, string $name): void {}
+                        public function onData(XMLParser $parser, string $data): void {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedFunction'],
+                'php_version' => '8.3',
+            ],
+            'xmlHandlersNamedAfterMethodsOfTheObjectOfTheParserWithPhp84' => [
+                'code' => '<?php
+                    final class Reader {
+                        public function parse(string $xml): void {
+                            $parser = xml_parser_create();
+                            xml_set_object($parser, $this);
+                            xml_set_element_handler($parser, "onStart", "onEnd");
+                            xml_set_character_data_handler($parser, "onData");
+                            xml_parse($parser, $xml);
+                        }
+
+                        public function onStart(XMLParser $parser, string $name): void {}
+                        public function onEnd(XMLParser $parser, string $name): void {}
+                        public function onData(XMLParser $parser, string $data): void {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedFunction'],
+                'php_version' => '8.4',
+            ],
             'nativeFunctionNameGivenForAStringOrACallable' => [
                 'code' => '<?php
                     /** @param callable(string, string):bool|string|null $c */
@@ -7944,6 +8213,91 @@ final class CallableTest extends TestCase
                     final class Box {
                         use Visits;
                     }',
+            ],
+            'closureParamWithSelfOfATraitMethodIsTheClassUsingIt' => [
+                'code' => '<?php
+                    trait Checks {
+                        /** @param callable(self): void $callback */
+                        public function each(callable $callback): void {}
+
+                        /** @param list<callable(self): void> $callbacks */
+                        public function all(array $callbacks): void {}
+                    }
+
+                    final class Item {
+                        use Checks;
+
+                        public function use(): void {}
+                    }
+
+                    class Box {
+                        use Checks;
+                    }
+
+                    final class SmallBox extends Box {}
+
+                    final class Controller {
+                        public function run(Item $item, SmallBox $box): void {
+                            $item->each(function ($checked): void {
+                                $checked->use();
+                            });
+                            $item->all([function ($checked): void {
+                                $checked->use();
+                            }]);
+                            $box->each(function ($checked): void {
+                                /** @psalm-check-type-exact $checked = Box */;
+                            });
+                        }
+                    }',
+            ],
+            'closureParamWithParentOrTemplateOfSelfOfATraitMethod' => [
+                'code' => '<?php
+                    trait Checks {
+                        /** @param callable(parent): void $callback */
+                        public function withParent(callable $callback): void {}
+
+                        /**
+                         * @template T of self
+                         * @param callable(T): void $callback
+                         */
+                        public function withTemplate(callable $callback): void {}
+                    }
+
+                    class Base {
+                        public function ofBase(): void {}
+                    }
+
+                    final class Item extends Base {
+                        use Checks;
+
+                        public function use(): void {}
+                    }
+
+                    function run(Item $item): void {
+                        $item->withParent(function ($checked): void {
+                            $checked->ofBase();
+                        });
+                        $item->withTemplate(function ($checked): void {
+                            $checked->use();
+                        });
+                    }',
+            ],
+            'closureParamWithSelfOfATraitMethodOutsideOfAClass' => [
+                'code' => '<?php
+                    trait Checks {
+                        /** @param callable(self): void $callback */
+                        public static function each(callable $callback): void {}
+                    }
+
+                    final class Item {
+                        use Checks;
+
+                        public function use(): void {}
+                    }
+
+                    Item::each(function ($checked): void {
+                        $checked->use();
+                    });',
             ],
             'finalGenericClassForwardsItsClosureOfStaticParamFromATrait' => [
                 'code' => '<?php
@@ -9163,7 +9517,7 @@ final class CallableTest extends TestCase
                     int_int_int_int(withVariadic(...));',
                 'assertions' => [],
                 'ignored_issues' => [],
-                'php_version' => '8.0',
+                'php_version' => '8.1',
             ],
             'onlyVariadicClosureAssignability' => [
                 'code' => '<?php
@@ -9186,7 +9540,7 @@ final class CallableTest extends TestCase
                     ints(sum(...));',
                 'assertions' => [],
                 'ignored_issues' => [],
-                'php_version' => '8.0',
+                'php_version' => '8.1',
             ],
             'callableArrayTypes' => [
                 'code' => '<?php
@@ -9563,13 +9917,22 @@ final class CallableTest extends TestCase
                     /** @var Countable&(callable-object(int): string) */
                     $d = get();
                     /** @var object&pure-callable(int): string */
-                    $e = get();',
+                    $e = get();
+                    /** @var (Closure(int): string)&Countable */
+                    $f = get();
+                    /** @var Countable&(Closure(): string) */
+                    $g = get();
+                    /** @var Closure&Countable */
+                    $h = get();',
                 'assertions' => [
                     '$a===' => 'callable-object(int):string',
                     '$b===' => 'callable-object<T>(T):T',
                     '$c===' => 'Countable&callable-object',
                     '$d===' => 'Countable&(callable-object(int):string)',
                     '$e===' => 'callable-object[pure](int):string',
+                    '$f===' => '(Closure[impure](int):string)&Countable',
+                    '$g===' => 'Countable&(Closure[impure]():string)',
+                    '$h===' => 'Closure[impure]&Countable',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -9935,6 +10298,16 @@ final class CallableTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'falseOfStrrposIsReportedWhenItIsGivenAsACallable' => [
+                'code' => '<?php
+                    /** @param callable(string, string): int $callback */
+                    function apply(callable $callback): void {
+                        echo $callback("a", "b");
+                    }
+
+                    apply("strrpos");',
+                'error_message' => 'InvalidArgument',
+            ],
             'privateMethodCallableOfAParentFromOutsideItsClass' => [
                 'code' => '<?php
                     abstract class Display
@@ -10026,6 +10399,32 @@ final class CallableTest extends TestCase
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:43',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'arrayCallableOnAClassStringWithoutTheMethod' => [
+                'code' => '<?php
+                    final class Sorter {}
+
+                    /**
+                     * @param class-string<Sorter> $class
+                     * @param list<string> $items
+                     */
+                    function f(string $class, array $items): void {
+                        usort($items, [$class, "compare"]);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'arrayCallableOnATemplateOfAClassStringWithoutTheMethod' => [
+                'code' => '<?php
+                    final class Sorter {}
+
+                    /**
+                     * @template T of class-string<Sorter>
+                     * @param T $class
+                     */
+                    function f(string $class): callable {
+                        return [$class, "compare"];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
             ],
             'privateMethodCallableOfASubclassObjectGivenToAMethodOfAnotherClass' => [
                 'code' => '<?php
@@ -10396,6 +10795,24 @@ final class CallableTest extends TestCase
                         takesIntToString($o);
                     }',
                 'error_message' => 'InvalidArgument',
+            ],
+            'closureAddingANullToAValueWhoseNullIsIgnoredIsInvalidForACallableReturningAString' => [
+                'code' => '<?php
+                    /**
+                     * @return string|null
+                     * @psalm-ignore-nullable-return
+                     */
+                    function clean(string $s) {
+                        return $s === "" ? null : $s;
+                    }
+
+                    /** @param callable(string): string $callback */
+                    function apply(callable $callback): void {
+                        echo $callback("a");
+                    }
+
+                    apply(fn(string $s) => $s === "x" ? null : clean($s));',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:27',
             ],
             'isCallableOfAnObjectShapeFoundCallable' => [
                 'code' => '<?php
@@ -11082,7 +11499,7 @@ final class CallableTest extends TestCase
                     }
 
                     final class Plain extends Command {}',
-                'error_message' => 'InvalidFunctionCall',
+                'error_message' => 'NoValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:33',
             ],
             'callableCheckOfThisInAFinalClassWithoutInvoke' => [
                 'code' => '<?php
@@ -11093,7 +11510,20 @@ final class CallableTest extends TestCase
                             }
                         }
                     }',
-                'error_message' => 'InvalidFunctionCall',
+                'error_message' => 'NoValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:33',
+            ],
+            'staticCallAfterACallableCheckOfThisInAFinalClassWithoutInvoke' => [
+                'code' => '<?php
+                    final class Plain {
+                        public static function create(): void {}
+
+                        public function run(): void {
+                            if (is_callable($this)) {
+                                static::create();
+                            }
+                        }
+                    }',
+                'error_message' => 'NoValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:33',
             ],
             'callableArrayNamingAMagicMethodMismatchesATypedCallable' => [
                 'code' => '<?php
@@ -12903,6 +13333,57 @@ final class CallableTest extends TestCase
                     }',
                 'error_message' => 'expects a public static callable, but a non-static callable provided',
             ],
+            'xmlHandlerNamingNeitherAFunctionNorAMethodOfTheClass' => [
+                'code' => '<?php
+                    final class Reader {
+                        public function parse(string $xml): void {
+                            $parser = xml_parser_create();
+                            xml_set_character_data_handler($parser, "onDatta");
+                            xml_parse($parser, $xml);
+                        }
+
+                        public function onData(XMLParser $parser, string $data): void {}
+                    }',
+                'error_message' => 'UndefinedFunction - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:69',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'methodNameGivenToAUserFunctionNamedAsAnXmlOne' => [
+                'code' => '<?php
+                    function xml_set_mine(callable $handler): void { $handler("a"); }
+
+                    final class Reader {
+                        public function parse(): void {
+                            xml_set_mine("onData");
+                        }
+
+                        public function onData(string $data): void { echo $data; }
+                    }',
+                'error_message' => 'UndefinedFunction',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'xmlHandlerNamingAMissingFunctionOutsideAClass' => [
+                'code' => '<?php
+                    $parser = xml_parser_create();
+                    xml_set_element_handler($parser, "onStart", null);',
+                'error_message' => 'UndefinedFunction - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:54',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'xmlHandlerNamingAMissingMethodInAPair' => [
+                'code' => '<?php
+                    final class Reader {
+                        public function parse(string $xml): void {
+                            $parser = xml_parser_create();
+                            xml_set_character_data_handler($parser, [$this, "onData"]);
+                            xml_parse($parser, $xml);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
             'nonStaticSessionHandlerNamedByAParentClass' => [
                 'code' => '<?php
                     class Base {
@@ -13808,7 +14289,7 @@ final class CallableTest extends TestCase
                     int_int_int_int_string(add(...));',
                 'error_message' => 'InvalidScalarArgument',
                 'error_levels' => [],
-                'php_version' => '8.0',
+                'php_version' => '8.1',
             ],
             'onlyVariadicFirstClassCallableIsCheckedAgainstEveryParam' => [
                 'code' => '<?php
@@ -13823,7 +14304,7 @@ final class CallableTest extends TestCase
                     int_string(sum(...));',
                 'error_message' => 'Argument 1 of int_string expects callable[impure](int, string):int',
                 'error_levels' => [],
-                'php_version' => '8.0',
+                'php_version' => '8.1',
             ],
             'onlyVariadicFunctionNameIsCheckedAgainstEveryParam' => [
                 'code' => '<?php
@@ -14166,6 +14647,55 @@ final class CallableTest extends TestCase
                         takesIntToString($c);
                     }',
                 'error_message' => 'MixedArgumentTypeCoercion',
+            ],
+            'objectIsCoercedToAClosure' => [
+                'code' => '<?php
+                    function takesClosure(Closure $closure): void {}
+
+                    function f(object $object): void {
+                        takesClosure($object);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'callableObjectIsCoercedToAClosure' => [
+                'code' => '<?php
+                    /** @param callable-object $object */
+                    function f($object): Closure {
+                        return $object;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'callableObjectWithTheSignatureOfAClosureIsCoercedToIt' => [
+                'code' => '<?php
+                    /** @param Closure(string): int $closure */
+                    function takesClosure(Closure $closure): void {}
+
+                    /** @param callable-object(string): int $object */
+                    function f(object $object): void {
+                        takesClosure($object);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'callableObjectWithAnotherSignatureIsNotCoercedToAClosure' => [
+                'code' => '<?php
+                    /** @param Closure(string): int $closure */
+                    function takesClosure(Closure $closure): void {}
+
+                    /** @param callable-object(int, int): string $object */
+                    function f(object $object): void {
+                        takesClosure($object);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'objectShapeIsNotAClosure' => [
+                'code' => '<?php
+                    function takesClosure(Closure $closure): void {}
+
+                    /** @param object{a: int} $object */
+                    function f(object $object): void {
+                        takesClosure($object);
+                    }',
+                'error_message' => 'InvalidArgument',
             ],
             'docblockCallableParamWithADefaultNamingAMissingFunction' => [
                 'code' => '<?php

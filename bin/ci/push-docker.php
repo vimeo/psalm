@@ -29,7 +29,7 @@ if ($is_tag && preg_match($stable_pattern, $ref)) {
         array_map(static fn(string $line): string => preg_replace('#^.*refs/tags/#', '', $line), $remote_tags),
         static fn(string $tag): bool => (bool) preg_match($stable_pattern, $tag),
     );
-    usort($stable_tags, 'version_compare');
+    usort($stable_tags, version_compare(...));
     $is_latest = end($stable_tags) === $ref;
 }
 

@@ -8,6 +8,7 @@ use Psalm\Internal\Composer;
 use RuntimeException;
 
 use function array_filter;
+use function is_readable;
 
 /**
  * @internal
@@ -58,6 +59,6 @@ final class PluginListFactory
             ];
         }
 
-        return array_filter($composer_lock_filenames, 'is_readable');
+        return array_filter($composer_lock_filenames, is_readable(...));
     }
 }

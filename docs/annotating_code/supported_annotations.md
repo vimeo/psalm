@@ -243,7 +243,7 @@ foreach ($times as $time) {
 
 ### `@psalm-suppress SomeIssueName`
 
-This annotation is used to suppress issues. It can be used in function docblocks, class docblocks and also inline, applying to the following statement.
+This annotation is used to suppress issues. It can be used in function docblocks, class docblocks, on the `use` statement of a trait and also inline, applying to the following statement.
 
 Function docblock example:
 
@@ -791,6 +791,35 @@ class Phone {
     }
 }
 ```
+
+An alias can have templates, given in the same way as to a class, except that an alias takes no `*` argument and
+`covariant` changes nothing. A template without an argument is its bound, or `mixed`:
+
+```php
+<?php
+/**
+ * @psalm-type Pair<T> = array{T, T}
+ * @psalm-type Dictionary<K of array-key, V> = array<K, V>
+ */
+class Types {
+    /** @return Pair<int> */
+    public static function point(): array {
+        return [1, "2"]; // InvalidReturnStatement: list{int, int} expected
+    }
+
+    /** @return Dictionary<string, Pair<float>> */
+    public static function points(): array {
+        return ["origin" => [0.0, 0.0]]; // no issue
+    }
+
+    /** @return Dictionary */
+    public static function anything(): array {
+        return [1 => true]; // no issue: array<array-key, mixed>
+    }
+}
+```
+
+An argument outside the bound of its template is an `InvalidTemplateParam`. Only an alias of a class can have templates, and an alias with templates can't refer to itself.
 
 ### `@psalm-import-type`
 

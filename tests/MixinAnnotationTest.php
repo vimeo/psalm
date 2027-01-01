@@ -1494,6 +1494,39 @@ final class MixinAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'staticParamOfAClosureGivenToAMixinMethodIsTheMixin' => [
+                'code' => '<?php
+                    class Builder {
+                        /** @param Closure(static): mixed $callback */
+                        public function where(Closure $callback): void {}
+
+                        public function limit(int $limit): void {}
+                    }
+
+                    /** @mixin Builder */
+                    class Relation {
+                        /** @return mixed */
+                        public function __call(string $name, array $arguments) {
+                            return null;
+                        }
+                    }
+
+                    /** @mixin Builder */
+                    class Scope {}
+
+                    class User {
+                        public function run(Relation $relation, Scope $scope): void {
+                            $relation->where(function ($query): void {
+                                /** @psalm-check-type-exact $query = Builder&static */;
+                                $query->limit(1);
+                            });
+                            $scope->where(function ($query): void {
+                                /** @psalm-check-type-exact $query = Builder&static */;
+                                $query->limit(1);
+                            });
+                        }
+                    }',
+            ],
             'mixinOfASubclassOfTheParentKeepsStaticTheClass' => [
                 'code' => '<?php
                     /** @template TModel */
@@ -6112,6 +6145,28 @@ final class MixinAnnotationTest extends TestCase
 
                     (new Host())->run("first", 2);',
                 'error_message' => 'InvalidArgument',
+            ],
+            'closureGivenToAMixinMethodWhoseParamTakesNoMixinIsInvalid' => [
+                'code' => '<?php
+                    class Builder {
+                        /** @param Closure(static): mixed $callback */
+                        public function where(Closure $callback): void {}
+                    }
+
+                    /** @mixin Builder */
+                    class Relation {
+                        /** @return mixed */
+                        public function __call(string $name, array $arguments) {
+                            return null;
+                        }
+                    }
+
+                    class User {
+                        public function run(Relation $relation): void {
+                            $relation->where(fn(User $user): int => 1);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:46 - Argument 1 of Builder::where expects Closure[impure](Builder&static):mixed, but Closure[pure](User):1 provided',
             ],
             'mixinMethodChargesTheCallOfTheClassUsingTheMixin' => [
                 'code' => '<?php
