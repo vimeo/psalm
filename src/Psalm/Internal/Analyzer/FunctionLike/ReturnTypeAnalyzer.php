@@ -1675,7 +1675,7 @@ final class ReturnTypeAnalyzer
             $name = $template_type->param_name;
 
             if (isset($storage->template_types[$name][$template_type->defining_class])
-                && !isset($storage->own_signature->template_types[$name])
+                && !isset($storage->own_signature->template_types[$name][$template_type->defining_class])
             ) {
                 $inherited_templates[$name][$template_type->defining_class] = Type::combineUnionTypes(
                     $inherited_templates[$name][$template_type->defining_class] ?? null,

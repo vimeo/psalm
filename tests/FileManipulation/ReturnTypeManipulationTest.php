@@ -673,6 +673,52 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['InvalidReturnType'],
                 'safe_types' => true,
             ],
+            'returnTypeOfAnOverrideDoesNotNameTheInheritedTemplateOfTheNameOfOneItDeclares' => [
+                'input' => '<?php
+                    class Pair {
+                        /**
+                         * @template T of object
+                         * @param T $a
+                         * @param T $b
+                         * @return T
+                         */
+                        public function pick(object $a, object $b): object { return $a; }
+                    }
+
+                    final class SecondOfPair extends Pair {
+                        /**
+                         * @template T of int
+                         * @param T $x
+                         */
+                        #[Override]
+                        public function pick(object $a, object $b, int $x = 0): object { return $b; }
+                    }',
+                'output' => '<?php
+                    class Pair {
+                        /**
+                         * @template T of object
+                         * @param T $a
+                         * @param T $b
+                         * @return T
+                         */
+                        public function pick(object $a, object $b): object { return $a; }
+                    }
+
+                    final class SecondOfPair extends Pair {
+                        /**
+                         * @template T of int
+                         *
+                         * @param T $x
+                         *
+                         * @return object
+                         */
+                        #[Override]
+                        public function pick(object $a, object $b, int $x = 0): object { return $b; }
+                    }',
+                'php_version' => '8.3',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => true,
+            ],
             'fixInvalidNullableReturnTypeOfIsset' => [
                 'input' => '<?php
                     final class Request
