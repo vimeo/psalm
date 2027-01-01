@@ -80,7 +80,7 @@ final class ClosedInheritanceToUnion
     /**
      * @psalm-mutation-free
      */
-    private static function getTemplateResult(TNamedObject $object, Codebase $codebase): TemplateResult
+    public static function getTemplateResult(TNamedObject $object, Codebase $codebase): TemplateResult
     {
         if (!$object instanceof TGenericObject) {
             return new TemplateResult([], []);

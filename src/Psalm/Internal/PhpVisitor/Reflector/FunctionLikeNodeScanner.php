@@ -415,13 +415,12 @@ final class FunctionLikeNodeScanner
             && $returned
             && count($stmts) === 1
             && !$stmt->params
-            && !$classlike_storage->isMutationFree()
         ) {
             $property_name = StringStartScanner::getOwnPropertyName($returned);
             $property = $property_name !== null ? $classlike_storage->properties[$property_name] ?? null : null;
 
             if ($property?->type && !$property->hook_get) {
-                if ($this->config->assume_getters_mutation_free) {
+                if ($this->config->assume_getters_mutation_free && !$classlike_storage->isMutationFree()) {
                     $storage->capabilities = Capabilities::MUTATION_FREE & $storage->capabilities;
                     $storage->mutation_free_assumed = !$stmt->isFinal() && !$classlike_storage->final;
                 }

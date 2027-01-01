@@ -3164,23 +3164,21 @@ final class Context
      * Forgets the memoized results of the methods of immutable objects that may hold mutable ones, once a property of
      * an object is written: the method may read that object
      */
-    public function forgetResultsOfImmutableObjectsHoldingMutableOnes(Codebase $codebase): void
+    public function forgetResultsOfImmutableObjectsHoldingMutableOnes(StatementsAnalyzer $statements_analyzer): void
     {
         $results = [];
-        $receivers = [];
 
         foreach ($this->vars_in_scope as $id => $_) {
-            if (!str_ends_with($id, '()') || preg_match('/^(.+)->[^>]+\(\)$/D', $id, $matches) !== 1) {
+            $call = ExpressionIdentifier::splitMethodCallId($id);
+
+            if ($call === null) {
                 continue;
             }
 
-            $receiver_type = $this->vars_in_scope[$matches[1]] ?? null;
+            $receiver_type = $this->vars_in_scope[$call[0]] ?? null;
 
             if ($receiver_type !== null
-                && ($receivers[$receiver_type->getId()] ??= MethodCallPurityAnalyzer::mayReadMutableObjects(
-                    $codebase,
-                    $receiver_type,
-                ))
+                && MethodCallPurityAnalyzer::resultMayReadMutableObjects($statements_analyzer, $receiver_type, $call[1])
             ) {
                 $results[$id] = true;
             }

@@ -202,7 +202,7 @@ final class UnsetAnalyzer
         Context $context,
     ): void {
         if (InstancePropertyAssignmentAnalyzer::isPropertyOrItemOfOne($var)) {
-            $context->forgetResultsOfImmutableObjectsHoldingMutableOnes($statements_analyzer->getCodebase());
+            $context->forgetResultsOfImmutableObjectsHoldingMutableOnes($statements_analyzer);
         }
 
         $var_id = ExpressionIdentifier::getExtendedVarId(

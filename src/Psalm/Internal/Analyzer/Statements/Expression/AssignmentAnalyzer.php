@@ -2391,7 +2391,7 @@ final class AssignmentAnalyzer
         }
 
         if (InstancePropertyAssignmentAnalyzer::isPropertyOrItemOfOne($stmt->var)) {
-            $context->forgetResultsOfImmutableObjectsHoldingMutableOnes($statements_analyzer->getCodebase());
+            $context->forgetResultsOfImmutableObjectsHoldingMutableOnes($statements_analyzer);
         }
 
         $lhs_var_id = ExpressionIdentifier::getExtendedVarId(
@@ -4410,7 +4410,7 @@ final class AssignmentAnalyzer
                 $context->forgetPropertiesAliasedBy($assigned_var_id, $assign_value_type);
             }
 
-            $context->forgetResultsOfImmutableObjectsHoldingMutableOnes($statements_analyzer->getCodebase());
+            $context->forgetResultsOfImmutableObjectsHoldingMutableOnes($statements_analyzer);
             InstancePropertyAssignmentAnalyzer::markPossiblyInitialized($statements_analyzer, $assign_var, $context);
 
             $possible_prop_names = InstancePropertyAssignmentAnalyzer::getPossiblePropertyNames(

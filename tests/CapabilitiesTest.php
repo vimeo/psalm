@@ -798,6 +798,75 @@ final class CapabilitiesTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'writeToAMutableObjectKeepsMemoizedResultOfAGetterOfAnImmutableObjectHoldingOne' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Baz {
+                        public string $str = "";
+                    }
+                    /** @psalm-immutable */
+                    final class Event {
+                        public function __construct(private ?string $name, private Baz $baz) {}
+                        public function getName(): ?string { return $this->name; }
+                        public function getBaz(): Baz { return $this->baz; }
+                    }
+                    function useString(string $_s): void {}
+                    function f(Baz $baz, Event $e): void {
+                        if ($e->getName() === null) {
+                            return;
+                        }
+                        $baz->str = "x";
+                        useString($e->getName());
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'writeToAMutableObjectKeepsMemoizedResultOfAnImmutableObjectExtendingABoxOfInts' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Baz {
+                        public string $str = "";
+                    }
+                    /**
+                     * @psalm-immutable
+                     * @template T
+                     */
+                    class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                        public function isSet(): bool { return $this->value !== null; }
+                    }
+                    /**
+                     * @psalm-immutable
+                     * @template T
+                     * @extends Box<T>
+                     */
+                    class MidBox extends Box {}
+                    /**
+                     * @psalm-immutable
+                     * @extends Box<int>
+                     */
+                    final class IntBox extends Box {}
+                    /**
+                     * @psalm-immutable
+                     * @extends MidBox<int>
+                     */
+                    final class IntMidBox extends MidBox {}
+                    /** @return list{true, true} */
+                    function f(Baz $baz, IntBox $box, IntMidBox $mid): array {
+                        if (!$box->isSet() || !$mid->isSet()) {
+                            return [true, true];
+                        }
+                        $baz->str = "x";
+                        return [$box->isSet(), $mid->isSet()];
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'decodingAWaitStatusIsPure' => [
                 'code' => '<?php
                     /** @psalm-pure */
@@ -8013,6 +8082,116 @@ final class CapabilitiesTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:26:12',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'writeToAMutableObjectForgetsMemoizedResultOfACallWithALiteralArgument' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Baz {
+                        /** @var array<string, string> */
+                        public array $map = [];
+                    }
+                    /** @psalm-immutable */
+                    final class Foobar {
+                        public function __construct(public Baz $baz) {}
+                        public function get(string $k): string { return $this->baz->map[$k] ?? ""; }
+                    }
+                    /** @return "" */
+                    function f(Baz $baz, Foobar $foobar): string {
+                        if ($foobar->get('k') !== "") {
+                            return "";
+                        }
+                        $baz->map = ['k' => 'baz'];
+                        return $foobar->get('k');
+                    }
+                    PHP,
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:12',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'writeToAMutableObjectForgetsMemoizedResultOfACallWithAVariableArgument' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Baz {
+                        /** @var array<string, string> */
+                        public array $map = [];
+                    }
+                    /** @psalm-immutable */
+                    final class Foobar {
+                        public function __construct(public Baz $baz) {}
+                        public function get(string $k): string { return $this->baz->map[$k] ?? ""; }
+                    }
+                    /** @return "" */
+                    function f(Baz $baz, Foobar $foobar, string $k): string {
+                        if ($foobar->get($k) !== "") {
+                            return "";
+                        }
+                        $baz->map = [$k => 'baz'];
+                        return $foobar->get($k);
+                    }
+                    PHP,
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:12',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'writeToAMutableObjectForgetsMemoizedResultOfAnImmutableObjectHoldingACallable' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Baz {
+                        public string $str = "";
+                    }
+                    /** @psalm-immutable */
+                    final class Lazy {
+                        /** @var callable[read-props](): string */
+                        private $f;
+                        /** @param callable[read-props](): string $f */
+                        public function __construct(callable $f) { $this->f = $f; }
+                        public function get(): string { return ($this->f)(); }
+                    }
+                    /** @return "" */
+                    function f(Baz $baz, Lazy $lazy): string {
+                        if ($lazy->get() !== "") {
+                            return "";
+                        }
+                        $baz->str = "x";
+                        return $lazy->get();
+                    }
+                    PHP,
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:12',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'writeToAMutableObjectForgetsMemoizedResultOfAnImmutableObjectExtendingABoxOfIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Baz {
+                        public string $str = "";
+                    }
+                    /**
+                     * @psalm-immutable
+                     * @template T
+                     */
+                    class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                        public function isSet(): bool { return $this->value !== null; }
+                    }
+                    /**
+                     * @psalm-immutable
+                     * @extends Box<Baz>
+                     */
+                    final class BazBox extends Box {}
+                    /** @return true */
+                    function f(Baz $baz, BazBox $box): bool {
+                        if (!$box->isSet()) {
+                            return true;
+                        }
+                        $baz->str = "x";
+                        return $box->isSet();
+                    }
+                    PHP,
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:25:12',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

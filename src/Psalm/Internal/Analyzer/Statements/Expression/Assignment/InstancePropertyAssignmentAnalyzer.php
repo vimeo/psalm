@@ -153,7 +153,7 @@ final class InstancePropertyAssignmentAnalyzer
 
         // `clone with` writes the new object only
         if ($stmt->getAttribute(self::CLONE_WITH) !== true) {
-            $context->forgetResultsOfImmutableObjectsHoldingMutableOnes($codebase);
+            $context->forgetResultsOfImmutableObjectsHoldingMutableOnes($statements_analyzer);
         }
 
         if ($assigned_var_id !== null) {

@@ -28,7 +28,9 @@ use Psalm\Internal\Analyzer\Statements\UnusedAssignmentRemover;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\AssertionsFromInheritanceResolver;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Type\ClosedInheritanceToUnion;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
@@ -45,6 +47,7 @@ use Psalm\Storage\PropertyStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
@@ -596,6 +599,7 @@ final class MethodCallPurityAnalyzer
         );
 
         self::memoize(
+            $statements_analyzer,
             $codebase,
             $stmt,
             $method_id,
@@ -606,6 +610,7 @@ final class MethodCallPurityAnalyzer
             $result,
             $call_is_mutation_free,
             $template_result,
+            $receiver_type,
         );
 
         if (!$context->inside_unset
@@ -909,6 +914,7 @@ final class MethodCallPurityAnalyzer
         );
 
         self::memoize(
+            $statements_analyzer,
             $codebase,
             $stmt,
             $method_id,
@@ -919,6 +925,7 @@ final class MethodCallPurityAnalyzer
             $result,
             Capabilities::allowsAnyOf(Capabilities::MUTATION_FREE, $method_capabilities),
             $template_result,
+            null,
         );
 
         self::forgetMemoizedCalls(
@@ -959,6 +966,7 @@ final class MethodCallPurityAnalyzer
      * Records whether the call returns what the same call returned before
      */
     private static function memoize(
+        StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
         PhpParser\Node\Expr\MethodCall $stmt,
         MethodIdentifier $method_id,
@@ -969,6 +977,7 @@ final class MethodCallPurityAnalyzer
         AtomicMethodCallAnalysisResult $result,
         bool $call_is_mutation_free,
         ?TemplateResult $template_result,
+        ?TGenericObject $receiver_type,
     ): void {
         if ($context->inside_unset) {
             return;
@@ -1035,10 +1044,14 @@ final class MethodCallPurityAnalyzer
 
             $result->can_memoize = true;
 
-            $visited = [];
-
             if (!$class_is_mutation_free
-                || self::mayHoldMutableObjects($codebase, $class_storage, $template_result, $visited)
+                || (self::getGetterPropertyName($codebase, $class_storage->name, $method_id->method_name) === null
+                    && self::receiverMayHoldMutableObjects(
+                        $statements_analyzer,
+                        $class_storage,
+                        $receiver_type,
+                        $template_result,
+                    ))
             ) {
                 $result->memoized_result_has_mutations = true;
             }
@@ -1048,17 +1061,22 @@ final class MethodCallPurityAnalyzer
     }
 
     /**
-     * Whether a method of an object of an immutable class may return what a mutable object it holds has: a write to
-     * another object may then change what the method returns
+     * Whether the result of the method, of an object of an immutable class, may depend on what a mutable object it
+     * holds has: a write to that object may then change it. A direct getter returns the same value all the same.
      *
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
-    public static function mayReadMutableObjects(Codebase $codebase, Union $object_type): bool
-    {
+    public static function resultMayReadMutableObjects(
+        StatementsAnalyzer $statements_analyzer,
+        Union $object_type,
+        string $method_name,
+    ): bool {
+        $codebase = $statements_analyzer->getCodebase();
+
         foreach ($object_type->getAtomicTypes() as $atomic) {
             // a template is what its bound is
             if ($atomic instanceof TTemplateParam) {
-                if (self::mayReadMutableObjects($codebase, $atomic->as)) {
+                if (self::resultMayReadMutableObjects($statements_analyzer, $atomic->as, $method_name)) {
                     return true;
                 }
 
@@ -1071,23 +1089,67 @@ final class MethodCallPurityAnalyzer
 
             $class_storage = $codebase->classlike_storage_provider->get($atomic->value);
 
-            if (!$class_storage->isMutationFree()) {
-                continue;
-            }
-
-            $visited = [];
-
-            if (self::mayHoldMutableObjects(
-                $codebase,
-                $class_storage,
-                self::getTemplateResult($class_storage, $atomic),
-                $visited,
-            )) {
+            if ($class_storage->isMutationFree()
+                && self::getGetterPropertyName($codebase, $class_storage->name, strtolower($method_name)) === null
+                && self::objectMayHoldMutableObjects($statements_analyzer, $class_storage, $atomic)
+            ) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    /**
+     * mayHoldMutableObjects() for the receiver of a call: a generic class without a receiver type has its templates as
+     * the call infers them
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private static function receiverMayHoldMutableObjects(
+        StatementsAnalyzer $statements_analyzer,
+        ClassLikeStorage $class_storage,
+        ?TGenericObject $receiver_type,
+        ?TemplateResult $template_result,
+    ): bool {
+        if ($receiver_type === null && $class_storage->template_types !== null && $template_result !== null) {
+            $visited = [];
+
+            return self::mayHoldMutableObjects(
+                $statements_analyzer->getCodebase(),
+                $class_storage,
+                $template_result,
+                $visited,
+            );
+        }
+
+        return self::objectMayHoldMutableObjects(
+            $statements_analyzer,
+            $class_storage,
+            $receiver_type ?? new TNamedObject($class_storage->name),
+        );
+    }
+
+    /**
+     * mayHoldMutableObjects() for an object type, remembered while the statements are analysed
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private static function objectMayHoldMutableObjects(
+        StatementsAnalyzer $statements_analyzer,
+        ClassLikeStorage $class_storage,
+        TNamedObject $object_type,
+    ): bool {
+        $codebase = $statements_analyzer->getCodebase();
+        $visited = [];
+
+        return $statements_analyzer->objects_holding_mutable_ones[strtolower($object_type->getId())]
+            ??= self::mayHoldMutableObjects(
+                $codebase,
+                $class_storage,
+                self::getTemplateResult($codebase, $class_storage, $object_type),
+                $visited,
+            );
     }
 
     /**
@@ -1102,7 +1164,7 @@ final class MethodCallPurityAnalyzer
     private static function mayHoldMutableObjects(
         Codebase $codebase,
         ClassLikeStorage $class_storage,
-        ?TemplateResult $template_result,
+        TemplateResult $template_result,
         array &$visited,
     ): bool {
         $property_ids = $class_storage->appearing_property_ids;
@@ -1125,13 +1187,7 @@ final class MethodCallPurityAnalyzer
                 && ($property_storage->type === null
                     || self::typeMayHoldMutableObjects(
                         $codebase,
-                        $template_result === null
-                            ? $property_storage->type
-                            : TemplateInferredTypeReplacer::replace(
-                                $property_storage->type,
-                                $template_result,
-                                $codebase,
-                            ),
+                        TemplateInferredTypeReplacer::replace($property_storage->type, $template_result, $codebase),
                         $visited,
                     ))
             ) {
@@ -1143,30 +1199,26 @@ final class MethodCallPurityAnalyzer
     }
 
     /**
-     * The templates of the class bound to the type arguments of the object type
+     * The templates of the class bound to the type arguments of the object type, and those of its ancestors to what it
+     * extends them with
      *
-     * @psalm-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     private static function getTemplateResult(
+        Codebase $codebase,
         ClassLikeStorage $class_storage,
         TNamedObject $object_type,
-    ): ?TemplateResult {
-        if (!$object_type instanceof TGenericObject || $class_storage->template_types === null) {
-            return null;
-        }
+    ): TemplateResult {
+        $template_result = ClosedInheritanceToUnion::getTemplateResult($object_type, $codebase);
 
-        $lower_bounds = [];
-        $offset = 0;
-
-        foreach ($class_storage->template_types as $template_name => $_) {
-            if (isset($object_type->type_params[$offset])) {
-                $lower_bounds[$template_name][$class_storage->name] = $object_type->type_params[$offset];
+        foreach ($class_storage->template_extended_params ?? [] as $ancestor => $extended_params) {
+            foreach ($extended_params as $template_name => $extended_type) {
+                $extended_type = TemplateInferredTypeReplacer::replace($extended_type, $template_result, $codebase);
+                $template_result->lower_bounds[$template_name][$ancestor] = [new TemplateBound($extended_type)];
             }
-
-            ++$offset;
         }
 
-        return new TemplateResult([], $lower_bounds);
+        return $template_result;
     }
 
     /**
@@ -1196,7 +1248,7 @@ final class MethodCallPurityAnalyzer
                         || self::mayHoldMutableObjects(
                             $codebase,
                             $storage,
-                            self::getTemplateResult($storage, $atomic),
+                            self::getTemplateResult($codebase, $storage, $atomic),
                             $visited,
                         ))
                 ) {
@@ -1216,8 +1268,12 @@ final class MethodCallPurityAnalyzer
                         return true;
                     }
                 }
-            } elseif ($atomic instanceof TObject || $atomic instanceof TIterable || $atomic instanceof TMixed) {
-                // an iterable may be a Traversable object
+            } elseif ($atomic instanceof TObject
+                || $atomic instanceof TIterable
+                || $atomic instanceof TMixed
+                || $atomic instanceof TCallable
+            ) {
+                // an iterable may be a Traversable object, and a callable may read the objects it holds
                 return true;
             }
         }
