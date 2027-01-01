@@ -23,6 +23,11 @@ use function is_string;
 final class SerializedProperties
 {
     /**
+     * The key of the names of the properties to unset when the object is unserialized, so that its __get() gives them
+     */
+    public const UNSET_KEY = "\0unset";
+
+    /**
      * The class of an object => the special keys of the properties UnserializeMemoryUsageSuppressionTrait reads
      * (see findSpecialKeys()), most often none
      *
@@ -87,7 +92,7 @@ final class SerializedProperties
     {
         return match ($class) {
             CodeLocation::class => ['file_path', 'file_name'],
-            IssueData::class => ['file_path', 'file_name', 'type', 'link', 'severity'],
+            IssueData::class => ['file_path', 'file_name', 'type', 'link', 'severity', 'analyzed_file'],
             default => [],
         };
     }

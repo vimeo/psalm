@@ -378,7 +378,7 @@ return array (
         'finfo' => 'resource',
         'string' => 'string',
         'flags=' => 'int',
-        'context=' => 'resource',
+        'context=' => 'null|resource',
       ),
       'new' => 
       array (
@@ -386,7 +386,7 @@ return array (
         'finfo' => 'finfo',
         'string' => 'string',
         'flags=' => 'int',
-        'context=' => 'resource',
+        'context=' => 'null|resource',
       ),
     ),
     'finfo_close' => 
@@ -410,7 +410,7 @@ return array (
         'finfo' => 'resource',
         'filename' => 'string',
         'flags=' => 'int',
-        'context=' => 'resource',
+        'context=' => 'null|resource',
       ),
       'new' => 
       array (
@@ -418,7 +418,7 @@ return array (
         'finfo' => 'finfo',
         'filename' => 'string',
         'flags=' => 'int',
-        'context=' => 'resource',
+        'context=' => 'null|resource',
       ),
     ),
     'finfo_open' => 
@@ -455,7 +455,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'stream' => 'resource',
         'fields' => 'array<array-key, Stringable|null|scalar>',
         'separator=' => 'string',
@@ -464,7 +464,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'stream' => 'resource',
         'fields' => 'array<array-key, Stringable|null|scalar>',
         'separator=' => 'string',
@@ -1147,6 +1147,78 @@ return array (
         'options=' => 'array<array-key, mixed>',
       ),
     ),
+    'imagechar' => 
+    array (
+      'old' => 
+      array (
+        0 => 'bool',
+        'image' => 'GdImage',
+        'font' => 'int',
+        'x' => 'int',
+        'y' => 'int',
+        'char' => 'string',
+        'color' => 'int',
+      ),
+      'new' => 
+      array (
+        0 => 'bool',
+        'image' => 'GdImage',
+        'font' => 'GdFont|int',
+        'x' => 'int',
+        'y' => 'int',
+        'char' => 'string',
+        'color' => 'int',
+      ),
+    ),
+    'imagecharup' => 
+    array (
+      'old' => 
+      array (
+        0 => 'bool',
+        'image' => 'GdImage',
+        'font' => 'int',
+        'x' => 'int',
+        'y' => 'int',
+        'char' => 'string',
+        'color' => 'int',
+      ),
+      'new' => 
+      array (
+        0 => 'bool',
+        'image' => 'GdImage',
+        'font' => 'GdFont|int',
+        'x' => 'int',
+        'y' => 'int',
+        'char' => 'string',
+        'color' => 'int',
+      ),
+    ),
+    'imagefontheight' => 
+    array (
+      'old' => 
+      array (
+        0 => 'int',
+        'font' => 'int',
+      ),
+      'new' => 
+      array (
+        0 => 'int',
+        'font' => 'GdFont|int',
+      ),
+    ),
+    'imagefontwidth' => 
+    array (
+      'old' => 
+      array (
+        0 => 'int',
+        'font' => 'int',
+      ),
+      'new' => 
+      array (
+        0 => 'int',
+        'font' => 'GdFont|int',
+      ),
+    ),
     'imageloadfont' => 
     array (
       'old' => 
@@ -1158,6 +1230,52 @@ return array (
       array (
         0 => 'GdFont|false',
         'filename' => 'string',
+      ),
+    ),
+    'imagestring' => 
+    array (
+      'old' => 
+      array (
+        0 => 'bool',
+        'image' => 'GdImage',
+        'font' => 'int',
+        'x' => 'int',
+        'y' => 'int',
+        'string' => 'string',
+        'color' => 'int',
+      ),
+      'new' => 
+      array (
+        0 => 'bool',
+        'image' => 'GdImage',
+        'font' => 'GdFont|int',
+        'x' => 'int',
+        'y' => 'int',
+        'string' => 'string',
+        'color' => 'int',
+      ),
+    ),
+    'imagestringup' => 
+    array (
+      'old' => 
+      array (
+        0 => 'bool',
+        'image' => 'GdImage',
+        'font' => 'int',
+        'x' => 'int',
+        'y' => 'int',
+        'string' => 'string',
+        'color' => 'int',
+      ),
+      'new' => 
+      array (
+        0 => 'bool',
+        'image' => 'GdImage',
+        'font' => 'GdFont|int',
+        'x' => 'int',
+        'y' => 'int',
+        'string' => 'string',
+        'color' => 'int',
       ),
     ),
     'imap_append' => 
@@ -4224,13 +4342,13 @@ return array (
       array (
         0 => 'false|resource',
         'connection' => 'resource',
-        'query=' => 'string',
+        'query' => 'string',
       ),
       'new' => 
       array (
         0 => 'PgSql\\Result|false',
         'connection' => 'PgSql\\Connection',
-        'query=' => 'string',
+        'query' => 'string',
       ),
     ),
     'pg_exec\'1' => 
@@ -4253,14 +4371,14 @@ return array (
         0 => 'false|resource',
         'connection' => 'resource',
         'statement_name' => 'string',
-        'params=' => 'array<array-key, mixed>',
+        'params' => 'array<array-key, mixed>',
       ),
       'new' => 
       array (
         0 => 'PgSql\\Result|false',
         'connection' => 'PgSql\\Connection',
         'statement_name' => 'string',
-        'params=' => 'array<array-key, mixed>',
+        'params' => 'array<array-key, mixed>',
       ),
     ),
     'pg_execute\'1' => 
@@ -5028,14 +5146,14 @@ return array (
         0 => 'false|resource',
         'connection' => 'resource',
         'statement_name' => 'string',
-        'query=' => 'string',
+        'query' => 'string',
       ),
       'new' => 
       array (
         0 => 'PgSql\\Result|false',
         'connection' => 'PgSql\\Connection',
         'statement_name' => 'string',
-        'query=' => 'string',
+        'query' => 'string',
       ),
     ),
     'pg_prepare\'1' => 
@@ -5059,13 +5177,13 @@ return array (
       array (
         0 => 'bool',
         'connection' => 'resource',
-        'query=' => 'string',
+        'query' => 'string',
       ),
       'new' => 
       array (
         0 => 'bool',
         'connection' => 'PgSql\\Connection',
-        'query=' => 'string',
+        'query' => 'string',
       ),
     ),
     'pg_query' => 
@@ -5074,13 +5192,13 @@ return array (
       array (
         0 => 'false|resource',
         'connection' => 'resource',
-        'query=' => 'string',
+        'query' => 'string',
       ),
       'new' => 
       array (
         0 => 'PgSql\\Result|false',
         'connection' => 'PgSql\\Connection',
-        'query=' => 'string',
+        'query' => 'string',
       ),
     ),
     'pg_query\'1' => 
@@ -5103,14 +5221,14 @@ return array (
         0 => 'false|resource',
         'connection' => 'resource',
         'query' => 'string',
-        'params=' => 'array<array-key, mixed>',
+        'params' => 'array<array-key, mixed>',
       ),
       'new' => 
       array (
         0 => 'PgSql\\Result|false',
         'connection' => 'PgSql\\Connection',
         'query' => 'string',
-        'params=' => 'array<array-key, mixed>',
+        'params' => 'array<array-key, mixed>',
       ),
     ),
     'pg_query_params\'1' => 
@@ -5957,7 +6075,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'fields' => 'array<array-key, Stringable|null|scalar>',
         'separator=' => 'string',
         'enclosure=' => 'string',
@@ -5965,7 +6083,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'fields' => 'array<array-key, Stringable|null|scalar>',
         'separator=' => 'string',
         'enclosure=' => 'string',
@@ -5992,7 +6110,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'fields' => 'array<array-key, Stringable|null|scalar>',
         'separator=' => 'string',
         'enclosure=' => 'string',
@@ -6000,7 +6118,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'fields' => 'array<array-key, Stringable|null|scalar>',
         'separator=' => 'string',
         'enclosure=' => 'string',
@@ -6219,12 +6337,12 @@ return array (
       'old' => 
       array (
         0 => 'false|string',
-        'document' => 'DOMDocument',
+        'document' => 'DOMNode|Dom\\Node|SimpleXMLElement',
       ),
       'new' => 
       array (
         0 => 'false|null|string',
-        'document' => 'DOMDocument',
+        'document' => 'DOMNode|Dom\\Node|SimpleXMLElement',
       ),
     ),
   ),

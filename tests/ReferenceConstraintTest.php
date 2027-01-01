@@ -315,6 +315,50 @@ final class ReferenceConstraintTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'nullAssignedToAByRefParamWithAConditionalParamOutThatAllowsNull' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int|null
+                     * @param T $t
+                     * @param-out (T is null ? null : int) $foo
+                     */
+                    function f($t, ?int &$foo): void {
+                        if ($t === null) {
+                            $foo = null;
+                        } else {
+                            $foo = $t * 2;
+                        }
+                    }
+
+                    f(null, $null);
+                    f(2, $int);',
+                'assertions' => [
+                    '$null===' => 'null',
+                    '$int===' => 'int',
+                ],
+            ],
+            'byRefParamLeftNullOrAppendedToWithAConditionalParamOutOnItsTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of string|null
+                     * @param T $arg
+                     * @param-out (T is null ? null : non-empty-string) $arg
+                     */
+                    function maybeAppendSomething(?string &$arg): void {
+                        if ($arg !== null) {
+                            $arg .= "bar";
+                        }
+                    }
+
+                    $s = "a";
+                    maybeAppendSomething($s);
+                    $n = null;
+                    maybeAppendSomething($n);',
+                'assertions' => [
+                    '$s===' => 'non-empty-string',
+                    '$n===' => 'null',
+                ],
+            ],
             'byRefParamOfATemplateThatALaterArgumentBindsToo' => [
                 'code' => '<?php
                     /**
@@ -557,6 +601,43 @@ final class ReferenceConstraintTest extends TestCase
                     viaClosure($r, fn() => 42);',
                 'assertions' => [
                     '$r===' => '42',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'paramOutOfANullableByRefParamWhoseTemplateAnotherArgumentBinds' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|null $slot
+                     * @param T $value
+                     * @param-out T $slot
+                     */
+                    function before(mixed &$slot, mixed $value): void {
+                        $slot = $value;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @param T|null $slot
+                     * @param-out T $slot
+                     */
+                    function after(mixed $value, mixed &$slot): void {
+                        $slot = $value;
+                    }
+
+                    $null = null;
+                    before($null, 1);
+                    before($undefined, 1);
+                    $null2 = null;
+                    after(1, $null2);
+                    after(1, $undefined2);',
+                'assertions' => [
+                    '$null===' => '1',
+                    '$undefined===' => '1',
+                    '$null2===' => '1',
+                    '$undefined2===' => '1',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -915,6 +996,24 @@ final class ReferenceConstraintTest extends TestCase
                     $a = "x";
                     setAll($a);',
                 'assertions' => ['$a' => 'int'],
+            ],
+            'paramOutOnVariadicParamTakingNamedArguments' => [
+                'code' => '<?php
+                    /**
+                     * @param-out int ...$refs
+                     */
+                    function setAll(string &...$refs): void {
+                        foreach ($refs as &$ref) {
+                            $ref = 1;
+                        }
+                    }
+
+                    $a = "x";
+                    $b = "x";
+                    setAll($a, b: $b);',
+                'assertions' => ['$a' => 'int', '$b' => 'int'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'paramOutRefineType' => [
                 'code' => '<?php
@@ -1407,7 +1506,7 @@ final class ReferenceConstraintTest extends TestCase
                         $x = 2;
                     }',
             ],
-            'referenceToItemOfTypedArrayPropertyHasTheItemType' => [
+            'referenceToItemOfTypedArrayPropertyHasTheItemTypeOrNull' => [
                 'code' => '<?php
                     final class A {
                         /** @var array<string, list<int>> */
@@ -1418,7 +1517,7 @@ final class ReferenceConstraintTest extends TestCase
                     $key = str_repeat("a", rand(1, 2));
                     $x = &$a->map[$key];',
                 'assertions' => [
-                    '$x===' => 'list<int>',
+                    '$x===' => 'list<int>|null',
                 ],
                 'ignored_issues' => ['PossiblyInvalidPropertyAssignmentValue'],
             ],
@@ -1474,6 +1573,46 @@ final class ReferenceConstraintTest extends TestCase
                         $x = &$local;
                         $x = "a";
                         echo $x;
+                    }',
+            ],
+            'byRefConstraintOfABranchThatReturnsIsDropped' => [
+                'code' => '<?php
+                    function fillInt(int &$i): void { $i = 1; $GLOBALS["int"] = &$i; }
+                    function fillString(string &$i): void { $i = "a"; $GLOBALS["string"] = &$i; }
+
+                    function f(int $c): void {
+                        if ($c === 1) {
+                            $v = 5;
+                            fillInt($v);
+                            return;
+                        } elseif ($c === 2) {
+                            $v = 5;
+                            fillInt($v);
+                            throw new Exception();
+                        } else {
+                            $v = "b";
+                            fillString($v);
+                        }
+                        $v = "c";
+                        echo $v;
+                    }',
+            ],
+            'byRefConstraintOfAnElseThatReturnsDoesNotConflict' => [
+                'code' => '<?php
+                    function fillInt(int &$i): void { $i = 1; $GLOBALS["int"] = &$i; }
+                    function fillString(string &$i): void { $i = "a"; $GLOBALS["string"] = &$i; }
+
+                    function f(bool $c): void {
+                        if ($c) {
+                            $v = 5;
+                            fillInt($v);
+                        } else {
+                            $v = "b";
+                            fillString($v);
+                            return;
+                        }
+                        $v = 6;
+                        echo $v;
                     }',
             ],
             'byRefConstraintOfAnIfContainsTheOuterOne' => [
@@ -1624,6 +1763,72 @@ final class ReferenceConstraintTest extends TestCase
                         $o->m();
 
                         return $value;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'staticVariableNextToACallOfAFunctionNamedParseStrHasTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    namespace App;
+
+                    function parse_str(string $s): void {
+                        echo $s;
+                    }
+
+                    function f(): int {
+                        static $value = 1;
+                        \App\parse_str("x");
+
+                        return $value;
+                    }',
+            ],
+            'staticVariableThatIsOnlyReadInWhatIsWrittenHasTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    /** @return array<string, int> */
+                    function f(string $s): array {
+                        static $prefix = "x";
+                        static $suffix = "y";
+
+                        $keys = [$prefix . $s => 1];
+                        $keys[$prefix] = 2;
+                        [$suffix => $value] = ["y" => 3];
+                        $keys[strtoupper($suffix . $s)] = $value;
+                        /** @psalm-check-type-exact $prefix = "x" */
+                        /** @psalm-check-type-exact $suffix = "y" */
+
+                        return $keys;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'staticVariableNextToANestedScopeThatExtractsHasTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function f(): int {
+                        static $value = 1;
+
+                        $g = function (array $vars): void { extract($vars); };
+                        $g(["value" => "a"]);
+
+                        return $value;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'staticVariableHoldingAClosureThatReturnsAnObjectShapeHasTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function returned(): int {
+                        static $make = /** @return object{a: int} */ fn(): object => (object) ["a" => 1];
+
+                        return $make()->a;
+                    }
+
+                    function taken(): int {
+                        static $read = /** @param object{a: int} $o */ fn(object $o): int => $o->a;
+
+                        return $read((object) ["a" => 1]);
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -2196,6 +2401,23 @@ final class ReferenceConstraintTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.3',
             ],
+            'staticVariableThatParseStrMayWriteIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function f(string $query): int {
+                        static $value = 1;
+
+                        if (rand(0, 1)) {
+                            return $value;
+                        }
+
+                        parse_str($query);
+
+                        return 0;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => [],
+                'php_version' => '7.4',
+            ],
             'staticVariableThatIsBoundToAReferenceIsNotOfTheTypeOfItsInitializer' => [
                 'code' => '<?php
                     function f(): int {
@@ -2211,6 +2433,142 @@ final class ReferenceConstraintTest extends TestCase
                     }',
                 'error_message' => 'MixedReturnStatement',
                 'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'staticVariableWhoseItemIsDestructuredByReferenceIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function f(): int {
+                        static $value = [1];
+
+                        if (rand(0, 1)) {
+                            return $value[0];
+                        }
+
+                        [&$item] = $value; $item = "a";
+
+                        return 0;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => ['MixedArrayAccess', 'MixedPropertyFetch'],
+                'php_version' => '8.3',
+            ],
+            'staticVariableWhoseItemsAreIteratedByReferenceInAListIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function f(): int {
+                        static $value = [[1]];
+
+                        if (rand(0, 1)) {
+                            return $value[0][0];
+                        }
+
+                        foreach ($value as [&$item]) { $item = "a"; }
+
+                        return 0;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => ['MixedArrayAccess', 'MixedPropertyFetch'],
+                'php_version' => '8.3',
+            ],
+            'staticVariableWhoseItemIsAssignedIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function f(): int {
+                        static $value = [1];
+
+                        if (rand(0, 1)) {
+                            return $value[0];
+                        }
+
+                        $value[0] = "a";
+
+                        return 0;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => ['MixedArrayAccess', 'MixedPropertyFetch'],
+                'php_version' => '8.3',
+            ],
+            'staticVariableWhosePropertyIsAssignedIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function f(): int {
+                        static $value = (object) ["a" => 1];
+
+                        if (rand(0, 1)) {
+                            return $value->a;
+                        }
+
+                        $value->a = "a";
+
+                        return 0;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => ['MixedArrayAccess', 'MixedPropertyFetch'],
+                'php_version' => '8.3',
+            ],
+            'staticVariableWhoseObjectIsWrittenThroughACopyIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function f(): int {
+                        static $value = (object) ["a" => 1];
+
+                        if (rand(0, 1)) {
+                            return $value->a;
+                        }
+
+                        $copy = $value; $copy->a = "a";
+
+                        return 0;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => ['MixedArrayAccess', 'MixedPropertyFetch', 'MixedAssignment', 'MixedPropertyAssignment'],
+                'php_version' => '8.3',
+            ],
+            'staticVariableWhoseObjectIsWrittenInAClosureIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function f(): int {
+                        static $value = (object) ["a" => 1];
+
+                        if (rand(0, 1)) {
+                            return $value->a;
+                        }
+
+                        (function () use ($value): void { $value->a = "a"; })();
+
+                        return 0;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => ['MixedArrayAccess', 'MixedPropertyFetch', 'MixedAssignment', 'MixedPropertyAssignment'],
+                'php_version' => '8.3',
+            ],
+            'staticVariableWhoseObjectIsPassedInAnArrayIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function f(): int {
+                        static $value = (object) ["a" => 1];
+
+                        if (rand(0, 1)) {
+                            return $value->a;
+                        }
+
+                        array_map(function (object $o): void { $o->a = "a"; }, [$value]);
+
+                        return 0;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => ['MixedArrayAccess', 'MixedPropertyFetch', 'MixedAssignment', 'MixedPropertyAssignment'],
+                'php_version' => '8.3',
+            ],
+            'staticVariableWhoseItemIsAnObjectWrittenThroughACopyIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function f(): int {
+                        static $value = [(object) ["a" => 1]];
+
+                        if (rand(0, 1)) {
+                            return $value[0]->a;
+                        }
+
+                        $copy = $value[0]; $copy->a = "a";
+
+                        return 0;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => ['MixedArrayAccess', 'MixedPropertyFetch', 'MixedAssignment', 'MixedPropertyAssignment'],
                 'php_version' => '8.3',
             ],
             'staticVariableThatIsExtractedIsNotOfTheTypeOfItsInitializer' => [
@@ -2352,6 +2710,26 @@ final class ReferenceConstraintTest extends TestCase
                                 $v = "s";
                             }
                         }
+                    }',
+                'error_message' => 'ReferenceConstraintViolation',
+            ],
+            'byRefParamBoundToItselfKeepsItsConstraint' => [
+                'code' => '<?php
+                    function f(int &$x): void {
+                        $x = &$x;
+                        $x = "s";
+                    }',
+                'error_message' => 'ReferenceConstraintViolation',
+            ],
+            'nullAssignedToAByRefParamWithAConditionalParamOutThatDoesNotAllowNull' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int|null
+                     * @param T $t
+                     * @param-out (T is null ? int : string) $foo
+                     */
+                    function f($t, ?string &$foo): void {
+                        $foo = null;
                     }',
                 'error_message' => 'ReferenceConstraintViolation',
             ],
@@ -2842,6 +3220,25 @@ final class ReferenceConstraintTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'referenceKeptByAnOverloadedMethodLimitsTheVariable' => [
+                'code' => '<?php
+                    final class A {
+                        public int $i = 0;
+
+                        /**
+                         * @psalm-overload (int $i): void
+                         * @psalm-overload (int $i, int $n): void
+                         */
+                        public function keep(int &$i, int $n = 0): void {
+                            $this->i = &$i;
+                        }
+                    }
+
+                    $x = 5;
+                    (new A())->keep($x);
+                    $x = "a";',
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:21',
+            ],
             'referenceKeptStillLimitsTheVariableAfterAnotherCall' => [
                 'code' => '<?php
                     final class A {
@@ -2862,6 +3259,99 @@ final class ReferenceConstraintTest extends TestCase
                     read($x);
                     $x = "a";',
                 'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:21',
+            ],
+            'byRefConstraintIsKeptAfterABranchThatReturnsBindsTheVariableElsewhere' => [
+                'code' => '<?php
+                    function fillInt(int &$i): void { $i = 1; $GLOBALS["int"] = &$i; }
+
+                    function f(bool $c, string $o): void {
+                        $v = 5;
+                        if ($c) {
+                            fillInt($v);
+                        } else {
+                            $v = &$o;
+                            return;
+                        }
+                        $v = "c";
+                        echo $v;
+                    }',
+                'error_message' => 'ReferenceConstraintViolation',
+            ],
+            'byRefConstraintOfABranchThatThrowsIsKeptInACatch' => [
+                'code' => '<?php
+                    function fillInt(int &$i): void { $i = 1; $GLOBALS["int"] = &$i; }
+                    function fillString(string &$i): void { $i = "a"; $GLOBALS["string"] = &$i; }
+
+                    function f(bool $c): void {
+                        try {
+                            if ($c) {
+                                $v = 5;
+                                fillInt($v);
+                                throw new Exception();
+                            }
+                        } catch (Exception $e) {
+                        }
+                        $v = "c";
+                        echo $v;
+                    }',
+                'error_message' => 'ReferenceConstraintViolation',
+            ],
+            'byRefConstraintOfABranchThatContinuesIsKept' => [
+                'code' => '<?php
+                    function fillInt(int &$i): void { $i = 1; $GLOBALS["int"] = &$i; }
+                    function fillString(string &$i): void { $i = "a"; $GLOBALS["string"] = &$i; }
+
+                    function f(bool $c): void {
+                        foreach ([1, 2] as $_) {
+                            if ($c) {
+                                $v = 5;
+                                fillInt($v);
+                                continue;
+                            }
+                            $v = "c";
+                            echo $v;
+                        }
+                    }',
+                'error_message' => 'ReferenceConstraintViolation',
+            ],
+            'byRefConstraintOfTheConditionOfAnIfThatReturnsIsKept' => [
+                'code' => '<?php
+                    function fillInt(int &$i): void { $i = 1; $GLOBALS["int"] = &$i; }
+                    function fillString(string &$i): void { $i = "a"; $GLOBALS["string"] = &$i; }
+
+                    function test(int &$i): bool { $i = 1; $GLOBALS["int"] = &$i; return (bool) rand(0, 1); }
+
+                    function f(): void {
+                        $v = 5;
+                        if (test($v)) {
+                            return;
+                        }
+                        $v = "c";
+                        echo $v;
+                    }',
+                'error_message' => 'ReferenceConstraintViolation',
+            ],
+            'byRefConstraintOfABranchThatReturnsWiderThanTheReferencedProperty' => [
+                'code' => '<?php
+                    function fillInt(int &$i): void { $i = 1; $GLOBALS["int"] = &$i; }
+                    function fillString(string &$i): void { $i = "a"; $GLOBALS["string"] = &$i; }
+
+                    function fillIntOrString(int|string &$i): void { $i = "a"; }
+
+                    class A {
+                        public int $foo = 1;
+
+                        public function f(): void {
+                            $r = &$this->foo;
+                            if (rand(0, 1)) {
+                                fillIntOrString($r);
+                                return;
+                            }
+                        }
+                    }',
+                'error_message' => 'ConflictingReferenceConstraint',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'contradictoryReferenceConstraints' => [
                 'code' => '<?php

@@ -9,17 +9,21 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\CacheMode;
+use Psalm\Internal\Fork\TaskCrashedException;
 use Psalm\Internal\Provider\FakeFileProvider;
 use Psalm\Internal\Provider\FileReferenceCacheProvider;
 use Psalm\Internal\Provider\ParserCacheProvider;
 use Psalm\Internal\Provider\Providers;
+use Psalm\IssueBuffer;
 use Psalm\Tests\Internal\Provider\ProjectCacheProvider;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\TestConfig;
 
+use function array_key_first;
 use function array_keys;
 use function getcwd;
-use function strpos;
+use function str_contains;
+use function str_replace;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -36,7 +40,7 @@ final class AnalyzedMethodTest extends TestCase
 
         $providers = new Providers(
             $this->file_provider,
-            new ParserCacheProvider($config, '', CacheMode::Memory),
+            new ParserCacheProvider($config, CacheMode::Memory),
             null,
             null,
             new FileReferenceCacheProvider($config, '', CacheMode::Memory),
@@ -64,7 +68,7 @@ final class AnalyzedMethodTest extends TestCase
         array $ignored_issues = [],
     ): void {
         $test_name = $this->getTestName();
-        if (strpos($test_name, 'SKIPPED-') !== false) {
+        if (str_contains($test_name, 'SKIPPED-')) {
             $this->markTestSkipped('Skipped due to a bug.');
         }
 
@@ -483,6 +487,61 @@ final class AnalyzedMethodTest extends TestCase
                 'unaffected_analyzed_methods' => [
                     (string) getcwd() . DIRECTORY_SEPARATOR . 'B.php' => [
                         'foo\b::bar' => 1,
+                    ],
+                ],
+            ],
+            'invalidateAfterTheImportOfTheClassOfAConstantChanges' => [
+                'start_files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                        namespace Foo;
+
+                        class A {
+                            public const FOO = "bar";
+                        }
+
+                        class A2 {
+                            public const FOO = 5;
+                        }',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                        namespace Bar;
+
+                        use Foo\A as Imported;
+
+                        class B {
+                            public function foo() : string {
+                                return Imported::FOO;
+                            }
+
+                            public function bar() : void {
+                                echo "bar";
+                            }
+                        }',
+                ],
+                'end_files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                        namespace Bar;
+
+                        use Foo\A2 as Imported;
+
+                        class B {
+                            public function foo() : string {
+                                return Imported::FOO;
+                            }
+
+                            public function bar() : void {
+                                echo "bar";
+                            }
+                        }',
+                ],
+                'initial_analyzed_methods' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'B.php' => [
+                        'bar\b::foo' => 1,
+                        'bar\b::bar' => 1,
+                    ],
+                ],
+                'unaffected_analyzed_methods' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'B.php' => [
+                        'bar\b::bar' => 1,
                     ],
                 ],
             ],
@@ -1498,5 +1557,210 @@ final class AnalyzedMethodTest extends TestCase
         $this->assertSame([], $updated_maps[0]);
         $this->assertSame([], $updated_maps[1]);
         $this->assertSame([], $updated_maps[2]);
+    }
+
+    public function testAnAnalysisThatFailsKeepsTheIssuesAndMapsOfUnchangedMethods(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->diff_methods = true;
+        $codebase->store_node_types = true;
+        $codebase->config->throw_exception = false;
+
+        $contents = '<?php
+            final class A {
+                public function unchanged(): int { return strlen(1); }
+                public function changed(): int { return 1; }
+            }
+        ';
+        $this->file_provider->registerFile('somefile.php', $contents);
+        $codebase->addFilesToAnalyze(['somefile.php' => 'somefile.php']);
+        $codebase->scanFiles();
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $issues = IssueBuffer::clear();
+        $maps = $codebase->analyzer->getMapsForFile('somefile.php');
+        $this->assertCount(1, $issues['somefile.php'] ?? []);
+
+        FailingPlugin::$fails = true;
+        $codebase->config->eventDispatcher->registerClass(FailingPlugin::class);
+        $this->file_provider->setOpenContents('somefile.php', str_replace('return 1;', 'return "";', $contents));
+        $codebase->reloadFiles($this->project_analyzer, ['somefile.php']);
+
+        try {
+            $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+            $this->fail('The analysis was expected to fail');
+        } catch (TaskCrashedException) {
+        }
+
+        IssueBuffer::clear();
+        FailingPlugin::$fails = false;
+        $this->file_provider->setOpenContents('somefile.php', $contents);
+        $codebase->reloadFiles($this->project_analyzer, ['somefile.php']);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $this->assertEquals($issues, IssueBuffer::clear());
+        $this->assertEquals($maps, $codebase->analyzer->getMapsForFile('somefile.php'));
+    }
+
+    public function testAnAnalysisThatFailsShiftsTheFileMapsOnce(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->diff_methods = true;
+        $codebase->store_node_types = true;
+        $codebase->config->throw_exception = false;
+
+        $contents = '<?php
+            final class A {
+                public function changed(): int { return 1; }
+                public function unchanged(): int { return strlen("a"); }
+            }
+        ';
+        $this->file_provider->registerFile('somefile.php', $contents);
+        $this->file_provider->registerFile('other.php', '<?php');
+        $codebase->addFilesToAnalyze(['somefile.php' => 'somefile.php', 'other.php' => 'other.php']);
+        $codebase->scanFiles();
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $argument_map = $codebase->analyzer->getMapsForFile('somefile.php')[2];
+        $offset = (int) array_key_first($argument_map);
+        $this->assertSame([$offset => [$offset + 3, 'strlen', 0]], $argument_map);
+
+        FailingPlugin::$fails = true;
+        $codebase->config->eventDispatcher->registerClass(FailingPlugin::class);
+        $this->file_provider->setOpenContents('somefile.php', str_replace('return 1;', 'return 1000;', $contents));
+        // other.php fails first, before the analysis of somefile.php
+        $codebase->reloadFiles($this->project_analyzer, ['other.php', 'somefile.php']);
+
+        try {
+            $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+            $this->fail('The analysis was expected to fail');
+        } catch (TaskCrashedException) {
+        }
+
+        FailingPlugin::$fails = false;
+        $codebase->reloadFiles($this->project_analyzer, ['other.php']);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $this->assertSame(
+            [$offset + 3 => [$offset + 6, 'strlen', 0]],
+            $codebase->analyzer->getMapsForFile('somefile.php')[2],
+        );
+    }
+
+    public function testAnAnalysisThatFailsForgetsTheIssuesOfAMethodRemovedFromAnotherFile(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->diff_methods = true;
+        $codebase->config->throw_exception = false;
+
+        $this->file_provider->registerFile('somefile.php', '<?php
+            final class A {
+                public function removed(): int { return strlen(1); }
+                public function kept(): int { return 100000000000 + 100000000000 - 5; }
+            }
+        ');
+        $this->file_provider->registerFile('other.php', '<?php');
+        $codebase->addFilesToAnalyze(['somefile.php' => 'somefile.php', 'other.php' => 'other.php']);
+        $codebase->scanFiles();
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+        $this->assertCount(1, IssueBuffer::clear()['somefile.php'] ?? []);
+
+        FailingPlugin::$fails = true;
+        $codebase->config->eventDispatcher->registerClass(FailingPlugin::class);
+        $this->file_provider->setOpenContents('somefile.php', '<?php
+            final class A {
+                public function kept(): int { return 100000000000 + 100000000000 - 5; }
+            }
+        ');
+        // the MCP server reloads every changed file, then only analyses the requested ones
+        $codebase->reloadFiles($this->project_analyzer, ['somefile.php']);
+        $codebase->reloadFiles($this->project_analyzer, ['other.php']);
+
+        try {
+            $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+            $this->fail('The analysis was expected to fail');
+        } catch (TaskCrashedException) {
+        }
+
+        IssueBuffer::clear();
+        FailingPlugin::$fails = false;
+        $codebase->reloadFiles($this->project_analyzer, ['somefile.php']);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $this->assertSame([], IssueBuffer::clear());
+    }
+
+    public function testFileMapsForgetTheCodeOfADeletedMethod(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->diff_methods = true;
+        $codebase->store_node_types = true;
+
+        $config = $codebase->config;
+        $config->throw_exception = false;
+
+        $this->file_provider->registerFile('somefile.php', '<?php
+            final class A {
+                public function removed(): void { echo strlen("removed"); }
+                public function kept(): void { echo strlen("a"); echo strlen("b"); }
+            }
+        ');
+
+        $codebase->addFilesToAnalyze(['somefile.php' => 'somefile.php']);
+        $codebase->scanFiles();
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $this->file_provider->setOpenContents('somefile.php', '<?php
+            final class A {
+                public function kept(): void { echo strlen("a"); echo strlen("b"); }
+            }
+        ');
+
+        $codebase->reloadFiles($this->project_analyzer, ['somefile.php']);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $this->assertSame(
+            [93 => [96, 'strlen', 0], 111 => [114, 'strlen', 0]],
+            $codebase->analyzer->getMapsForFile('somefile.php')[2],
+        );
+    }
+
+    public function testFileMapsKeepAnEntryShiftedToTheOffsetOfAnother(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->diff_methods = true;
+        $codebase->store_node_types = true;
+
+        $config = $codebase->config;
+        $config->throw_exception = false;
+
+        $this->file_provider->registerFile('somefile.php', '<?php
+            final class A {
+                public function kept(): void { echo strlen("a"); echo strlen("b"); }
+            }
+        ');
+
+        $codebase->addFilesToAnalyze(['somefile.php' => 'somefile.php']);
+        $codebase->scanFiles();
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        // the 18 inserted characters move each call of kept() to where the next one was
+        $this->file_provider->setOpenContents('somefile.php', '<?php
+            final class A {
+                function n() {}   public function kept(): void { echo strlen("a"); echo strlen("b"); }
+            }
+        ');
+
+        $codebase->reloadFiles($this->project_analyzer, ['somefile.php']);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $this->assertSame(
+            [
+                [92 => [96, 'void'], 104 => [110, 'strlen()'], 122 => [128, 'strlen()']],
+                [104 => [115, '1'], 122 => [133, '1']],
+                [111 => [114, 'strlen', 0], 129 => [132, 'strlen', 0]],
+            ],
+            $codebase->analyzer->getMapsForFile('somefile.php'),
+        );
     }
 }

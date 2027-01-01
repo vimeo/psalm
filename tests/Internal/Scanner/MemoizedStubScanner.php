@@ -25,14 +25,15 @@ use Psalm\Storage\FileStorage;
 use Psalm\Tests\TestConfig;
 use ReflectionClass;
 
+use function array_all;
 use function array_diff_key;
 use function array_fill_keys;
 use function array_filter;
 use function array_flip;
 use function array_intersect_key;
+use function array_key_first;
 use function array_keys;
 use function array_map;
-use function array_shift;
 use function array_values;
 use function class_exists;
 use function class_implements;
@@ -68,8 +69,8 @@ use const T_VARIABLE;
  * later scans from the same state what that one produced: every test case scans the same stubs again, which takes
  * most of its time.
  *
- * What a scan produces is kept serialized, so no test case shares an object with another one. The key holds all that
- * the scan reads:
+ * What a scan produces is kept serialized, and each test case gets its own copy of the storages. The copies share their
+ * types and locations, whose caches are reset for each one (see StorageCopier). The key holds all that the scan reads:
  *  - the contents and the path of the stub, the settings of the config and of the codebase;
  *  - the storages, as they are before the scan, of the classes the stub declares and of the parents and interfaces of
  *    those that reflection registers first. The scanned snippet, the classes it made reflected and the earlier stubs
@@ -101,6 +102,39 @@ final class MemoizedStubScanner extends FileScanner
     /** In bytes of serialized storages: the least recently used scans go first */
     private const MAX_SIZE = 150_000_000;
 
+    /** In bytes of serialized storages too, which take 3 to 4 times more once unserialized: the same for $copiers */
+    private const MAX_COPIERS_SIZE = 30_000_000;
+
+    /** The tags that hold a type, then a description */
+    private const TAGS_WITH_A_DESCRIPTION = [
+        'param',
+        'psalm-param',
+        'return',
+        'psalm-return',
+        'var',
+        'throws',
+        'extends',
+        'template-extends',
+        'implements',
+        'template-implements',
+    ];
+
+    /** The tags Psalm reads no name in: what follows them is a text */
+    private const TAGS_WITHOUT_NAMES = [
+        'deprecated',
+        'link',
+        'no-named-arguments',
+        'psalm-external-mutation-free',
+        'psalm-immutable',
+        'psalm-impure',
+        'psalm-mutation-free',
+        'psalm-pure',
+        'readonly',
+        'see',
+        'since',
+        'todo',
+    ];
+
     /** How many scans were replaced by the result of an earlier one */
     public static int $restored_scans = 0;
 
@@ -108,6 +142,11 @@ final class MemoizedStubScanner extends FileScanner
     private static array $scans = [];
 
     private static int $size = 0;
+
+    /** @var array<string, StorageCopier> by the key of the scan, for those reused lately, the last one used at the end */
+    private static array $copiers = [];
+
+    private static int $copiers_size = 0;
 
     /** @var array<string, array{array<lowercase-string, list<lowercase-string>>, array<string, int>}> see readStub() */
     private static array $stubs = [];
@@ -150,7 +189,7 @@ final class MemoizedStubScanner extends FileScanner
             unset(self::$scans[$key]);
             self::$scans[$key] = $scan;
             $progress?->debug('Deep scanning ' . $this->file_path . "\n");
-            $this->restore($codebase, $file_storage, $scan);
+            $this->restore($codebase, $file_storage, $scan, self::getCopier($key, $scan));
             self::$restored_scans++;
 
             return;
@@ -162,8 +201,10 @@ final class MemoizedStubScanner extends FileScanner
             self::$scans[$key] = $scan;
             self::$size += strlen($scan['storages']);
 
-            while (self::$size > self::MAX_SIZE && ($oldest = array_shift(self::$scans)) !== null) {
-                self::$size -= strlen($oldest['storages']);
+            while (self::$size > self::MAX_SIZE && ($oldest_key = array_key_first(self::$scans)) !== null) {
+                self::removeCopier($oldest_key);
+                self::$size -= strlen(self::$scans[$oldest_key]['storages']);
+                unset(self::$scans[$oldest_key]);
             }
         }
     }
@@ -234,6 +275,7 @@ final class MemoizedStubScanner extends FileScanner
 
     /**
      * @psalm-assert-if-true class-string $name
+     * @psalm-pure
      */
     private static function isNative(string $name): bool
     {
@@ -297,13 +339,7 @@ final class MemoizedStubScanner extends FileScanner
      */
     private static function isNamed(string $name, array $words): bool
     {
-        foreach (explode('\\', $name) as $part) {
-            if (!isset($words[$part])) {
-                return false;
-            }
-        }
-
-        return true;
+        return array_all(explode('\\', $name), static fn(string $part): bool => isset($words[$part]));
     }
 
     /**
@@ -479,16 +515,14 @@ final class MemoizedStubScanner extends FileScanner
         [$files, $classes, $deep_classes] = $scanner->takeQueue();
         [$queued_files, $queued_classes, $queued_deep_classes] = $earlier_queue;
         $queue = [];
-        foreach ($classes as $name_lc => $name) {
-            $store_failure = $scanner_data[4][$name] ?? true;
-            $queue[] = [$name, isset($deep_classes[$name_lc]), $store_failure];
-
-            // as Scanner::queueClassLikeForScanning() does
-            if (!isset($queued_classes[$name_lc]) || $store_failure) {
-                $queued_classes[$name_lc] = $name;
-            }
+        foreach ($classes as $name) {
+            $queue[] = [$name, isset($deep_classes[strtolower($name)]), $scanner_data[4][$name] ?? true];
         }
-        $scanner->restoreQueue([$queued_files + $files, $queued_classes, $queued_deep_classes + $deep_classes]);
+        $scanner->restoreQueue([
+            $queued_files + $files,
+            $queued_classes + $classes,
+            $queued_deep_classes + $deep_classes,
+        ]);
 
         // a string start resolved from the `new` of every class scanned so far
         $starts = self::takeConstructorArgumentStarts($codebase);
@@ -582,6 +616,7 @@ final class MemoizedStubScanner extends FileScanner
      * @param array<string, ClassLikeStorage> $created
      * @param array<string, ClassLikeStorage> $storages
      * @return list<array{'class'|'interface'|'trait'|'enum', string, ?string}>
+     * @psalm-capabilities read-props
      */
     private function getKinds(FileStorage $file_storage, array $created, array $storages): array
     {
@@ -627,8 +662,12 @@ final class MemoizedStubScanner extends FileScanner
         foreach (PhpToken::tokenize($contents) as $token) {
             if ($token->is(T_DOC_COMMENT)) {
                 foreach (DocblockParser::parse($token->text, 0)->tags as $tag => $lines) {
+                    if (in_array($tag, self::TAGS_WITHOUT_NAMES, true)) {
+                        continue;
+                    }
+
                     foreach ($lines as $line) {
-                        if (in_array($tag, ['param', 'return', 'var'], true) && trim($line) !== '') {
+                        if (in_array($tag, self::TAGS_WITH_A_DESCRIPTION, true) && trim($line) !== '') {
                             try {
                                 // a description follows the type
                                 $line = CommentAnalyzer::splitDocLine($line)[0];
@@ -652,11 +691,49 @@ final class MemoizedStubScanner extends FileScanner
     /**
      * @param Scan $scan
      */
-    private function restore(Codebase $codebase, FileStorage $file_storage, array $scan): void
+    private static function getCopier(string $key, array $scan): StorageCopier
     {
+        $copier = self::$copiers[$key] ?? null;
+
+        if ($copier !== null) {
+            unset(self::$copiers[$key]);
+            self::$copiers[$key] = $copier;
+
+            return $copier;
+        }
+
+        self::$copiers_size += strlen($scan['storages']);
+
+        while (self::$copiers_size > self::MAX_COPIERS_SIZE
+            && ($oldest_key = array_key_first(self::$copiers)) !== null
+        ) {
+            self::removeCopier($oldest_key);
+        }
+
         /** @var array{FileStorage, array<string, ClassLikeStorage>} $storages */
         $storages = unserialize(self::getSerializedStorages($scan));
-        [$scanned_file_storage, $classlike_storages] = $storages;
+
+        return self::$copiers[$key] = new StorageCopier($storages);
+    }
+
+    private static function removeCopier(string $key): void
+    {
+        if (isset(self::$copiers[$key])) {
+            self::$copiers_size -= strlen(self::$scans[$key]['storages']);
+            unset(self::$copiers[$key]);
+        }
+    }
+
+    /**
+     * @param Scan $scan
+     */
+    private function restore(
+        Codebase $codebase,
+        FileStorage $file_storage,
+        array $scan,
+        StorageCopier $copier,
+    ): void {
+        [$scanned_file_storage, $classlike_storages] = $copier->copy();
         self::copyProperties($scanned_file_storage, $file_storage);
 
         $provider = $codebase->classlike_storage_provider;
@@ -723,7 +800,7 @@ final class MemoizedStubScanner extends FileScanner
     {
         /** @var mixed $value */
         foreach (get_object_vars($from) as $name => $value) {
-            $to->$name = $value;
+            $to->{$name} = $value;
         }
     }
 }

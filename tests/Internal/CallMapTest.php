@@ -11,6 +11,7 @@ use Psalm\Tests\TestCase;
 use RegexIterator;
 use Symfony\Component\Process\Process;
 
+use function Psalm\Internal\Stubs\getExtensionChanges;
 use function array_diff;
 use function array_diff_key;
 use function array_fill_keys;
@@ -24,6 +25,7 @@ use function is_file;
 use function ksort;
 use function preg_match;
 use function str_replace;
+use function strnatcasecmp;
 use function substr;
 use function sys_get_temp_dir;
 use function tempnam;
@@ -41,7 +43,7 @@ use const PHP_MINOR_VERSION;
  */
 final class CallMapTest extends TestCase
 {
-    protected const DICTIONARY_PATH = 'dictionaries';
+    private const DICTIONARY_PATH = 'dictionaries';
 
     public function testBuiltinVersionAvailability(): void
     {
@@ -206,6 +208,19 @@ final class CallMapTest extends TestCase
         }
     }
 
+    public function testExtensionChangesMatchTheReflectedExtensions(): void
+    {
+        require_once dirname(__DIR__, 2) . '/bin/stubs/gen_callmap_utils.php';
+
+        $extensions = [];
+        foreach ([70, 71, 72, 73, 74, 80, 81, 82, 83, 84, 85, 86] as $version) {
+            /** @var array<string, string> */
+            $extensions[$version] = require self::DICTIONARY_PATH . '/autogen/CallMapExtensions_' . $version . '.php';
+        }
+
+        self::assertSame(getExtensionChanges($extensions), require self::DICTIONARY_PATH . '/CallMapExtensions.php');
+    }
+
     public function testDsLegacyInterfaceOverridesArePreserved(): void
     {
         foreach ([70, 71, 72, 73, 74, 80, 81, 82, 83, 84, 85, 86] as $version) {
@@ -252,7 +267,7 @@ final class CallMapTest extends TestCase
             $deltaFiles[$deltaFile] = include($deltaFilePath);
         }
 
-        uksort($deltaFiles, 'strnatcasecmp');
+        uksort($deltaFiles, strnatcasecmp(...));
 
         return $deltaFiles;
     }
