@@ -65,6 +65,7 @@ use Psalm\Type\Union;
 
 use function array_all;
 use function array_any;
+use function array_filter;
 use function array_map;
 use function array_pop;
 use function array_values;
@@ -83,6 +84,7 @@ use function strpbrk;
 use function strtolower;
 use function substr_count;
 
+use const ARRAY_FILTER_USE_KEY;
 use const EXTR_OVERWRITE;
 use const EXTR_SKIP;
 use const E_USER_ERROR;
@@ -271,11 +273,17 @@ final class NamedFunctionCallHandler
         $first_arg = $args[0] ?? null;
 
         if (in_array($function_id, ['function_exists', 'method_exists', 'is_callable'], true)) {
-            $context->phantom_functions += GuardedClasses::getCheckedFunctions(
-                $statements_analyzer,
-                $function_id,
-                $args,
-            );
+            $checked_functions = GuardedClasses::getCheckedFunctions($statements_analyzer, $function_id, $args);
+
+            // where a negated check holds, the method is missing; a function stays, as the code may define it there
+            // (`if (!function_exists('f')) { require 'polyfill.php'; f(); }`)
+            $context->phantom_functions += $context->inside_negation
+                ? array_filter(
+                    $checked_functions,
+                    static fn(string $id): bool => !str_starts_with($id, '::'),
+                    ARRAY_FILTER_USE_KEY,
+                )
+                : $checked_functions;
 
             return;
         }

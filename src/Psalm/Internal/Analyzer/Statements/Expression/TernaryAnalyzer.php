@@ -186,6 +186,11 @@ final class TernaryAnalyzer
         $if_start_assigned_var_ids = $if_context->assigned_var_ids;
 
         $t_else_context = clone $context;
+        $t_else_context->phantom_functions += GuardedClasses::functionsWhenResult(
+            $statements_analyzer,
+            $stmt->cond,
+            false,
+        );
         IfConditionalAnalyzer::narrowVarsWhereFalse($statements_analyzer, $if_conditional_scope, $t_else_context);
 
         // the else runs when every operand of an `||` was evaluated and falsy, so what they assigned is known there
