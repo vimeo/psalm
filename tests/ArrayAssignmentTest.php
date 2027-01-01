@@ -5302,6 +5302,62 @@ final class ArrayAssignmentTest extends TestCase
                     '$switch===' => 'array{a: 1, b: 1|2}|array{a: 1|2, b: 2}',
                 ],
             ],
+            'writeToAPropertyInALoopThatCallsAMethodMayLeaveAKeyUnset' => [
+                'code' => '<?php
+                    final class C {
+                        /** @var array{a?: int, b?: int} */
+                        public array $items = [];
+
+                        /** @var array{a?: int, b?: int} */
+                        public static array $shared = [];
+
+                        public function reset(): void {
+                            $this->items = [];
+                        }
+
+                        public static function resetShared(): void {
+                            self::$shared = [];
+                        }
+
+                        public function key(): string {
+                            foreach (["a", "b"] as $k) {
+                                $this->items[$k] = 1;
+                                $this->reset();
+                            }
+                            $items = $this->items;
+
+                            return isset($items["a"]) ? "a" : "no a";
+                        }
+
+                        public function computedKey(): string {
+                            foreach (["a", "b"] as $k) {
+                                $this->items[$k . ""] = 1;
+                                $this->reset();
+                            }
+                            $items = $this->items;
+
+                            return isset($items["a"]) ? "a" : "no a";
+                        }
+
+                        public function staticProperty(): string {
+                            foreach (["a", "b"] as $k) {
+                                self::$shared[$k] = 1;
+                                self::resetShared();
+                            }
+                            $items = self::$shared;
+
+                            return isset($items["a"]) ? "a" : "no a";
+                        }
+
+                        public function builtinFunction(): int {
+                            foreach (["a", "b"] as $k) {
+                                $this->items[$k . ""] = strlen($k);
+                            }
+
+                            return $this->items["a"];
+                        }
+                    }',
+            ],
             'writeInALoopUnderAKeyComputedFromKnownItemsSetsEachKey' => [
                 'code' => '<?php
                     final class Map {
@@ -5311,6 +5367,19 @@ final class ArrayAssignmentTest extends TestCase
                     $interpolated = [];
                     foreach (["width", "height"] as $side) {
                         $interpolated["max_$side"] = 10;
+                    }
+
+                    $prefixed = [];
+                    $prefix = "max_";
+                    foreach (["width", "height"] as $side) {
+                        $prefixed[$prefix . $side] = 10;
+                    }
+
+                    $changing = [];
+                    $changing_prefix = "";
+                    foreach (["a", "b"] as $k) {
+                        $changing[$changing_prefix . $k] = 1;
+                        $changing_prefix = "x";
                     }
 
                     $concatenated = [];
@@ -5398,6 +5467,8 @@ final class ArrayAssignmentTest extends TestCase
                     }',
                 'assertions' => [
                     '$interpolated===' => 'array{max_height: 10, max_width: 10}',
+                    '$prefixed===' => 'array{max_height: 10, max_width: 10}',
+                    '$changing===' => 'non-empty-array{a?: 1, b?: 1, xa?: 1, xb?: 1}',
                     '$concatenated' => 'array{a_x: int, a_y?: int, b_x?: int, b_y: int}',
                     '$copied===' => "array{'a-1': 1|2, 'b-1': 1|2}",
                     '$cast===' => 'array{2: 1, a: 1}',
@@ -12771,6 +12842,157 @@ final class ArrayAssignmentTest extends TestCase
                         return $arr;
                     }',
                 'error_message' => 'PossiblyInvalidArrayOffset',
+            ],
+            'assignWithATemplateKeyBoundedByAnObjectOrInt' => [
+                'code' => '<?php
+                    /**
+                     * @template K of int|stdClass
+                     * @param K $k
+                     * @param array<int, string> $s
+                     */
+                    function f($k, array $s): array {
+                        $s[$k] = "x";
+                        return $s;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:25',
+            ],
+            'assignWithATemplateKeyBoundedByATemplateBoundedByAnObjectOrInt' => [
+                'code' => '<?php
+                    /**
+                     * @template K of int|stdClass
+                     * @template L of K
+                     * @param L $l
+                     * @param array<int, string> $s
+                     */
+                    function f($l, array $s): array {
+                        $s[$l] = "x";
+                        return $s;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:25',
+            ],
+            'assignWithAFloatOrIntKeyToANullableArray' => [
+                'code' => '<?php
+                    /**
+                     * @param int|float $k
+                     * @param ?array<int, string> $s
+                     */
+                    function f($k, ?array $s): array {
+                        $s[$k] = "x";
+                        return $s;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25',
+            ],
+            'literalWithATemplateKeyBoundedByAnObjectOrInt' => [
+                'code' => '<?php
+                    /**
+                     * @template K of int|stdClass
+                     * @param K $k
+                     */
+                    function f($k): array {
+                        return [$k => 1];
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+            ],
+            'literalWithATemplateKeyBoundedByIntOrNull' => [
+                'code' => '<?php
+                    /**
+                     * @template K of int|null
+                     * @param K $k
+                     */
+                    function f($k): array {
+                        return [$k => 1];
+                    }',
+                'error_message' => 'PossiblyNullArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+            ],
+            'literalWithATemplateKeyBoundedByIntOrBool' => [
+                'code' => '<?php
+                    /**
+                     * @template K of int|bool
+                     * @param K $k
+                     */
+                    function f($k): array {
+                        return [$k => 1];
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+            ],
+            'literalWithATemplateKeyBoundedByNumeric' => [
+                'code' => '<?php
+                    /**
+                     * @template K of numeric
+                     * @param K $k
+                     */
+                    function f($k): array {
+                        return [$k => 1];
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+            ],
+            'readWithAnIntOrFalseOffsetOfANullableArray' => [
+                'code' => '<?php
+                    /**
+                     * @param int|false $k
+                     * @param ?array<int, string> $s
+                     */
+                    function f($k, ?array $s): ?string {
+                        return $s[$k];
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+                'error_levels' => ['PossiblyNullArrayAccess'],
+            ],
+            'writeWithAnIntOrFalseOffsetToANullableArray' => [
+                'code' => '<?php
+                    /**
+                     * @param int|false $k
+                     * @param ?array<int, string> $s
+                     */
+                    function f($k, ?array $s): array {
+                        $s[$k] = "x";
+                        return $s;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25',
+            ],
+            'writeWithATemplateOffsetBoundedByIntOrFalse' => [
+                'code' => '<?php
+                    /**
+                     * @template K of int|false
+                     * @param K $k
+                     * @param array<int, string> $s
+                     */
+                    function f($k, array $s): array {
+                        $s[$k] = "x";
+                        return $s;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:25',
+            ],
+            'readWithABoolOffsetOfANullableArray' => [
+                'code' => '<?php
+                    /**
+                     * @param ?array<int, string> $s
+                     */
+                    function f(bool $b, ?array $s): ?string {
+                        return $s[$b];
+                    }',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:32',
+                'error_levels' => ['PossiblyNullArrayAccess'],
+            ],
+            'coalescedReadWithABoolOffsetOfANullableArray' => [
+                'code' => '<?php
+                    /**
+                     * @param ?array<int, string> $s
+                     */
+                    function f(bool $b, ?array $s): string {
+                        return $s[$b] ?? "d";
+                    }',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:32',
+            ],
+            'issetWithABoolOffsetOfANullableArray' => [
+                'code' => '<?php
+                    /**
+                     * @param ?array<int, string> $s
+                     */
+                    function f(bool $b, ?array $s): bool {
+                        return isset($s[$b]);
+                    }',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:38',
             ],
             'assignWithFloatOrStringKey' => [
                 'code' => '<?php

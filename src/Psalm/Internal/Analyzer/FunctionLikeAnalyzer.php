@@ -95,6 +95,7 @@ use Psalm\Node\Stmt\VirtualWhile;
 use Psalm\Node\VirtualIdentifier;
 use Psalm\Node\VirtualNode;
 use Psalm\Plugin\EventHandler\Event\AfterFunctionLikeAnalysisEvent;
+use Psalm\Storage\Assertion\IsType;
 use Psalm\Storage\AttributeStorage;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
@@ -768,6 +769,21 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     $atomic_type = $rule->getAtomicType();
 
                     if ($atomic_type !== null && $storage->location) {
+                        // `!number` is `!int|float`, which is reported when the docblock is scanned
+                        if (!$rule instanceof IsType
+                            && $atomic_type instanceof TNamedObject
+                            && count(TypeExpander::getTypesOfDocblockName($codebase, $atomic_type) ?? []) > 1
+                        ) {
+                            IssueBuffer::maybeAdd(
+                                new InvalidDocblock(
+                                    'Docblock assertions cannot have a prefix before '
+                                        . ($atomic_type->text ?? $atomic_type->value) . ', which is a union',
+                                    $storage->location,
+                                ),
+                                $storage->suppressed_issues + $this->suppressed_issues,
+                            );
+                        }
+
                         /** @psalm-suppress UnusedMethodCall This call actually has the side effect of creating issues */
                         TypeExpander::expandUnion(
                             $codebase,
@@ -4092,7 +4108,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             return true;
         }
 
-        foreach ($codebase->classlike_storage_provider->getAll() as $class_storage) {
+        foreach ($codebase->classlike_storage_provider->getAllWithMethod($method_name) as $class_storage) {
             $declaring_method_id = $class_storage->declaring_method_ids[$method_name] ?? null;
 
             if ($declaring_method_id === null) {

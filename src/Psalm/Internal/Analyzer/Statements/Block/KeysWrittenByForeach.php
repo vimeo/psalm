@@ -14,6 +14,7 @@ use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Scope\LoopScope;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Type;
@@ -25,6 +26,7 @@ use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Union;
 
 use function array_any;
+use function array_diff_key;
 use function array_fill_keys;
 use function array_filter;
 use function array_map;
@@ -43,6 +45,7 @@ use function str_starts_with;
 use function strlen;
 use function substr;
 
+use const ARRAY_FILTER_USE_BOTH;
 use const ARRAY_FILTER_USE_KEY;
 
 /**
@@ -104,13 +107,20 @@ final class KeysWrittenByForeach
             }
         }
 
+        $keeps_its_value = static fn(string $var_id): bool => !isset($depths[$var_id])
+            && !ForeachAnalyzer::isSharedByReference($statements_analyzer, $context, $var_id);
+        // the variables that are the same in every iteration
+        $constants = array_filter(
+            $context->vars_in_scope,
+            static fn(Union $type, string $var_id): bool => !$type->possibly_undefined
+                && self::getLiteral($type) !== null
+                && $keeps_its_value($var_id),
+            ARRAY_FILTER_USE_BOTH,
+        );
+
         foreach ($iterations as $i => $types) {
-            $iterations[$i] = array_filter(
-                $types,
-                static fn(string $var_id): bool => !isset($depths[$var_id])
-                    && !self::isSharedByReference($statements_analyzer, $context, $var_id),
-                ARRAY_FILTER_USE_KEY,
-            );
+            $iterations[$i] = array_filter($types, $keeps_its_value, ARRAY_FILTER_USE_KEY)
+                + array_diff_key($constants, $types);
         }
 
         // a foreach by reference visits the array as the body changes it
@@ -126,6 +136,10 @@ final class KeysWrittenByForeach
             ? []
             : self::followStatementsOfTheBody($statements_analyzer, $stmt, $context, $chains, $iterations);
 
+        $calls_other_code = (new NodeFinder())->findFirst(
+            $stmt->stmts,
+            static fn(PhpParser\Node $node): bool => self::mayRunOtherCode($statements_analyzer, $node),
+        ) !== null;
         $names = [];
 
         foreach ($depths as $written_id => $_) {
@@ -181,7 +195,8 @@ final class KeysWrittenByForeach
                 $depth,
                 $has_other_writes,
                 $iterations,
-                $keys_of_every_iteration,
+                // a method may change the property after the write
+                $calls_other_code && !preg_match('/^\$\w+$/', $root_id) ? [] : $keys_of_every_iteration,
                 $inner_loop_context,
                 $context,
             );
@@ -203,17 +218,21 @@ final class KeysWrittenByForeach
     }
 
     /**
-     * @psalm-capabilities read-props
+     * Whether the node may run code of the project: anything but a builtin function
      */
-    public static function isSharedByReference(
-        StatementsAnalyzer $statements_analyzer,
-        Context $context,
-        string $var_id,
-    ): bool {
-        return $statements_analyzer->isCapturedByReference($var_id)
-            || isset($context->references_in_scope[$var_id])
-            || isset($context->references_to_external_scope[$var_id])
-            || ($context->referenced_counts[$var_id] ?? 0) > 0;
+    private static function mayRunOtherCode(StatementsAnalyzer $statements_analyzer, PhpParser\Node $node): bool
+    {
+        return $node instanceof PhpParser\Node\Expr\Yield_
+            || $node instanceof PhpParser\Node\Expr\YieldFrom
+            || ($node instanceof PhpParser\Node\Expr\CallLike
+                && !($node instanceof PhpParser\Node\Expr\FuncCall
+                    && $node->name instanceof PhpParser\Node\Name
+                    && InternalCallMapHandler::inCallMap(
+                        $statements_analyzer->codebase->functions->getCalledFunctionName(
+                            $node->name,
+                            $statements_analyzer,
+                        ),
+                    )));
     }
 
     /**
@@ -257,7 +276,7 @@ final class KeysWrittenByForeach
 
             if ($var_id !== null
                 && count($chains[$var_id] ?? []) === 1
-                && !self::isSharedByReference($statements_analyzer, $context, $var_id)
+                && !ForeachAnalyzer::isSharedByReference($statements_analyzer, $context, $var_id)
             ) {
                 foreach ($iterations as $i => $types) {
                     $iterations[$i][$var_id] = self::getTypeInIteration(

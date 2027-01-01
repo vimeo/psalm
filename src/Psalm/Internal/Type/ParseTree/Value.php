@@ -22,7 +22,7 @@ final class Value extends ParseTree
     public ?string $imported_constant = null;
 
     /**
-     * The scalar a name like `Boolean` is if no class has it
+     * The type a name like `Boolean`, `number` or `callback` is if no class has it
      */
     public ?string $scalar = null;
 

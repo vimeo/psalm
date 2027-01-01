@@ -770,6 +770,8 @@ final class ClassLikeNodeScanner
                     if ($mixin_type instanceof TNamedObject) {
                         /** @psalm-suppress InaccessibleProperty We just created this type, which can't be a constant */
                         $mixin_type->offset_start = $mixin_type->offset_end = null;
+                        /** @psalm-suppress InaccessibleProperty nor the type a name like `Boolean` is */
+                        $mixin_type->scalar = null;
                         $storage->namedMixins[] = $mixin_type;
                         $storage->declaredMixins[] = $mixin_type;
                     }
