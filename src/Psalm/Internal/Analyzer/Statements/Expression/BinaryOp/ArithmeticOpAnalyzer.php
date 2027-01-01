@@ -832,7 +832,8 @@ final class ArithmeticOpAnalyzer
                 default => null,
             };
 
-            if ($kept_type_part !== null) {
+            // an ignored null or false is left to the operation
+            if ($kept_type_part !== null && !$kept_type_part instanceof TNull && !$kept_type_part instanceof TFalse) {
                 $result_type = Type::combineUnionTypes(new Union([$kept_type_part]), $result_type);
                 $has_valid_left_operand = true;
                 $has_valid_right_operand = true;

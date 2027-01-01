@@ -4351,6 +4351,38 @@ final class BinaryOperationTest extends TestCase
                     $double_or_null = sizeOrNull() * 2;
                     /** @psalm-check-type-exact $double_or_null = int<2, max> */;',
             ],
+            'ignoredFalseOrNullOfAReturnTypeAddedToAFalseOrANullIsNotKept' => [
+                'code' => '<?php
+                    /**
+                     * @return positive-int|false
+                     * @psalm-ignore-falsable-return
+                     */
+                    function size() { return rand(0, 1) ? 5 : false; }
+
+                    /**
+                     * @return positive-int|null
+                     * @psalm-ignore-nullable-return
+                     */
+                    function sizeOrNull() { return rand(0, 1) ? 5 : null; }
+
+                    /**
+                     * @param int|false $f
+                     */
+                    function f(?int $n, $f): void {
+                        /** @psalm-suppress PossiblyNullOperand */
+                        $sum = sizeOrNull() + $n;
+                        /** @psalm-check-type-exact $sum = int */;
+                        /** @psalm-suppress PossiblyNullOperand */
+                        $difference = sizeOrNull() - $n;
+                        /** @psalm-check-type-exact $difference = int */;
+                        /** @psalm-suppress PossiblyNullOperand */
+                        $reversed = $n + sizeOrNull();
+                        /** @psalm-check-type-exact $reversed = int */;
+                        /** @psalm-suppress PossiblyFalseOperand */
+                        $false_sum = size() + $f;
+                        /** @psalm-check-type-exact $false_sum = int */;
+                    }',
+            ],
             'nullAddedInALoopKeepsTheBoundOfTheAccumulator' => [
                 'code' => '<?php
                     /** @return int<0, max>|null */
