@@ -4707,6 +4707,50 @@ final class ReturnTypeTest extends TestCase
                 'error_message' => 'PossiblyInvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32',
                 'error_levels' => ['PossiblyInvalidReturnStatement'],
             ],
+            'returnsWithoutAValueForANullableTypeAreAnInvalidReturnType' => [
+                'code' => '<?php
+                    /**
+                     * @return int|null
+                     */
+                    function f() {
+                        if (rand(0, 1)) {
+                            return;
+                        }
+
+                        echo "a";
+                    }',
+                'error_message' => 'InvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32',
+            ],
+            'returnsWithoutAValueForATypeThatIsNotNullableAreAnInvalidReturnType' => [
+                'code' => '<?php
+                    /**
+                     * @return int
+                     */
+                    function f() {
+                        if (rand(0, 1)) {
+                            return;
+                        }
+
+                        echo "a";
+                    }',
+                'error_message' => 'InvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32',
+            ],
+            'unionThatMayFitNextToAReturnWithoutAValueIsAPossiblyInvalidReturnType' => [
+                'code' => '<?php
+                    /**
+                     * @param int|string $a
+                     * @return int|null
+                     */
+                    function f($a) {
+                        if (rand(0, 1)) {
+                            return $a;
+                        }
+
+                        echo "a";
+                    }',
+                'error_message' => 'PossiblyInvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32',
+                'error_levels' => ['PossiblyInvalidReturnStatement'],
+            ],
             'returnThatNeverFitsNextToOneThatMayFitIsAnInvalidReturnType' => [
                 'code' => '<?php
                     /** @param int|string $a */

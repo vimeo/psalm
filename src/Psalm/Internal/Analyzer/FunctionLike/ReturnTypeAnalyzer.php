@@ -1525,8 +1525,8 @@ final class ReturnTypeAnalyzer
     }
 
     /**
-     * Whether no return statement gives a value that never fits the declared type (null, false and an implicit end
-     * have their own issues)
+     * Whether some return statements give a value that may fit the declared type, and none a value that never does:
+     * null, false and an implicit end don't count, they have their own issues
      *
      * @param list<Union> $return_type_parts the types of the return statements
      */
@@ -1536,28 +1536,32 @@ final class ReturnTypeAnalyzer
         array $return_type_parts,
         Union $declared_return_type,
     ): bool {
-        return array_all(
+        $parts = array_filter(
             $return_type_parts,
-            static fn(Union $part): bool => array_all(
+            static fn(Union $part): bool => array_any(
                 $part->getAtomicTypes(),
-                static fn(Atomic $type): bool => $type instanceof TNull
-                    || $type instanceof TFalse
-                    || $type instanceof TVoid,
-            )
-                || UnionTypeComparator::canBeContainedBy(
+                static fn(Atomic $type): bool => !$type instanceof TNull
+                    && !$type instanceof TFalse
+                    && !$type instanceof TVoid,
+            ),
+        );
+
+        return $parts !== [] && array_all(
+            $parts,
+            static fn(Union $part): bool => UnionTypeComparator::canBeContainedBy(
+                $codebase,
+                TypeExpander::expandUnion(
                     $codebase,
-                    TypeExpander::expandUnion(
-                        $codebase,
-                        $part,
-                        $source->getFQCLN(),
-                        $source->getFQCLN(),
-                        $source->getParentFQCLN(),
-                    ),
-                    $declared_return_type,
-                    true,
-                    true,
-                    coerced_parts_match: true,
+                    $part,
+                    $source->getFQCLN(),
+                    $source->getFQCLN(),
+                    $source->getParentFQCLN(),
                 ),
+                $declared_return_type,
+                true,
+                true,
+                coerced_parts_match: true,
+            ),
         );
     }
 
