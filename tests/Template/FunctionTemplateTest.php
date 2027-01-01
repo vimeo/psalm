@@ -15228,7 +15228,7 @@ final class FunctionTemplateTest extends TestCase
 
                         throw new Exception();
                     }',
-                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36',
+                'error_message' => 'PossiblyInvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36',
             ],
             'otherIntTemplateIdenticalToALiteralIsNotTheReturnedTemplate' => [
                 'code' => '<?php
@@ -15245,7 +15245,7 @@ final class FunctionTemplateTest extends TestCase
 
                         throw new Exception();
                     }',
-                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36',
+                'error_message' => 'PossiblyInvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36',
             ],
             'stringNextToATemplateIdenticalToALiteralIsNotTheTemplate' => [
                 'code' => '<?php
@@ -15261,7 +15261,7 @@ final class FunctionTemplateTest extends TestCase
 
                         throw new Exception();
                     }',
-                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:36',
+                'error_message' => 'PossiblyInvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:36',
             ],
             'intNextToAnUnboundedTemplateIdenticalToALiteralIsNotTheTemplate' => [
                 'code' => '<?php
@@ -15277,7 +15277,7 @@ final class FunctionTemplateTest extends TestCase
 
                         throw new Exception();
                     }',
-                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:36',
+                'error_message' => 'PossiblyInvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:36',
             ],
             'templateOfWhichOnlyOneBoundPartFitsAUnionWithAnotherTemplate' => [
                 'code' => '<?php
@@ -15291,7 +15291,7 @@ final class FunctionTemplateTest extends TestCase
                     function run($t, $u) {
                         return $t;
                     }',
-                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:32',
+                'error_message' => 'PossiblyInvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:32',
             ],
             'templateOfWhichOnlyOneBoundPartFitsAUnionWithStatic' => [
                 'code' => '<?php
@@ -15306,7 +15306,7 @@ final class FunctionTemplateTest extends TestCase
                             return $t;
                         }
                     }',
-                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36',
+                'error_message' => 'PossiblyInvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36',
             ],
             'templateOfWhichOnlyOneBoundPartFitsAnIntersectedIterable' => [
                 'code' => '<?php
@@ -15318,7 +15318,7 @@ final class FunctionTemplateTest extends TestCase
                     function run($t) {
                         return $t;
                     }',
-                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:32',
+                'error_message' => 'PossiblyInvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:32',
             ],
             'templateOfWhichOnlyOneBoundPartFitsAShapeIntersectedWithIt' => [
                 'code' => '<?php
@@ -15336,7 +15336,7 @@ final class FunctionTemplateTest extends TestCase
                     function run($t) {
                         return $t;
                     }',
-                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:32',
+                'error_message' => 'PossiblyInvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:32',
             ],
             'templateOfWhichOnlyOneBoundPartFitsAnInterfaceIntersectedWithItAndAShape' => [
                 'code' => '<?php
@@ -15356,7 +15356,7 @@ final class FunctionTemplateTest extends TestCase
                     function run($t) {
                         return $t;
                     }',
-                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:32',
+                'error_message' => 'PossiblyInvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:32',
             ],
             'templateWhereStaticIntersectedWithAnInterfaceIsExpected' => [
                 'code' => '<?php
@@ -17322,7 +17322,7 @@ final class FunctionTemplateTest extends TestCase
                         /** @var array{a: int, b: string}[K] */
                         return $row[$k];
                     }',
-                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:32 - The inferred type \'int|string\' does not match the declared return type \'int\' for f',
+                'error_message' => 'PossiblyInvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:32 - The inferred type \'int|string\' does not match the declared return type \'int\' for f',
             ],
             'offsetAccessOfAUnionOfShapesByATemplateChecksTheReturnAtTheBound' => [
                 'code' => '<?php

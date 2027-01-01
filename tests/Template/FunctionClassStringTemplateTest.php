@@ -2982,7 +2982,7 @@ final class FunctionClassStringTemplateTest extends TestCase
                     function called(string $c): int {
                         return call_user_func([$c, \'make\']);
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
             ],
             'unionBoundedTemplateClassStringArrayCallableNonStaticSecondMember' => [
                 'code' => '<?php

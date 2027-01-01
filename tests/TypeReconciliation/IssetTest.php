@@ -8814,7 +8814,7 @@ final class IssetTest extends TestCase
                     {
                         return $value ?? "fallback";
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
             ],
             'variableAssignedInATernaryOnTheLeftOfACoalesceIsPossiblyUndefined' => [
                 'code' => '<?php

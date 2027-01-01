@@ -129,7 +129,10 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
         $explanation = $this->explain();
 
         $message = 'The inferred type \'' . $this->getValueTypeId() . $after . $explanation->lines;
-        $issue = !$this->has_refused_callable && $this->canFit()
+        // no known part fits next to a mixed one, which has its own issue
+        $issue = !$this->has_refused_callable
+            && !isset($this->value_type->getAtomicTypes()['mixed'])
+            && $this->canFit()
             ? new PossiblyInvalidReturnStatement($message, $this->location)
             : new InvalidReturnStatement($message, $this->location);
         return self::explained($issue, $explanation, 'The inferred type \'', $after);

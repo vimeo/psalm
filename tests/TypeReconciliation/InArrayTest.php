@@ -1537,7 +1537,7 @@ final class InArrayTest extends TestCase
                         }
                         return $x;
                     }',
-                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:32 - The inferred type \'bool|int\' does not match the declared return type \'int\' for assertInArray',
+                'error_message' => 'PossiblyInvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:32 - The inferred type \'bool|int\' does not match the declared return type \'int\' for assertInArray',
             ],
             'initialTypeRemainsWithinTheNegatedAssertion' => [
                 'code' => '<?php
@@ -1552,7 +1552,7 @@ final class InArrayTest extends TestCase
                         }
                         throw new Exception();
                     }',
-                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:36 - The inferred type \'bool|int\' does not match the declared return type \'int\' for assertInArray',
+                'error_message' => 'PossiblyInvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:36 - The inferred type \'bool|int\' does not match the declared return type \'int\' for assertInArray',
             ],
             'assertInArrayOfNotIntersectingTypeTriggersTypeContradiction' => [
                 'code' => '<?php

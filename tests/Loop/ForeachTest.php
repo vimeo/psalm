@@ -7884,7 +7884,7 @@ final class ForeachTest extends TestCase
                       }
                       return $x;
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
             ],
             'possiblyNullCheckInsideForeachWithNoLeaveStatement' => [
                 'code' => '<?php

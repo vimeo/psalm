@@ -3409,7 +3409,7 @@ final class ArgTest extends TestCase
                     function toKey($n) {
                         return $n;
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
             ],
             'undefinedVariableStaysUndefinedAfterACall' => [
                 'code' => '<?php
@@ -5939,7 +5939,7 @@ final class ArgTest extends TestCase
                      */
                     function test(array $v): iterable { return $v; }
                     PHP,
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
                 'error_levels' => [],
             ],
             'hardArrayKeyMismatchArgumentWithMixedSuppressed' => [
@@ -5962,7 +5962,7 @@ final class ArgTest extends TestCase
                      */
                     function test(array $v): iterable { return $v; }
                     PHP,
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
                 'error_levels' => ['MixedArgumentTypeCoercion', 'MixedReturnTypeCoercion'],
             ],
             'unpackSealedListWithAnOptionalItem' => [

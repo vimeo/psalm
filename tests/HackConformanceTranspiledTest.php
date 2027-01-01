@@ -1661,7 +1661,7 @@ final class HackConformanceTranspiledTest extends TestCase
 
                     /** @psalm-impure */
                     function test(): int { return (new Holder(1))->v; }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.3',
             ],

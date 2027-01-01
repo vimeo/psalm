@@ -1252,7 +1252,7 @@ final class MatchTest extends TestCase
                             default => $x,
                         };
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -1521,7 +1521,7 @@ final class MatchTest extends TestCase
                             default => "",
                         };
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -1536,7 +1536,7 @@ final class MatchTest extends TestCase
                             default => "",
                         };
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

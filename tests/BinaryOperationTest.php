@@ -7676,7 +7676,7 @@ final class BinaryOperationTest extends TestCase
                         $flag++;
                         return $flag;
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
             ],
             'trueIncrement' => [
                 'code' => '<?php

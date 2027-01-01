@@ -70,6 +70,32 @@ final class BaselineMatcherTest extends TestCase
         self::assertSame(['src/A.php' => ['UndefinedFunction' => ['o' => 0, 's' => []]]], $baseline);
     }
 
+    public function testAnEntryCoversTheIssuesItsTypeWasSplitInto(): void
+    {
+        $baseline = ['src/A.php' => [
+            'InvalidReturnStatement' => ['o' => 1, 's' => ['$a']],
+            'PossiblyInvalidReturnStatement' => ['o' => 1, 's' => ['$a']],
+        ]];
+        $config = new TestConfig();
+        $type = 'PossiblyInvalidReturnStatement';
+
+        self::assertFalse(BaselineMatcher::consume($config, $baseline, 'src/A.php', $type, '$b'));
+        self::assertTrue(BaselineMatcher::consume($config, $baseline, 'src/A.php', $type, '$a'));
+        self::assertSame(1, $baseline['src/A.php']['InvalidReturnStatement']['o']);
+        self::assertTrue(BaselineMatcher::consume($config, $baseline, 'src/A.php', $type, '$a'));
+        self::assertSame(0, $baseline['src/A.php']['InvalidReturnStatement']['o']);
+        self::assertFalse(BaselineMatcher::consume($config, $baseline, 'src/A.php', $type, '$a'));
+    }
+
+    public function testAnEntryOfAPossibleIssueDoesNotCoverTheCertainOne(): void
+    {
+        $baseline = ['src/A.php' => ['PossiblyInvalidReturnType' => ['o' => 1, 's' => ['int']]]];
+
+        self::assertFalse(
+            BaselineMatcher::consume(new TestConfig(), $baseline, 'src/A.php', 'InvalidReturnType', 'int'),
+        );
+    }
+
     public function testAFileNameWithBackslashesMatchesTheBaseline(): void
     {
         $baseline = ['src/Sub/A.php' => ['UndefinedFunction' => ['o' => 1, 's' => ['a()']]]];

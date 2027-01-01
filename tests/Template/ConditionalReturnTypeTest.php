@@ -7572,7 +7572,7 @@ final class ConditionalReturnTypeTest extends TestCase
                             return $k === null ? 1 : "a";
                         }
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
             ],
             'returnOfTheElseBranchWhereTheParamTakesTheIfBranchIsReported' => [
                 'code' => '<?php

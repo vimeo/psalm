@@ -176,6 +176,8 @@ final class ErrorBaseline
                 continue;
             }
 
+            $existingIssuesCount = self::renameFormerTypes($existingIssuesCount, $newIssues[$file]);
+
             foreach ($existingIssuesCount as $issueType => $existingIssueType) {
                 $samples = self::intersectCodeSamples(
                     $existingIssueType['s'],
@@ -195,6 +197,59 @@ final class ErrorBaseline
         self::writeToFile($fileProvider, $baselineFile, $groupedIssues, $include_php_versions);
 
         return $groupedIssues;
+    }
+
+    /**
+     * Moves the code samples of a type the issues now have under another type (see BaselineMatcher::FORMER_TYPES)
+     *
+     * @param array<string, array{o: int, s: array<int, string>}> $existing the entries of a file
+     * @param array<string, array{o: int, s: array<int, string>}> $new the issues of the file
+     * @return array<string, array{o: int, s: array<int, string>}>
+     * @psalm-pure
+     */
+    private static function renameFormerTypes(array $existing, array $new): array
+    {
+        foreach (BaselineMatcher::FORMER_TYPES as $type => $formerType) {
+            if (!isset($existing[$formerType], $new[$type])) {
+                continue;
+            }
+
+            $samples = $existing[$type]['s'] ?? [];
+            $moved = self::intersectCodeSamples(
+                self::subtractCodeSamples($existing[$formerType]['s'], $new[$formerType]['s'] ?? []),
+                self::subtractCodeSamples($new[$type]['s'], $samples),
+            );
+
+            if ($moved !== []) {
+                $samples = [...$samples, ...$moved];
+                $existing[$type] = ['o' => count($samples), 's' => $samples];
+                ksort($existing);
+            }
+        }
+
+        return $existing;
+    }
+
+    /**
+     * @param array<int, string> $samples
+     * @param array<int, string> $subtracted each takes one sample away
+     * @return list<string>
+     * @psalm-pure
+     */
+    private static function subtractCodeSamples(array $samples, array $subtracted): array
+    {
+        $left = array_count_values($subtracted);
+        $kept = [];
+
+        foreach ($samples as $sample) {
+            if (($left[$sample] ?? 0) > 0) {
+                --$left[$sample];
+            } else {
+                $kept[] = $sample;
+            }
+        }
+
+        return $kept;
     }
 
     /**

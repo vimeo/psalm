@@ -5788,7 +5788,7 @@ final class ReferenceTest extends TestCase
                         $d["k"] = $s;
                         return $a[$d["k"]];
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
             ],
             'unsetThroughAReferenceToAnArrayItemOfTheReturnedArray' => [
                 'code' => '<?php
@@ -6057,8 +6057,8 @@ final class ReferenceTest extends TestCase
 
         self::assertSame(
             [
-                [6, 'InvalidReturnStatement'],
-                [3, 'InvalidReturnType'],
+                [6, 'PossiblyInvalidReturnStatement'],
+                [3, 'PossiblyInvalidReturnType'],
             ],
             array_map(
                 static fn(IssueData $issue): array => [$issue->line_from, $issue->type],

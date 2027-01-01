@@ -6325,7 +6325,7 @@ final class SwitchTypeTest extends TestCase
                         }
                         return "";
                     }',
-                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:36 - The inferred type \'1|string\' does not match',
+                'error_message' => 'PossiblyInvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:36 - The inferred type \'1|string\' does not match',
             ],
             'lastCaseFallingOffTheEndAssigningTheKeyOfANarrowedOffsetForgetsTheNarrowing' => [
                 'code' => '<?php

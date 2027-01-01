@@ -4726,7 +4726,7 @@ final class ReturnTypeTest extends TestCase
 
                         return [];
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
             ],
             'mixedValueWithACheckedKeyThatIsNoArrayOrAnArrayIsNotTheDeclaredArray' => [
                 'code' => '<?php
@@ -4738,7 +4738,7 @@ final class ReturnTypeTest extends TestCase
 
                         return [];
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
             ],
             'mixedCountableWithACheckedKeyOrAnArrayIsNotTheDeclaredArray' => [
                 'code' => '<?php
@@ -4750,7 +4750,7 @@ final class ReturnTypeTest extends TestCase
 
                         return [];
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
             ],
             'mixedValueWithACheckedKeyThatIsNotIterableOrAnArrayIsNotTheDeclaredArray' => [
                 'code' => '<?php
@@ -4762,7 +4762,7 @@ final class ReturnTypeTest extends TestCase
 
                         return [];
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
             ],
             'mixedCallableObjectWithACheckedKeyOrAnArrayIsNotTheDeclaredArray' => [
                 'code' => '<?php
@@ -4774,7 +4774,7 @@ final class ReturnTypeTest extends TestCase
 
                         return [];
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
             ],
             'mixedObjectWithACheckedKeyIsNotTheDeclaredArray' => [
                 'code' => '<?php
@@ -4798,7 +4798,7 @@ final class ReturnTypeTest extends TestCase
 
                         return [];
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
             ],
             'mixedValueWithACheckedKeyOrAnArrayAccessIsNotTheDeclaredArray' => [
                 'code' => '<?php
@@ -4811,7 +4811,7 @@ final class ReturnTypeTest extends TestCase
 
                         return [];
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
                 'error_levels' => ['MissingTypeArguments'],
             ],
             'mixedValueWithACheckedKeyMayBeReplacedByAnArrayAccess' => [
@@ -4829,7 +4829,7 @@ final class ReturnTypeTest extends TestCase
 
                         return [];
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
                 'error_levels' => ['MissingTypeArguments'],
             ],
             'mixedValueWithACheckedKeyOrAClassOfArrayAccessIsNotTheDeclaredArray' => [
@@ -4846,7 +4846,7 @@ final class ReturnTypeTest extends TestCase
 
                         return [];
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
             ],
             'classOfArrayAccessOrMixedValueWithACheckedKeyIsNotTheDeclaredArray' => [
                 'code' => '<?php
@@ -4862,7 +4862,7 @@ final class ReturnTypeTest extends TestCase
 
                         return [];
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
             ],
             'mixedValueWithACheckedKeyOrAnInterfaceOfArrayAccessIsNotTheDeclaredArray' => [
                 'code' => '<?php
@@ -4878,7 +4878,7 @@ final class ReturnTypeTest extends TestCase
 
                         return [];
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
             ],
             'interfaceOfArrayAccessOrMixedValueWithACheckedKeyIsNotTheDeclaredArray' => [
                 'code' => '<?php
@@ -4894,7 +4894,7 @@ final class ReturnTypeTest extends TestCase
 
                         return [];
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
             ],
             'mixedValueWithACheckedKeyOrAnArrayIsNotTheDeclaredObject' => [
                 'code' => '<?php
@@ -4907,7 +4907,7 @@ final class ReturnTypeTest extends TestCase
 
                         return new ArrayObject();
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
                 'error_levels' => ['MissingTypeArguments'],
             ],
             'mixedValueWithACheckedKeyFitsNeitherType' => [
@@ -4932,7 +4932,7 @@ final class ReturnTypeTest extends TestCase
                     function f($value): array {
                         return $value;
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
             ],
             'mixedDocblockOfANeverFunctionIsMismatching' => [
                 'code' => '<?php
@@ -6396,7 +6396,7 @@ final class ReturnTypeTest extends TestCase
                     function foo() : array {
                         return rand(0, 1) ? ["a" => 1, "b" => 2] : ["a" => 2];
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
             ],
             'mixedReturnTypeCoercion' => [
                 'code' => '<?php

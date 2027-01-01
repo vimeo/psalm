@@ -580,7 +580,7 @@ final class ErrorFixTest extends TestCase
                 $class_y,
                 'use X\E;',
                 'use Y\E;',
-                'return $o instanceof E ? $o->p : 1;',
+                'if ($o instanceof E) { return $o->p; } return 1;',
             ],
             'catch' => [
                 $class_x,

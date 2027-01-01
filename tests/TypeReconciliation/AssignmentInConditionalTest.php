@@ -2836,7 +2836,7 @@ final class AssignmentInConditionalTest extends TestCase
 
                         return $pos;
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
             ],
             'assignmentInBranchOfOr' => [
                 'code' => '<?php
@@ -2851,7 +2851,7 @@ final class AssignmentInConditionalTest extends TestCase
 
                         return "b";
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
                 'error_levels' => ['RiskyTruthyFalsyComparison'],
                 'php_version' => '8.0',
             ],

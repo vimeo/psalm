@@ -2148,7 +2148,7 @@ final class ComparisonAssertionTest extends TestCase
                         $type = gettype($a);
                         foreach ([1, 2] as $_) { if ($type === "string") { return $a; } $a = $b; } return "";
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -2158,7 +2158,7 @@ final class ComparisonAssertionTest extends TestCase
                         $type = gettype($a);
                         return $type === "string" && ($a = $b) ? $a : "";
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -2170,7 +2170,7 @@ final class ComparisonAssertionTest extends TestCase
 
                         return $type === "string" ? $a : "";
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -2182,7 +2182,7 @@ final class ComparisonAssertionTest extends TestCase
 
                         return match ($type) { "string" => $a, default => "" };
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -2192,7 +2192,7 @@ final class ComparisonAssertionTest extends TestCase
                         $type = gettype($a);
                         return ($a = $b) && $type === "string" ? $a : "";
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -2206,7 +2206,7 @@ final class ComparisonAssertionTest extends TestCase
 
                         return "";
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -2220,7 +2220,7 @@ final class ComparisonAssertionTest extends TestCase
 
                         return "";
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -2230,7 +2230,7 @@ final class ComparisonAssertionTest extends TestCase
                         $type = gettype($a);
                         return rand(0, 1) || ($a = $b) ? ($type === "string" ? $a : "") : "";
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -2244,7 +2244,7 @@ final class ComparisonAssertionTest extends TestCase
 
                         return "";
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -2259,7 +2259,7 @@ final class ComparisonAssertionTest extends TestCase
 
                         return $type === "string" ? $a : "";
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -2276,7 +2276,7 @@ final class ComparisonAssertionTest extends TestCase
 
                         return "";
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -2287,7 +2287,7 @@ final class ComparisonAssertionTest extends TestCase
                         $x = rand(0, 1) && ($a = $b);
                         return $type === "string" ? $a : (string) $x;
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -2297,7 +2297,7 @@ final class ComparisonAssertionTest extends TestCase
                         $type = gettype($a);
                         return !(rand(0, 1) && ($a = $b)) && $type === "string" ? $a : "";
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -2314,7 +2314,7 @@ final class ComparisonAssertionTest extends TestCase
 
                         return $type === "string" ? $a : "";
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -2333,7 +2333,7 @@ final class ComparisonAssertionTest extends TestCase
 
                         return "";
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -2344,7 +2344,7 @@ final class ComparisonAssertionTest extends TestCase
                         $r = &$a; $r = $b;
                         return $type === "string" ? $a : "";
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -2354,7 +2354,7 @@ final class ComparisonAssertionTest extends TestCase
                         $type = gettype($a);
                         return (function (int|string $a) use ($type): string { return $type === "string" ? $a : ""; })($b);
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -2364,7 +2364,7 @@ final class ComparisonAssertionTest extends TestCase
                         $type = gettype($a);
                         return (fn(int|string $a): string => $type === "string" ? $a : "")($b);
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -2374,7 +2374,7 @@ final class ComparisonAssertionTest extends TestCase
                         $type = gettype($a);
                         $f = function () use ($type, &$a): string { return $type === "string" ? $a : ""; }; $a = $b; return $f();
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -2384,7 +2384,7 @@ final class ComparisonAssertionTest extends TestCase
                         $type = gettype($a);
                         return (function () use ($type, $b): string { $a = $b; return $type === "string" ? $a : ""; })();
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -2523,7 +2523,7 @@ final class ComparisonAssertionTest extends TestCase
                         }
                         throw new Exception();
                     }',
-                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:36 - The inferred type \'(T:fn-f as object)|(U:fn-f as object)\' does not match',
+                'error_message' => 'PossiblyInvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:36 - The inferred type \'(T:fn-f as object)|(U:fn-f as object)\' does not match',
             ],
             'getClassLooselyEqualToEitherOfTwoTemplatedClassStrings' => [
                 'code' => '<?php
@@ -2540,7 +2540,7 @@ final class ComparisonAssertionTest extends TestCase
                         }
                         throw new Exception();
                     }',
-                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:36 - The inferred type \'(T:fn-f as object)|(U:fn-f as object)\' does not match',
+                'error_message' => 'PossiblyInvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:36 - The inferred type \'(T:fn-f as object)|(U:fn-f as object)\' does not match',
             ],
             'getClassIdenticalToEitherOfTwoTemplatedClassStringsInANegatedCondition' => [
                 'code' => '<?php
@@ -2557,7 +2557,7 @@ final class ComparisonAssertionTest extends TestCase
                         }
                         return $o;
                     }',
-                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:32 - The inferred type \'(T:fn-f as object)|(U:fn-f as object)\' does not match',
+                'error_message' => 'PossiblyInvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:32 - The inferred type \'(T:fn-f as object)|(U:fn-f as object)\' does not match',
             ],
             'looseEqualityOfTrueToZeroIsImpossible' => [
                 'code' => '<?php
