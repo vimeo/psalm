@@ -362,6 +362,12 @@ final class IncludedBodies
         if ($value instanceof TypeNode && $other instanceof TypeNode && $value::class === $other::class) {
             $value = array_diff_key((array) $value, self::MEMOS);
             $other = array_diff_key((array) $other, self::MEMOS);
+
+            if (isset($value['flags'], $other['flags'])) {
+                // the flag of a union that memoizes that it was checked
+                $value['flags'] |= Union::CHECKED;
+                $other['flags'] |= Union::CHECKED;
+            }
         }
 
         return is_array($value)

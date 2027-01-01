@@ -53,7 +53,7 @@ final class StorageCopier
     private const CACHES = [
         Atomic::class => ['checked'],
         CodeLocation::class => ['located_code'],
-        Union::class => ['checked', 'exact_id', 'id'],
+        Union::class => ['flags', 'exact_id', 'id'],
     ];
 
     /** @var array<class-string, bool> */
