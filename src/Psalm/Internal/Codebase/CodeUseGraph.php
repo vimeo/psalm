@@ -1137,7 +1137,7 @@ final class CodeUseGraph
 
             // the candidates next to it may be needed by this member, which stays
             $neighbours = ($this->forward_edges[$node_id] ?? []) + ($this->backward_edges[$node_id] ?? []);
-            foreach (array_intersect_key($unneeded, $neighbours) as $neighbour => $_) {
+            foreach (array_intersect_key($neighbours, $unneeded) as $neighbour => $_) {
                 $queue[] = $neighbour;
             }
         }

@@ -541,6 +541,37 @@ final class UnusedCodeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['PossiblyUnusedMethod'],
                 'safe_types' => true,
             ],
+            'dontRemovePossiblyUnusedMethodThatAClosureOfAKeptConstructorCalls' => [
+                'input' => '<?php
+                    class Action {
+                        public function __construct() {
+                            $f = function (): string { return $this->label(); };
+                            echo $f();
+                        }
+
+                        public static function version(): string { return "1.0"; }
+
+                        protected function label(): string { return "label"; }
+                    }
+
+                    echo Action::version();',
+                'output' => '<?php
+                    class Action {
+                        public function __construct() {
+                            $f = function (): string { return $this->label(); };
+                            echo $f();
+                        }
+
+                        public static function version(): string { return "1.0"; }
+
+                        protected function label(): string { return "label"; }
+                    }
+
+                    echo Action::version();',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['PossiblyUnusedMethod'],
+                'safe_types' => true,
+            ],
             'dontRemovePossiblyUnusedMethodThatAMethodOfATraitCalls' => [
                 'input' => '<?php
                     trait T {
@@ -1630,6 +1661,136 @@ final class UnusedCodeManipulationTest extends FileManipulationTestCase
 
                     echo get_class(new Child());',
                 'php_version' => '8.5',
+                'issues_to_fix' => ['PossiblyUnusedProperty'],
+                'safe_types' => true,
+            ],
+            'dontRemovePossiblyUnusedPropertyThatAPropertyOfATraitOverrides' => [
+                'input' => '<?php
+                    class Base {
+                        public int $x = 0;
+                    }
+
+                    trait T {
+                        #[\Override]
+                        public int $x = 0;
+                    }
+
+                    final class Child extends Base {
+                        use T;
+                    }
+
+                    echo get_class(new Child());',
+                'output' => '<?php
+                    class Base {
+                        public int $x = 0;
+                    }
+
+                    trait T {
+                        #[\Override]
+                        public int $x = 0;
+                    }
+
+                    final class Child extends Base {
+                        use T;
+                    }
+
+                    echo get_class(new Child());',
+                'php_version' => '8.5',
+                'issues_to_fix' => ['PossiblyUnusedProperty'],
+                'safe_types' => true,
+            ],
+            'dontRemovePossiblyUnusedPropertyThatImplementsAPropertyOfAnInterface' => [
+                'input' => '<?php
+                    interface HasName {
+                        public string $name { get; }
+                    }
+
+                    final class User implements HasName {
+                        public string $name = "me";
+                    }
+
+                    echo get_class(new User());',
+                'output' => '<?php
+                    interface HasName {
+                        public string $name { get; }
+                    }
+
+                    final class User implements HasName {
+                        public string $name = "me";
+                    }
+
+                    echo get_class(new User());',
+                'php_version' => '8.4',
+                'issues_to_fix' => ['PossiblyUnusedProperty'],
+                'safe_types' => true,
+            ],
+            'dontRemovePossiblyUnusedPropertyThatImplementsAPropertyOfAnInterfaceForAChild' => [
+                'input' => '<?php
+                    interface HasName {
+                        public string $name { get; }
+                    }
+
+                    class Base {
+                        public string $name = "base";
+                    }
+
+                    final class Child extends Base implements HasName {}
+
+                    class Greeter {
+                        public function __construct(HasName $named) { echo $named->name; }
+
+                        public static function create(): string { return static::class; }
+                    }
+
+                    echo get_class(new Child()), Greeter::create();',
+                'output' => '<?php
+                    interface HasName {
+                        public string $name { get; }
+                    }
+
+                    class Base {
+                        public string $name = "base";
+                    }
+
+                    final class Child extends Base implements HasName {}
+
+                    class Greeter {
+                        public function __construct(HasName $named) { echo $named->name; }
+
+                        public static function create(): string { return static::class; }
+                    }
+
+                    echo get_class(new Child()), Greeter::create();',
+                'php_version' => '8.4',
+                'issues_to_fix' => ['PossiblyUnusedProperty'],
+                'safe_types' => true,
+            ],
+            'dontRemovePossiblyUnusedPropertyThatImplementsAPropertyOfATrait' => [
+                'input' => '<?php
+                    trait HasName {
+                        abstract public string $name { get; }
+                    }
+
+                    final class User {
+                        use HasName;
+
+                        public string $name = "me";
+                    }
+
+                    echo get_class(new User());',
+                'output' => '<?php
+                    trait HasName {
+                        abstract public string $name { get; }
+                    }
+
+                    final class User {
+                        use HasName;
+
+                        public string $name = "me";
+                    }
+
+                    echo get_class(new User());',
+                'php_version' => '8.4',
                 'issues_to_fix' => ['PossiblyUnusedProperty'],
                 'safe_types' => true,
             ],

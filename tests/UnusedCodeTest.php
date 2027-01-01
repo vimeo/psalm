@@ -13,7 +13,10 @@ use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\IssueBuffer;
+use Psalm\Plugin\EventHandler\BeforeAddIssueInterface;
+use Psalm\Plugin\EventHandler\Event\BeforeAddIssueEvent;
 use Psalm\Plugin\EventHandler\Event\MethodExistenceProviderEvent;
+use Psalm\PluginRegistrationSocket;
 use Psalm\Storage\Capabilities;
 
 use function array_column;
@@ -24,6 +27,8 @@ use function ksort;
 use function preg_quote;
 use function sort;
 use function str_contains;
+use function strrchr;
+use function substr;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -508,6 +513,25 @@ final class UnusedCodeTest extends TestCase
         $this->project_analyzer->setPhpVersion('8.0', 'tests');
         $file_path = self::$src_dir_path . 'somefile.php';
 
+        $event_handler = new class implements BeforeAddIssueInterface
+        {
+            /** @var array<string, bool> */
+            public static array $fixable = [];
+
+            #[Override]
+            public static function beforeAddIssue(BeforeAddIssueEvent $event): ?bool
+            {
+                $issue = $event->getIssue();
+                $type = substr((string) strrchr($issue::class, '\\'), 1);
+                self::$fixable[$type . ' ' . $issue->code_location->getSelectedText()] = $event->isFixable();
+
+                return null;
+            }
+        };
+        $codebase = $this->project_analyzer->getCodebase();
+        (new PluginRegistrationSocket($codebase->config, $codebase))
+            ->registerHooksFromClass($event_handler::class);
+
         $this->addFile(
             $file_path,
             '<?php
@@ -585,6 +609,9 @@ final class UnusedCodeTest extends TestCase
             ],
             $fixable,
         );
+
+        ksort($event_handler::$fixable);
+        $this->assertSame($fixable, $event_handler::$fixable);
     }
 
     public function testAFixableIssueOfTheBodyOfALoopOverNeverStaysFixable(): void
