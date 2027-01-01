@@ -314,6 +314,7 @@ class Collator
 
     /**
      * @param array<array-key, mixed> $array
+     * @param-out array<array-key, mixed> $array
      * @psalm-capabilities read-props|write-this-props|write-refs
      * @psalm-capabilities ($array is array<array-key, scalar|null> ? pure : impure)
      */
@@ -349,6 +350,7 @@ class Collator
 
     /**
      * @param array<array-key, mixed> $array
+     * @param-out array<array-key, mixed> $array
      * @psalm-capabilities read-props|write-this-props|write-refs
      * @psalm-capabilities ($array is array<array-key, scalar|null> ? pure : impure)
      */

@@ -402,6 +402,20 @@ final class PureAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'collatorSortChangesTheTypeOfTheArray' => [
+                'code' => '<?php
+                    $collator = new Collator("en");
+                    $sorted = ["x" => "b", "y" => "a"];
+                    $collator->sort($sorted);
+                    $ordered = ["b", "a"];
+                    $collator->asort($ordered);',
+                'assertions' => [
+                    '$sorted===' => 'array<array-key, mixed>',
+                    '$ordered===' => 'array<array-key, mixed>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'intlFactoriesReadWhatTheirArgumentsLeaveOut' => [
                 'code' => '<?php
                     /** @psalm-pure */
