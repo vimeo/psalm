@@ -9,7 +9,9 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\DataFlow\NodeTable;
 use Psalm\Internal\DataFlow\Path;
@@ -579,6 +581,14 @@ final class TaintFlowGraph extends DataFlowGraph
      * @var array<string, true>
      */
     private array $impure_functions = [];
+
+    /**
+     * The bodies of inherited methods not analyzed for the class of the object, whose nodes share those of the class
+     * declaring the method (see addSharedBody()): lowercase id of the method => class => true
+     *
+     * @var array<string, array<string, true>>
+     */
+    private array $shared_bodies = [];
 
     /**
      * The files whose analysis was started in this process: file path => true
@@ -2895,6 +2905,7 @@ final class TaintFlowGraph extends DataFlowGraph
         self::mergeMaps($this->generator_sends, $other->generator_sends);
         self::mergeMaps($this->literal_generator_sends, $other->literal_generator_sends);
         self::mergeMaps($this->speculative_calls, $other->speculative_calls);
+        self::mergeMaps($this->shared_bodies, $other->shared_bodies);
 
         $this->addPathsOf($other);
 
@@ -3113,6 +3124,8 @@ final class TaintFlowGraph extends DataFlowGraph
         int $max_filter_states = TaintFlowResolution::MAX_FILTER_STATES,
     ): void {
         $progress->startPhase(Phase::TAINT_GRAPH_RESOLUTION);
+
+        InheritedMethodTaints::analyzeBodiesOnFlows(ProjectAnalyzer::getInstance()->getCodebase(), $this);
 
         // The sinks of the parameters stack traces print (see addStackTraceSink()) are on every parameter and take only
         // secrets and personal data: resolved with the others, the walk would record them in every function-like any
@@ -4471,6 +4484,239 @@ final class TaintFlowGraph extends DataFlowGraph
         }
 
         return $new_predecessors;
+    }
+
+    /**
+     * Records that the body of $method_id wasn't analyzed for $class, which inherits it: the calls on its objects take
+     * nodes of that body (see InheritedMethodTaints), to be linked to those of the class declaring the method (see
+     * linkSharedBodies()) unless the body is analyzed after all
+     *
+     * @psalm-external-mutation-free
+     */
+    public function addSharedBody(string $method_id, string $class): void
+    {
+        $this->shared_bodies[$method_id][$class] = true;
+    }
+
+    /**
+     * @psalm-external-mutation-free
+     */
+    public function removeSharedBody(string $method_id, string $class): void
+    {
+        unset($this->shared_bodies[$method_id][$class]);
+    }
+
+    /**
+     * @return array<string, array<string, true>> lowercase id of the method => class => true, in the same order
+     *     whichever order the files were analyzed in
+     * @psalm-external-mutation-free
+     */
+    public function getSharedBodies(): array
+    {
+        ksort($this->shared_bodies);
+
+        foreach ($this->shared_bodies as &$classes) {
+            ksort($classes);
+        }
+
+        unset($classes);
+
+        return $this->shared_bodies;
+    }
+
+    /**
+     * If $id is the unspecialized id of a node calls share with a shared body (see addSharedBody()): the method, the
+     * class, and the id of the node of the class declaring the method it stands for
+     *
+     * @return array{string, string, string}|null
+     * @psalm-mutation-free
+     */
+    private function getSharedBodyOf(string $id): ?array
+    {
+        if (!str_contains($id, ' for ')
+            || preg_match(
+                '/^((?:\$this (?:in|out of) )?([^ #]+::[^ #]+)(?:#\d+| from .+)?) for ([^ ]+)((?: [a-z ]+)?)$/D',
+                $id,
+                $matches,
+            ) !== 1
+        ) {
+            return null;
+        }
+
+        $method_id = strtolower($matches[2]);
+
+        return isset($this->shared_bodies[$method_id][$matches[3]])
+            ? [$method_id, $matches[3], $matches[1] . $matches[4]]
+            : null;
+    }
+
+    /**
+     * Where flows may go from a source to a sink, if the nodes of the shared bodies (see addSharedBody()) were those of
+     * the class declaring the method: the methods they go through the body of, those of them whose nodes for a class
+     * they take, and the properties and methods they take of each class (lowercase class => lowercase name => true).
+     *
+     * @return array{
+     *     array<string, true>,
+     *     array<string, array<string, true>>,
+     *     array<string, array<string, true>>,
+     * }
+     * @psalm-capabilities read-props|write-refs
+     */
+    public function findSharedBodiesOnFlows(Codebase $codebase): array
+    {
+        // the nodes a flow goes on from: those of a shared body and those they stand for, either way
+        $links = [];
+
+        foreach ($this->nodes as $id => $_) {
+            if (!str_contains($id, ' for ')) {
+                continue;
+            }
+
+            [$unspecialized_id] = self::splitSpecializedId($id);
+            $body = $this->getSharedBodyOf($unspecialized_id);
+
+            if ($body !== null) {
+                $links[$unspecialized_id][$body[2]] = true;
+                $links[$body[2]][$unspecialized_id] = true;
+            }
+        }
+
+        $reached = [];
+        $queue = [];
+
+        foreach ($this->sources as $id => $_) {
+            $reached[$id] = true;
+            $queue[] = $id;
+        }
+
+        /** @var array<string, list<string>> $reverse */
+        $reverse = [];
+
+        while ($queue) {
+            $id = array_pop($queue);
+            $next_ids = ($this->forward_edges[$id] ?? []) + ($links[$id] ?? []);
+            [$unspecialized_id, $specialization_key] = self::splitSpecializedId($id);
+
+            if ($specialization_key !== null) {
+                $next_ids[$unspecialized_id] = true;
+            } else {
+                foreach ($this->specializations[$id] ?? [] as $specialized_id) {
+                    $next_ids[$specialized_id] = true;
+                }
+
+                // the property a class declares again isn't linked to its parents', which the body shared reads
+                if (str_contains($id, '::$') && !str_contains($id, ' ')) {
+                    [$class, $property] = explode('::$', $id, 2);
+
+                    foreach (InstancePropertyAssignmentAnalyzer::getPropertyAncestors(
+                        $codebase,
+                        $class,
+                        $property,
+                    ) as $ancestor) {
+                        $next_ids[$ancestor . '::$' . $property] = true;
+                    }
+                }
+            }
+
+            foreach ($next_ids as $next_id => $_) {
+                $reverse[$next_id][] = $id;
+
+                if (!isset($reached[$next_id])) {
+                    $reached[$next_id] = true;
+                    $queue[] = $next_id;
+                }
+            }
+        }
+
+        $on_flows = [];
+
+        foreach ($this->sinks as $id => $_) {
+            if (isset($reached[$id])) {
+                $on_flows[$id] = true;
+                $queue[] = $id;
+            }
+        }
+
+        while ($queue) {
+            foreach ($reverse[array_pop($queue)] ?? [] as $id) {
+                if (!isset($on_flows[$id])) {
+                    $on_flows[$id] = true;
+                    $queue[] = $id;
+                }
+            }
+        }
+
+        $methods = [];
+        $classes = [];
+        $members = [];
+
+        foreach ($on_flows as $id => $_) {
+            [$unspecialized_id] = self::splitSpecializedId($id);
+            $body = $this->getSharedBodyOf($unspecialized_id);
+
+            if ($body !== null) {
+                $classes[$body[0]][$body[1]] = true;
+            } elseif (preg_match(
+                '/^([^ #]+)::(\$?)([^ #]+)(?:#\d+)?(?: out| inherited)?$/D',
+                $unspecialized_id,
+                $matches,
+            ) === 1) {
+                $members[strtolower($matches[1])][strtolower($matches[3])] = true;
+
+                if ($matches[2] === '') {
+                    $methods[strtolower($matches[1] . '::' . $matches[3])] = true;
+                }
+            }
+        }
+
+        return [$methods, $classes, $members];
+    }
+
+    /**
+     * Links the nodes of the bodies still shared (see addSharedBody()) to those of the class declaring the method: what
+     * calls give goes to them, and what they return or write by reference comes from them
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    public function linkSharedBodies(): void
+    {
+        foreach (array_keys($this->nodes) as $id) {
+            if (!str_contains($id, ' for ')) {
+                continue;
+            }
+
+            [$unspecialized_id, $specialization_key] = self::splitSpecializedId($id);
+            $body = $this->getSharedBodyOf($unspecialized_id);
+
+            if ($body === null) {
+                continue;
+            }
+
+            $node = $this->table->decode($id, $this->nodes[$id]);
+            $declaring_node = $specialization_key === null
+                ? $node->withSpecialization($body[2], null, null)
+                : $node->withSpecialization(
+                    $body[2] . self::SPECIALIZATION_SEPARATOR . $specialization_key,
+                    $body[2],
+                    $specialization_key,
+                );
+
+            if (!isset($this->nodes[$declaring_node->id])) {
+                $this->addNode($declaring_node);
+            }
+
+            if (str_starts_with($body[2], '$this out of ')
+                || str_ends_with($body[2], ' out')
+                || $body[2] === $body[0]
+            ) {
+                $this->addPath($declaring_node, $node, 'parent');
+            } else {
+                $this->addPath($node, $declaring_node, 'arg');
+            }
+        }
+
+        $this->shared_bodies = [];
+        $this->encodeNodes();
     }
 
     /**

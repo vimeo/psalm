@@ -403,6 +403,12 @@ final class Analyzer
             return;
         }
 
+        if ($codebase->taint_flow_graph) {
+            Perf\Collector::stage('analysis.inherited_bodies');
+            // before what the analysis memoizes is cleared
+            InheritedMethodTaints::analyzeBodiesOnFlows($codebase, $codebase->taint_flow_graph);
+        }
+
         // analysisWorker() evicted the statements of each file it analysed, but the analyses of other files read some
         // of them again afterwards, which the memo of the statements for mutations holds too
         $project_analyzer->clearStatementsForMutations();

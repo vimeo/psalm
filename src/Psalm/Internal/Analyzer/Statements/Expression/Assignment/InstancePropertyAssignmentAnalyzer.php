@@ -1705,7 +1705,9 @@ final class InstancePropertyAssignmentAnalyzer
     ): void {
         $class_property_node = $property_node;
 
-        foreach (self::getPropertyAncestors($codebase, $fq_class_name, $prop_name) as $ancestor) {
+        // what is set through a class declaring the property again stays its own: a parent class reading it would
+        // read what every one of its subclasses sets
+        foreach (self::getPropertyAncestors($codebase, $fq_class_name, $prop_name, false) as $ancestor) {
             $ancestor_property_node = DataFlowNode::getForPropertyFetch($ancestor . '::$' . $prop_name);
 
             $graph->addNode($ancestor_property_node);
@@ -1740,7 +1742,8 @@ final class InstancePropertyAssignmentAnalyzer
 
     /**
      * The parent classes of $fq_class_name sharing its instance property $prop_name, the nearest first: those having
-     * it, unless it is private there or in a class below (a class declaring it again still shares it)
+     * it, unless it is private there or in a class below (a class declaring it again still shares it, unless
+     * $through_redeclarations is false)
      *
      * @return list<string>
      * @psalm-capabilities read-props
@@ -1749,6 +1752,7 @@ final class InstancePropertyAssignmentAnalyzer
         Codebase $codebase,
         string $fq_class_name,
         string $prop_name,
+        bool $through_redeclarations = true,
     ): array {
         if (!$codebase->classlike_storage_provider->has($fq_class_name)) {
             return [];
@@ -1763,7 +1767,9 @@ final class InstancePropertyAssignmentAnalyzer
         }
 
         foreach ($storage->parent_classes as $parent_class) {
-            if (!$codebase->classlike_storage_provider->has($parent_class)) {
+            if ((!$through_redeclarations && strtolower($declaring_class ?? '') === strtolower($storage->name))
+                || !$codebase->classlike_storage_provider->has($parent_class)
+            ) {
                 break;
             }
 

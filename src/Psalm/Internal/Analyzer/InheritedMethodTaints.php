@@ -10,6 +10,7 @@ use PhpParser\Node\Expr\Variable;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Codebase\Properties;
+use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\IssueBuffer;
@@ -26,11 +27,13 @@ use function strtolower;
 use function substr;
 
 /**
- * The taints of an inherited method run on an object of a class inheriting it. Its body is analyzed once: what it
- * sets, reads and calls on the object is linked to the members of every class inheriting it (see
- * InstancePropertyAssignmentAnalyzer::taintInheritedProperty() and ArgumentAnalyzer::addDispatch()). It is analyzed
- * again for a class, with nodes of its own, if the run doesn't analyze the file declaring the method, or if that class
- * tells of what the body names something the class declaring the method doesn't (see tellsMoreOfMethod()).
+ * The taints of an inherited method run on an object of a class inheriting it: its body is analyzed again for that
+ * class, with nodes of its own, so that what the method sets on the properties of the object, and what it returns
+ * of them, is that class's, rather than shared by every class inheriting it.
+ *
+ * Few bodies are on the way from a source to a sink. The others are left to the analysis of the class declaring them,
+ * whose nodes they share (see TaintFlowGraph::addSharedBody()): once the graph has all the files, only those on the
+ * way are analyzed again (see analyzeBodiesOnFlows()).
  *
  * @internal
  */
@@ -51,12 +54,30 @@ final class InheritedMethodTaints
     /** @var array<string, list<string>> declaring method id => the members its body names on its object */
     private static array $named_members = [];
 
+    /**
+     * Once the files are analyzed (see analyzeBodiesOnFlows()), the methods a flow goes through the body of: lowercase
+     * id => true
+     *
+     * @var array<string, true>|null
+     */
+    private static ?array $methods_on_flows = null;
+
+    /**
+     * Likewise, the properties and methods of each class a flow goes through: lowercase class => lowercase name => true
+     *
+     * @var array<string, array<string, true>>
+     */
+    private static array $members_on_flows = [];
+
+    /** @var array<string, bool> same keys as $bodies => see namesMemberOnFlows() */
+    private static array $names_member_on_flows = [];
+
     /** The graph the bodies analyzed are in */
     private static ?int $graph_id = null;
 
     /**
      * The suffix of the nodes of the body of $declaring_method_id analyzed for objects of $class, if it is
-     * (analyzing it now if needed), or null: calls go to the method itself.
+     * (analyzing it now if needed, or leaving it to analyzeBodiesOnFlows()), or null: calls go to the method itself.
      */
     public static function getBodySuffix(
         StatementsAnalyzer $statements_analyzer,
@@ -81,7 +102,8 @@ final class InheritedMethodTaints
         }
 
         $class_storage = $codebase->classlike_storage_provider->get($class);
-        $key = strtolower($class_storage->name) . ' ' . (string) $declaring_method_id;
+        $method_id_lc = strtolower((string) $declaring_method_id);
+        $key = strtolower($class_storage->name) . ' ' . $method_id_lc;
 
         if (array_key_exists($key, self::$bodies)) {
             return self::$bodies[$key];
@@ -109,8 +131,6 @@ final class InheritedMethodTaints
             || $class_storage->is_trait
             || $class_storage->is_interface
             || !$codebase->config->isInProjectDirs($method_storage->location->file_path)
-            || ($codebase->analyzer->canReportIssues($method_storage->location->file_path)
-                && !self::tellsMoreOfMethod($codebase, $class_storage, $declaring_method_id))
             // only a deep scan queues the classes a body names: a full run deep-scans every project file, and a
             // partial one the files declaring the methods the classes it names inherit (see
             // Scanner::queueFilesOfInheritedMethods()), but the body of a file only shallow-scanned (e.g. through a
@@ -124,13 +144,153 @@ final class InheritedMethodTaints
         $suffix = ' for ' . $class_storage->name;
         self::$bodies[$key] = $suffix;
 
-        $class = $class_storage->name;
-        $declaring_class = $declaring_class_storage->name;
+        if (!(self::$methods_on_flows !== null
+                && (isset(self::$methods_on_flows[$method_id_lc])
+                    || self::namesMemberOnFlows($codebase, $class_storage, $declaring_method_id)))
+            && $codebase->analyzer->canReportIssues($method_storage->location->file_path)
+            && !self::tellsMoreOfMethod($codebase, $class_storage, $declaring_method_id)
+        ) {
+            $codebase->taint_flow_graph->addSharedBody($method_id_lc, $class_storage->name);
 
-        ProjectAnalyzer::getInstance()->analyzeInFileOfClassLike(
-            $declaring_class,
+            return $suffix;
+        }
+
+        self::analyzeBodyFor(
+            $class_storage->name,
+            $declaring_class_storage->name,
+            $declaring_method_id,
+            $suffix,
             $statements_analyzer->getRootFilePath(),
             $statements_analyzer->getRootFileName(),
+        );
+
+        return $suffix;
+    }
+
+    /**
+     * Once the graph has the flows of all the files, analyzes the bodies left to the class declaring them that are on
+     * the way from a source to a sink (see getBodySuffix()), and links the others to the nodes they share
+     */
+    public static function analyzeBodiesOnFlows(Codebase $codebase, TaintFlowGraph $graph): void
+    {
+        $shared_bodies = $graph->getSharedBodies();
+
+        if ($shared_bodies === []) {
+            return;
+        }
+
+        [
+            self::$methods_on_flows,
+            $classes_on_flows,
+            self::$members_on_flows,
+        ] = $graph->findSharedBodiesOnFlows($codebase);
+        self::$bodies = [];
+        self::$names_member_on_flows = [];
+        self::$graph_id = spl_object_id($graph);
+        $outer_paths = $graph->startOtherState();
+
+        try {
+            foreach ($shared_bodies as $method_id => $classes) {
+                $declaring_method_id = MethodIdentifier::wrap($method_id);
+
+                foreach ($classes as $class => $_) {
+                    $key = strtolower($class) . ' ' . $method_id;
+
+                    if (isset(self::$bodies[$key])
+                        || (!isset($classes_on_flows[$method_id][$class])
+                            && !self::namesMemberOnFlows(
+                                $codebase,
+                                $codebase->classlike_storage_provider->get($class),
+                                $declaring_method_id,
+                            ))
+                    ) {
+                        continue;
+                    }
+
+                    $suffix = ' for ' . $class;
+                    self::$bodies[$key] = $suffix;
+                    $file_path = $codebase->methods->getStorage($declaring_method_id)->location?->file_path ?? '';
+
+                    self::analyzeBodyFor(
+                        $class,
+                        $codebase->classlike_storage_provider->get($declaring_method_id->fq_class_name)->name,
+                        $declaring_method_id,
+                        $suffix,
+                        $file_path,
+                        $codebase->config->shortenFileName($file_path),
+                    );
+                }
+            }
+        } finally {
+            self::$methods_on_flows = null;
+            $graph->endAnalysis($outer_paths);
+        }
+
+        $graph->linkSharedBodies();
+    }
+
+    /**
+     * Whether the body of $method_id names on its object a member of $class a flow goes through (see
+     * $members_on_flows), or a method $class inherits too whose body does
+     */
+    private static function namesMemberOnFlows(
+        Codebase $codebase,
+        ClassLikeStorage $class,
+        MethodIdentifier $method_id,
+    ): bool {
+        $class_name = strtolower($class->name);
+        $members = self::$members_on_flows[$class_name] ?? [];
+
+        if ($members === []) {
+            return false;
+        }
+
+        $key = $class_name . ' ' . strtolower((string) $method_id);
+
+        if (isset(self::$names_member_on_flows[$key])) {
+            return self::$names_member_on_flows[$key];
+        }
+
+        self::$names_member_on_flows[$key] = false;
+
+        foreach (self::getNamedMembers($codebase, $method_id) as $name) {
+            $name = strtolower($name);
+            $called_method_id = $class->declaring_method_ids[$name] ?? null;
+
+            if (isset($members[$name])
+                || ($called_method_id !== null
+                    && $called_method_id->fq_class_name !== $class_name
+                    && self::namesMemberOnFlows($codebase, $class, $called_method_id))
+            ) {
+                return self::$names_member_on_flows[$key] = true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Analyzes the body of $declaring_method_id for objects of $class, which doesn't share the nodes of the class
+     * declaring it anymore
+     */
+    private static function analyzeBodyFor(
+        string $class,
+        string $declaring_class,
+        MethodIdentifier $declaring_method_id,
+        string $suffix,
+        string $root_file_path,
+        string $root_file_name,
+    ): void {
+        $project_analyzer = ProjectAnalyzer::getInstance();
+        $project_analyzer->getCodebase()->taint_flow_graph?->removeSharedBody(
+            strtolower((string) $declaring_method_id),
+            $class,
+        );
+
+        $project_analyzer->analyzeInFileOfClassLike(
+            $declaring_class,
+            $root_file_path,
+            $root_file_name,
             static function (FileAnalyzer $file_analyzer) use (
                 $class,
                 $declaring_class,
@@ -140,8 +300,6 @@ final class InheritedMethodTaints
                 self::analyzeBody($file_analyzer, $class, $declaring_class, $declaring_method_id, $suffix);
             },
         );
-
-        return $suffix;
     }
 
     /**
@@ -462,6 +620,8 @@ final class InheritedMethodTaints
         self::$bodies = [];
         self::$tells_more = [];
         self::$named_members = [];
+        self::$members_on_flows = [];
+        self::$names_member_on_flows = [];
         self::$graph_id = null;
     }
 }

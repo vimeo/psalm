@@ -7042,7 +7042,7 @@ final class TaintTest extends TestCase
                 class Base {
                     protected string $text = "";
                     public function run(): void { $this->show(); }
-                    private function show(): void { echo $this->text; } // TaintedHtml, TaintedTextWithQuotes
+                    protected function show(): void { echo $this->text; } // TaintedHtml, TaintedTextWithQuotes
                 }
                 final class A extends Base {
                     protected string $text = "";
