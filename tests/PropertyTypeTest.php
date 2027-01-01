@@ -8576,13 +8576,27 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.2',
             ],
-            'constructorOfAnImmutableObjectWritesADynamicProperty' => [
+            'immutableClassWritesADynamicPropertyOfAnObjectItBuilds' => [
                 'code' => '<?php
                     /** @psalm-immutable */
                     #[AllowDynamicProperties]
                     final class Point {
                         public function __construct() {
                             $this->x = 1;
+                        }
+
+                        public function withX(): self {
+                            $copy = clone $this;
+                            $copy->x = 2;
+
+                            return $copy;
+                        }
+
+                        public static function create(): self {
+                            $point = new self();
+                            $point->x = 3;
+
+                            return $point;
                         }
                     }',
                 'assertions' => [],

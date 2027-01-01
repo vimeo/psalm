@@ -16,5 +16,5 @@ A class with `#[AllowDynamicProperties]` takes any property, unless `@psalm-seal
 #[AllowDynamicProperties]
 class A {}
 $a = new A();
-echo $a->foo; // no issue
+echo (string) $a->foo; // no issue, $a->foo is mixed
 ```

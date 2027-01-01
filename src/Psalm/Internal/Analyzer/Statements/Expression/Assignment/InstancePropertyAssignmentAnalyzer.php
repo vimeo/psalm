@@ -1325,6 +1325,47 @@ final class InstancePropertyAssignmentAnalyzer
     }
 
     /**
+     * Reports writing or unsetting a property that `#[AllowDynamicProperties]` allows on an immutable object, where a
+     * declared one would be reported (see checkReadonlyPropertyWrite())
+     */
+    public static function checkDynamicPropertyWrite(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\PropertyFetch $stmt,
+        string $property_id,
+        ClassLikeStorage $class_storage,
+        Context $context,
+    ): void {
+        $codebase = $statements_analyzer->codebase;
+
+        if (!$class_storage->isMutationFree()
+            || !PropertyAccessAnalyzer::allowsUndeclaredProperty($codebase, $property_id)
+        ) {
+            return;
+        }
+
+        if ($context->self !== null
+            && ($context->self === $class_storage->name
+                || $codebase->classExtends($context->self, $class_storage->name))
+        ) {
+            $var_type = $statements_analyzer->node_data->getType($stmt->var);
+
+            if (self::isInitializer($context->calling_method_id ?? '')
+                || ($var_type !== null && $var_type->reference_free && $var_type->allow_mutations)
+            ) {
+                return;
+            }
+        }
+
+        IssueBuffer::maybeAdd(
+            new InaccessibleProperty(
+                $property_id . ' is a property of an immutable object',
+                new CodeLocation($statements_analyzer, $stmt),
+            ),
+            $statements_analyzer->getSuppressedIssues(),
+        );
+    }
+
+    /**
      * Whether the method builds its object, so it may write the readonly properties of it
      *
      * @psalm-pure
@@ -2529,6 +2570,11 @@ final class InstancePropertyAssignmentAnalyzer
         // when property existence is asserted by a plugin it doesn't necessarily has storage
         || $codebase->properties->findStorage($property_id)?->is_static === true
         ) {
+            // __set() is checked as a call
+            if (!$has_magic_setter) {
+                self::checkDynamicPropertyWrite($statements_analyzer, $stmt, $property_id, $class_storage, $context);
+            }
+
             // a property that isset() or property_exists() found is there, declared or not
             $property_var_id = ExpressionIdentifier::getExtendedVarId($stmt, $context->self, $statements_analyzer);
 
@@ -2536,31 +2582,14 @@ final class InstancePropertyAssignmentAnalyzer
                 return null;
             }
 
-            $on_this = $stmt->var instanceof PhpParser\Node\Expr\Variable && $stmt->var->name === 'this';
-
             PropertyAccessAnalyzer::reportUndefinedProperty(
                 $statements_analyzer,
                 $stmt,
                 $property_id,
                 true,
-                $on_this,
+                $stmt->var instanceof PhpParser\Node\Expr\Variable && $stmt->var->name === 'this',
                 $has_magic_setter,
             );
-
-            // __set() is checked as a call
-            if (!$has_magic_setter
-                && $class_storage->isMutationFree()
-                && !($on_this && self::isInitializer($context->calling_method_id ?? ''))
-                && PropertyAccessAnalyzer::allowsUndeclaredProperty($codebase, $property_id)
-            ) {
-                IssueBuffer::maybeAdd(
-                    new InaccessibleProperty(
-                        $property_id . ' is a property of an immutable object',
-                        new CodeLocation($statements_analyzer, $stmt),
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            }
 
             // under several possible names, the value is checked against the properties declared among them
             if (!$has_magic_setter || $var_id === null) {

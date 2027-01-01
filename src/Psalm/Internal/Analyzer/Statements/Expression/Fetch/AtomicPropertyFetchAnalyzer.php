@@ -2208,6 +2208,16 @@ final class AtomicPropertyFetchAnalyzer
             $has_valid_fetch_type = true;
 
             if (!$context->inside_isset && !$context->collect_initializations) {
+                if (UnsetAnalyzer::writesFetchedProperty($context, $stmt, null)) {
+                    InstancePropertyAssignmentAnalyzer::checkDynamicPropertyWrite(
+                        $statements_analyzer,
+                        $stmt,
+                        $property_id,
+                        $class_storage,
+                        $context,
+                    );
+                }
+
                 self::signalFetchMutation(
                     $statements_analyzer,
                     $stmt,
