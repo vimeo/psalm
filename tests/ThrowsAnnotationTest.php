@@ -1032,6 +1032,70 @@ final class ThrowsAnnotationTest extends TestCase
         $this->analyzeFile('somefile.php', $context);
     }
 
+    public function testCatchingTheThrowableOfAThrownIntersectionCoversIt(): void
+    {
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                interface Marker {}
+
+                /** @param Marker&RuntimeException $m */
+                function markerFirst(object $m): void {
+                    try {
+                        throw $m;
+                    } catch (RuntimeException $e) {
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+        $this->assertSame(0, IssueBuffer::getErrorCount());
+    }
+
+    public function testDeclaringTheThrowableOfAThrownIntersectionCoversIt(): void
+    {
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                interface Marker {}
+
+                /**
+                 * @param Marker&RuntimeException $m
+                 * @throws RuntimeException
+                 */
+                function markerFirst(object $m): void {
+                    throw $m;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+        $this->assertSame(0, IssueBuffer::getErrorCount());
+    }
+
+    public function testNotHandlingAThrownIntersectionIsReportedAsItsThrowable(): void
+    {
+        $this->expectExceptionMessage('RuntimeException is thrown but not caught');
+        $this->expectException(CodeException::class);
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                interface Marker {}
+
+                /** @param Marker&RuntimeException $m */
+                function markerFirst(object $m): void {
+                    throw $m;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testInheritedIntersectionThrowsCoversTheGroupInTheCaller(): void
     {
         Config::getInstance()->check_for_throws_docblock = true;

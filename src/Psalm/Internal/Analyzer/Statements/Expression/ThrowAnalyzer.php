@@ -139,12 +139,13 @@ final class ThrowAnalyzer
                                 $throw_atomic_types[] = [$bound_atomic_type, $templates];
                             }
                         } elseif ($throw_atomic_type instanceof TNamedObject) {
-                            $context->possibly_thrown_exceptions[$throw_atomic_type->value][$hash] = $codelocation;
+                            $thrown_class = self::getThrownClass($codebase, $throw_atomic_type);
+                            $context->possibly_thrown_exceptions[$thrown_class][$hash] = $codelocation;
 
                             foreach ($templates as [$template_name, $defining_entity]) {
                                 $statements_analyzer->markThrownAsTemplate(
                                     $hash,
-                                    $throw_atomic_type->value,
+                                    $thrown_class,
                                     $template_name,
                                     $defining_entity,
                                 );
@@ -158,6 +159,27 @@ final class ThrowAnalyzer
         $statements_analyzer->node_data->setType($stmt, Type::getNever());
 
         return true;
+    }
+
+    /**
+     * The class a value is caught and declared as: of an intersection (`Marker&RuntimeException`), its first type that
+     * is a Throwable, as for the `@throws` of a call (see Context::mergeFunctionExceptions())
+     *
+     * @psalm-mutation-free
+     */
+    private static function getThrownClass(Codebase $codebase, TNamedObject $type): string
+    {
+        foreach ([$type, ...$type->getIntersectionTypes()] as $part) {
+            if ($part instanceof TNamedObject
+                && $codebase->classlike_storage_provider->has($part->value)
+                && (strtolower($part->value) === 'throwable'
+                    || $codebase->classExtendsOrImplements($part->value, 'Throwable'))
+            ) {
+                return $part->value;
+            }
+        }
+
+        return $type->value;
     }
 
     /**
