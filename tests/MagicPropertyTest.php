@@ -5104,6 +5104,34 @@ final class MagicPropertyTest extends TestCase
                     echo (new User())->__get("name");',
                 'error_message' => 'UndefinedMagicPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:26 - Magic instance property User::$name is not defined',
             ],
+            'undefinedPropertyPassedToTheMagicGetterThroughSelf' => [
+                'code' => '<?php
+                    class User {
+                        public function __get(string $name): string {
+                            return $name;
+                        }
+
+                        public function greet(): string {
+                            return self::__get("name");
+                        }
+                    }',
+                'error_message' => 'UndefinedMagicPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:36 - Magic instance property User::$name is not defined',
+            ],
+            'undefinedPropertyPassedToTheMagicGetterWithANullsafeCall' => [
+                'code' => '<?php
+                    class User {
+                        public function __get(string $name): string {
+                            return $name;
+                        }
+                    }
+
+                    function greet(?User $user): ?string {
+                        return $user?->__get("name");
+                    }',
+                'error_message' => 'UndefinedMagicPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:32 - Magic instance property User::$name is not defined',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             /**
              * The property $foo is defined as a string with the `@property` annotation, but
              * the magic setter is used to set it to an object.

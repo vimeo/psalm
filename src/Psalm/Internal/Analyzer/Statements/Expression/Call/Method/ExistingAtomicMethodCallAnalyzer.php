@@ -900,8 +900,9 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
 
         if ($pseudo_type === null) {
             // If `@psalm-seal-properties` is set, the property must be defined with
-            // a `@property` annotation
-            if ($class_storage->hasSealedProperties($codebase->config)) {
+            // a `@property` annotation. The call made for a property fetch or assignment has no position: the issue
+            // is reported there, and would only mark a suppression as used here
+            if ($stmt->getStartLine() !== -1 && $class_storage->hasSealedProperties($codebase->config)) {
                 $message = 'Magic instance property ' . $property_id . ' is not defined';
 
                 IssueBuffer::maybeAdd(
