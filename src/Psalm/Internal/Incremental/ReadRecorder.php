@@ -260,6 +260,12 @@ final class ReadRecorder
         self::note(Fingerprints::GLOBAL_FUNCTION . strtolower($function_id));
     }
 
+    /** @psalm-capabilities write-refs */
+    public static function closures(string $file_path): void
+    {
+        self::note(Fingerprints::CLOSURES . $file_path);
+    }
+
     /**
      * A constant known in every file
      *

@@ -14,8 +14,10 @@ use Psalm\Type\Union;
 use RuntimeException;
 use UnexpectedValueException;
 
+use function array_filter;
 use function array_key_exists;
 use function array_keys;
+use function array_values;
 use function hash;
 use function ksort;
 use function str_contains;
@@ -23,6 +25,7 @@ use function strpos;
 use function strtolower;
 use function substr;
 
+use const ARRAY_FILTER_USE_KEY;
 use const DIRECTORY_SEPARATOR;
 
 /**
@@ -40,6 +43,8 @@ final class Fingerprints
     public const CONSTRUCTOR_CALLS = 'n';
     public const STRING_STARTS = 's';
     public const FILE_STORAGE = 'f';
+    /** The closures of a file, which only the analysis of its code reads */
+    public const CLOSURES = 'l';
     public const CONTENTS = 'b';
     public const INCLUDERS = 'i';
     public const PATH = 'p';
@@ -105,6 +110,15 @@ final class Fingerprints
             case self::FILE_STORAGE:
                 return $codebase->file_storage_provider->has($name)
                     ? $this->hasher->hash($codebase->file_storage_provider->get($name))
+                    : '';
+
+            case self::CLOSURES:
+                return $codebase->file_storage_provider->has($name)
+                    ? $this->hasher->hash(array_values(array_filter(
+                        $codebase->file_storage_provider->get($name)->functions,
+                        static fn(string $function_id): bool => str_contains($function_id, ':'),
+                        ARRAY_FILTER_USE_KEY,
+                    )))
                     : '';
 
             case self::CONTENTS:

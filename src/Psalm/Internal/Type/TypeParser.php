@@ -10,6 +10,7 @@ use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
+use Psalm\Internal\Incremental\ReadRecorder;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\ParseTree\CallableParamTree;
@@ -1594,6 +1595,8 @@ final class TypeParser
         }
 
         $name = ltrim($atomic_type->value, '\\');
+
+        ReadRecorder::globalConstant($name);
 
         if (defined($name)) {
             if (!ConstFetchAnalyzer::isProvidedByPhp($name)) {

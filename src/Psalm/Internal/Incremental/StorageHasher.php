@@ -96,7 +96,6 @@ final class StorageHasher
     private const IGNORED_OF_FILES = [
         'referenced_classlikes' => true,
         'referenced_extensions' => true,
-        'references_of_bodies' => true,
         'classlikes_queued_by_plugins' => true,
         'required_by_file_paths' => true,
         'string_starts' => true,
@@ -315,7 +314,7 @@ final class StorageHasher
     }
 
     /**
-     * The closures of a file have their offset in their name, and only its own analysis reads them
+     * The closures of a file have their offset in their name: see Fingerprints::CLOSURES
      *
      * @psalm-pure
      */

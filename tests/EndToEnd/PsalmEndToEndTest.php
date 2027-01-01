@@ -1572,6 +1572,36 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertSame($without_time($expected['STDOUT']), $without_time($actual['STDOUT']));
     }
 
+    public function testDiffAnalysesTheReadersOfAConstantThatTheAutoloaderChanges(): void
+    {
+        $this->runPsalmInit(1);
+        $config = self::$tmpDir . '/psalm.xml';
+        file_put_contents($config, str_replace('<psalm', '<psalm autoloader="boot.php"', (string) file_get_contents($config)));
+        file_put_contents(
+            self::$tmpDir . '/boot.php',
+            '<?php define("PSALM_TEST_MASK", (int) file_get_contents(__DIR__ . "/mask.txt"));',
+        );
+        $src = self::$tmpDir . '/src/';
+        file_put_contents(
+            $src . 'Variable.php',
+            '<?php function variable(int $i): string { /** @var int-mask<PSALM_TEST_MASK, 2> $x */ $x = $i; return $x; }',
+        );
+        file_put_contents(
+            $src . 'Closure.php',
+            '<?php $f = /** @param int-mask<PSALM_TEST_MASK, 2> $x */ function (int $x): string { return $x; };',
+        );
+        file_put_contents(self::$tmpDir . '/mask.txt', '1');
+        $this->runPsalm(['--diff'], self::$tmpDir, true);
+
+        file_put_contents(self::$tmpDir . '/mask.txt', '4');
+        $expected = $this->runPsalm(['--no-cache', '--no-progress'], self::$tmpDir, true);
+        $actual = $this->runPsalm(['--diff', '--no-progress'], self::$tmpDir, true);
+
+        $without_time = static fn(string $output): string => (string) preg_replace('/^Checks took.*/ms', '', $output);
+        $this->assertMatchesRegularExpression('/Variable\.php.*0\|2\|4\|6.*Closure\.php|Closure\.php.*0\|2\|4\|6.*Variable\.php/s', $expected['STDOUT']);
+        $this->assertSame($without_time($expected['STDOUT']), $without_time($actual['STDOUT']));
+    }
+
     public function testDiffAnalysesEveryFileWithAPluginThatDoesNotDeclareWhatItReads(): void
     {
         $this->runPsalmInit(1);

@@ -1847,6 +1847,7 @@ final class Codebase
      */
     public function getClosureStorage(string $file_path, string $closure_id): FunctionStorage
     {
+        ReadRecorder::closures($file_path);
         $file_storage = $this->file_storage_provider->get($file_path);
 
         // closures can be returned here
