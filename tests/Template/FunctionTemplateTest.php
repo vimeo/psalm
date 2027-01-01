@@ -8191,6 +8191,62 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => ['MixedArgumentTypeCoercion'],
                 'php_version' => '8.0',
             ],
+            'closureWithoutSignatureForATemplateOrAClosureTakingArgumentsAndReturningItIsCalled' => [
+                'code' => '<?php
+                    /**
+                     * @template TValue
+                     * @template TArgs
+                     * @param TValue|\\Closure(TArgs): TValue $value
+                     * @param TArgs ...$args
+                     * @return TValue
+                     */
+                    function value($value, ...$args) {
+                        return $value instanceof Closure ? $value(...$args) : $value;
+                    }
+
+                    function f(Closure|int $c, stdClass $o): void {
+                        $a = value($c, $o);
+                        /** @psalm-check-type-exact $a = int|mixed */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment', 'MixedReturnStatement'],
+                'php_version' => '8.0',
+            ],
+            'closureWithoutSignatureForATemplateBoundedByATemplateOrACallableReturningIt' => [
+                'code' => '<?php
+                    /**
+                     * @template U of int|string
+                     * @template T of U
+                     * @param U $item
+                     * @param T|callable(): T $f
+                     * @return T
+                     */
+                    function sameAs(mixed $item, mixed $f): mixed { throw new Exception(); }
+
+                    function returnsSame(Closure|int $ci): int {
+                        return sameAs(5, $ci);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgumentTypeCoercion', 'MixedReturnStatement'],
+                'php_version' => '8.0',
+            ],
+            'closureWithoutSignatureForATemplateOrACallableReturningItOrNullIsCalled' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|callable(): ?T $f
+                     * @return T
+                     */
+                    function orNull(mixed $f): mixed { throw new Exception(); }
+
+                    function n(Closure|int $ci): void {
+                        $n = orNull($ci);
+                        /** @psalm-check-type-exact $n = int|mixed */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
             'templateFlipIntersection' => [
                 'code' => '<?php
                     /**

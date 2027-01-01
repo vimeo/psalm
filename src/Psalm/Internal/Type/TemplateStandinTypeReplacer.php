@@ -1169,34 +1169,40 @@ final class TemplateStandinTypeReplacer
             return $input_type;
         }
 
+        // a bound naming another template stands for what that one is bound to at the call
+        $bound = $template->as->hasTemplate() ? Type::getMixed() : $template->as;
+
         return $input_without_closures === null
-            ? $template->as
-            : Type::combineUnionTypes($input_without_closures, $template->as, $codebase);
+            ? $bound
+            : Type::combineUnionTypes($input_without_closures, $bound, $codebase);
     }
 
     /**
-     * Whether the atom is a callable returning the template itself that can be called without arguments, as
-     * `callable(): T`: one that takes the template (`callable(T): T`) transforms a value rather than giving one
+     * Whether the atom is a callable returning the template itself, or null, as `callable(): T` and `callable(): ?T`.
+     * One that takes the template (`callable(T): T`) transforms a value rather than giving one
      *
      * @psalm-pure
      */
     private static function returnsTheTemplate(Atomic $atomic_type, TTemplateParam $template): bool
     {
+        $is_template = static fn(Atomic $atomic): bool => $atomic instanceof TTemplateParam
+            && $atomic->param_name === $template->param_name
+            && $atomic->defining_class === $template->defining_class;
+
         if ((!$atomic_type instanceof TClosure && !$atomic_type instanceof TCallable)
-            || !array_all(
+            || array_any(
                 $atomic_type->params ?? [],
-                static fn(FunctionLikeParameter $param): bool => $param->is_optional || $param->is_variadic,
+                static fn(FunctionLikeParameter $param): bool => $param->type !== null
+                    && array_any($param->type->getTemplateTypes(), $is_template),
             )
         ) {
             return false;
         }
 
-        $return_type = $atomic_type->return_type;
-        $returned = $return_type !== null && $return_type->isSingleAtomic() ? $return_type->getSingleAtomic() : null;
+        $returned = $atomic_type->return_type?->getAtomicTypes() ?? [];
 
-        return $returned instanceof TTemplateParam
-            && $returned->param_name === $template->param_name
-            && $returned->defining_class === $template->defining_class;
+        return array_any($returned, $is_template)
+            && array_all($returned, static fn(Atomic $atomic): bool => $is_template($atomic) || $atomic instanceof TNull);
     }
 
     private static function hasKnownReturnType(Codebase $codebase, Atomic $atomic_type): bool
