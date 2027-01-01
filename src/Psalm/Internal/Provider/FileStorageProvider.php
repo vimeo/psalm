@@ -154,6 +154,19 @@ final class FileStorageProvider
     }
 
     /**
+     * Marks a file scanned by another process like one whose scan found an issue: it is not analysed, nor cached
+     */
+    public function setHasVisitorIssues(string $file_path): void
+    {
+        $storage = self::$storage[strtolower($file_path)] ?? null;
+
+        if ($storage !== null) {
+            $storage->has_visitor_issues = true;
+            $this->cache?->forget($file_path);
+        }
+    }
+
+    /**
      * Puts the storages in the order a single process would have created them, once those of the scanning processes
      * are added: which of several declarations of a constant is used depends on it.
      *

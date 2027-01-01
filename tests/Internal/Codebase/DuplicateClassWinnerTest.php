@@ -15,7 +15,11 @@ use Psalm\Tests\TestCase;
 
 use function array_keys;
 use function array_map;
+use function basename;
 use function getcwd;
+use function str_contains;
+use function str_replace;
+use function strtolower;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -312,6 +316,112 @@ if (!class_exists(Lazy::class, false)) {
         yield 'below the since: polyfill' => [8_01_00, true];
         yield 'at the since: duplicate' => [8_02_00, false];
         yield 'above the since: duplicate' => [8_03_00, false];
+    }
+
+    /**
+     * An autoload file makes Psalm reflect the native class before the project's files are scanned.
+     *
+     * @param list<string> $expected_issues
+     */
+    #[DataProvider('providerRedeclaredNativeClass')]
+    public function testRedeclaredNativeClassOfReflection(
+        string $class,
+        string $dir,
+        bool $in_pool,
+        bool $replaced,
+        array $expected_issues,
+    ): void {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $codebase = $this->project_analyzer->getCodebase();
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . $dir . DIRECTORY_SEPARATOR . 'native.php';
+        $class_lc = strtolower($class);
+        if ($dir === 'src') {
+            // its issues are the ones reported
+            $codebase->analyzer->addFilesToAnalyze([$file_path => $file_path]);
+        }
+        $namespace = str_contains($class, '\\') ? 'namespace Random; ' : '';
+        $this->file_provider->registerFile(
+            $file_path,
+            '<?php ' . $namespace . 'class ' . basename(str_replace('\\', '/', $class)) . ' extends \Exception {}',
+        );
+
+        $worker_classes = $worker_files = [];
+        if ($in_pool) {
+            $codebase->scanner->addFileToShallowScan($file_path);
+            $codebase->scanner->scanFiles($codebase->classlikes);
+            $worker_classes = [$class_lc => ClassLikeStorageProvider::getAll()[$class_lc]];
+            $worker_files = [strtolower($file_path) => $codebase->file_storage_provider->get($file_path)];
+            $codebase->scanner->removeClassLike($class_lc);
+            ClassLikeStorageProvider::deleteAll();
+            FileStorageProvider::deleteAll();
+        }
+
+        $codebase->scanner->registerReflectedClassLikeStorage($class);
+        $native = ClassLikeStorageProvider::getAll()[$class_lc];
+        $native->populated = true;
+        $native->dependent_classlikes = ['lib\child' => true];
+        $child = $codebase->classlike_storage_provider->create('Lib\Child');
+        $child->populated = true;
+
+        if ($in_pool) {
+            $codebase->file_storage_provider->addMore($worker_files, $codebase->functions);
+            $codebase->classlike_storage_provider->addMore(
+                $worker_classes,
+                ClassLikeStorageProvider::getAll(),
+                $codebase->analysis_php_version_id,
+            );
+            $codebase->scanner->addThreadData([[], [], [], [], [], [$class_lc => $file_path], [], [], [], [], []]);
+        } else {
+            $codebase->scanner->addFileToShallowScan($file_path);
+            $codebase->scanner->scanFiles($codebase->classlikes);
+        }
+
+        $kept = ClassLikeStorageProvider::getAll()[$class_lc];
+        self::assertSame($replaced ? $file_path : null, $kept->location?->file_path);
+        self::assertSame($expected_issues !== [], $kept->has_visitor_issues);
+        self::assertSame(!$replaced, $child->populated);
+        self::assertSame($replaced, $codebase->scanner->hasClassLikeFilePath($class_lc));
+        self::assertSame(!$replaced, $codebase->file_storage_provider->get($file_path)->has_visitor_issues);
+        self::assertSame(
+            $expected_issues,
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ': ' . $issue->message,
+                IssueBuffer::getIssuesData()[$file_path] ?? [],
+            ),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string, string, bool, bool, list<string>}>
+     * @psalm-pure
+     */
+    public static function providerRedeclaredNativeClass(): iterable
+    {
+        foreach (['one process' => false, 'pool' => true] as $name => $in_pool) {
+            yield "$name, class of PHP 7.3" => [
+                'JsonException',
+                'src',
+                $in_pool,
+                false,
+                ['DuplicateClass: Class JsonException has already been defined'],
+            ];
+            yield "$name, class of PHP 7.3 in a dependency" => ['JsonException', 'vendor', $in_pool, false, []];
+            yield "$name, class with methods newer than it" => [
+                'DOMElement',
+                'src',
+                $in_pool,
+                false,
+                ['DuplicateClass: Class DOMElement has already been defined'],
+            ];
+            yield "$name, class of PHP 8.2" => ['Random\RandomException', 'src', $in_pool, true, []];
+            yield "$name, class of PHP 8.2 in a dependency" => [
+                'Random\RandomException',
+                'vendor',
+                $in_pool,
+                true,
+                [],
+            ];
+        }
     }
 
     /**
