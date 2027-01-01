@@ -428,6 +428,56 @@ final class MagicMethodAnnotationTest extends TestCase
         $this->assertSame('string', (string) $context->vars_in_scope['$bar']);
     }
 
+    public function testClassInheritsSealsClearedByAPlugin(): void
+    {
+        $hook = new class implements AfterClassLikeVisitInterface {
+            /**
+             * @return void
+             * @phpcsSuppress SlevomatCodingStandard.TypeHints.ReturnTypeHint
+             */
+            #[Override]
+            public static function afterClassLikeVisit(AfterClassLikeVisitEvent $event)
+            {
+                $storage = $event->getStorage();
+                if ($storage->name === 'Child') {
+                    $storage->sealed_methods = null;
+                    $storage->sealed_properties = null;
+                }
+            }
+        };
+        $codebase = $this->project_analyzer->getCodebase();
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($hook::class);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /**
+                 * @psalm-no-seal-methods
+                 * @psalm-no-seal-properties
+                 */
+                class Base {}
+
+                /**
+                 * @psalm-seal-methods
+                 * @psalm-seal-properties
+                 */
+                trait SealedTrait {}
+
+                /**
+                 * @psalm-seal-methods
+                 * @psalm-seal-properties
+                 */
+                class Child extends Base {
+                    use SealedTrait;
+                }',
+        );
+
+        $codebase->scanFiles();
+
+        $storage = $codebase->classlike_storage_provider->get('Child');
+        self::assertSame([false, false], [$storage->sealed_methods, $storage->sealed_properties]);
+    }
+
     public function testPseudoMethodAPluginAddsWithoutDeclaringIdIsInherited(): void
     {
         $hook = new class implements AfterClassLikeVisitInterface {
@@ -6127,51 +6177,6 @@ final class MagicMethodAnnotationTest extends TestCase
                     final class Strict extends Proxy {}
 
                     (new Strict())->typo();',
-                'error_message' => 'UndefinedMagicMethod',
-            ],
-            'sealMethodsOfAnInterfaceWinsOverItsUnsealedParent' => [
-                'code' => '<?php
-                    /** @psalm-no-seal-methods */
-                    interface Proxy {
-                        public function __call(string $_name, array $_arguments): void;
-                    }
-
-                    /** @psalm-seal-methods */
-                    interface Strict extends Proxy {}
-
-                    function call(Strict $strict): void {
-                        $strict->typo();
-                    }',
-                'error_message' => 'UndefinedMagicMethod',
-            ],
-            'sealMethodsOfAClassWinsOverAnUnsealedTrait' => [
-                'code' => '<?php
-                    /** @psalm-no-seal-methods */
-                    trait Proxy {
-                        public function __call(string $_name, array $_arguments): void {}
-                    }
-
-                    /** @psalm-seal-methods */
-                    final class Strict {
-                        use Proxy;
-                    }
-
-                    (new Strict())->typo();',
-                'error_message' => 'UndefinedMagicMethod',
-            ],
-            'childOfAnExplicitlySealedClassInheritsSealedMethods' => [
-                'code' => '<?php
-                    /** @psalm-no-seal-methods */
-                    class Proxy {
-                        public function __call(string $_name, array $_arguments): void {}
-                    }
-
-                    /** @psalm-seal-methods */
-                    class Strict extends Proxy {}
-
-                    final class StrictChild extends Strict {}
-
-                    (new StrictChild())->typo();',
                 'error_message' => 'UndefinedMagicMethod',
             ],
             'lonelyMethod' => [

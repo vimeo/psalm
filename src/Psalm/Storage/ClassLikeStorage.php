@@ -130,12 +130,20 @@ final class ClassLikeStorage implements HasAttributesInterface
 
     public ?bool $sealed_properties = null;
 
-    /** Whether $sealed_properties comes from the class-like's own `@seal-properties` or `@psalm-seal-properties` */
+    /**
+     * Whether $sealed_properties comes from the class-like's own `@seal-properties` or `@psalm-seal-properties`
+     *
+     * @internal
+     */
     public bool $explicitly_sealed_properties = false;
 
     public ?bool $sealed_methods = null;
 
-    /** Whether $sealed_methods comes from the class-like's own `@seal-methods` or `@psalm-seal-methods` */
+    /**
+     * Whether $sealed_methods comes from the class-like's own `@seal-methods` or `@psalm-seal-methods`
+     *
+     * @internal
+     */
     public bool $explicitly_sealed_methods = false;
 
     public bool $override_property_visibility = false;

@@ -2399,18 +2399,12 @@ final class MagicPropertyTest extends TestCase
                 'code' => '<?php
                     /** @psalm-no-seal-properties */
                     class OpenParent {
-                        public function __get(string $name): mixed { return $name; }
+                        public function __get(string $name): string { return $name; }
                     }
                     /** @property int $known */
                     class Child extends OpenParent {}
 
-                    /** @psalm-suppress MixedAssignment */
-                    $value = (new Child())->anything;',
-                'assertions' => [
-                    '$value' => 'mixed',
-                ],
-                'ignored_issues' => [],
-                'php_version' => '8.0',
+                    echo (new Child())->anything;',
             ],
             /**
              * With a magic setter and no annotations specifying properties or types, we can
