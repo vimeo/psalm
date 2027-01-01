@@ -25,8 +25,8 @@ use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\AtomicMethodCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ExistingAtomicMethodCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MissingMethodCallHandler;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MissingMethodCallHandler;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ReturnsThisAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\StaticMethod\AtomicStaticCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
@@ -1617,6 +1617,15 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             }
         }
 
+        // as for a direct `C::m()`, a `@method static` wins over the static method it redeclares
+        if ($object === null
+            && $method_storage?->is_static === true
+            && isset($class_storage->pseudo_static_methods[$method_id->method_name])
+            && $codebase->methods->pseudoMethodWinsOverMethod($method_id, true)
+        ) {
+            $method_storage = null;
+        }
+
         // a `@method` has no method storage: its own, and the class whose docblock declares it, stand for them
         $pseudo = $method_storage === null ? self::findPseudoMethod($codebase, $class_storage, $method_id) : null;
 
@@ -1722,6 +1731,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
      * overloads it has there (as for a direct call)
      *
      * @return array{MethodStorage, ClassLikeStorage, non-empty-list<MethodStorage>|null}|null
+     * @psalm-capabilities read-props
      */
     private static function findPseudoMethod(
         Codebase $codebase,

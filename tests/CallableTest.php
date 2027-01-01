@@ -3488,6 +3488,25 @@ final class CallableTest extends TestCase
                         echo call_user_func([$m, "make"], "a", 1);
                     }',
             ],
+            'callCallableArrayOfAStaticMethodTagRedeclaringAnInheritedMethod' => [
+                'code' => '<?php
+                    class Model {
+                        public static function make(int $i): int { return $i; }
+                    }
+
+                    /** @method static int make(int|string $i) */
+                    final class User extends Model {}
+
+                    /** @param class-string<User> $class */
+                    function f(string $class): void {
+                        echo $class::make("a");
+                        echo call_user_func([$class, "make"], "a");
+                    }
+
+                    echo User::make("a");
+                    echo call_user_func([User::class, "make"], "a");
+                    echo call_user_func("User::make", "a");',
+            ],
             'callableOfAMagicStaticMethodOfAClassWithoutMagicCall' => [
                 'code' => '<?php
                     /** @method static int make(string $x) */
