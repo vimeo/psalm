@@ -54,6 +54,37 @@ A value of an `int-mask` or `int-mask-of` type is a set of bits, and Psalm remem
 
 `numeric` is a supertype of `int` or `float` or [`numeric-string`](#numeric-string).
 
+## number, callback
+
+Old docblocks use `number` for `int|float` and `callback` for `callable`. Psalm accepts these names, in any case, if no class, interface, enum, template or type alias has the name there. Write `int|float` and `callable` in new code.
+
+```php
+<?php
+/**
+ * @param number $n         int|float
+ * @param callback|null $c  callable|null
+ */
+function run($n, $c): void {}
+
+run(1.5, 'strlen'); // no issue
+run('a', null);     // InvalidArgument
+```
+
+```php
+<?php
+namespace App;
+
+final class Number {}
+
+/** @param Number $n */
+function show($n): void {}
+
+show(new Number()); // no issue
+show(1);            // InvalidArgument
+```
+
+In a native type, `number` and `callback` are always class names.
+
 ## class-string, interface-string
 
 Psalm supports a special meta-type for `MyClass::class` constants, `class-string`, which can be used everywhere `string` can.
