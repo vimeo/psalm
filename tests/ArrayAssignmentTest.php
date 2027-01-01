@@ -5194,6 +5194,77 @@ final class ArrayAssignmentTest extends TestCase
                         return $r["a"] + $count();
                     }
 
+                    /** @param-out array{a: int, b: int} $r */
+                    function besideAnotherParameter(?array &$r, int &$count): void {
+                        $r = [];
+                        foreach (["a", "b"] as $k) {
+                            $r[$k] = 1;
+                            $count++;
+                        }
+                    }
+
+                    function besideAnotherReference(): int {
+                        $n = 0;
+                        $m = &$n;
+                        $all = [];
+                        $row = &$all["row"];
+                        $row = [];
+                        foreach (["a", "b"] as $k) {
+                            $row[$k] = 1;
+                            $m = 5;
+                        }
+
+                        return $row["a"] + $n;
+                    }
+
+                    function besideAnotherItemOfTheHolder(): int {
+                        $info = ["offset" => 0];
+                        $raw = &$info["raw"];
+                        $raw = [];
+                        foreach (["a", "b"] as $k) {
+                            $raw[$k] = 1;
+                            $info["offset"] += 4;
+                        }
+
+                        return $raw["a"];
+                    }
+
+                    function emptiedThroughTheHolder(): string {
+                        $info = [];
+                        $raw = &$info["raw"];
+                        $raw = [];
+                        foreach (["a", "b"] as $k) {
+                            $info["raw"] = [];
+                            $raw[$k] = 1;
+                        }
+
+                        return isset($raw["a"]) ? "a" : "no a";
+                    }
+
+                    function emptiedThroughAReferenceToTheHolder(): string {
+                        $info = [];
+                        $other = &$info;
+                        $raw = &$info["raw"];
+                        $raw = [];
+                        foreach (["a", "b"] as $k) {
+                            $other["raw"] = [];
+                            $raw[$k] = 1;
+                        }
+
+                        return isset($raw["a"]) ? "a" : "no a";
+                    }
+
+                    function emptiedThroughAReferenceToTheItem(): string {
+                        $r = ["a" => [], "b" => []];
+                        $item = &$r["a"];
+                        foreach (["a", "b"] as $k) {
+                            $item = [];
+                            $r[$k]["x"] = 1;
+                        }
+
+                        return isset($r["a"]["x"]) ? "x" : "no x";
+                    }
+
                     function emptiedThroughAReference(): string {
                         $r = [];
                         $alias = &$r;

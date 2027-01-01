@@ -26,7 +26,6 @@ use Psalm\Type\Union;
 
 use function array_any;
 use function array_filter;
-use function array_keys;
 use function array_map;
 use function array_unshift;
 use function array_values;
@@ -35,8 +34,11 @@ use function in_array;
 use function is_int;
 use function is_string;
 use function min;
+use function preg_match;
 use function str_contains;
 use function str_starts_with;
+use function strlen;
+use function substr;
 
 use const ARRAY_FILTER_USE_KEY;
 
@@ -80,6 +82,8 @@ final class KeysWrittenByForeach
         $chains = [];
         // how many offsets the shortest write to a variable or property has
         $depths = [];
+        // the writes and unset() under an offset
+        $changes = [];
 
         foreach (FormulaGenerator::getWrittenExprs($stmt->stmts, false, $statements_analyzer->node_data) as $expr) {
             if (is_string($expr)) {
@@ -92,6 +96,7 @@ final class KeysWrittenByForeach
             if ($root_id !== null) {
                 $chain = self::getChain($expr);
                 $chains[$root_id][] = $chain;
+                $changes[$root_id][] = $chain;
                 $depths[$root_id] = min($depths[$root_id] ?? count($chain), count($chain) - 1);
             }
         }
@@ -102,7 +107,9 @@ final class KeysWrittenByForeach
                 $root_id = ExpressionIdentifier::getRootVarId($var, $class_name);
 
                 if ($root_id !== null) {
-                    $depths[$root_id] = min($depths[$root_id] ?? 0, count(self::getChain($var)) - 2);
+                    $chain = self::getChain($var);
+                    $changes[$root_id][] = $chain;
+                    $depths[$root_id] = min($depths[$root_id] ?? 0, count($chain) - 2);
                 }
             }
         }
@@ -127,10 +134,12 @@ final class KeysWrittenByForeach
             }
         }
 
-        $holds_shared_item = static fn(string $var_id): bool => array_any(
-            array_keys($context->referenced_counts + $context->references_in_scope),
-            static fn(string $bound_id): bool => str_starts_with($bound_id, $var_id . '['),
-        );
+        $names = [];
+
+        foreach ($depths as $written_id => $_) {
+            $names[$written_id] = self::getNames($written_id, $context)
+                + self::getNames($written_id, $inner_loop_context);
+        }
 
         foreach ($chains as $root_id => $chains_of_root) {
             $depth = $depths[$root_id];
@@ -141,12 +150,35 @@ final class KeysWrittenByForeach
                     continue;
                 }
 
-                // another name of the array
-                if ($is_shared($root_id) && ($is_shared($written_id) || $holds_shared_item($written_id))) {
-                    $has_other_writes = true;
-                    $depth = $holds_shared_item($written_id) ? 0 : min($depth, $written_depth);
-                } elseif (str_starts_with($root_id, $written_id . '->')) {
+                if (str_starts_with($root_id, $written_id . '->')) {
                     $depth = 0;
+                }
+
+                foreach ($names[$root_id] as $name => $_) {
+                    foreach ($names[$written_id] as $written_name => $_) {
+                        if ($name === $written_name) {
+                            $has_other_writes = true;
+                            $depth = min($depth, $written_depth);
+                        } elseif (str_starts_with($written_name, $name . '[')) {
+                            // the item changes, its key stays
+                            $has_other_writes = true;
+                            $depth = min($depth, 1);
+                        } elseif (str_starts_with($name, $written_name . '[')
+                            && ($written_name !== $written_id
+                                || !isset($changes[$written_id])
+                                || array_any(
+                                    $changes[$written_id],
+                                    static fn(array $chain): bool => self::mayChangeItem(
+                                        $statements_analyzer,
+                                        $chain,
+                                        $name,
+                                    ),
+                                ))
+                        ) {
+                            $has_other_writes = true;
+                            $depth = 0;
+                        }
+                    }
                 }
             }
 
@@ -160,6 +192,65 @@ final class KeysWrittenByForeach
                 $context,
             );
         }
+    }
+
+    /**
+     * The variable and those bound to it by reference
+     *
+     * @return array<string, true>
+     * @psalm-mutation-free
+     */
+    private static function getNames(string $var_id, Context $context): array
+    {
+        $referenced_id = $context->getReferencedVarId($var_id);
+        $names = [$var_id => true, $referenced_id => true];
+
+        foreach ($context->references_in_scope as $reference_id => $_) {
+            if ($context->getReferencedVarId($reference_id) === $referenced_id) {
+                $names[$reference_id] = true;
+            }
+        }
+
+        foreach ($names as $name => $_) {
+            $names += $context->references_possibly_bound_to[$name] ?? [];
+        }
+
+        return $names;
+    }
+
+    /**
+     * Whether a write to the last expression of the chain may change the item: `$a['x'] = 1` doesn't change `$a['y']`
+     *
+     * @param non-empty-list<PhpParser\Node\Expr> $chain
+     */
+    private static function mayChangeItem(StatementsAnalyzer $statements_analyzer, array $chain, string $item_id): bool
+    {
+        $array_id = '';
+
+        foreach ($chain as $expr) {
+            if ($expr instanceof ArrayDimFetch && self::getLiteralKey($expr->dim) === null) {
+                return true;
+            }
+
+            $expr_id = ExpressionIdentifier::getExtendedVarId(
+                $expr,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+
+            if ($expr_id === null) {
+                return true;
+            }
+
+            if (!str_starts_with($item_id . '[', $expr_id . '[')) {
+                // another key than the one of the item, if that one is known
+                return preg_match('/^\[[\'\d-]/', substr($item_id, strlen($array_id))) !== 1;
+            }
+
+            $array_id = $expr_id;
+        }
+
+        return true;
     }
 
     /**
@@ -322,7 +413,6 @@ final class KeysWrittenByForeach
      * What the iterations surely give the variables the loop assigns: one type per item the array surely has
      *
      * @return array<string, list<Union>>
-     * @psalm-capabilities read-props
      */
     private static function getItemsOfVariables(
         StatementsAnalyzer $statements_analyzer,
@@ -407,7 +497,7 @@ final class KeysWrittenByForeach
      *
      * @param list<Union> $items
      * @return list<Union>
-     * @psalm-capabilities read-props
+     * @psalm-pure
      */
     private static function getItemsAt(array $items, int|string $key): array
     {
