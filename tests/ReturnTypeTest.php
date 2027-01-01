@@ -4672,6 +4672,41 @@ final class ReturnTypeTest extends TestCase
                 'error_message' => 'PossiblyInvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:41',
                 'error_levels' => ['PossiblyInvalidReturnStatement'],
             ],
+            'unionThatMayFitNextToNullOrFalseIsAPossiblyInvalidReturnType' => [
+                'code' => '<?php
+                    /**
+                     * @param int|string $a
+                     * @param null|false $b
+                     * @return int
+                     */
+                    function f($a, $b) {
+                        if (rand(0, 1)) {
+                            return $a;
+                        }
+
+                        return $b;
+                    }',
+                'error_message' => 'PossiblyInvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:32',
+                'error_levels' => [
+                    'PossiblyInvalidReturnStatement',
+                    'NullableReturnStatement',
+                    'FalsableReturnStatement',
+                ],
+            ],
+            'unionThatMayFitInAFunctionWhoseEndIsReachedIsAPossiblyInvalidReturnType' => [
+                'code' => '<?php
+                    /**
+                     * @param int|string $a
+                     * @return int
+                     */
+                    function f($a) {
+                        if (rand(0, 1)) {
+                            return $a;
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32',
+                'error_levels' => ['PossiblyInvalidReturnStatement'],
+            ],
             'returnThatNeverFitsNextToOneThatMayFitIsAnInvalidReturnType' => [
                 'code' => '<?php
                     /** @param int|string $a */

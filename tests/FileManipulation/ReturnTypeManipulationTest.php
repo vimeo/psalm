@@ -151,6 +151,90 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['InvalidReturnType'],
                 'safe_types' => true,
             ],
+            'dontFixPossiblyInvalidReturnTypeSuppressedAsAnInvalidReturnType' => [
+                'input' => '<?php
+                    /**
+                     * @param int|string $a
+                     *
+                     * @return int
+                     *
+                     * @psalm-suppress InvalidReturnType
+                     */
+                    function foo($a) {
+                        return $a;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @param int|string $a
+                     *
+                     * @return int
+                     *
+                     * @psalm-suppress InvalidReturnType
+                     */
+                    function foo($a) {
+                        return $a;
+                    }',
+                'php_version' => '5.6',
+                'issues_to_fix' => ['PossiblyInvalidReturnType'],
+                'safe_types' => true,
+            ],
+            'dontFixSuppressedPossiblyInvalidReturnTypeAsAnInvalidReturnType' => [
+                'input' => '<?php
+                    /**
+                     * @param int|string $a
+                     *
+                     * @return int
+                     *
+                     * @psalm-suppress PossiblyInvalidReturnType
+                     */
+                    function foo($a) {
+                        return $a;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @param int|string $a
+                     *
+                     * @return int
+                     *
+                     * @psalm-suppress PossiblyInvalidReturnType
+                     */
+                    function foo($a) {
+                        return $a;
+                    }',
+                'php_version' => '5.6',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => true,
+            ],
+            'dontFixPossiblyInvalidReturnTypeWhoseInvalidReturnTypeTheConfigSuppresses' => [
+                'input' => '<?php
+                    /**
+                     * @param int|string $a
+                     *
+                     * @return int
+                     */
+                    function foo($a) {
+                        return $a;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @param int|string $a
+                     *
+                     * @return int
+                     */
+                    function foo($a) {
+                        return $a;
+                    }',
+                'php_version' => '5.6',
+                'issues_to_fix' => ['PossiblyInvalidReturnType'],
+                'safe_types' => true,
+                'allow_backwards_incompatible_changes' => true,
+                'other_files' => [],
+                'configure' => static function (TestConfig $config): void {
+                    $config->setAdvancedErrorLevel('InvalidReturnType', [
+                        ['type' => TestConfig::REPORT_SUPPRESS, 'directory' => [['name' => 'src']]],
+                    ]);
+                },
+            ],
             'dontFixInvalidReturnTypeSuppressedByTheConfig' => [
                 'input' => '<?php
                     /**

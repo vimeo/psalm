@@ -87,6 +87,15 @@ final class BaselineMatcherTest extends TestCase
         self::assertFalse(BaselineMatcher::consume($config, $baseline, 'src/A.php', $type, '$a'));
     }
 
+    public function testAnEntryOfAReturnTypeCoversThePossibleIssue(): void
+    {
+        $baseline = ['src/A.php' => ['InvalidReturnType' => ['o' => 1, 's' => ['int']]]];
+
+        self::assertTrue(
+            BaselineMatcher::consume(new TestConfig(), $baseline, 'src/A.php', 'PossiblyInvalidReturnType', 'int'),
+        );
+    }
+
     public function testAnEntryOfAPossibleIssueDoesNotCoverTheCertainOne(): void
     {
         $baseline = ['src/A.php' => ['PossiblyInvalidReturnType' => ['o' => 1, 's' => ['int']]]];

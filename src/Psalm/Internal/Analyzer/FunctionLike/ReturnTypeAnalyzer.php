@@ -68,9 +68,12 @@ use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
+use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TVoid;
 use Psalm\Type\Union;
 
 use function array_all;
@@ -885,15 +888,12 @@ final class ReturnTypeAnalyzer
                     );
 
                     if (!$is_in_trait
-                        && ($codebase->shouldFixIssueType(
-                            'InvalidReturnType',
+                        && self::shouldFixIncorrectType(
+                            $codebase,
                             $source->getFilePath(),
                             $suppressed_issues,
-                        ) || ($may_fit && $codebase->shouldFixIssueType(
-                            'PossiblyInvalidReturnType',
-                            $source->getFilePath(),
-                            $suppressed_issues,
-                        )))
+                            $may_fit,
+                        )
                         && self::containsOverrideReturnTypes($codebase, $function_like_storage, $inferred_return_type)
                         && $write_return_type($inferred_return_type)
                     ) {
@@ -1501,8 +1501,32 @@ final class ReturnTypeAnalyzer
     }
 
     /**
-     * Whether no return statement gives a value that never fits the declared type (null and false have their own
-     * issues)
+     * Whether Psalter was asked to fix an incorrect return type. Either issue type asks for the fix of one that may
+     * fit, and suppressing either prevents it.
+     *
+     * @param array<array-key, string> $suppressed_issues
+     */
+    private static function shouldFixIncorrectType(
+        Codebase $codebase,
+        string $file_path,
+        array $suppressed_issues,
+        bool $may_fit,
+    ): bool {
+        $issue_types = $may_fit ? ['InvalidReturnType', 'PossiblyInvalidReturnType'] : ['InvalidReturnType'];
+        $config = $codebase->config;
+
+        return $codebase->alter_code
+            && array_any($issue_types, static fn(string $type): bool => isset($codebase->issues_to_fix[$type]))
+            && array_all(
+                $issue_types,
+                static fn(string $type): bool => !$config->suppressesIssueType($suppressed_issues, $type)
+                    && $config->getReportingLevelForFile($type, $file_path) !== Config::REPORT_SUPPRESS,
+            );
+    }
+
+    /**
+     * Whether no return statement gives a value that never fits the declared type (null, false and an implicit end
+     * have their own issues)
      *
      * @param list<Union> $return_type_parts the types of the return statements
      */
@@ -1514,8 +1538,12 @@ final class ReturnTypeAnalyzer
     ): bool {
         return array_all(
             $return_type_parts,
-            static fn(Union $part): bool => $part->isNull()
-                || $part->isFalse()
+            static fn(Union $part): bool => array_all(
+                $part->getAtomicTypes(),
+                static fn(Atomic $type): bool => $type instanceof TNull
+                    || $type instanceof TFalse
+                    || $type instanceof TVoid,
+            )
                 || UnionTypeComparator::canBeContainedBy(
                     $codebase,
                     TypeExpander::expandUnion(
