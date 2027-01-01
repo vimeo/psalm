@@ -482,82 +482,6 @@ final class MethodMoveTest extends DeferredAnalyzerTestCase
         $namespaces = ['namespace Ns1 {', 'namespace Ns2 {'];
 
         return [
-            'moveAnonymousClassMethodTagAcrossNamespaces' => [
-                'input' => sprintf($anonymous_class_input, '@method D build(D $d)', $qualified_extends),
-                'output' => sprintf($anonymous_class_output, '@method \Ns1\D build(\Ns1\D $d)', $qualified_extends),
-                'migrations' => $move_anonymous_class,
-            ],
-            'moveAnonymousClassMixinTagAcrossNamespaces' => [
-                'input' => sprintf($anonymous_class_input, '@mixin D describes a D', $qualified_extends),
-                'output' => sprintf($anonymous_class_output, '@mixin \Ns1\D describes a D', $qualified_extends),
-                'migrations' => $move_anonymous_class,
-            ],
-            'moveAnonymousClassExtendsTagAcrossNamespaces' => [
-                'input' => sprintf($anonymous_class_input, '@method int flag()', '@extends Box<D>'),
-                'output' => sprintf($anonymous_class_output, '@method int flag()', $qualified_extends),
-                'migrations' => $move_anonymous_class,
-            ],
-            'moveAnonymousClassMethodTagUsingDestinationImport' => [
-                'input' => str_replace('namespace Ns2 {', $target_with_import, sprintf(
-                    $anonymous_class_input,
-                    '@method static ?D create(array<int, D> $ds, string $hint = "D, )") describes D',
-                    $qualified_extends,
-                )),
-                'output' => str_replace('namespace Ns2 {', $target_with_import, sprintf(
-                    $anonymous_class_output,
-                    '@method static ?ImportedD create(array<int, ImportedD> $ds, string $hint = "D, )") describes D',
-                    $qualified_extends,
-                )),
-                'migrations' => $move_anonymous_class,
-            ],
-            'moveAnonymousClassMixinTagPastShadowingImport' => [
-                'input' => str_replace($namespaces, [$source_with_aliased_import, $target_with_shadow], sprintf(
-                    $anonymous_class_input,
-                    '@mixin DType',
-                    $qualified_extends,
-                )),
-                'output' => str_replace($namespaces, [$source_with_aliased_import, $target_with_shadow], sprintf(
-                    $anonymous_class_output,
-                    '@mixin \Ns2\Imported',
-                    $qualified_extends,
-                )),
-                'migrations' => $move_anonymous_class,
-            ],
-            'moveAnonymousClassDocblockWithinNamespace' => [
-                'input' => str_replace('namespace Ns2 {', 'namespace Ns1 {', sprintf(
-                    $anonymous_class_input,
-                    '@method D build(D $d)',
-                    '@extends Box<D>',
-                )),
-                'output' => str_replace(
-                    ['namespace Ns2 {', 'class extends \Ns1\Box {}'],
-                    ['namespace Ns1 {', 'class extends Box {}'],
-                    sprintf($anonymous_class_output, '@method D build(D $d)', '@extends Box<D>'),
-                ),
-                'migrations' => ['Ns1\A::make' => 'Ns1\B::make'],
-            ],
-            'moveAnonymousClassDocblockAndRenameItsReferencedClass' => [
-                'input' => sprintf($anonymous_class_input, '@method D build(D $d)', $qualified_extends),
-                'output' => str_replace('class D {}', 'class Renamed {}', sprintf(
-                    $anonymous_class_output,
-                    '@method \Ns1\Renamed build(\Ns1\Renamed $d)',
-                    '@extends \Ns1\Box<\Ns1\Renamed>',
-                )),
-                'migrations' => $move_anonymous_class + ['Ns1\D' => 'Ns1\Renamed'],
-            ],
-            'moveAnonymousClassDocblockUsingAnAliasForARenamedClass' => [
-                'input' => str_replace('namespace Ns2 {', $target_with_renamed_import, sprintf(
-                    $anonymous_class_input,
-                    '@method D build(D $d)',
-                    $qualified_extends,
-                )),
-                'output' => str_replace(
-                    ['namespace Ns2 {', 'class D {}'],
-                    [$target_with_renamed_import, 'class Renamed {}'],
-                    sprintf($anonymous_class_output, '@method D build(D $d)', '@extends \Ns1\Box<\Ns1\Renamed>'),
-                ),
-                'migrations' => $move_anonymous_class + ['Ns1\D' => 'Ns1\Renamed'],
-            ],
             'moveSimpleStaticMethodWithForeachIterator' => [
                 'input' => '<?php
                     namespace Ns;
@@ -1430,6 +1354,220 @@ public static function bar() : int { return 1; }
                 'migrations' => [
                     'Ns1\A::make' => 'Ns2\B::make',
                 ],
+            ],
+            'moveAnonymousClassMethodTagAcrossNamespaces' => [
+                'input' => sprintf($anonymous_class_input, '@method D build(D $d)', $qualified_extends),
+                'output' => sprintf($anonymous_class_output, '@method \Ns1\D build(\Ns1\D $d)', $qualified_extends),
+                'migrations' => $move_anonymous_class,
+            ],
+            'moveAnonymousClassMixinTagAcrossNamespaces' => [
+                'input' => sprintf($anonymous_class_input, '@mixin D describes a D', $qualified_extends),
+                'output' => sprintf($anonymous_class_output, '@mixin \Ns1\D describes a D', $qualified_extends),
+                'migrations' => $move_anonymous_class,
+            ],
+            'moveAnonymousClassExtendsTagAcrossNamespaces' => [
+                'input' => sprintf($anonymous_class_input, '@method int flag()', '@extends Box<D>'),
+                'output' => sprintf($anonymous_class_output, '@method int flag()', $qualified_extends),
+                'migrations' => $move_anonymous_class,
+            ],
+            'moveAnonymousClassMethodTagUsingDestinationImport' => [
+                'input' => str_replace('namespace Ns2 {', $target_with_import, sprintf(
+                    $anonymous_class_input,
+                    '@method static ?D create(array<int, D> $ds, string $hint = "D, )") describes D',
+                    $qualified_extends,
+                )),
+                'output' => str_replace('namespace Ns2 {', $target_with_import, sprintf(
+                    $anonymous_class_output,
+                    '@method static ?ImportedD create(array<int, ImportedD> $ds, string $hint = "D, )") describes D',
+                    $qualified_extends,
+                )),
+                'migrations' => $move_anonymous_class,
+            ],
+            'moveAnonymousClassMixinTagPastShadowingImport' => [
+                'input' => str_replace($namespaces, [$source_with_aliased_import, $target_with_shadow], sprintf(
+                    $anonymous_class_input,
+                    '@mixin DType',
+                    $qualified_extends,
+                )),
+                'output' => str_replace($namespaces, [$source_with_aliased_import, $target_with_shadow], sprintf(
+                    $anonymous_class_output,
+                    '@mixin \Ns2\Imported',
+                    $qualified_extends,
+                )),
+                'migrations' => $move_anonymous_class,
+            ],
+            'moveAnonymousClassDocblockWithinNamespace' => [
+                'input' => str_replace('namespace Ns2 {', 'namespace Ns1 {', sprintf(
+                    $anonymous_class_input,
+                    '@method D build(D $d)',
+                    '@extends Box<D>',
+                )),
+                'output' => str_replace(
+                    ['namespace Ns2 {', 'class extends \Ns1\Box {}'],
+                    ['namespace Ns1 {', 'class extends Box {}'],
+                    sprintf($anonymous_class_output, '@method D build(D $d)', '@extends Box<D>'),
+                ),
+                'migrations' => ['Ns1\A::make' => 'Ns1\B::make'],
+            ],
+            'moveAnonymousClassDocblockAndRenameItsReferencedClass' => [
+                'input' => sprintf($anonymous_class_input, '@method D build(D $d)', $qualified_extends),
+                'output' => str_replace('class D {}', 'class Renamed {}', sprintf(
+                    $anonymous_class_output,
+                    '@method \Ns1\Renamed build(\Ns1\Renamed $d)',
+                    '@extends \Ns1\Box<\Ns1\Renamed>',
+                )),
+                'migrations' => $move_anonymous_class + ['Ns1\D' => 'Ns1\Renamed'],
+            ],
+            'moveAnonymousClassDocblockUsingAnAliasForARenamedClass' => [
+                'input' => str_replace('namespace Ns2 {', $target_with_renamed_import, sprintf(
+                    $anonymous_class_input,
+                    '@method D build(D $d)',
+                    $qualified_extends,
+                )),
+                'output' => str_replace(
+                    ['namespace Ns2 {', 'class D {}'],
+                    [$target_with_renamed_import, 'class Renamed {}'],
+                    sprintf($anonymous_class_output, '@method D build(D $d)', '@extends \Ns1\Box<\Ns1\Renamed>'),
+                ),
+                'migrations' => $move_anonymous_class + ['Ns1\D' => 'Ns1\Renamed'],
+            ],
+            'moveAnonymousClassMethodTagWithIntegerRangeBounds' => [
+                'input' => str_replace(
+                    'class D {}',
+                    "class D {}\n                        class Min {}\n                        class Max {}",
+                    sprintf(
+                        $anonymous_class_input,
+                        '@method list<int<min, 0>> build(integer<1, max> $n, min $lower, Max $upper)',
+                        $qualified_extends,
+                    ),
+                ),
+                'output' => str_replace(
+                    'class D {}',
+                    "class D {}\n                        class Min {}\n                        class Max {}",
+                    sprintf(
+                        $anonymous_class_output,
+                        '@method list<int<min, 0>> build(integer<1, max> $n, \Ns1\min $lower, \Ns1\Max $upper)',
+                        $qualified_extends,
+                    ),
+                ),
+                'migrations' => $move_anonymous_class,
+            ],
+            'moveAnonymousClassMethodTagWithConditionalTypes' => [
+                'input' => str_replace(
+                    'class D {}',
+                    "class D {}\n                        class Is {}\n                        class Not {}",
+                    sprintf(
+                        $anonymous_class_input,
+                        '@method ($value is' . "\n                                     * "
+                            . 'not D ? Is : Not) build(D $value)',
+                        '@method ($value is D ? Not : Is) choose(D $value)',
+                    ),
+                ),
+                'output' => str_replace(
+                    'class D {}',
+                    "class D {}\n                        class Is {}\n                        class Not {}",
+                    sprintf(
+                        $anonymous_class_output,
+                        '@method ($value is' . "\n                                     * "
+                            . 'not \Ns1\D ? \Ns1\Is : \Ns1\Not) build(\Ns1\D $value)',
+                        '@method ($value is \Ns1\D ? \Ns1\Not : \Ns1\Is) choose(\Ns1\D $value)',
+                    ),
+                ),
+                'migrations' => $move_anonymous_class,
+            ],
+            'moveAnonymousClassDocblockAndItsReferencedNamespace' => [
+                'input' => '<?php
+                    namespace Ns1 {
+                        class D {}
+
+                        class A {
+                            public static function make(): object {
+                                return new
+                                    /**
+                                     * @mixin D
+                                     * @method \Ns1\D build(D $d, OtherFile $f, OtherBlock $b)
+                                     */
+                                    class {};
+                            }
+                        }
+                    }
+
+                    namespace Ns1 {
+                        class OtherBlock {}
+                    }
+
+                    namespace Ns2 {
+                        class B {
+                            const X = 1;
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Ns2 {
+                        class D {}
+
+                        class A {
+
+                        }
+                    }
+
+                    namespace Ns1 {
+                        class OtherBlock {}
+                    }
+
+                    namespace Ns2 {
+                        class B {
+                            const X = 1;
+
+                            public static function make(): object {
+                                return new
+                                    /**
+                                     * @mixin D
+                                     * @method \Ns2\D build(D $d, \Ns1\OtherFile $f, \Ns1\OtherBlock $b)
+                                     */
+                                    class {};
+                            }
+                        }
+                    }',
+                'migrations' => $move_anonymous_class + ['Ns1\A' => 'Ns2\A'],
+                'other_files' => ['otherfile.php' => '<?php namespace Ns1; class OtherFile {}'],
+            ],
+            'moveAnonymousClassDocblockWithinItsMovedNamespaceBlock' => [
+                'input' => '<?php
+                    namespace Ns1 {
+                        class D {}
+
+                        class A {
+                            public static function make(): object {
+                                return new
+                                    /** @method D build(\Ns1\D $d, OtherFile $f) */
+                                    class {};
+                            }
+                        }
+
+                        class B {
+                            const X = 1;
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Ns2 {
+                        class D {}
+
+                        class A {
+
+                        }
+
+                        class B {
+                            const X = 1;
+
+                            public static function make(): object {
+                                return new
+                                    /** @method D build(\Ns2\D $d, \Ns1\OtherFile $f) */
+                                    class {};
+                            }
+                        }
+                    }',
+                'migrations' => ['Ns1\A::make' => 'Ns1\B::make', 'Ns1\A' => 'Ns2\A'],
+                'other_files' => ['otherfile.php' => '<?php namespace Ns1; class OtherFile {}'],
             ],
             'moveStaticMethodWithAnAnonymousClassAndAnEmptyTemplateAcrossNamespaces' => [
                 'input' => '<?php

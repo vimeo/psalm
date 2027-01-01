@@ -32,6 +32,7 @@ use function array_keys;
 use function array_pop;
 use function end;
 use function explode;
+use function implode;
 use function in_array;
 use function preg_match;
 use function preg_match_all;
@@ -74,6 +75,13 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
 
     private const QUOTED = '\'(?:[^\'\\\\]|\\\\.)*\'|"(?:[^"\\\\]|\\\\.)*"';
 
+    private const TYPE_SPACE = '(?:\n[ \t]*\*|\s)';
+
+    private const INT_RANGE = '(?<![\w\x80-\xff\\\\$-])(?:(?i:int)|integer)' . self::TYPE_SPACE . '*<[^<>,]+,[^<>]+>';
+
+    private const CONDITIONAL_OPERATOR = '(?<=[\w\x80-\xff)\]>])' . self::TYPE_SPACE
+        . '+is(?:' . self::TYPE_SPACE . '+not)?(?=' . self::TYPE_SPACE . ')';
+
     /** @var list<?string> the named class-likes around the node, null if there is none */
     private array $class_names = [];
 
@@ -110,12 +118,24 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
         Doc $docblock,
         string $destination_class,
     ): void {
-        $aliases = $codebase->classlike_storage_provider->get($destination_class)->aliases;
+        $destination_storage = $codebase->classlike_storage_provider->get($destination_class);
+        $aliases = $destination_storage->aliases;
         if ($aliases === null) {
             return;
         }
 
         $migrator = new self($codebase, $source);
+        if ($codebase->classes_to_move !== []) {
+            [$outer_class] = $codebase->classlikes->getCodeAroundAnonymousClasses($source, null);
+            $migrator->class_names = [$outer_class];
+
+            $namespace = $migrator->getMovedNamespace($destination_storage);
+            if ($namespace !== null) {
+                $aliases = clone $aliases;
+                $aliases->namespace = $namespace;
+            }
+        }
+
         $migrator->destination_aliases = $aliases;
         $migrator->type_names = [self::getTemplateNames($docblock) + ($migrator->type_names[0] ?? [])];
         $parsed = DocComment::parsePreservingLength($docblock, true);
@@ -443,7 +463,8 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
         $type = self::blankComments($type);
 
         preg_match_all(
-            '~' . self::QUOTED . '|(?<![\w\x80-\xff\\\\$-])(?<!::)(' . self::NAME . ')(?![\w\x80-\xff\\\\-]|\s*\()~',
+            '~' . self::QUOTED . '|' . self::INT_RANGE . '|' . self::CONDITIONAL_OPERATOR
+                . '|(?<![\w\x80-\xff\\\\$-])(?<!::)(' . self::NAME . ')(?![\w\x80-\xff\\\\-]|\s*\()~',
             $type,
             $matches,
             PREG_OFFSET_CAPTURE | PREG_SET_ORDER,
@@ -482,14 +503,21 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
         $new_fq_class_name = $this->codebase->class_transforms[strtolower($fq_class_name)] ?? null;
 
         // The move pass visits type positions only. An anonymous class may know an alias without its written case.
-        if ($this->destination_aliases === null
-            && (($may_be_text && !$this->isWrittenLike($name, $storage->name))
-                || ($new_fq_class_name === null && $this->isMovedWithItsFile($storage)))
-        ) {
+        if ($this->destination_aliases === null && $may_be_text && !$this->isWrittenLike($name, $storage->name)) {
             return;
         }
 
         $move_and_rename = $this->destination_aliases !== null && $new_fq_class_name !== null;
+
+        if ($new_fq_class_name === null && ($namespace = $this->getMovedNamespace($storage)) !== null) {
+            if ($this->destination_aliases === null) {
+                return;
+            }
+
+            $short_name = ClassLikes::getShortName($fq_class_name);
+            $new_fq_class_name = $namespace === '' ? $short_name : $namespace . '\\' . $short_name;
+        }
+
         $new_fq_class_name ??= $fq_class_name;
 
         if (str_starts_with($name, '\\')) {
@@ -564,25 +592,28 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
     }
 
     /**
-     * Whether the namespace that the class around the node declares, which its move renames, is the one of $storage too
+     * The new namespace of $storage when moving the enclosing class also moves it
      *
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    private function isMovedWithItsFile(ClassLikeStorage $storage): bool
+    private function getMovedNamespace(ClassLikeStorage $storage): ?string
     {
         $class_name = end($this->class_names);
+        if ($class_name === false || $class_name === null) {
+            return null;
+        }
 
-        if ($class_name === false
-            || $class_name === null
-            || !isset($this->codebase->classes_to_move[strtolower($class_name)])
-        ) {
-            return false;
+        $destination = $this->codebase->classes_to_move[strtolower($class_name)] ?? null;
+        if ($destination === null) {
+            return null;
         }
 
         $class_storage = $this->codebase->classlike_storage_provider->get($class_name);
 
         return $storage->location?->file_path === $class_storage->location?->file_path
             && $storage->namespace_name_location?->raw_file_start
-                === $class_storage->namespace_name_location?->raw_file_start;
+                === $class_storage->namespace_name_location?->raw_file_start
+            ? implode('\\', explode('\\', $destination, -1))
+            : null;
     }
 }
