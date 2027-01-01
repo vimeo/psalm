@@ -250,8 +250,12 @@ final class ShallowThenDeepScanTest extends TestCase
      * with the autoload files, as without a cache
      */
     #[DataProvider('provideMethodsOfTheClassAnAutoloadFileNames')]
-    public function testShallowScanOfADeepStorageLeavesOutTheBodies(string $method, string $declaration, string $usage): void
-    {
+    public function testShallowScanOfADeepStorageLeavesOutTheBodies(
+        string $method,
+        string $declaration,
+        string $usage,
+        bool $is_cached = true,
+    ): void {
         $directory = (string) realpath(sys_get_temp_dir()) . DIRECTORY_SEPARATOR . uniqid('psalm-deep-then-shallow-', true);
         // the autoloader runs in the process of the tests: one function for each case
         $function = 'psalm_test_app_' . hash('xxh32', $method);
@@ -276,8 +280,17 @@ final class ShallowThenDeepScanTest extends TestCase
                 ['PsalmTestApp' => $directory . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'App.php'],
             );
             $issues = $this->analyze($config, $providers);
+            $app = $directory . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'App.php';
+            $deep_storage = $providers->file_storage_provider->cache?->getLatestFromCache($app, $files['src/App.php']);
 
             self::assertSame($issues, $this->analyze($config, $providers));
+            self::assertSame(
+                $is_cached,
+                $deep_storage === $providers->file_storage_provider->cache?->getLatestFromCache(
+                    $app,
+                    $files['src/App.php'],
+                ),
+            );
         } finally {
             foreach ($files as $name => $_) {
                 unlink($directory . '/' . $name);
@@ -289,7 +302,7 @@ final class ShallowThenDeepScanTest extends TestCase
     }
 
     /**
-     * @return iterable<string, array{string, string, string}>
+     * @return iterable<string, array{0: string, 1: string, 2: string, 3?: bool}>
      * @psalm-pure
      */
     public static function provideMethodsOfTheClassAnAutoloadFileNames(): iterable
@@ -303,6 +316,7 @@ final class ShallowThenDeepScanTest extends TestCase
             'public function boot(): void { function psalm_test_helper(int $i): string { return (string) $i; } }',
             '<?php',
             '<?php echo psalm_test_helper(1);',
+            false,
         ];
         yield 'class' => [
             'public function get(mixed $value): bool { return $value instanceof ArrayObject; }',

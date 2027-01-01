@@ -96,6 +96,7 @@ final class StorageHasher
     private const IGNORED_OF_FILES = [
         'referenced_classlikes' => true,
         'referenced_extensions' => true,
+        'references_of_bodies' => true,
         'classlikes_queued_by_plugins' => true,
         'required_by_file_paths' => true,
         'string_starts' => true,
