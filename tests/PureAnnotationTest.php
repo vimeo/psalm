@@ -183,6 +183,34 @@ final class PureAnnotationTest extends TestCase
                         return $c;
                     }',
             ],
+            'propertiesOfAnObjectWithoutAClassThatTheFunctionCreatesAreFreeToAccess' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function created(): int {
+                        $o = new stdClass();
+                        $o->n = 1;
+                        return (int) $o->n;
+                    }
+
+                    /** @psalm-pure */
+                    function cast(): int {
+                        $o = (object) ["n" => 1];
+                        $o->n = 2;
+                        return $o->n;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param array<string, int> $a
+                     */
+                    function castOfAnArray(array $a): bool {
+                        $o = (object) $a;
+                        return isset($o->n);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantCast'],
+                'php_version' => '8.0',
+            ],
             'varDocblockOnAssignmentKeepsTheFreshnessOfANewObject' => [
                 'code' => '<?php
                     /**
@@ -2023,6 +2051,72 @@ final class PureAnnotationTest extends TestCase
                         }
                     }',
                 'error_message' => 'ImpurePropertyFetch',
+            ],
+            'fetchOfAPropertyOfAStdClassIsNotPure' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function dynamic(stdClass $o): string {
+                        return (string) $o->n;
+                    }',
+                'error_message' => 'ImpurePropertyFetch',
+            ],
+            'fetchOfAPropertyOfAnObjectIsNotPure' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function untyped(object $o): string {
+                        return (string) $o->n;
+                    }',
+                'error_message' => 'ImpurePropertyFetch',
+            ],
+            'fetchOfAPropertyOfAnObjectShapeIsNotPure' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-pure
+                     * @param object{n: int} $o
+                     */
+                    function shape(object $o): int {
+                        return $o->n;
+                    }',
+                'error_message' => 'ImpurePropertyFetch',
+            ],
+            'fetchOfAPropertyOfMixedIsNotPure' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function f(mixed $o): string {
+                        /** @psalm-suppress MixedPropertyFetch */
+                        return (string) $o->n;
+                    }',
+                'error_message' => 'ImpurePropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'issetOfAPropertyOfAStdClassIsNotPure' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function f(stdClass $o): bool {
+                        return isset($o->n);
+                    }',
+                'error_message' => 'ImpurePropertyFetch',
+            ],
+            'unsetOfAPropertyOfAStdClassIsNotPure' => [
+                'code' => '<?php
+                    /** @psalm-mutation-free */
+                    function f(stdClass $o): stdClass {
+                        unset($o->n);
+                        return $o;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+            ],
+            'fetchOfAPropertyOfAnObjectCastToAnObjectIsNotPure' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function f(stdClass|array $p): mixed {
+                        $o = (object) $p;
+                        return $o->n;
+                    }',
+                'error_message' => 'ImpurePropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'fetchOfAPropertyTagOfAnArrayObjectIsNotPure' => [
                 'code' => '<?php
