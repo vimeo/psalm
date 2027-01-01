@@ -733,6 +733,23 @@ final class MissingPropertyTypeTest extends FileManipulationTestCase
                             echo $this->title === null ? "first" : "";
                         }
                     }
+                    class Invoice {
+                        private $total;
+
+                        public function __construct(bool $is_set) {
+                            if ($is_set) {
+                                $this->total = 1;
+                                $this->log();
+                            }
+
+                            $this->log();
+                            $this->total = 2;
+                        }
+
+                        public function log(): void {
+                            echo $this->total === null ? "first" : "";
+                        }
+                    }
                     class Command {
                         private $name = "";
 
@@ -815,6 +832,23 @@ final class MissingPropertyTypeTest extends FileManipulationTestCase
 
                         public function log(): void {
                             echo $this->title === null ? "first" : "";
+                        }
+                    }
+                    class Invoice {
+                        private ?int $total = null;
+
+                        public function __construct(bool $is_set) {
+                            if ($is_set) {
+                                $this->total = 1;
+                                $this->log();
+                            }
+
+                            $this->log();
+                            $this->total = 2;
+                        }
+
+                        public function log(): void {
+                            echo $this->total === null ? "first" : "";
                         }
                     }
                     class Command {
