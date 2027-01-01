@@ -107,7 +107,7 @@ final class ComposerLockTest extends TestCase
             'packages' => [$nonPlugin],
             'packages-dev' => [$nonPlugin],
         ])]);
-        $this->assertEmpty($lock->getPlugins());
+        $this->assertCount(0, $lock->getPlugins());
     }
 
     #[Test]

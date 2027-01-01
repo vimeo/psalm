@@ -152,6 +152,38 @@ final class KeyOfArrayTest extends TestCase
                     A::orLiterals("adams");
                 ',
             ],
+            'keyOfWildcardOfArrayConstants' => [
+                'code' => '<?php
+                    final class S {
+                        const M_ONE = ["c" => 1];
+                        const M_TWO = ["d" => 2];
+
+                        /** @param key-of<self::M_*> $k */
+                        public function keys(string $k): void {
+                            echo $k;
+                        }
+                    }
+
+                    (new S())->keys("c");
+                    (new S())->keys("d");
+                ',
+            ],
+            'keyOfUnionOfArrayConstants' => [
+                'code' => '<?php
+                    final class S {
+                        const ONE = ["c" => 1];
+                        const TWO = ["d" => 2];
+
+                        /** @param key-of<self::ONE|self::TWO> $k */
+                        public function keys(string $k): void {
+                            echo $k;
+                        }
+                    }
+
+                    (new S())->keys("c");
+                    (new S())->keys("d");
+                ',
+            ],
             'keyOfAsArray' => [
                 'code' => '<?php
                     class A {

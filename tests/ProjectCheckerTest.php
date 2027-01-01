@@ -31,25 +31,34 @@ use Psalm\Tests\Config\Plugin\ReportabilityExpandingHook;
 use Psalm\Tests\Internal\Provider\ProjectCacheProvider;
 use Psalm\Tests\LanguageServer\MockProtocolStream;
 use Psalm\Tests\Progress\EchoProgress;
+use Psalm\Tests\fixtures\ScanHookAndAutoloadFiles\ReachableFromAutoloadFile;
+use Psalm\Tests\fixtures\ScanHookAndAutoloadFiles\ScanHookPlugin;
 use Psalm\Type\Union;
 
 use function array_map;
-use function get_class;
+use function explode;
+use function file_put_contents;
 use function getcwd;
 use function ksort;
 use function microtime;
+use function mkdir;
 use function ob_end_clean;
 use function ob_get_clean;
 use function ob_start;
 use function realpath;
+use function rmdir;
 use function sort;
 use function str_replace;
+use function strlen;
+use function sys_get_temp_dir;
+use function uniqid;
+use function unlink;
 
 use const DIRECTORY_SEPARATOR;
 
 final class ProjectCheckerTest extends DeferredAnalyzerTestCase
 {
-    private const AUTOLOAD_FILE_CLASS = 'Psalm\Tests\fixtures\ScanHookAndAutoloadFiles\ReachableFromAutoloadFile';
+    private const AUTOLOAD_FILE_CLASS = ReachableFromAutoloadFile::class;
 
     protected ProjectAnalyzer $project_analyzer;
 
@@ -108,7 +117,7 @@ final class ProjectCheckerTest extends DeferredAnalyzerTestCase
                     <directory name="tests/fixtures/DummyProject" />
                 </projectFiles>
                 <plugins>
-                    <pluginClass class="Psalm\Tests\fixtures\ScanHookAndAutoloadFiles\ScanHookPlugin" />
+                    <pluginClass class="' . ScanHookPlugin::class . '" />
                 </plugins>
             </psalm>',
         );
@@ -135,7 +144,7 @@ final class ProjectCheckerTest extends DeferredAnalyzerTestCase
     {
         return new Providers(
             $this->file_provider,
-            new ParserCacheProvider($config, '', CacheMode::Memory),
+            new ParserCacheProvider($config, CacheMode::Memory),
             new FileStorageCacheProvider($config, '', CacheMode::Memory),
             new ClassLikeStorageCacheProvider($config, '', CacheMode::Memory),
             new FileReferenceCacheProvider($config, '', CacheMode::Memory),
@@ -197,6 +206,47 @@ final class ProjectCheckerTest extends DeferredAnalyzerTestCase
         yield 'checkDir' => ['checkDir'];
         yield 'checkFile' => ['checkFile'];
         yield 'serverMode' => ['serverMode'];
+    }
+
+    public function testServerModeScansTheProjectFilesListedByName(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(Config::loadFromXML(
+            (string) getcwd(),
+            '<psalm>
+                <projectFiles>
+                    <directory name="tests/fixtures/DummyProject" />
+                    <file name="tests/fixtures/stubs_directory/nested/two.php" />
+                </projectFiles>
+            </psalm>',
+        ), false);
+        $codebase = $this->project_analyzer->getCodebase();
+
+        $this->project_analyzer->serverMode();
+        $codebase->scanFiles();
+
+        $scanned_files = $codebase->scanner->getScannedFiles();
+        $this->assertTrue($scanned_files[self::fixturePath('stubs_directory/nested/two.php')] ?? null);
+        $this->assertTrue($scanned_files[self::fixturePath('DummyProject/Bar.php')] ?? null);
+    }
+
+    public function testServerModeLoadsThePreloadedStubs(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(Config::loadFromXML(
+            (string) getcwd(),
+            '<psalm>
+                <projectFiles>
+                    <directory name="tests/fixtures/DummyProject" />
+                </projectFiles>
+                <stubs>
+                    <file name="tests/fixtures/stubs_directory/one.phpstub" preloadClasses="true" />
+                </stubs>
+            </psalm>',
+        ), false);
+        $codebase = $this->project_analyzer->getCodebase();
+
+        $this->project_analyzer->serverMode();
+
+        $this->assertTrue($codebase->functions->hasStubbedFunction('stub_directory_one'));
     }
 
     public function testFullRunDoesNotDependOnWhichRunWroteTheCache(): void
@@ -747,7 +797,7 @@ function checkDirRegression(): int
                     <directory name="tests/fixtures/DummyProject" />
                 </projectFiles>
                 <plugins>
-                    <pluginClass class="Psalm\Tests\fixtures\ScanHookAndAutoloadFiles\ScanHookPlugin" />
+                    <pluginClass class="' . ScanHookPlugin::class . '" />
                     <plugin filename="examples/plugins/StringChecker.php" />
                 </plugins>
             </psalm>',
@@ -780,6 +830,54 @@ function checkDirRegression(): int
         );
     }
 
+    public function testCheckListsOnlyUnknownRequiredExtensionsAsUnsupported(): void
+    {
+        $directory = sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid('psalm-extensions-', true);
+        mkdir($directory);
+        file_put_contents($directory . DIRECTORY_SEPARATOR . 'composer.json', '{
+            "require": {
+                "php": "^8.1",
+                "ext-bz2": "*",
+                "ext-fileinfo": "*",
+                "ext-foo": "*",
+                "ext-mbstring": "*",
+                "ext-mysqlnd": "*",
+                "ext-odbc": "*",
+                "ext-opcache": "*",
+                "ext-pdo_oci": "*",
+                "ext-PDO_SQLite": "*",
+                "ext-redis": "*",
+                "ext-zend-opcache": "*"
+            }
+        }');
+        file_put_contents($directory . DIRECTORY_SEPARATOR . 'a.php', '<?php');
+
+        try {
+            $config = Config::loadFromXML(
+                $directory,
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="." />
+                    </projectFiles>
+                </psalm>',
+            );
+            $this->project_analyzer = $this->getProjectAnalyzerWithConfig($config);
+            $this->project_analyzer->setPhpVersion('8.1', 'tests');
+            $this->project_analyzer->progress = new EchoProgress();
+
+            ob_start();
+            $this->project_analyzer->check($directory);
+            $output = str_replace("\r\n", "\n", (string) ob_get_clean());
+        } finally {
+            unlink($directory . DIRECTORY_SEPARATOR . 'a.php');
+            unlink($directory . DIRECTORY_SEPARATOR . 'composer.json');
+            rmdir($directory);
+        }
+
+        $this->assertStringContainsString("\nEnabled extensions: redis\nUnsupported extensions: foo\n", $output);
+    }
+
     #[DataProvider('entryPointProvider')]
     public function testAfterCodebasePopulatedIsInvoked(string $entry_point): void
     {
@@ -789,7 +887,7 @@ function checkDirRegression(): int
             /**
              * @return void
              * @phpcsSuppress SlevomatCodingStandard.TypeHints.ReturnTypeHint
-             * @psalm-external-mutation-free
+             * @psalm-capabilities write-globals
              */
             #[Override]
             public static function afterCodebasePopulated(AfterCodebasePopulatedEvent $event)
@@ -810,7 +908,7 @@ function checkDirRegression(): int
             ),
         );
 
-        $hook_class = get_class($hook);
+        $hook_class = $hook::class;
 
         $this->project_analyzer->getCodebase()->config->eventDispatcher->after_codebase_populated[] = $hook_class;
         $hook::$called = false;
@@ -855,7 +953,7 @@ function checkDirRegression(): int
             ),
         );
 
-        $this->assertNotNull($this->project_analyzer->stdout_report_options);
+        $this->assertInstanceOf(ReportOptions::class, $this->project_analyzer->stdout_report_options);
 
         $this->project_analyzer->stdout_report_options->format = Report::TYPE_JSON;
 
@@ -899,7 +997,7 @@ function checkDirRegression(): int
             ),
         );
 
-        $this->assertNotNull($this->project_analyzer->stdout_report_options);
+        $this->assertInstanceOf(ReportOptions::class, $this->project_analyzer->stdout_report_options);
 
         $this->project_analyzer->stdout_report_options->format = Report::TYPE_JSON;
 
@@ -1087,6 +1185,47 @@ final class Bat
         $this->assertSame($fixable_before + 1, IssueBuffer::getFixableIssues()['MissingParamType'] ?? 0);
     }
 
+    public function testAnAnalysisReportsIssuesAfterOneCrashedInALoop(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerForParamTypeInference();
+        IssueBuffer::startUnrepeatedRecording();
+        IssueBuffer::startRecording();
+
+        $this->project_analyzer->check('tests/fixtures/DummyProject');
+
+        $this->assertNotSame([], IssueBuffer::getIssuesData());
+    }
+
+    public function testASuppressedMissingParamTypeIsNotCountedAsFixable(): void
+    {
+        $this->file_provider->registerFile(
+            self::fixturePath('DummyProject/SuppressedTarget.php'),
+            '<?php
+
+namespace Vimeo\Test\DummyProject;
+
+final class SuppressedTarget
+{
+    /** @psalm-suppress MissingParamType */
+    public function suppressed($a): void {}
+
+    public function reported($a): void {}
+}
+
+function callSuppressedTarget(SuppressedTarget $target): void
+{
+    $target->suppressed("hello");
+    $target->reported("hello");
+}
+',
+        );
+        $this->project_analyzer = $this->createParamTypeInferenceProjectAnalyzer();
+
+        $this->project_analyzer->check('tests/fixtures/DummyProject');
+
+        $this->assertSame(1, IssueBuffer::getFixableIssues()['MissingParamType'] ?? 0);
+    }
+
     /**
      * A plugin hook can make a file of the project directories reportable (an include that the project files don't
      * list: LateTarget.inc) before or while the analysis runs, in the main process or in a worker. Which arguments
@@ -1167,7 +1306,7 @@ function callAfterTheExpansion(LateTarget $target): void
         $codebase = $this->project_analyzer->getCodebase();
         $codebase->scanner->addFilesToDeepScan([$late_file => $late_file]);
         $this->project_analyzer->getConfig()->eventDispatcher->registerClass(ReportabilityExpandingHook::class);
-        $fixable_before = IssueBuffer::getFixableIssues()['MissingParamType'] ?? 0;
+        $this->addMissingParamTypes($late_file);
 
         ReportabilityExpandingHook::$enabled = true;
         ReportabilityExpandingHook::$api = $api;
@@ -1182,8 +1321,41 @@ function callAfterTheExpansion(LateTarget $target): void
 
         return [
             $codebase->analyzer->possible_method_param_types,
-            (IssueBuffer::getFixableIssues()['MissingParamType'] ?? 0) - $fixable_before,
+            IssueBuffer::getFixableIssues()['MissingParamType'] ?? 0,
         ];
+    }
+
+    /**
+     * Adds the issues that the analysis of the file reports, for the types inferred for them to mark as fixable
+     */
+    private function addMissingParamTypes(string $file_path): void
+    {
+        $issues = [];
+        $from = 0;
+
+        foreach (explode('$a', $this->file_provider->getContents($file_path), -1) as $index => $code_before) {
+            $from += strlen($code_before);
+            $issues[] = new IssueData(
+                IssueData::SEVERITY_ERROR,
+                $index,
+                $index,
+                'MissingParamType',
+                'Parameter $a has no provided type',
+                'LateTarget.inc',
+                $file_path,
+                '',
+                '$a',
+                $from,
+                $from + strlen('$a'),
+                $from,
+                $from + strlen('$a'),
+                1,
+                1,
+            );
+            $from += strlen('$a');
+        }
+
+        IssueBuffer::addIssues([$file_path => $issues]);
     }
 
     public function testCheckPathsRecordsParamTypesOnlyOfMethodsTheReaderCanUse(): void

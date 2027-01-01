@@ -26,12 +26,12 @@ use function usleep;
  * @internal
  * @implements Task<string, void, void>
  */
-final class FirstOneFinishesTask implements Task
+final readonly class FirstOneFinishesTask implements Task
 {
     public function __construct(
-        private readonly string $dir,
-        private readonly int $workers,
-        private readonly bool $first_fails = false,
+        private string $dir,
+        private int $workers,
+        private bool $first_fails = false,
     ) {
     }
 

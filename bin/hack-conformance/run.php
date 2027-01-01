@@ -72,7 +72,7 @@ if ($reason !== null) {
 $results = hc_run($root, $image, $expected);
 
 $fail = 0;
-$pad = max(array_map('strlen', array_keys($expected)));
+$pad = max(array_map(strlen(...), array_keys($expected)));
 printf("HHVM image: %s\n\n", $image);
 foreach ($results as $name => $r) {
     $ok = $r['actual'] === $r['expect'];

@@ -4,19 +4,20 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Analyzer\Statements\Expression\Call;
 
+use PhpParser\Node\Expr\CallLike;
 use Psalm\Internal\Type\TemplateResult;
-use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type;
-use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Union;
 
 /**
  * @internal
  * @psalm-immutable
+ * @psalm-import-type CapabilitySet from Capabilities
  */
-final class HighOrderFunctionArgInfo
+final readonly class HighOrderFunctionArgInfo
 {
     public const TYPE_FIRST_CLASS_CALLABLE = 'first-class-callable';
     public const TYPE_CLASS_CALLABLE = 'class-callable';
@@ -24,16 +25,55 @@ final class HighOrderFunctionArgInfo
     public const TYPE_CALLABLE = 'callable';
 
     /**
-     * @psalm-param HighOrderFunctionArgInfo::TYPE_* $type
+     * @param self::TYPE_* $type
+     * @param array<string, array<string, Union>> $template_types those the call infers
      * @param ?non-empty-lowercase-string $callable_id the function or the declaring method called
+     * @param bool $is_analysed_alone whether the call doesn't help to analyse the argument: the constructor of the new
+     *     object is inherited, and names the templates of the class or trait that declares it
      * @psalm-mutation-free
      */
     public function __construct(
-        private readonly string $type,
-        private readonly FunctionLikeStorage $function_storage,
-        private readonly ?ClassLikeStorage $class_storage = null,
-        private readonly ?string $callable_id = null,
+        private string $type,
+        private Union $function_type,
+        private array $template_types,
+        private ?string $callable_id = null,
+        public bool $is_analysed_alone = false,
     ) {
+    }
+
+    /**
+     * A call, for what it returns, or a first-class callable (`f(...)`), for what it names
+     *
+     * @param ?non-empty-lowercase-string $callable_id
+     * @param CapabilitySet|null $capabilities those of the function, if its storage doesn't tell them
+     * @psalm-mutation-free
+     */
+    public static function fromCall(
+        CallLike $call,
+        FunctionLikeStorage $storage,
+        ?string $callable_id = null,
+        ?int $capabilities = null,
+    ): self {
+        return $call->isFirstClassCallable()
+            ? new self(
+                self::TYPE_FIRST_CLASS_CALLABLE,
+                new Union([
+                    new TClosure(
+                        $storage->params,
+                        $storage->return_type,
+                        $capabilities ?? $storage->getWorstCaseCapabilities(),
+                        callable_id: $callable_id,
+                    ),
+                ]),
+                $storage->template_types ?? [],
+                $callable_id,
+            )
+            : new self(
+                self::TYPE_CALLABLE,
+                $storage->return_type ?? Type::getMixed(),
+                $storage->template_types ?? [],
+                $callable_id,
+            );
     }
 
     /**
@@ -41,11 +81,7 @@ final class HighOrderFunctionArgInfo
      */
     public function getTemplates(): TemplateResult
     {
-        $templates = $this->class_storage
-            ? [...$this->function_storage->template_types ?? [], ...$this->class_storage->template_types ?? []]
-            : $this->function_storage->template_types ?? [];
-
-        return new TemplateResult($templates, []);
+        return new TemplateResult($this->template_types, []);
     }
 
     public function getType(): string
@@ -67,24 +103,6 @@ final class HighOrderFunctionArgInfo
      */
     public function getFunctionType(): Union
     {
-        return match ($this->type) {
-            self::TYPE_FIRST_CLASS_CALLABLE => new Union([
-                new TClosure(
-                    $this->function_storage->params,
-                    $this->function_storage->return_type,
-                    $this->function_storage->capabilities,
-                    callable_id: $this->callable_id,
-                ),
-            ]),
-            self::TYPE_STRING_CALLABLE, self::TYPE_CLASS_CALLABLE => new Union([
-                new TCallable(
-                    $this->function_storage->params,
-                    $this->function_storage->return_type,
-                    $this->function_storage->capabilities,
-                    callable_id: $this->callable_id,
-                ),
-            ]),
-            default => $this->function_storage->return_type ?? Type::getMixed(),
-        };
+        return $this->function_type;
     }
 }

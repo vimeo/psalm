@@ -4,60 +4,45 @@ declare(strict_types=1);
 
 namespace Psalm\Tests\Internal;
 
-use LanguageServerProtocol\ClientInfo;
-use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use Psalm\Internal\Preloader;
-use Psalm\Tests\Progress\EchoProgress;
+use Psalm\Internal\PreloaderList;
+use Psalm\Progress\VoidProgress;
 
 use function class_exists;
-use function ob_end_clean;
-use function ob_get_clean;
-use function ob_start;
+use function interface_exists;
+use function trait_exists;
 
 final class PreloaderTest extends TestCase
 {
     // Preloader remembers that it ran, in a static property
     #[RunInSeparateProcess]
-    public function testPreloadingPrintsASingleLine(): void
+    public function testLoadsTheClasses(): void
     {
-        ob_start();
-        Preloader::preload(2, 2, new EchoProgress());
-        $output = (string) ob_get_clean();
+        // the list is generated, so the test takes the first class of it that is not loaded yet
+        $unloaded = null;
 
-        $this->assertMatchesRegularExpression('/^Preloading took \d+(\.\d+)? seconds\.\n\n$/', $output);
+        foreach (PreloaderList::CLASSES as $class) {
+            if (!self::isLoaded($class)) {
+                $unloaded = $class;
+
+                break;
+            }
+        }
+
+        $this->assertNotNull($unloaded);
+
+        Preloader::preload(new VoidProgress());
+
+        $this->assertTrue(self::isLoaded($unloaded));
     }
 
     /**
      * @psalm-pure
-     * @return iterable<string, array{int, int}>
      */
-    public static function providerForkingThreads(): iterable
+    private static function isLoaded(string $class): bool
     {
-        yield 'only the scan forks' => [1, 2];
-        yield 'only the analysis forks' => [2, 1];
-    }
-
-    #[RunInSeparateProcess]
-    #[DataProvider('providerForkingThreads')]
-    public function testPreloadsWhenAPoolForks(int $threads, int $scan_threads): void
-    {
-        ob_start();
-        Preloader::preload($threads, $scan_threads, new EchoProgress());
-        ob_end_clean();
-
-        $this->assertTrue(class_exists(ClientInfo::class, false));
-    }
-
-    #[RunInSeparateProcess]
-    public function testDoesNotPreloadWithoutWorkers(): void
-    {
-        ob_start();
-        Preloader::preload(1, 1, new EchoProgress());
-        $output = (string) ob_get_clean();
-
-        $this->assertSame('', $output);
-        $this->assertFalse(class_exists(ClientInfo::class, false));
+        return class_exists($class, false) || interface_exists($class, false) || trait_exists($class, false);
     }
 }

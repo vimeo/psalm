@@ -5,28 +5,30 @@ declare(strict_types=1);
 namespace Psalm\Internal\Fork;
 
 use Amp\Cancellation;
+use Amp\CancelledException;
 use Amp\Future;
 use Amp\Parallel\Context\Context;
 use Amp\Parallel\Context\ContextFactory;
 use Amp\Parallel\Context\ForkContext;
 use Amp\Parallel\Ipc\IpcHub;
-use Amp\Parallel\Ipc\LocalIpcHub;
 use Amp\Parallel\Worker\ContextWorkerFactory;
 use Amp\Parallel\Worker\ContextWorkerPool;
 use Amp\Parallel\Worker\Execution;
 use Amp\Parallel\Worker\Task;
 use Amp\Parallel\Worker\TaskFailureThrowable;
 use Amp\Parallel\Worker\Worker;
+use Amp\Parallel\Worker\WorkerException;
 use Amp\Parallel\Worker\WorkerPool;
 use Amp\Serialization\NativeSerializer;
 use Amp\Serialization\Serializer;
 use Amp\Sync\ChannelException;
+use Amp\TimeoutCancellation;
 use AssertionError;
 use Closure;
-use Generator;
 use Override;
 use Psalm\Config;
 use Psalm\Internal\Crash\CrashContext;
+use Psalm\Internal\Deadline;
 use Psalm\Internal\Perf;
 use Psalm\Progress\Progress;
 use Revolt\EventLoop;
@@ -42,6 +44,7 @@ use function array_values;
 use function count;
 use function extension_loaded;
 use function gc_collect_cycles;
+use function implode;
 use function in_array;
 use function strlen;
 
@@ -70,13 +73,6 @@ final class Pool
      */
     private array $paused_callbacks = [];
 
-    /**
-     * @psalm-pure
-     */
-    public function __serialize(): array
-    {
-        return [];
-    }
     /**
      * @param int<2, max> $threads
      */
@@ -110,13 +106,13 @@ final class Pool
         $this->pool = new ContextWorkerPool(
             $threads,
             new ContextWorkerFactory(
-                contextFactory: new class() implements ContextFactory {
+                contextFactory: new class implements ContextFactory {
                     /**
-                     * @psalm-mutation-free
+                     * @param positive-int $childConnectTimeout
                      */
                     public function __construct(
                         private readonly int $childConnectTimeout = 5,
-                        private readonly IpcHub $ipcHub = new LocalIpcHub(),
+                        private readonly IpcHub $ipcHub = new ForkIpcHub(),
                     ) {
                     }
                     #[Override]
@@ -159,6 +155,8 @@ final class Pool
      *        killed after it, so the pool can't be used again.
      * @param ?Closure(TFinal):void $consume Takes the result of the final task of each worker, while the other workers
      *        may still run their tasks
+     * @return int the number of tasks that ran: past the deadline of the run, no task starts, and a worker whose task
+     *         runs longer than Deadline::GRACE_SECONDS after it is killed without its final task
      */
     public function run(
         array $process_task_data_iterator,
@@ -167,7 +165,7 @@ final class Pool
         ?Closure $message_handler = null,
         ?Task $final_task = null,
         ?Closure $consume = null,
-    ): void {
+    ): int {
         if (($final_task === null) !== ($consume === null)) {
             throw new AssertionError('A final task needs a consumer of its results');
         }
@@ -194,6 +192,8 @@ final class Pool
         $next = 0;
         $done = 0;
         $failed = false;
+        // a worker was killed at the deadline, which amphp reports as an error of the event loop
+        $killed = false;
 
         $loops = [];
         foreach ($workers as $worker) {
@@ -209,10 +209,27 @@ final class Pool
                 &$next,
                 &$done,
                 &$failed,
+                &$killed,
             ): void {
+                $last_file = null;
+
                 try {
-                    while (!$failed && $next < $total) {
-                        $result = $this->runTask($worker, $main_task, $files[$next++], $message_handler);
+                    while (!$failed && $next < $total && !Deadline::passed()) {
+                        $file = $files[$next++];
+                        $execution = self::submit($worker, new $main_task($file), $last_file);
+
+                        try {
+                            $result = $this->runTask($execution, $main_task, $file, $message_handler);
+                        } catch (CancelledException) {
+                            // the results the worker has not sent yet are lost with it
+                            Deadline::addInFlight($file);
+                            $killed = true;
+                            $worker->kill();
+
+                            return;
+                        }
+
+                        $last_file = $file;
 
                         if (++$done % 10 === 0) {
                             $percent = (int) (($done * 100) / $total);
@@ -228,7 +245,11 @@ final class Pool
                         return;
                     }
 
-                    $serialized = self::receive($worker->submit(new ChunkedResultTask($final_task)));
+                    try {
+                        $serialized = self::receive($worker->submit(new ChunkedResultTask($final_task)));
+                    } catch (ChannelException | WorkerException $e) {
+                        throw TaskCrashedException::idleWorkerLost($last_file, $e);
+                    }
                     // its whole analysis state goes before the parent unpacks the result
                     $worker->kill();
 
@@ -252,7 +273,7 @@ final class Pool
         try {
             await($loops);
 
-            if ($uncaught !== null) {
+            if ($uncaught !== null && !$killed) {
                 $failed = true;
 
                 throw $uncaught;
@@ -265,20 +286,42 @@ final class Pool
 
             EventLoop::setErrorHandler($previous_error_handler);
         }
+
+        return $done;
     }
 
     /**
      * @template TResult
      * @template TReceive
      * @template TSend
+     * @param Task<TResult, TReceive, TSend> $task
+     * @param ?string $last_file the last file the worker finished
+     * @return Execution<TResult, TReceive, TSend>
+     */
+    private static function submit(Worker $worker, Task $task, ?string $last_file): Execution
+    {
+        try {
+            return $worker->submit($task);
+        } catch (ChannelException | WorkerException $e) {
+            throw TaskCrashedException::idleWorkerLost($last_file, $e);
+        }
+    }
+
+    /**
+     * @template TResult
+     * @template TReceive
+     * @template TSend
+     * @param Execution<TResult, TReceive, TSend> $execution
      * @param class-string<Task<TResult, TReceive, TSend>> $main_task
      * @param null|Closure(TSend):TReceive $message_handler
      * @return TResult
      */
-    private function runTask(Worker $worker, string $main_task, string $file, ?Closure $message_handler): mixed
-    {
-        $execution = $worker->submit(new $main_task($file));
-
+    private function runTask(
+        Execution $execution,
+        string $main_task,
+        string $file,
+        ?Closure $message_handler,
+    ): mixed {
         // a task that fails says which file it was given: the trace of the worker cuts the path short
         $result = $execution->getFuture()->catch(
             static function (Throwable $e) use ($file, $main_task): never {
@@ -296,10 +339,23 @@ final class Pool
             );
         });
 
+        if ($message_handler !== null) {
+            $result = $this->pumpMessages($execution, $result, $message_handler);
+        }
+
+        $remaining_seconds = Deadline::getRemainingSeconds();
+
         try {
-            return $message_handler === null
-                ? $result->await()
-                : $this->pumpMessages($execution, $result, $message_handler)->await();
+            return $result->await(
+                $remaining_seconds === null
+                    ? null
+                    : new TimeoutCancellation($remaining_seconds + Deadline::GRACE_SECONDS),
+            );
+        } catch (CancelledException $e) {
+            // the task fails once its worker is killed
+            $result->ignore();
+
+            throw $e;
         } finally {
             EventLoop::cancel($id);
         }
@@ -348,7 +404,14 @@ final class Pool
      */
     public function runAll(Task $task): array
     {
-        return array_map(fn(Worker $w): Future => $w->submit($task)->getFuture(), $this->getAllWorkers());
+        return array_map(
+            static fn(Worker $w): Future => self::submit($w, $task, null)->getFuture()->catch(
+                static fn(Throwable $e): never => throw $e instanceof TaskFailureThrowable
+                    ? $e
+                    : TaskCrashedException::idleWorkerLost(null, $e),
+            ),
+            $this->getAllWorkers(),
+        );
     }
 
     /**
@@ -397,50 +460,6 @@ final class Pool
     }
 
     /**
-     * Runs a task on every worker and hands back the results as they arrive.
-     *
-     * Each worker holds its whole analysis state until it is killed, so a worker is killed as soon as its result is
-     * received, before the result is unpacked. The pool cannot be used again afterwards.
-     *
-     * @template T
-     * @param Task<T, void, void> $task
-     * @return Generator<int, T, mixed, void>
-     */
-    public function runAllThenKill(Task $task): Generator
-    {
-        /**
-         * A generator, as Future::iterate() keeps the futures of an array, results included, until it ends
-         *
-         * @param list<Worker> $workers
-         * @return Generator<int, Future<string>, mixed, void>
-         */
-        $submit = static function (array $workers) use ($task): Generator {
-            foreach ($workers as $worker) {
-                $execution = $worker->submit(new ChunkedResultTask($task));
-                $future = async(self::receive(...), $execution)->finally($worker->kill(...));
-                // a failure is thrown when the loop below reaches it, or not at all if the caller stops first
-                $future->ignore();
-                yield $future;
-            }
-        };
-
-        try {
-            foreach (Future::iterate($submit($this->getAllWorkers())) as $future) {
-                $serialized = $future->await();
-                unset($future);
-
-                /** @var T */
-                $result = self::unserialize($serialized);
-                unset($serialized);
-                yield $result;
-            }
-        } finally {
-            $this->pool->kill();
-            $this->resumeCallbacks();
-        }
-    }
-
-    /**
      * The result a ChunkedResultTask sends
      *
      * @param Execution<int, void, string> $execution
@@ -448,14 +467,18 @@ final class Pool
     private static function receive(Execution $execution): string
     {
         $channel = $execution->getChannel();
-        $serialized = '';
+        // joined once at the end: appending each chunk to a string of tens of MB copies it again and again
+        $chunks = [];
         try {
             while (true) {
-                $serialized .= $channel->receive();
+                $chunks[] = $channel->receive();
             }
         } catch (ChannelException) {
             // the task has ended, and its failure is thrown below
         }
+
+        $serialized = implode('', $chunks);
+        unset($chunks);
 
         if ($execution->await() !== strlen($serialized)) {
             throw new RuntimeException('The result of a worker was cut short');

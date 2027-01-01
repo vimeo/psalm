@@ -48,7 +48,7 @@ final class ImagickPixelColorReturnTypeProvider implements MethodReturnTypeProvi
         // the formats that were asked for, whichever of the arguments set them
         /** @var array<int, true> $formats */
         $formats = [];
-        if (!$call_args) {
+        if ($call_args === []) {
             $formats[0] = true;
         } else {
             $normalized = $source->node_data->getType($call_args[0]->value) ?? Type::getMixed();

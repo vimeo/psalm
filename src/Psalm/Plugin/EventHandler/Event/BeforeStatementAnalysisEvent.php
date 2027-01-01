@@ -17,8 +17,6 @@ use Psalm\StatementsSource;
 final class BeforeStatementAnalysisEvent
 {
     /**
-     * Called after a statement has been checked
-     *
      * @param list<FileManipulation> $file_replacements
      * @internal
      * @psalm-mutation-free
@@ -41,6 +39,8 @@ final class BeforeStatementAnalysisEvent
     }
 
     /**
+     * Only the next event handlers see this statement: Psalm analyses the original one
+     *
      * @psalm-external-mutation-free
      */
     public function setStmt(Stmt $stmt): void
