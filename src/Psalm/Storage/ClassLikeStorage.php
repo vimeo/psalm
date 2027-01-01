@@ -632,8 +632,8 @@ final class ClassLikeStorage implements HasAttributesInterface
     public array $invalid_dependencies = [];
 
     /**
-     * The classes that extend or implement it directly, or all its descendants once populated for a codebase that
-     * may run the taint analysis (Codebase::mayRunTaintAnalysis())
+     * The class-likes that extend, implement or use it directly, or all their descendants once populated for a
+     * codebase that may run the taint analysis (Codebase::mayRunTaintAnalysis())
      *
      * @var array<lowercase-string, bool>
      */

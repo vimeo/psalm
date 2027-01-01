@@ -493,6 +493,61 @@ final class StubTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, new Context());
     }
 
+    public function testClassUsingStubbedTraitHasTheMethodsTheStubAdds(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                </psalm>',
+            ),
+        );
+
+        $this->addStubFile(
+            (string) getcwd() . '/stubs/no_tag_trait.phpstub',
+            '<?php
+                trait NoTag {
+                    /** @return int */
+                    public function declared() {}
+
+                    public function added(): int {}
+                }',
+        );
+
+        $this->addFile(
+            (string) getcwd() . '/lib/no_tag_trait.php',
+            '<?php
+                trait NoTag {
+                    /** @return string */
+                    public function declared() { return "a"; }
+                }',
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class P { use NoTag; }
+
+                function read(P $p): void {
+                    $declared = $p->declared();
+                    /** @psalm-check-type-exact $declared = int */
+
+                    $added = $p->added();
+                    /** @psalm-check-type-exact $added = int */
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
     public function testStubbedClassChecksTheInterfaceMethodsItLeavesOut(): void
     {
         $this->expectException(CodeException::class);

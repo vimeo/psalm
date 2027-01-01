@@ -216,7 +216,7 @@ final class Populator
         Perf\Collector::step('populate.dependents');
 
         // only the taint analysis reads the descendants of a class from dependent_classlikes, which otherwise
-        // lists the classes extending or implementing it directly
+        // lists the class-likes extending, implementing or using it directly
         if ($codebase->mayRunTaintAnalysis()) {
             foreach ($this->classlike_storage_provider->getNew() as $class_storage) {
                 $dependents = $class_storage->dependent_classlikes;
@@ -1761,6 +1761,9 @@ final class Populator
 
         $this->populateClassLikeStorage($trait_storage, $dependent_classlikes);
         $this->inheritStaleness($storage, $used_trait_lc);
+
+        // a stub that replaces the trait later repopulates the classes that use it
+        $trait_storage->dependent_classlikes[strtolower($storage->name)] = true;
 
         // a constructor of a trait wins over the one of the parent, which the empty one would hide
         if (isset($trait_storage->methods['__construct'])) {
