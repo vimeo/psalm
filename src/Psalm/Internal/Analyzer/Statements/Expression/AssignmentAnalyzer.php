@@ -241,15 +241,19 @@ final class AssignmentAnalyzer
 
     /**
      * The capabilities writing a variable needs on top of a local write, for what the variable
-     * may be shared with: a superglobal or a `global` variable, a variable captured by reference
-     * from an enclosing scope, or a reference into another scope (a by-reference parameter).
+     * may be shared with: a superglobal, a `global` variable or a reference to a static property, a
+     * variable captured by reference from an enclosing scope, or a reference into another scope (a
+     * by-reference parameter).
      *
      * @return CapabilitySet
      * @psalm-mutation-free
      */
     public static function getExternalWriteCapabilities(Context $context, string $var_id): int
     {
-        if (VariableFetchAnalyzer::isSuperGlobal($var_id) || isset($context->referenced_globals[$var_id])) {
+        if (VariableFetchAnalyzer::isSuperGlobal($var_id)
+            || isset($context->referenced_globals[$var_id])
+            || self::isBoundToStaticProperty($context, $var_id)
+        ) {
             return Capabilities::WRITE_GLOBALS;
         }
 
@@ -483,9 +487,20 @@ final class AssignmentAnalyzer
 
         return !$container instanceof PhpParser\Node\Expr\Variable
             || !is_string($container->name)
-            || self::getExternalWriteCapabilities($context, '$' . $container->name) !== Capabilities::NONE
-            // bound to a static property
-            || str_contains($context->references_in_scope['$' . $container->name] ?? '', '::');
+            || self::getExternalWriteCapabilities($context, '$' . $container->name) !== Capabilities::NONE;
+    }
+
+    /**
+     * Whether the variable is a reference to a static property or to an item of one (`$a = &Foo::$items[0]`)
+     *
+     * @psalm-mutation-free
+     */
+    private static function isBoundToStaticProperty(Context $context, string $var_id): bool
+    {
+        $target = $context->references_in_scope[$var_id] ?? '';
+
+        // the `::` of `$a['b::c']` is in a key
+        return !str_starts_with($target, '$') && str_contains($target, '::');
     }
 
     /**

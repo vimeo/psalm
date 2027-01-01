@@ -16260,6 +16260,8 @@ final class CapabilitiesTest extends TestCase
                 public static array $suits;
             }
             enum Suit { case Hearts; }
+            /** @psalm-capabilities write-props|write-refs */
+            function set(int &$id, Box $box): void { $id = 2; $box->n = 1; }
             final class Counter {
                 private int $n = 0;
                 /** @psalm-capabilities read-props|write-this-props */
@@ -16350,6 +16352,14 @@ final class CapabilitiesTest extends TestCase
             function iterateIdsByRef(): void { foreach (Registry::$ids as &$id) { $id = 2; } }
             /** @psalm-capabilities read-globals|write-refs */
             function iterateCopiedIdsByRef(): void { $ids = Registry::$ids; foreach ($ids as &$id) { $id = 2; } }
+            /** @psalm-capabilities read-props|write-props|read-globals|write-refs */
+            function writeThroughReference(Box $b): void { $id = &Registry::$ids[0]; set($id, $b); }
+            /** @psalm-capabilities read-props|write-props|read-globals|write-refs */
+            function writeItemThroughReference(Box $b): void { $ids = &Registry::$ids; set($ids[0], $b); }
+            /** @psalm-capabilities read-props|write-props|read-globals|write-refs */
+            function writeCopy(Box $b): void { $id = Registry::$ids[0]; set($id, $b); }
+            /** @psalm-capabilities read-props|write-props|read-globals|write-refs */
+            function writeKeyLikeAStaticProperty(Box $b): void { $ids = ["A::b" => 1]; $id = &$ids["A::b"]; set($id, $b); }
             /** @psalm-capabilities read-props|write-props|read-globals */
             function destructure(): void { [$box] = shared(); $box->n = 1; }
             /** @psalm-capabilities read-props|write-props|read-globals */
@@ -16386,6 +16396,8 @@ final class CapabilitiesTest extends TestCase
                 'iterateListWithVar' => 'ImpurePropertyAssignment',
                 'iterateByRef' => 'ImpurePropertyAssignment',
                 'iterateIdsByRef' => 'ImpureGlobalVariable',
+                'writeThroughReference' => 'ImpureFunctionCall',
+                'writeItemThroughReference' => 'ImpureFunctionCall',
                 'destructure' => 'ImpurePropertyAssignment',
                 'destructureNested' => 'ImpurePropertyAssignment',
                 'destructureItems' => 'ImpurePropertyAssignment',

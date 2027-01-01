@@ -334,8 +334,11 @@ final class ForeachAnalyzer
             $foreach_context->branch_point = (int) $stmt->getAttribute('startFilePos');
         }
 
-        $value_type = GlobalStateAnalyzer::propagateToItem($value_type ?? Type::getMixed(), $stmt_expr_type)
-            ->setProperties(['by_ref' => $stmt->byRef]);
+        if ($value_type !== null) {
+            $value_type = $value_type->setProperties(['by_ref' => $stmt->byRef]);
+        } else {
+            $value_type = new Union([new TMixed()], ['by_ref' => $stmt->byRef]);
+        }
 
         // nothing is iterated: the item is never, and what the body does with it is not reported
         $iterates_nothing = $value_type->isNever() || $key_type?->isNever() === true;
@@ -372,7 +375,7 @@ final class ForeachAnalyzer
 
         // PHP evaluates the iterated expression once, before it assigns the value and then a key of the same name
         if ($stmt->keyVar) {
-            $key_type = GlobalStateAnalyzer::propagateToItem($key_type ?? Type::getMixed(), $stmt_expr_type);
+            $key_type ??= Type::getMixed();
 
             AssignmentAnalyzer::analyze(
                 $statements_analyzer,
@@ -2060,8 +2063,18 @@ final class ForeachAnalyzer
             );
         }
 
-        $key_type = $key_type ? TypeVariableResolver::resolveTopLevel($key_type, $codebase) : null;
-        $value_type = $value_type ? TypeVariableResolver::resolveTopLevel($value_type, $codebase) : null;
+        $key_type = $key_type
+            ? GlobalStateAnalyzer::propagateToItem(
+                TypeVariableResolver::resolveTopLevel($key_type, $codebase),
+                $iterator_type,
+            )
+            : null;
+        $value_type = $value_type
+            ? GlobalStateAnalyzer::propagateToItem(
+                TypeVariableResolver::resolveTopLevel($value_type, $codebase),
+                $iterator_type,
+            )
+            : null;
 
         return null;
     }
