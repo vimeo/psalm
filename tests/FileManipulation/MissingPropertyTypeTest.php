@@ -716,6 +716,23 @@ final class MissingPropertyTypeTest extends FileManipulationTestCase
                             return $this->read_by_method === null ? "first" : "";
                         }
                     }
+                    class Report {
+                        private $title;;
+
+                        public function __construct(bool $is_set) {
+                            if ($is_set) {
+                                $this->title = 1;
+                                $this->log();
+                            } else {
+                                $this->log();
+                                $this->title = 2;
+                            }
+                        }
+
+                        public function log(): void {
+                            echo $this->title === null ? "first" : "";
+                        }
+                    }
                     class Command {
                         private $name = "";
 
@@ -781,6 +798,23 @@ final class MissingPropertyTypeTest extends FileManipulationTestCase
 
                         private function convert(int $item): string {
                             return $this->read_by_method === null ? "first" : "";
+                        }
+                    }
+                    class Report {
+                        private ?int $title = null;;
+
+                        public function __construct(bool $is_set) {
+                            if ($is_set) {
+                                $this->title = 1;
+                                $this->log();
+                            } else {
+                                $this->log();
+                                $this->title = 2;
+                            }
+                        }
+
+                        public function log(): void {
+                            echo $this->title === null ? "first" : "";
                         }
                     }
                     class Command {
