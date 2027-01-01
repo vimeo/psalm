@@ -410,6 +410,20 @@ final class UnusedVariableTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
             ],
+            'varAnnotationInACatchOnAVariableOfTheTryIsNotUnnecessary' => [
+                'code' => '<?php
+                    function parse(): int { return 1; }
+
+                    function convert(): void {
+                        try {
+                            $input = parse();
+                            parse();
+                        } catch (Exception $_) {
+                            /** @var int $input */
+                            echo $input;
+                        }
+                    }',
+            ],
             'varAnnotationOnNestedDestructuringForeachNarrowsPreviousDefinition' => [
                 'code' => '<?php
                     /** @param list<array{0: array{0: string|null}}> $rows */

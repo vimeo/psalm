@@ -619,6 +619,7 @@ final class SimpleAssertionReconciler extends Reconciler
         $redundant = !(($key && strpos($key, '['))
             || !$existing_var_type->initialized
             || $existing_var_type->possibly_undefined
+            || $existing_var_type->possibly_undefined_from_try
             || $existing_var_type->ignore_isset);
 
         if ($existing_var_type->isNullable()) {
