@@ -215,6 +215,21 @@ final class ShallowThenDeepScanTest extends TestCase
     }
 
     /**
+     * The next run reads the file shallowly, for the autoload files, then deep: both from the cache
+     */
+    public function testUnchangedFileIsNotScannedAgain(): void
+    {
+        [$config, $providers] = $this->createProject(CacheMode::Memory);
+        $this->analyze($config, $providers);
+        $model = self::model()[0];
+        $file_storage = $providers->file_storage_provider->get($model);
+
+        $this->analyze($config, $providers);
+
+        self::assertSame($file_storage, $providers->file_storage_provider->get($model));
+    }
+
+    /**
      * The cache has the storage of a file the autoload files don't reach, but lost that of its class-like: the file is
      * scanned again, and the cache holds its new storage
      */
@@ -249,32 +264,48 @@ final class ShallowThenDeepScanTest extends TestCase
      * with the autoload files, as without a cache
      */
     #[DataProvider('provideMethodsOfTheClassAnAutoloadFileNames')]
-    public function testShallowScanOfADeepStorageLeavesOutTheBodies(string $method, string $declaration, string $usage): void
-    {
+    public function testShallowScanOfADeepStorageLeavesOutTheBodies(
+        string $method,
+        string $declaration,
+        string $usage,
+        bool $added_after_first_run = false,
+    ): void {
         $directory = (string) realpath(sys_get_temp_dir()) . DIRECTORY_SEPARATOR . uniqid('psalm-deep-then-shallow-', true);
         $files = [
             'autoloader.php' => '<?php require_once __DIR__ . "/functions.php";',
             'functions.php' => '<?php static fn(): PsalmTestApp => new PsalmTestApp();',
             'src/App.php' => '<?php final class PsalmTestApp { ' . $method . ' }',
-            'src/declaration.php' => $declaration,
+            // scanned before App.php
+            'src/ADeclaration.php' => $declaration,
             'src/usage.php' => $usage,
         ];
         mkdir($directory . '/src', 0777, true);
 
         try {
             foreach ($files as $name => $contents) {
+                $is_added = $name === 'src/ADeclaration.php' || $name === 'src/usage.php';
+                file_put_contents(
+                    $directory . '/' . $name,
+                    $added_after_first_run && $is_added ? '<?php' : $contents,
+                );
+            }
+
+            $class_map = ['PsalmTestApp' => $directory . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'App.php'];
+            [$config, $providers] = $this->createProject(CacheMode::Memory, null, $directory, $class_map);
+            $expected_issues = $this->analyze($config, $providers);
+
+            foreach ($files as $name => $contents) {
                 file_put_contents($directory . '/' . $name, $contents);
             }
 
-            [$config, $providers] = $this->createProject(
-                CacheMode::Memory,
-                null,
-                $directory,
-                ['PsalmTestApp' => $directory . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'App.php'],
-            );
             $issues = $this->analyze($config, $providers);
 
-            self::assertSame($issues, $this->analyze($config, $providers));
+            if ($added_after_first_run) {
+                $without_cache = $this->createProject(CacheMode::Memory, null, $directory, $class_map);
+                $expected_issues = $this->analyze(...$without_cache);
+            }
+
+            self::assertSame($expected_issues, $issues);
         } finally {
             foreach ($files as $name => $_) {
                 unlink($directory . '/' . $name);
@@ -286,13 +317,13 @@ final class ShallowThenDeepScanTest extends TestCase
     }
 
     /**
-     * @return iterable<string, array{string, string, string}>
+     * @return iterable<string, array{0: string, 1: string, 2: string, 3?: bool}>
      * @psalm-pure
      */
     public static function provideMethodsOfTheClassAnAutoloadFileNames(): iterable
     {
         yield 'included file' => [
-            'public function boot(): void { require_once __DIR__ . "/declaration.php"; }',
+            'public function boot(): void { require_once __DIR__ . "/ADeclaration.php"; }',
             '<?php define("PSALM_TEST_ARCH", php_uname("m"));',
             '<?php function psalm_test_arch(): string { return PSALM_TEST_ARCH; }',
         ];
@@ -310,6 +341,12 @@ final class ShallowThenDeepScanTest extends TestCase
             'public function boot(): void { function psalm_test_nested(): int { return 1; } }',
             '<?php',
             '<?php function psalm_test_usage(): int { return psalm_test_nested(); }',
+        ];
+        yield 'class another file declares after the first run' => [
+            'public function boot(): void { class PsalmTestExtra { public function other(): int { return 2; } } }',
+            '<?php class PsalmTestExtra { public function own(): int { return 1; } }',
+            '<?php function psalm_test_own(PsalmTestExtra $a): int { return $a->own(); }',
+            true,
         ];
         yield 'parent of an anonymous class' => [
             'public function get(): object { return new class extends ArrayObject {}; }',

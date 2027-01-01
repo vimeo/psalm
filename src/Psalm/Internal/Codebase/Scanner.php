@@ -36,6 +36,7 @@ use Throwable;
 use UnexpectedValueException;
 
 use function Amp\Future\await;
+use function array_diff_key;
 use function array_filter;
 use function array_keys;
 use function array_merge;
@@ -970,10 +971,10 @@ final class Scanner
             }
 
             $file_storage = $this->file_storage_provider->create($file_path);
-        } elseif ($from_cache && !$will_analyze && $file_storage->deep_scan) {
-            // the storage also has what the functions and methods of the file mention and declare, which a shallow
-            // scan doesn't visit: scan it shallowly, for every reader of the storage to see what a fresh scan gives,
-            // and keep the storages of the deep scan in the cache
+        } elseif ($from_cache && !$will_analyze && $file_storage->has_declarations_in_bodies) {
+            // the storage has what the functions and methods of the file declare, which a shallow scan doesn't
+            // visit: scan it shallowly, for every reader of the storage to see what a fresh scan gives, and keep the
+            // storages of the deep scan in the cache
             $from_cache = false;
             $this->doNotCacheCurrentFile();
 
@@ -1060,7 +1061,10 @@ final class Scanner
      */
     private function replayCachedScan(FileStorage $file_storage, bool $will_analyze): void
     {
-        foreach ($file_storage->required_file_paths as $required_file_path) {
+        // a shallow scan does not visit the functions
+        $skipped = $will_analyze ? [] : $file_storage->references_of_bodies;
+
+        foreach (array_diff_key($file_storage->required_file_paths, $skipped) as $required_file_path) {
             if ($will_analyze) {
                 $this->addFileToDeepScan($required_file_path);
             } else {
@@ -1068,15 +1072,15 @@ final class Scanner
             }
         }
 
-        foreach ($file_storage->required_classes as $fq_classlike_name) {
+        foreach (array_diff_key($file_storage->required_classes, $skipped) as $fq_classlike_name) {
             $this->queueClassLikeForScanning($fq_classlike_name, $will_analyze, false);
         }
 
-        foreach ($file_storage->required_interfaces as $fq_classlike_name) {
+        foreach (array_diff_key($file_storage->required_interfaces, $skipped) as $fq_classlike_name) {
             $this->queueClassLikeForScanning($fq_classlike_name, false, false);
         }
 
-        foreach ($file_storage->referenced_classlikes as $fq_classlike_name) {
+        foreach (array_diff_key($file_storage->referenced_classlikes, $skipped) as $fq_classlike_name) {
             $this->queueClassLikeForScanning($fq_classlike_name, false, false);
         }
 
@@ -1107,7 +1111,10 @@ final class Scanner
         $all_constants_global = $this->codebase->register_autoload_files
             || $this->codebase->all_constants_global;
 
-        $constants = $all_constants_global ? $file_storage->registered_constants : $file_storage->constants;
+        // a shallow scan does not visit the functions
+        $constants = $all_constants_global && $will_analyze
+            ? $file_storage->registered_constants
+            : $file_storage->constants;
         foreach ($constants as $name => $type) {
             // like on a fresh scan (see ReflectorVisitor, ExpressionScanner): the constants of a namespace are
             // known in every file, and a declaration that doesn't tell its type doesn't replace the constant
