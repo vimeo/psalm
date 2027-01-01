@@ -7273,8 +7273,14 @@ final class AssertionFinder
                 return "Cannot resolve class {$type->value} so the assertion cannot be applied";
             }
 
-            // a property of a parent is one of the class too
-            if (!isset($class_definition->declaring_property_ids[$property])) {
+            // a property of a parent is one of the class too, but PHP reads one it can't access outside the class
+            // through __get(), which the @property describes
+            $declaring_class = $class_definition->declaring_property_ids[$property] ?? null;
+            if ($declaring_class === null
+                || (isset($class_definition->pseudo_property_get_types['$' . $property])
+                    && ($codebase->classlike_storage_provider->get($declaring_class)->properties[$property]->visibility
+                        ?? null) !== ClassLikeAnalyzer::VISIBILITY_PUBLIC)
+            ) {
                 $magic_type = $class_definition->pseudo_property_get_types['$' . $property] ?? null;
                 if ($magic_type === null) {
                     return sprintf(
