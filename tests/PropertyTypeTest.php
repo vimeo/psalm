@@ -14025,6 +14025,41 @@ final class PropertyTypeTest extends TestCase
                         /** @psalm-check-type-exact $q = \'a\' */
                     }',
             ],
+            'checkOfAPropertyOfAStdClassIntersectedWithAShapeNarrowsIt' => [
+                'code' => '<?php
+                    /** @param stdClass&object{a: ?int} $o */
+                    function classFirst(object $o): int {
+                        if ($o->a === null) {
+                            return 0;
+                        }
+                        /** @psalm-check-type-exact $o = stdClass&object{a: int} */;
+                        return $o->a;
+                    }
+
+                    /** @param object{a: ?int}&stdClass $o */
+                    function shapeFirst(object $o): int {
+                        if ($o->a === null) {
+                            return 0;
+                        }
+                        return $o->a;
+                    }
+
+                    /** @param stdClass&object{a: int|string} $o */
+                    function byType(object $o): int {
+                        if (is_int($o->a)) {
+                            return $o->a;
+                        }
+                        return strlen($o->a);
+                    }
+
+                    /** @param (stdClass&object{a: int, b: string})|(stdClass&object{a: null, b: int}) $o */
+                    function discriminated(object $o): string {
+                        if ($o->a !== null) {
+                            return $o->b;
+                        }
+                        return "";
+                    }',
+            ],
             'unsetPropertyOfACastObjectIsMarkedUnsetInItsShape' => [
                 'code' => '<?php
                     function f(): void {

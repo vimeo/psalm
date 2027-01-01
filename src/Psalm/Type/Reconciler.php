@@ -3232,7 +3232,8 @@ class Reconciler
                             || ($existing_key_type_part instanceof TNamedObject
                                 && strtolower($existing_key_type_part->value) === 'stdclass')
                         ) {
-                            $class_property_type = Type::getMixed();
+                            $class_property_type = self::getIntersectedShape($existing_key_type_part, $property_name)
+                                ->properties[$property_name] ?? Type::getMixed();
                         } elseif ($existing_key_type_part instanceof TNamedObject) {
                             if (!$codebase->classOrInterfaceExists($existing_key_type_part->value)) {
                                 $class_property_type = Type::getMixed();
@@ -5429,6 +5430,47 @@ class Reconciler
     }
 
     /**
+     * The shape that holds the property in an intersection starting with a class, as `stdClass&object{a: int}`
+     *
+     * @psalm-pure
+     */
+    private static function getIntersectedShape(Atomic $type, string $property_name): ?TObjectWithProperties
+    {
+        if (!$type instanceof TNamedObject) {
+            return null;
+        }
+
+        foreach ($type->extra_types as $extra_type) {
+            if ($extra_type instanceof TObjectWithProperties && isset($extra_type->properties[$property_name])) {
+                return $extra_type;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The intersection with the shape it held replaced by the narrowed one, or the narrowed shape itself
+     *
+     * @psalm-pure
+     */
+    private static function withIntersectedShape(
+        ?TNamedObject $intersection,
+        TObjectWithProperties $shape,
+        TObjectWithProperties $narrowed_shape,
+    ): Atomic {
+        if ($intersection === null) {
+            return $narrowed_shape;
+        }
+
+        $extra_types = $intersection->extra_types;
+        unset($extra_types[$shape->getKey()]);
+        $extra_types[$narrowed_shape->getKey()] = $narrowed_shape;
+
+        return $intersection->setIntersectionTypes($extra_types);
+    }
+
+    /**
      * @psalm-pure
      */
     private static function canAddPropertyToShape(Atomic $type): bool
@@ -5479,6 +5521,7 @@ class Reconciler
             $has_shape = $has_shape
                 || ($base_atomic_type instanceof TObjectWithProperties
                     && isset($base_atomic_type->properties[$property_name]))
+                || self::getIntersectedShape($base_atomic_type, $property_name) !== null
                 || ($adds_property && self::canAddPropertyToShape($base_atomic_type));
         }
 
@@ -5516,14 +5559,19 @@ class Reconciler
                 continue;
             }
 
+            // `stdClass&object{...}` is narrowed in its shape
+            $intersection = $base_atomic_type instanceof TNamedObject ? $base_atomic_type : null;
+            $base_atomic_type = self::getIntersectedShape($base_atomic_type, $property_name) ?? $base_atomic_type;
+
             if (!$base_atomic_type instanceof TObjectWithProperties
                 || !isset($base_atomic_type->properties[$property_name])
             ) {
-                $new_atomic_types[] = $base_atomic_type;
+                $new_atomic_types[] = $intersection ?? $base_atomic_type;
 
                 continue;
             }
 
+            $shape = $base_atomic_type;
             $narrowed_type = $result_type;
 
             // where the property can't hold null, the null it was narrowed to is that of a null object
@@ -5531,7 +5579,7 @@ class Reconciler
                 $non_null_types = self::withoutNull($result_type);
 
                 if ($non_null_types === []) {
-                    $new_atomic_types[] = $base_atomic_type;
+                    $new_atomic_types[] = self::withIntersectedShape($intersection, $shape, $base_atomic_type);
 
                     continue;
                 }
@@ -5540,7 +5588,9 @@ class Reconciler
             }
 
             // the property was read from the other objects of the union too
-            if (!$narrowed_type->isNever() && self::hasOtherNonNullType($base_type, $base_atomic_type)) {
+            if (!$narrowed_type->isNever()
+                && self::hasOtherNonNullType($base_type, $intersection ?? $base_atomic_type)
+            ) {
                 $common_type = self::getItemTypeAmong(
                     $codebase,
                     $base_atomic_type->properties[$property_name],
@@ -5551,7 +5601,7 @@ class Reconciler
                 if ($common_type === null) {
                     // an object without the property may pass the assertions
                     if ($base_may_be_null && $base_atomic_type->properties[$property_name]->possibly_undefined) {
-                        $new_atomic_types[] = $base_atomic_type;
+                        $new_atomic_types[] = self::withIntersectedShape($intersection, $shape, $base_atomic_type);
                     } else {
                         $changed = true;
                     }
@@ -5571,7 +5621,7 @@ class Reconciler
                 $changed = true;
             }
 
-            $new_atomic_types[] = $base_atomic_type;
+            $new_atomic_types[] = self::withIntersectedShape($intersection, $shape, $base_atomic_type);
         }
 
         if (!$changed || !$new_atomic_types) {
