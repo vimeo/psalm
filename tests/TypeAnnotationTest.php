@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\CodeLocation\Raw;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\IssueData;
@@ -183,6 +184,448 @@ final class TypeAnnotationTest extends TestCase
         }
 
         $this->assertSame(['box' => false, 'names' => true], $holds_no_object);
+    }
+
+    /**
+     * @return iterable<string, array{string, string, string}>
+     * @psalm-pure
+     */
+    public static function providerRefusedTypeAlias(): iterable
+    {
+        yield 'malformed type' => [
+            'Refused = array{id: int name: string}',
+            'Refused',
+            'array{id: int name: string} is not a valid type: Unexpected space after int, in a type name',
+        ];
+        yield 'unfinished type' => ['Refused = list<int', 'Refused', 'Unterminated bracket'];
+        yield 'mismatched brackets' => [
+            'Refused = array{a: int)',
+            'Refused',
+            'array{a: int) is not a valid type: Invalid string array{a: int)',
+        ];
+        yield 'unfinished recursive type' => ['Refused = list<Refused', 'Refused', 'Unterminated bracket'];
+        yield 'template of the class' => [
+            'Refused = list<T>',
+            'Refused',
+            'Type alias Refused cannot use the template T of its class',
+        ];
+        yield 'malformed type with a template' => [
+            'Refused<U> = array{id: U name: string}',
+            'Refused<int>',
+            'array{id: U name: string} is not a valid type: Unexpected space after U, in a type name',
+        ];
+        yield 'malformed bound' => [
+            'Refused<U of array{id: int name: string}> = list<U>',
+            'Refused<int>',
+            'list<U> is not a valid type: Unexpected space after int, in a type name',
+        ];
+        yield 'recursive type with a template' => [
+            'Refused<U> = array{value: U, children: list<Refused<U>>}',
+            'Refused<int>',
+            'Type alias Refused has templates, so it cannot refer to itself',
+        ];
+    }
+
+    #[DataProvider('providerRefusedTypeAlias')]
+    public function testRefusedTypeAliasIsMixedAndLeavesTheOthers(string $alias, string $use, string $message): void
+    {
+        $this->testConfig->throw_exception = false;
+
+        $this->addFile(
+            'somefile.php',
+            "<?php
+                /**
+                 * @template T
+                 * @psalm-type Before = array{a: int}
+                 * @psalm-type $alias
+                 * @psalm-type After = array{b: Before, c: $use}
+                 */
+                final class Source {
+                    /**
+                     * @param Before \$a
+                     * @param $use \$b
+                     * @param After \$c
+                     */
+                    public function f(\$a, \$b, \$c): void {
+                        /** @psalm-check-type-exact \$a = array{a: int} */;
+                        /** @psalm-check-type-exact \$b = mixed */;
+                        /** @psalm-check-type-exact \$c = array{b: array{a: int}, c: mixed} */;
+                    }
+                }
+
+                /** @psalm-import-type After from Source */
+                final class Importer {
+                    /** @param After \$a */
+                    public function f(\$a): void {
+                        /** @psalm-check-type-exact \$a = array{b: array{a: int}, c: mixed} */;
+                    }
+                }",
+        );
+        $this->analyzeFile('somefile.php', new Context());
+
+        $this->assertRefusedTypeAliasIsTheOnlyIssue($message);
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function providerRefusedTypeAliasWithoutUse(): iterable
+    {
+        yield 'unclosed templates' => ['Refused<U = list<U', 'The templates of type alias Refused are not closed'];
+        yield 'invalid template' => ['Refused<1U> = list<int>', 'Type alias Refused has an invalid template 1U'];
+    }
+
+    #[DataProvider('providerRefusedTypeAliasWithoutUse')]
+    public function testTypeAliasWithRefusedTemplatesLeavesTheOthers(string $alias, string $message): void
+    {
+        $this->testConfig->throw_exception = false;
+
+        $this->addFile(
+            'somefile.php',
+            "<?php
+                /**
+                 * @psalm-type Before = array{a: int}
+                 * @psalm-type $alias
+                 * @psalm-type After = array{b: Before}
+                 */
+                final class Source {
+                    /** @param After \$a */
+                    public function f(\$a): void {
+                        /** @psalm-check-type-exact \$a = array{b: array{a: int}} */;
+                    }
+                }",
+        );
+        $this->analyzeFile('somefile.php', new Context());
+
+        $this->assertRefusedTypeAliasIsTheOnlyIssue($message);
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function providerRefusedTypeAliasOfAFunction(): iterable
+    {
+        yield 'malformed type' => [
+            'Refused = array{id: int name: string}',
+            'array{id: int name: string} is not a valid type: Unexpected space after int, in a type name',
+        ];
+        yield 'template' => [
+            'Refused<U> = list<U>',
+            'Type alias Refused has templates, which only a type alias of a class can have',
+        ];
+    }
+
+    #[DataProvider('providerRefusedTypeAliasOfAFunction')]
+    public function testRefusedTypeAliasOfAFunctionLeavesTheOthers(string $alias, string $message): void
+    {
+        $this->testConfig->throw_exception = false;
+
+        $this->addFile(
+            'somefile.php',
+            "<?php
+                /**
+                 * @psalm-type Before = array{a: int}
+                 * @psalm-type $alias
+                 * @psalm-type After = array{b: Before}
+                 * @param After \$a
+                 */
+                function f(\$a): void {
+                    /** @psalm-check-type-exact \$a = array{b: array{a: int}} */;
+                }",
+        );
+        $this->analyzeFile('somefile.php', new Context());
+
+        $this->assertRefusedTypeAliasIsTheOnlyIssue($message);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function providerRefusedTypeAliasDeclaredAgain(): iterable
+    {
+        $refused = '@psalm-type Row = array{id: int name: string}';
+        $valid = '@psalm-type Row = array{id: int}';
+        $check = '/** @psalm-check-type-exact $a = array{id: int} */;';
+
+        yield 'refused on a function, then valid on a function' => ["
+            /** $refused */
+            function f(): void {}
+
+            /**
+             * $valid
+             * @param Row \$a
+             */
+            function g(\$a): void { $check }"];
+        yield 'refused for its brackets on a function, then valid on a function' => ["
+            /** @psalm-type Row = array{id: int) */
+            function f(): void {}
+
+            /**
+             * $valid
+             * @param Row \$a
+             */
+            function g(\$a): void { $check }"];
+        yield 'refused on a class, then valid on a function' => ["
+            /** $refused */
+            final class A {}
+
+            /**
+             * $valid
+             * @param Row \$a
+             */
+            function g(\$a): void { $check }"];
+        yield 'refused with a template on a class, then valid on a function' => ["
+            /** @psalm-type Row<T> = array{id: T name: string} */
+            final class A {}
+
+            /**
+             * $valid
+             * @param Row \$a
+             */
+            function g(\$a): void { $check }"];
+        yield 'valid on a function, then refused on a class' => ["
+            /** $valid */
+            function f(): void {}
+
+            /** $refused */
+            final class A {
+                /** @param Row \$a */
+                public function g(\$a): void { /** @psalm-check-type-exact \$a = mixed */; }
+            }
+
+            /** @param Row \$a */
+            function g(\$a): void { $check }"];
+        yield 'refused on a class, after a class with a valid one' => ["
+            /**
+             * $valid
+             * @psalm-type Rows = list<Row>
+             */
+            final class A {}
+
+            /**
+             * $refused
+             * @psalm-type Rows = array{count: int, rows: list<Row>}
+             */
+            final class B {
+                /** @param Rows \$a */
+                public function g(\$a): void {
+                    /** @psalm-check-type-exact \$a = array{count: int, rows: list<mixed>} */;
+                }
+            }"];
+        yield 'refused, then valid in another docblock of the class' => ["
+            /** $refused */
+            /** $valid */
+            final class A {
+                /** @var Row */
+                public \$row = ['id' => 1];
+
+                /** @param Row \$a */
+                public function g(\$a): void { $check }
+            }
+
+            /** @psalm-import-type Row from A */
+            final class B {
+                /** @param Row \$a */
+                public function g(\$a): void { $check }
+            }"];
+        yield 'refused, then imported in another docblock of the class' => ["
+            /** $valid */
+            final class A {}
+
+            /** $refused */
+            /** @psalm-import-type Row from A */
+            /** */
+            final class B {
+                /** @param Row \$a */
+                public function g(\$a): void { $check }
+            }"];
+        foreach ([
+            'refused, then imported in another docblock' => "/** $refused */ /** @psalm-import-type Row from A */",
+            'imported, then refused in another docblock' => "/** @psalm-import-type Row from A */ /** $refused */",
+            'refused, then imported in the same docblock' => "/**
+                 * $refused
+                 * @psalm-import-type Row from A
+                 */",
+            'imported, then refused in the same docblock' => "/**
+                 * @psalm-import-type Row from A
+                 * $refused
+                 */",
+        ] as $name => $docblocks) {
+            yield "$name, then imported from there" => ["
+                /** $valid */
+                final class A {}
+
+                $docblocks
+                final class B {
+                    /** @param Row \$a */
+                    public function g(\$a): void { $check }
+                }
+
+                /** @psalm-import-type Row from B */
+                final class C {
+                    /** @param Row \$a */
+                    public function g(\$a): void { $check }
+                }"];
+        }
+
+        yield 'using a refused one and an alias declared again, then imported' => ["
+            /** $valid */
+            final class A {}
+
+            /**
+             * @psalm-type Refused = array{id: int name: string}
+             * @psalm-type Row = array{o?: list<Other>, b: Refused}
+             * @psalm-type Other = array{r?: list<Row>, i: int}
+             */
+            /**
+             * @psalm-import-type Row from A
+             * @psalm-type Other = array{i: int}
+             */
+            /** */
+            final class B {
+                /** @param Row \$a */
+                public function g(\$a): void { $check }
+            }"];
+        yield 'refused, then imported directly and through another class' => ["
+            /** $refused */
+            final class A {}
+
+            /** @psalm-import-type Row from A */
+            final class B {
+                /** @param Row \$a */
+                public function g(\$a): void { /** @psalm-check-type-exact \$a = mixed */; }
+            }
+
+            /** @psalm-import-type Row from B */
+            final class C {
+                /** @param Row \$a */
+                public function g(\$a): void { /** @psalm-check-type-exact \$a = mixed */; }
+            }"];
+        yield 'alias using the refused one, then both valid' => ["
+            /**
+             * $refused
+             * @psalm-type Rows = list<Row>
+             */
+            function f(): void {}
+
+            /**
+             * @psalm-type Rows = list<Row>
+             * $valid
+             * @param Rows \$a
+             */
+            function g(\$a): void { /** @psalm-check-type-exact \$a = list<array{id: int}> */; }"];
+        yield 'alias using the refused one, then another one using it' => ["
+            /**
+             * $refused
+             * @psalm-type Rows = list<Row>
+             */
+            function f(): void {}
+
+            /**
+             * @psalm-type Rows = array{n: int, r: Row}
+             * @param Rows \$a
+             */
+            function g(\$a): void { /** @psalm-check-type-exact \$a = array{n: int, r: mixed} */; }"];
+        yield 'template bound using the refused one, then both valid' => ["
+            /** $refused */
+            /** @psalm-type Rows<T of Row> = list<T> */
+            /**
+             * $valid
+             * @psalm-type Rows = list<Row>
+             */
+            final class A {
+                /** @param Rows \$a */
+                public function g(\$a): void { /** @psalm-check-type-exact \$a = list<array{id: int}> */; }
+            }"];
+        yield 'refused, then valid and referring to each other with another alias' => ["
+            /** $refused */
+            /**
+             * @psalm-type Parent_ = array{rows?: list<Row>, i: int}
+             * @psalm-type Row = array{parents?: list<Parent_>, s: string}
+             */
+            final class A {
+                /**
+                 * @param Parent_ \$a
+                 * @param Row \$b
+                 */
+                public function g(\$a, \$b): void {
+                    \$i = \$a['i'];
+                    \$s = \$b['s'];
+                    /** @psalm-check-type-exact \$i = int */;
+                    /** @psalm-check-type-exact \$s = string */;
+                }
+            }"];
+    }
+
+    #[DataProvider('providerRefusedTypeAliasDeclaredAgain')]
+    public function testRefusedTypeAliasDoesNotReplaceAValidOne(string $code): void
+    {
+        $this->testConfig->throw_exception = false;
+
+        $this->addFile('somefile.php', '<?php' . $code);
+        $this->analyzeFile('somefile.php', new Context());
+
+        $this->assertSame(['InvalidDocblock'], array_map(
+            static fn(IssueData $issue): string => $issue->type,
+            IssueBuffer::getIssuesDataForFile('somefile.php'),
+        ));
+    }
+
+    public function testRefusedTypeAliasOfAFunctionIsMixedInTheNextDocblocks(): void
+    {
+        $this->testConfig->throw_exception = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @psalm-type Row = array{id: int name: string} */
+                function f(): void {}
+
+                /**
+                 * @psalm-type Rows = list<Row>
+                 * @param Rows $a
+                 */
+                function g($a): void {
+                    /** @psalm-check-type-exact $a = list<mixed> */;
+                }',
+        );
+        $this->analyzeFile('somefile.php', new Context());
+
+        $this->assertRefusedTypeAliasIsTheOnlyIssue(
+            'array{id: int name: string} is not a valid type: Unexpected space after int, in a type name',
+        );
+    }
+
+    public function testTypeAliasOfAFunctionNamedLikeAClassLeavesTheClass(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace {
+                    final class Foo {}
+                }
+                namespace NS {
+                    /**
+                     * @psalm-type Foo = int
+                     * @psalm-type Bar = \Foo
+                     */
+                    function f(): void {}
+                }',
+        );
+        $this->analyzeFile('somefile.php', new Context());
+
+        $this->assertSame([], IssueBuffer::getIssuesDataForFile('somefile.php'));
+    }
+
+    private function assertRefusedTypeAliasIsTheOnlyIssue(string $message): void
+    {
+        $this->assertSame([['InvalidDocblock', $message]], array_map(
+            static fn(IssueData $issue): array => [$issue->type, $issue->message],
+            IssueBuffer::getIssuesDataForFile('somefile.php'),
+        ));
     }
 
     public function testTypeAliasOfItselfWithoutATypeAroundIsReportedOnce(): void
