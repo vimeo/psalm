@@ -42,8 +42,8 @@ use Psalm\Issue\InvalidPropertyAssignmentValue;
 use Psalm\Issue\MixedPropertyTypeCoercion;
 use Psalm\Issue\PossiblyInvalidPropertyAssignmentValue;
 use Psalm\Issue\PropertyTypeCoercion;
-use Psalm\Issue\UndefinedThisPropertyAssignment;
-use Psalm\Issue\UndefinedThisPropertyFetch;
+use Psalm\Issue\UndefinedMagicPropertyAssignment;
+use Psalm\Issue\UndefinedMagicPropertyFetch;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualFuncCall;
 use Psalm\Node\VirtualNode;
@@ -902,12 +902,12 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             // If `@psalm-seal-properties` is set, the property must be defined with
             // a `@property` annotation
             if ($class_storage->hasSealedProperties($codebase->config)) {
-                $message = 'Instance property ' . $property_id . ' is not defined';
+                $message = 'Magic instance property ' . $property_id . ' is not defined';
 
                 IssueBuffer::maybeAdd(
                     $is_get
-                        ? new UndefinedThisPropertyFetch($message, $location, $property_id)
-                        : new UndefinedThisPropertyAssignment($message, $location, $property_id),
+                        ? new UndefinedMagicPropertyFetch($message, $location, $property_id)
+                        : new UndefinedMagicPropertyAssignment($message, $location, $property_id),
                     $statements_analyzer->getSuppressedIssues(),
                 );
             }

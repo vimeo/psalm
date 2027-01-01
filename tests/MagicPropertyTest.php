@@ -5063,7 +5063,7 @@ final class MagicPropertyTest extends TestCase
                             $this->__set("foo", "value");
                         }
                     }',
-                'error_message' => 'UndefinedThisPropertyAssignment',
+                'error_message' => 'UndefinedMagicPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:29 - Magic instance property A::$foo is not defined',
             ],
             /**
              * The property $foo is not defined on the object, but accessed with the magic getter.
@@ -5091,7 +5091,18 @@ final class MagicPropertyTest extends TestCase
                             $this->__get("foo");
                         }
                     }',
-                'error_message' => 'UndefinedThisPropertyFetch',
+                'error_message' => 'UndefinedMagicPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:29 - Magic instance property A::$foo is not defined',
+            ],
+            'undefinedPropertyPassedToTheMagicGetterOfAnotherObject' => [
+                'code' => '<?php
+                    class User {
+                        public function __get(string $name): string {
+                            return $name;
+                        }
+                    }
+
+                    echo (new User())->__get("name");',
+                'error_message' => 'UndefinedMagicPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:26 - Magic instance property User::$name is not defined',
             ],
             /**
              * The property $foo is defined as a string with the `@property` annotation, but
