@@ -519,8 +519,26 @@ final class ArrayAnalyzer
     }
 
     /**
+     * With reportUnsafeArrayStringKeyCasting, the keys an array of the key type holds: the key type and what a key read
+     * from it is, as `int|non-decimal-int-string` for a string
+     *
+     * @psalm-capabilities read-props|write-this-props
+     */
+    public static function getHeldKeyType(Codebase $codebase, Union $key_type): Union
+    {
+        if (!$codebase->config->report_unsafe_array_string_key_casting) {
+            return $key_type;
+        }
+
+        $cast_type = self::castReadStringKeys($key_type);
+
+        return $cast_type === null ? $key_type : Type::combineUnionTypes($key_type, $cast_type);
+    }
+
+    /**
      * The key type with each string that may be a decimal int string split into `int` and the strings PHP keeps, or
-     * null if it has none
+     * null if it has none. A template keeps its link to the type it stands for, and a refined string, which has no
+     * variant without decimal int strings, stays as it is beside the `int`.
      *
      * @psalm-pure
      */
@@ -528,14 +546,15 @@ final class ArrayAnalyzer
     {
         $cast_type = self::castArrayKeyType($key_type);
         $atomic_types = [];
-        // e.g. the keys of an iterable<'5', T> that is an array
+        // e.g. the keys of an array<'5', T>, which it holds as 5
         $changed = $cast_type !== $key_type;
 
         foreach ($cast_type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TNumericString) {
-                // a numeric-string left by the cast is one PHP keeps, such as '1.5'
-                $atomic_types['int'] ??= new TInt($atomic_type->from_docblock);
-                $changed = true;
+            if ($atomic_type instanceof TTemplateParam) {
+                if (self::mayHideIntKey($atomic_type->as)) {
+                    $atomic_types['int'] ??= new TInt($atomic_type->from_docblock);
+                    $changed = true;
+                }
             } elseif ($atomic_type instanceof TString
                 && !$atomic_type instanceof TLiteralString
                 && !$atomic_type instanceof TNonDecimalIntString
@@ -544,7 +563,11 @@ final class ArrayAnalyzer
                 && !$atomic_type instanceof TCallableString
             ) {
                 $atomic_types['int'] ??= new TInt($atomic_type->from_docblock);
-                $atomic_type = new TNonDecimalIntString($atomic_type->from_docblock);
+
+                if ($atomic_type::class === TString::class) {
+                    $atomic_type = new TNonDecimalIntString($atomic_type->from_docblock);
+                }
+
                 $changed = true;
             }
 

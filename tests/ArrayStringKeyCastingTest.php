@@ -110,12 +110,15 @@ final class ArrayStringKeyCastingTest extends TestCase
                     $ints = [];
                     /** @var array<array-key, int> $any */
                     $any = [];
+                    /** @var array<non-empty-string, int> $nonEmpty */
+                    $nonEmpty = [];
                     foreach ($numeric as $n => $_) {}
                     foreach ($classes as $c => $_) {}
                     foreach ($kept as $s => $_) {}
                     foreach ($literal as $l => $_) {}
                     foreach ($ints as $i => $_) {}
                     foreach ($any as $a => $_) {}
+                    foreach ($nonEmpty as $ne => $_) {}
                     PHP,
                 'assertions' => [
                     '$n===' => 'int|numeric-string',
@@ -124,6 +127,7 @@ final class ArrayStringKeyCastingTest extends TestCase
                     '$l===' => '\'a\'|\'b\'',
                     '$i===' => 'int',
                     '$a===' => 'array-key',
+                    '$ne===' => 'int|non-empty-string',
                 ],
             ],
             'keysOfAnIterableThatPhpCastsToInts' => [
@@ -138,15 +142,15 @@ final class ArrayStringKeyCastingTest extends TestCase
                     function keys(iterable $decimal, iterable $literal, iterable $strings): array {
                         $keys = [];
                         foreach ($decimal as $d => $_) {
-                            /** @psalm-check-type-exact $d = int */
+                            /** @psalm-check-type-exact $d = decimal-int-string|int */
                             $keys[] = $d;
                         }
                         foreach ($literal as $l => $_) {
-                            /** @psalm-check-type-exact $l = 'a'|5 */
+                            /** @psalm-check-type-exact $l = '5'|'a'|5 */
                             $keys[] = $l;
                         }
                         foreach ($strings as $s => $_) {
-                            /** @psalm-check-type-exact $s = int|non-decimal-int-string */
+                            /** @psalm-check-type-exact $s = int|string */
                             $keys[] = $s;
                         }
                         return $keys;
@@ -165,6 +169,70 @@ final class ArrayStringKeyCastingTest extends TestCase
                         return total([$name => 1]);
                     }
                     PHP,
+            ],
+            'keyReadFromAnArrayWithStringKeysIsAKeyOfIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param array<string, int> $a
+                     * @return array<string, int>
+                     */
+                    function copyScores(array $a): array {
+                        $out = [];
+                        foreach ($a as $k => $_) {
+                            $out[$k] = $a[$k];
+                        }
+                        foreach (array_keys($a) as $k) {
+                            $out[$k] = $a[$k];
+                        }
+                        return $out;
+                    }
+                    PHP,
+            ],
+            'refinedStringKeyKeepsItsRefinement' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param non-empty-string $s */
+                    function takes(string $s): void {}
+
+                    /** @param array<non-empty-string, int> $a */
+                    function f(array $a): void {
+                        foreach ($a as $k => $_) {
+                            if (is_string($k)) {
+                                takes($k);
+                            }
+                        }
+                    }
+                    PHP,
+            ],
+            'arrayFilterKeepingStringKeysGivesThemAsStrings' => [
+                'code' => <<<'PHP'
+                    <?php
+                    declare(strict_types=1);
+
+                    /** @var array<string, int> $a */
+                    $a = [];
+                    $strings = array_filter($a, static fn($k): bool => is_string($k), ARRAY_FILTER_USE_KEY);
+                    foreach ($strings as $k => $_) {
+                        echo strtoupper($k);
+                    }
+                    PHP,
+                'assertions' => [
+                    '$strings===' => 'array<non-decimal-int-string, int>',
+                ],
+            ],
+            'keyFoundByArrayFindKeyIsNarrowedByTheCallbackOnce' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @var array<string, int> $a */
+                    $a = [];
+                    $k = array_find_key($a, static fn(int $v, $k): bool => is_string($k) && is_numeric($k));
+                    PHP,
+                'assertions' => [
+                    '$k===' => 'null|numeric-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
             ],
             'keyOfAnArrayWithStringKeysFoundByArrayFindKey' => [
                 'code' => <<<'PHP'
@@ -195,6 +263,23 @@ final class ArrayStringKeyCastingTest extends TestCase
                     declare(strict_types=1);
 
                     /** @param array<string, int> $scores */
+                    function printNames(array $scores): void {
+                        foreach ($scores as $name => $_score) {
+                            echo strtoupper($name);
+                        }
+                    }
+                    PHP,
+                'error_message' => 'PossiblyInvalidArgument',
+            ],
+            'stringFunctionGivenAKeyOfAnArrayWithTemplateKeys' => [
+                'code' => <<<'PHP'
+                    <?php
+                    declare(strict_types=1);
+
+                    /**
+                     * @template K of string
+                     * @param array<K, int> $scores
+                     */
                     function printNames(array $scores): void {
                         foreach ($scores as $name => $_score) {
                             echo strtoupper($name);

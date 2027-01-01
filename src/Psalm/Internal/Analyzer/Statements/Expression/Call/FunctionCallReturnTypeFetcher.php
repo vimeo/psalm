@@ -185,6 +185,8 @@ final class FunctionCallReturnTypeFetcher
             );
         }
 
+        $from_return_type_provider = $stmt_type !== null;
+
         // a return type provider only replaces the declared return type, not the declared exceptions
         if (!$in_call_map || $is_stubbed) {
             self::mergeThrownExceptions(
@@ -333,6 +335,10 @@ final class FunctionCallReturnTypeFetcher
             $function_id,
             $stmt_type,
             $codebase->config->report_unsafe_array_string_key_casting,
+            // the provider of array_find_key() casts the key already, to narrow it by the callback
+            $codebase->config->report_unsafe_array_string_key_casting
+                && $from_return_type_provider
+                && $function_id === 'array_find_key',
         );
 
         if ($statements_analyzer->taint_flow_graph) {
@@ -524,9 +530,13 @@ final class FunctionCallReturnTypeFetcher
     /**
      * @psalm-pure
      */
-    private static function markReturnedArrayKeys(string $function_id, Union $stmt_type, bool $cast_strings): Union
-    {
-        if (in_array($function_id, self::FUNCTIONS_RETURNING_A_KEY, true)) {
+    private static function markReturnedArrayKeys(
+        string $function_id,
+        Union $stmt_type,
+        bool $cast_strings,
+        bool $key_is_read,
+    ): Union {
+        if (!$key_is_read && in_array($function_id, self::FUNCTIONS_RETURNING_A_KEY, true)) {
             $stmt_type = ArrayAnalyzer::getReadKeyType($stmt_type, $cast_strings);
         }
 

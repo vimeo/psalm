@@ -2398,7 +2398,11 @@ final class ArrayFetchAnalyzer
                     // isset() of a string that is numeric looks for the int key it reads as
                     || ($context->inside_isset
                         && self::mayReadAsAnIntKey($codebase, $offset_type, $expected_offset_type))
-                    || self::mayBeAHiddenIntKey($codebase, $context, $stmt, $offset_type, $expected_offset_type);
+                    || self::mayBeAHiddenIntKey($codebase, $context, $stmt, $offset_type, $expected_offset_type)
+                    // a key read from such an array, with reportUnsafeArrayStringKeyCasting
+                    || (($held_key_type = ArrayAnalyzer::getHeldKeyType($codebase, $expected_offset_type))
+                            !== $expected_offset_type
+                        && UnionTypeComparator::isContainedBy($codebase, $offset_type, $held_key_type));
 
                 if ($offset_type_contained_by_expected) {
                     $offset_possibly_missing = self::checkLiteralArrayOffset(

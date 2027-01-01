@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Type\Comparator;
 
 use Psalm\Codebase;
+use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\ClassStringMapTemplateRenamer;
 use Psalm\Internal\TypeVisitor\ContainsDisjointShapesVisitor;
@@ -424,6 +425,11 @@ final class ArrayTypeComparator
                 }
 
                 continue;
+            }
+
+            // a string key is held as an int when it is a decimal int string
+            if ($i === 0) {
+                $container_param = ArrayAnalyzer::getHeldKeyType($codebase, $container_param);
             }
 
             foreach ($i === 1 && $input_values !== null ? $input_values : [$input_param] as $input_part) {

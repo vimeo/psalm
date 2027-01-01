@@ -425,7 +425,8 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
         Union $key_type,
         int $param_offset,
     ): Union {
-        $read_key_type = ArrayAnalyzer::getReadKeyType($key_type);
+        $cast_strings = $statements_source->getCodebase()->config->report_unsafe_array_string_key_casting;
+        $read_key_type = ArrayAnalyzer::getReadKeyType($key_type, $cast_strings);
         $narrowed_type = self::narrowByPredicate(
             $statements_source,
             $context,
@@ -436,7 +437,11 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
             $param_offset === 0,
         );
 
-        return $read_key_type->from_array_key && $narrowed_type->hasInt() ? $key_type : $narrowed_type;
+        // the int that the key read may be is not one the array holds beside its strings
+        return ($read_key_type->from_array_key || ($cast_strings && $read_key_type !== $key_type))
+            && $narrowed_type->hasInt()
+            ? $key_type
+            : $narrowed_type;
     }
 
     /**

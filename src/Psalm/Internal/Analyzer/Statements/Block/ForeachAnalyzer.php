@@ -1949,13 +1949,15 @@ final class ForeachAnalyzer
                 }
 
                 $value_type = Type::combineUnionTypes($value_type, $intersection_value_type);
-                // an iterable may be an array
+                // an iterable may be an array, which casts its keys, or a Traversable, which yields them as they are
                 $key_type = Type::combineUnionTypes(
                     $key_type,
-                    ArrayAnalyzer::getReadKeyType(
-                        $intersection_key_type,
-                        $codebase->config->report_unsafe_array_string_key_casting,
-                    ),
+                    $codebase->config->report_unsafe_array_string_key_casting
+                        ? Type::combineUnionTypes(
+                            $intersection_key_type,
+                            ArrayAnalyzer::getReadKeyType($intersection_key_type, true),
+                        )
+                        : ArrayAnalyzer::getReadKeyType($intersection_key_type),
                 );
 
                 ArrayFetchAnalyzer::taintArrayFetch(
