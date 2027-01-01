@@ -219,7 +219,13 @@ final class ArrayFunctionCallTest extends TestCase
 
                 $items = rand(0, 1) ? ["a", 1] : null;
                 $ints = array_filter($items, "is_int");
-                $flags = array_map("is_int", $items);',
+                $flags = array_map("is_int", $items);
+
+                $nothing = rand(0, 1) ? [] : null;
+                $kept = array_filter($nothing, "strlen");
+                $lengths = array_map("strlen", $nothing);
+                array_map("strcmp", $nothing, []);
+                array_map("strcmp", $nothing, ["a"]);',
         );
 
         $context = new Context();
@@ -252,8 +258,15 @@ final class ArrayFunctionCallTest extends TestCase
             '23:44 PossiblyNullArgument: Argument 2 of array_map cannot be null, possibly null value provided',
             '27:38 PossiblyNullArgument: Argument 1 of array_filter cannot be null, possibly null value provided',
             '28:46 PossiblyNullArgument: Argument 2 of array_map cannot be null, possibly null value provided',
+            '31:38 PossiblyNullArgument: Argument 1 of array_filter cannot be null, possibly null value provided',
+            '32:48 PossiblyNullArgument: Argument 2 of array_map cannot be null, possibly null value provided',
+            '33:37 PossiblyNullArgument: Argument 2 of array_map cannot be null, possibly null value provided',
+            '34:37 NullArgument: Argument 1 of strcmp cannot be null, null value provided to parameter with type string',
+            '34:37 PossiblyNullArgument: Argument 2 of array_map cannot be null, possibly null value provided',
         ], $issues);
         self::assertSame('array<int<0, 1>, 1>', $context->vars_in_scope['$ints']->getId());
+        self::assertSame('array<never, never>', $context->vars_in_scope['$kept']->getId());
+        self::assertSame('array<never, never>', $context->vars_in_scope['$lengths']->getId());
         self::assertStringNotContainsString('__fake_', implode(' ', array_keys($context->vars_in_scope)));
     }
 
@@ -2717,6 +2730,18 @@ final class ArrayFunctionCallTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['MixedArgument'],
+            ],
+            'arrayMapOfANullableArrayAnIncludedFileMayFill' => [
+                'code' => '<?php
+                    $rows = [];
+                    /** @psalm-suppress UnresolvableInclude */
+                    include (string) rand();
+                    $maybe_rows = rand(0, 1) ? $rows : null;
+                    $lengths = array_map("strlen", $maybe_rows);',
+                'assertions' => [
+                    '$lengths===' => 'array<never, int<0, max>>',
+                ],
+                'ignored_issues' => ['MixedArgument', 'PossiblyNullArgument'],
             ],
             'appendToTheResultOfArrayMapAndFilterOfAnEmptiedArray' => [
                 'code' => '<?php
