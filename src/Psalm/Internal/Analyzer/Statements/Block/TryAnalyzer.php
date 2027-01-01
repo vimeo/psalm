@@ -367,8 +367,9 @@ final class TryAnalyzer
             $context->loop_scope->final_actions[] = ScopeAnalyzer::ACTION_NONE;
         }
 
-        // a variable the body assigns and a catch that goes on doesn't is only possibly assigned after the try
-        foreach (array_diff_key($newly_assigned_var_ids, $definitely_newly_assigned_var_ids) as $var_id => $_) {
+        // a variable the body assigns and a catch that goes on neither assigns nor makes sure is set is only possibly
+        // assigned after the try
+        foreach (array_diff_key($newly_assigned_var_ids, $defined_var_ids) as $var_id => $_) {
             if (!isset($assigned_var_ids[$var_id])) {
                 unset($context->assigned_var_ids[$var_id]);
             }
