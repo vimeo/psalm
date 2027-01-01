@@ -324,7 +324,7 @@ final class ShallowThenDeepScanTest extends TestCase
     }
 
     /**
-     * @param array<class-string, string> $class_map
+     * @param array<string, string> $class_map
      * @return array{Config, Providers}
      */
     private function createProject(
