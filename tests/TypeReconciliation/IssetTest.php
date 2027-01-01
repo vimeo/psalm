@@ -2857,6 +2857,23 @@ final class IssetTest extends TestCase
                         return 0;
                     }',
             ],
+            'issetSaysNothingOfAVariableALaterOperandWrites' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int> $a
+                     * @param array<string, int> $b
+                     */
+                    function f(array $a, array $b, ?string $k, string $l): string {
+                        if (isset($k, $a[$k], $b[$k = rand(0, 1) ? $l : null])) {
+                            /** @psalm-check-type-exact $k = string|null */;
+                            return "set";
+                        }
+                        /** @psalm-check-type-exact $k = string|null */;
+                        return $k ?? "not set";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullArrayOffset'],
+            ],
             'issetNarrowsTheKeyToTheKeysOfAGlobalConstant' => [
                 'code' => '<?php
                     const MAP = ["asc" => 1, "desc" => 2];

@@ -241,6 +241,10 @@ final class CleanedValuesTest extends TestCase
             // code Psalm does not follow may write a variable or a property
             if (isset($map[$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
             if (isset($object->items[$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            /** @var array<string, int> $data */
+            $data = [];
+            $c = (string) $_GET["c"];
+            if (isset(A::MAP[$c], $data[$c = $b])) { echo $c; } // TaintedHtml, TaintedTextWithQuotes
             if (isset(A::MAP[$_GET["c"]])) { echo $_GET["c"]; } // TaintedHtml, TaintedTextWithQuotes
             /** @param array{a: int} $map */
             function withDefault(array $map): void {
@@ -285,6 +289,17 @@ final class CleanedValuesTest extends TestCase
                 $a = $b;
                 echo $a; // TaintedHtml, TaintedTextWithQuotes
             }
+            /** @param array<string, int> $data */
+            function writtenByALaterOperand(array $data, string $b): void {
+                $a = (string) $_GET["a"];
+                if (isset(MAP[$a], $data[$a = $b])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+                $a = (string) $_GET["a"];
+                if (isset($data[$a = $b], MAP[$a])) { echo $a; }
+                $a = (string) $_GET["a"];
+                if (isset(MAP[$a], $data[$b])) { echo $a; }
+            }
+            writtenByALaterOperand([], (string) $_GET["b"]);
+
             if (!isset(MAP[$b])) { return; }
             echo $b;
         '];

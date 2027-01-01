@@ -613,6 +613,17 @@ final class AssertionFinder
         $if_types = [];
 
         foreach ($conditional->vars as $isset_var) {
+            // `isset($a[$k], $b[$k = 1])` says nothing of the last `$k`
+            if ($if_types !== []) {
+                foreach (FormulaGenerator::getAssignedVarIds(
+                    $isset_var,
+                    $this_class_name,
+                    $source instanceof StatementsAnalyzer ? $source->node_data : null,
+                ) as $assigned_var_id => $_) {
+                    $if_types = self::withoutAssertionsOnOverwritten($if_types, $assigned_var_id);
+                }
+            }
+
             $var_name = ExpressionIdentifier::getExtendedVarId(
                 $isset_var,
                 $this_class_name,
