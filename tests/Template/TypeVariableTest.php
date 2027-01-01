@@ -3513,6 +3513,49 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'objectReassignedFromItsOwnMethodInNestedLoopsKeepsOneTypeVariable' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $convert
+                         * @return Box<R>
+                         */
+                        public function map(callable $convert): Box {
+                            return new Box($convert($this->value));
+                        }
+                    }
+
+                    /** @param Box<string> $box */
+                    function clearBox(Box $box): void {
+                        $box->value = "";
+                    }
+
+                    $box = new Box("a");
+                    $chained = new Box("a");
+
+                    while (rand(0, 1)) {
+                        while (rand(0, 1)) {
+                            $box = $box->map(static fn (string $value): string => $value . "!");
+                            clearBox($box);
+
+                            $chained = $chained
+                                ->map(static fn (string $value): string => $value . "!")
+                                ->map(static fn (string $value): string => $value . "?");
+                            clearBox($chained);
+                        }
+                    }',
+                'assertions' => [
+                    '$box===' => "Box<`_0:'a'>|Box<`_2:string>|Box<`_5:string>",
+                    '$chained===' => "Box<`_1:'a'>|Box<`_4:string>|Box<`_7:string>",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'newObjectIsWidenedWithTheObjectItsMethodReturns' => [
                 'code' => '<?php
                     /** @template T */

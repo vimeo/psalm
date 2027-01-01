@@ -228,7 +228,7 @@ final class ReturnTypeVariables
                             [new TemplateBound($type_params[$offset])],
                             null,
                             $constraint,
-                            $receiver_type,
+                            is_given_nothing: false,
                         );
                         $opened = true;
                     }
@@ -591,6 +591,7 @@ final class ReturnTypeVariables
             $arg_bounds,
             $arg_upper_bound,
             $constraint,
+            $is_given_nothing,
         );
     }
 
@@ -598,7 +599,7 @@ final class ReturnTypeVariables
      * A call made on each type of a union, or analyzed again in a loop, gives the same variable for the same types:
      * a new one each time would add a type to the union it is called on (`$query = $query->map(...)`). The object of
      * the next pass over a loop doesn't have what the last one was given later, so it takes a new variable, unless the
-     * receiver may still be the last one.
+     * call is made on the last one.
      *
      * @param non-empty-list<TemplateBound> $bounds
      */
@@ -610,7 +611,7 @@ final class ReturnTypeVariables
         array $bounds,
         ?TemplateBound $upper_bound,
         Union $constraint,
-        ?Union $receiver_type = null,
+        bool $is_given_nothing,
     ): Union {
         $bound_ids = array_map(static fn(TemplateBound $bound): string => $bound->type->getId(), $bounds);
         $key = $stmt->getStartFilePos() . ':' . $stmt->getEndFilePos()
@@ -622,7 +623,8 @@ final class ReturnTypeVariables
         $variable = $tracker->call_variables[$key] ?? null;
 
         if ($variable === null
-            || (self::hasLaterValues($variable) && !self::isTypeArgument($variable, $receiver_type))
+            || (self::hasLaterValues($variable)
+                && ($is_given_nothing || !self::isCalledOn($statements_analyzer, $stmt, $variable)))
         ) {
             $variable = $tracker->call_variables[$key] = NewAnalyzer::mintTypeVariable(
                 $statements_analyzer,
@@ -639,14 +641,23 @@ final class ReturnTypeVariables
     }
 
     /**
-     * @psalm-pure
+     * Whether the receiver of the call, or of one it is chained to, has the variable as a type argument
+     *
+     * @psalm-capabilities read-props
      */
-    private static function isTypeArgument(Union $variable, ?Union $object_type): bool
-    {
-        foreach ($object_type?->getAtomicTypes() ?? [] as $atomic_type) {
-            foreach ($atomic_type instanceof TGenericObject ? $atomic_type->type_params : [] as $type_param) {
-                if ($type_param->equals($variable)) {
-                    return true;
+    private static function isCalledOn(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $stmt,
+        Union $variable,
+    ): bool {
+        while ($stmt instanceof PhpParser\Node\Expr\MethodCall) {
+            $stmt = $stmt->var;
+
+            foreach ($statements_analyzer->node_data->getType($stmt)?->getAtomicTypes() ?? [] as $atomic_type) {
+                foreach ($atomic_type instanceof TGenericObject ? $atomic_type->type_params : [] as $type_param) {
+                    if ($type_param->equals($variable)) {
+                        return true;
+                    }
                 }
             }
         }
