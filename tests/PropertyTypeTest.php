@@ -12,6 +12,7 @@ use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
 use Psalm\Internal\Analyzer\IssueData;
+use Psalm\Internal\Perf\Collector;
 use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
@@ -19,7 +20,11 @@ use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 use function array_column;
 use function array_filter;
 use function array_map;
+use function implode;
+use function ksort;
+use function range;
 use function sort;
+use function str_repeat;
 use function str_starts_with;
 
 use const DIRECTORY_SEPARATOR;
@@ -29,6 +34,89 @@ final class PropertyTypeTest extends TestCase
 {
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
+
+    public function testIssetTestedAgainByAnElseifIsReportedOnce(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class K {
+                    public ?string $a = null;
+                }
+
+                function failed(K $k): int {
+                    if (isset($k->a)) {
+                        return 1;
+                    } elseif (isset($k->a)) {
+                        return 2;
+                    }
+                    return 3;
+                }
+
+                function succeeded(K $k): int {
+                    if (!isset($k->a)) {
+                        return 1;
+                    } elseif (isset($k->a)) {
+                        return 2;
+                    }
+                    return 3;
+                }
+
+                function negated(K $k): int {
+                    if (isset($k->a)) {
+                        return 1;
+                    } elseif (!isset($k->a)) {
+                        return 2;
+                    }
+                    return 3;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            ['TypeDoesNotContainType:9', 'RedundantCondition:18', 'RedundantCondition:27'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testDisjointDocblockListsWithSelfClassRefineTheNativeArray(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Node {
+                    /** @var list{self::class}|list{int, self::class, string} */
+                    public array $names = [self::class];
+                }
+
+                $node = new Node();
+                if (is_array($node->names)) {}
+                if (array_is_list($node->names)) {}',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            ['RedundantCondition:8', 'RedundantConditionGivenDocblockType:9'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
 
     public function testUndefinedStaticPropertyIsReportedOncePerWrite(): void
     {
@@ -83,6 +171,117 @@ final class PropertyTypeTest extends TestCase
                 'UndefinedPropertyFetch:17',
             ],
             $issues,
+        );
+    }
+
+    public function testMaxShapedArraySizeLimitsTheSuggestedPropertyType(): void
+    {
+        $this->testConfig->max_shaped_array_size = 150;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Tags {
+                    private $tags = [' . implode(', ', array_map(static fn(int $i): string => "\"t$i\" => $i", range(0, 119))) . '];
+                }',
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('does not have a declared type - consider array{t0: int, t100: int, t101: int');
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testStaticPropertyFetchOnAPossiblyNullTemplateIsReportedOnce(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class K {
+                    public static int $k = 1;
+                }
+
+                final class B {
+                    public static int $k = 2;
+                }
+
+                /**
+                 * @template T of ?K
+                 * @param T $x
+                 */
+                function alone($x): void {
+                    echo $x::$k;
+                }
+
+                /**
+                 * @template T of ?K
+                 * @param T|B $x
+                 */
+                function withAClass($x): void {
+                    echo $x::$k;
+                }
+
+                /**
+                 * @template T of ?K
+                 * @param T|null $x
+                 */
+                function withNull($x): void {
+                    echo $x::$k;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            ['PossiblyNullPropertyFetch:15', 'PossiblyNullPropertyFetch:23', 'PossiblyNullPropertyFetch:31'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testStaticPropertyFetchOfAMixedPropertyOnANullsafeChainIsNullable(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class K {
+                    public static mixed $m = 1;
+                }
+
+                final class N {
+                    public K $nb;
+
+                    public function __construct() {
+                        $this->nb = new K();
+                    }
+                }
+
+                function f(?N $a): int {
+                    return $a?->nb::$m;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertContains(
+            'NullableReturnStatement',
+            array_map(
+                static fn(IssueData $issue): string => $issue->type,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
         );
     }
 
@@ -626,6 +825,39 @@ final class PropertyTypeTest extends TestCase
                     }
                     poke($b);
                     return $num->n;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testRememberReadonlyPropertyWithAPropertyTagAfterCall(): void
+    {
+        Config::getInstance()->remember_property_assignments_after_call = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Box {
+                    public int $v = 0;
+                }
+
+                function poke(Box $b): void {
+                    $b->v = 1;
+                }
+
+                /** @property-read ?int $own */
+                final class Holder {
+                    public function __construct(public readonly ?int $own) {}
+
+                    public function own(Box $b): int {
+                        if ($this->own === null) {
+                            return 0;
+                        }
+                        poke($b);
+                        return $this->own;
+                    }
                 }',
         );
 
@@ -1210,7 +1442,7 @@ final class PropertyTypeTest extends TestCase
 
         sort($issues);
 
-        self::assertSame(['InvalidScalarArgument:11', 'UndefinedClass:9'], $issues);
+        self::assertSame(['InvalidScalarArgument:11', 'UnanalyzedCode:10', 'UndefinedClass:9'], $issues);
     }
 
     /**
@@ -1246,6 +1478,182 @@ final class PropertyTypeTest extends TestCase
         }
 
         self::assertContains('InvalidScalarArgument:10', $issues);
+    }
+
+    public function testMethodOfAnIgnoredFileThatCannotReachThisIsNotFollowedFromTheConstructor(): void
+    {
+        $this->testConfig->throw_exception = false;
+
+        $parent_path = self::getIgnoredFilePath();
+        $this->addFile($parent_path, '<?php
+            abstract class Command {
+                protected string $name;
+                protected int $notSet;
+
+                public function __construct() {
+                    $this->init($this->describe());
+                }
+
+                private function init(string $name): void {
+                    $this->validate($name);
+                    $this->name = $name;
+                }
+
+                private function validate(string $name): void {
+                    if ($name === "") {
+                        throw new InvalidArgumentException();
+                    }
+                }
+
+                private function describe(): string {
+                    return static::class;
+                }
+            }
+        ');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            final class A extends Command {}
+            final class B extends Command {}
+        ');
+
+        // each reading of the clock is 10 ms after the previous one, so that every pass is long enough to be listed
+        $now_ns = 0;
+        Collector::setClock(static function () use (&$now_ns): int {
+            return $now_ns += 10_000_000;
+        });
+        Collector::start(null, []);
+
+        try {
+            $this->analyzeFile($file_path, new Context());
+
+            $result = Collector::finish(0, 0);
+        } finally {
+            Collector::reset();
+            Collector::setClock(null);
+        }
+
+        self::assertNotNull($result);
+
+        $passes = [];
+        foreach ($result['hot']['functions'] as $function) {
+            if ($function['pass'] === 'initializations' && str_starts_with($function['id'], 'Command::')) {
+                $passes[$function['id']] = $function['passes'];
+            }
+        }
+
+        ksort($passes);
+
+        self::assertSame(['Command::__construct' => 2, 'Command::init' => 2], $passes);
+
+        self::assertSame(
+            ['PropertyNotSetInConstructor:2', 'PropertyNotSetInConstructor:3'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    private static function getIgnoredFilePath(): string
+    {
+        return self::$src_dir_path . implode(DIRECTORY_SEPARATOR, ['Psalm', 'Internal', 'Stubs', 'parent.php']);
+    }
+
+    #[DataProvider('providerMethodsOfAnIgnoredFileThatTheConstructorDependsOn')]
+    public function testMethodOfAnIgnoredFileThatTheConstructorDependsOnIsFollowed(string $parent_code): void
+    {
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $this->addFile(self::getIgnoredFilePath(), $parent_code);
+
+        $this->addFile(self::$src_dir_path . 'initSides.php', '<?php $this->sides = 4;');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            final class Square extends Shape {}
+        ');
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame([], IssueBuffer::getIssuesDataForFile($file_path));
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function providerMethodsOfAnIgnoredFileThatTheConstructorDependsOn(): iterable
+    {
+        yield 'throws' => ['<?php
+            abstract class Shape {
+                protected int $sides;
+
+                public function __construct() {
+                    if (rand(0, 1)) {
+                        $this->sides = 4;
+
+                        return;
+                    }
+
+                    $this->fail();
+                }
+
+                private function fail(): void {
+                    throw new LogicException();
+                }
+            }
+        '];
+
+        yield 'callsAMethodStatically' => ['<?php
+            abstract class Shape {
+                protected int $sides;
+
+                public function __construct() {
+                    $this->init();
+                }
+
+                private function init(): int {
+                    self::initSides();
+                    return 1;
+                }
+
+                private function initSides(): void {
+                    $this->sides = 4;
+                }
+            }
+        '];
+
+        yield 'includesAFile' => ['<?php
+            abstract class Shape {
+                protected int $sides;
+
+                public function __construct() {
+                    $this->init();
+                }
+
+                private function init(): void {
+                    include dirname(__DIR__, 3) . "/initSides.php";
+                }
+            }
+        '];
+
+        yield 'promotesAProperty' => ['<?php
+            abstract class Base {
+                public function __construct(protected int $sides) {
+                    return;
+                }
+            }
+
+            abstract class Shape extends Base {
+                protected int $area;
+
+                public function __construct() {
+                    parent::__construct(4);
+                    $this->area = $this->sides;
+                }
+            }
+        '];
     }
 
     public function testCodeAfterAnInvalidStaticPropertyAssignmentIsAnalyzed(): void
@@ -1330,6 +1738,44 @@ final class PropertyTypeTest extends TestCase
                 'ParseError:6 Constructor property promotion is only available in PHP 8.0 and later, but A::$c uses it',
             ],
             $issues,
+        );
+    }
+
+    public function testAReturnOfACallOfAnUndefinedClassIsAReturnOfTheMethodThatConstructorCalls(): void
+    {
+        Config::getInstance()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class A {
+                    public int $a;
+
+                    public function __construct(bool $b) {
+                        if ($b) {
+                            $this->a = 1;
+
+                            return;
+                        }
+
+                        $this->log();
+                    }
+
+                    private function log(): int {
+                        return Undefined::log();
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertSame(
+            ['UndefinedClass:16', 'PropertyNotSetInConstructor:3'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
         );
     }
 
@@ -1473,6 +1919,64 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['DeprecatedSyntax'],
+            ],
+            'staticPropertyFetchOnANullsafeChainKeepsItsNull' => [
+                'code' => '<?php
+                    final class K {
+                        public static int $k = 1;
+                    }
+
+                    final class N {
+                        public K $nb;
+
+                        public function __construct() {
+                            $this->nb = new K();
+                        }
+
+                        public function nm(): K {
+                            return new K();
+                        }
+                    }
+
+                    function f(?N $a): void {
+                        $property = $a?->nb::$k;
+                        /** @psalm-check-type-exact $property = int|null */;
+                        $call = $a?->nm()::$k;
+                        /** @psalm-check-type-exact $call = int|null */;
+                        $coalesced = $a?->nb::$k ?? 0;
+                        /** @psalm-check-type-exact $coalesced = int */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticPropertyFetchOnAPossiblyNullObjectHasThePropertyType' => [
+                'code' => '<?php
+                    final class K {
+                        public static int $k = 1;
+                    }
+
+                    function f(?K $x): void {
+                        /** @psalm-suppress PossiblyNullPropertyFetch */
+                        $r = $x::$k;
+                        /** @psalm-check-type-exact $r = int */;
+                    }',
+            ],
+            'staticPropertyFetchOnAPossiblyNullTemplateHasThePropertyType' => [
+                'code' => '<?php
+                    final class K {
+                        public static int $k = 1;
+                    }
+
+                    /**
+                     * @template T of ?K
+                     * @param T $x
+                     */
+                    function f($x): void {
+                        /** @psalm-suppress PossiblyNullPropertyFetch */
+                        $r = $x::$k;
+                        /** @psalm-check-type-exact $r = int */;
+                    }',
             ],
             'declaredPropertiesOfDomAndDateIntervalAreWritableAndStdClassTakesAnyProperty' => [
                 'code' => '<?php
@@ -1712,6 +2216,27 @@ final class PropertyTypeTest extends TestCase
                     '$k===' => '1',
                 ],
             ],
+            'keysOfTheObjectOfAPropertyWrittenFromItsValueAreEvaluatedOnce' => [
+                'code' => '<?php
+                    final class Node {
+                        public int $n = 0;
+                        /** @var array<int, int> */
+                        public array $list = [0];
+                        /** @var array<int, Node> */
+                        public array $nodes = [];
+                    }
+
+                    $node = new Node();
+                    $i = 0;
+                    $node->nodes[$i++]->list[0]++;
+
+                    $j = 0;
+                    $node->nodes[$j++]->nodes[$j++]->n += 1;',
+                'assertions' => [
+                    '$i===' => '1',
+                    '$j===' => '2',
+                ],
+            ],
             'nameOfAnIncrementedStaticPropertyIsEvaluatedOnce' => [
                 'code' => '<?php
                     final class Counter {
@@ -1725,6 +2250,31 @@ final class PropertyTypeTest extends TestCase
                     '$i===' => '1',
                 ],
                 'ignored_issues' => ['MixedAssignment', 'MixedOperand'],
+            ],
+            'nameOfAStaticPropertyOfAnObjectIsEvaluatedOnce' => [
+                'code' => '<?php
+                    final class A {
+                        public static int $total = 0;
+                    }
+
+                    final class B {
+                        public static int $total = 0;
+                    }
+
+                    $object = rand(0, 1) ? new A() : new B();
+                    $names = ["total", "total", "total"];
+                    $i = 0;
+                    $total = $object::${$names[$i++]};
+                    $j = 0;
+                    $object::${$names[$j++]} = 1;
+                    $k = 0;
+                    A::${$names[$k++]} = 1;',
+                'assertions' => [
+                    '$total===' => 'int',
+                    '$i===' => '1',
+                    '$j===' => '1',
+                    '$k===' => '1',
+                ],
             ],
             'keyOfAnIncrementedPropertyItemIsEvaluatedOnce' => [
                 'code' => '<?php
@@ -1794,6 +2344,116 @@ final class PropertyTypeTest extends TestCase
                             }
                         }
                     }',
+            ],
+            'valueOfAnAssignmentOfAnIntToAFloatPropertyIsTheFloat' => [
+                'code' => '<?php
+                    final class Invoice {
+                        public float $total = 0.0;
+                        public float|int $either = 0.0;
+                        public ?float $discount = null;
+                        public static float $sum = 0.0;
+                    }
+
+                    /** @param int<1, 3> $range */
+                    function f(Invoice $i, int $int, ?int $nullable, int $range): void {
+                        $a = $i->total = 5;
+                        /** @psalm-check-type-exact $a = 5.0 */;
+                        $b = Invoice::$sum = $int;
+                        /** @psalm-check-type-exact $b = float */;
+                        $c = $i->total = $range;
+                        /** @psalm-check-type-exact $c = 1.0|2.0|3.0 */;
+                        $d = $i->discount = $nullable;
+                        /** @psalm-check-type-exact $d = float|null */;
+                        $e = $i->either = 5;
+                        /** @psalm-check-type-exact $e = 5 */;
+                        $g = $h = $i->total = $int;
+                        /** @psalm-check-type-exact $g = float */;
+                        /** @psalm-check-type-exact $h = float */;
+
+                        $same = $i->total = $int;
+                        if ($same === 5.0) {
+                            echo "five";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'valueOfAnAssignmentToAPropertyNamedByAVariableIsNotTheConvertedValueOfAPreviousPass' => [
+                'code' => '<?php
+                    final class Invoice {
+                        public float $total = 0.0;
+                        public int $count = 0;
+                    }
+
+                    function f(Invoice $i, bool $b): void {
+                        $name = "total";
+                        for ($k = 0; $k < 3; $k++) {
+                            $z = $i->{$name} = 5;
+                            /** @psalm-check-type-exact $z = 5 */;
+                            $name = $b ? "total" : "count";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'valueOfAnAssignmentToAStaticPropertyOfEachClassOfAUnionIsCombined' => [
+                'code' => '<?php
+                    final class Invoice {
+                        public static float $sum = 0.0;
+                    }
+
+                    final class Other {
+                        public static float|int $sum = 0;
+                    }
+
+                    /** @param class-string<Invoice>|class-string<Other> $cls */
+                    function f(string $cls): void {
+                        $w = $cls::$sum = 5;
+                        /** @psalm-check-type-exact $w = 5|5.0 */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'valueOfAnAssignmentToAStaticPropertyOfEachClassOfAUnionIsCombinedWithAMixedOne' => [
+                'code' => '<?php
+                    final class Invoice {
+                        public static float $sum = 0.0;
+                    }
+
+                    final class Untyped {
+                        /** @var mixed */
+                        public static $sum = 0;
+                    }
+
+                    /** @param class-string<Invoice>|class-string<Untyped> $cls */
+                    function f(string $cls): void {
+                        $w = $cls::$sum = 5;
+                        /** @psalm-check-type-exact $w = 5|5.0 */;
+                    }
+
+                    /** @param class-string<Untyped>|class-string<Invoice> $cls */
+                    function g(string $cls): void {
+                        $w = $cls::$sum = 5;
+                        /** @psalm-check-type-exact $w = 5|5.0 */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'valueOfAnAssignmentToAStaticPropertyIsTheFloat' => [
+                'code' => '<?php
+                    final class Invoice {
+                        public static float $sum = 0.0;
+                    }
+
+                    $x = Invoice::$sum = 5;
+                    /** @psalm-check-type-exact $x = 5.0 */;',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'intOfATemplateAssignedToAFloatPropertyIsConvertedToFloat' => [
                 'code' => '<?php
@@ -2007,24 +2667,6 @@ final class PropertyTypeTest extends TestCase
                         const B = 1;
                     }',
             ],
-            'intersectionOfClassConstantsInAPropertyTypeOfATraitUsedByTwoClassesIsNotChecked' => [
-                'code' => '<?php
-                    trait FlaggedFirstBad {
-                        /** @var self::A&self::B */
-                        public int $flag = 1;
-                    }
-
-                    trait FlaggedFirstGood {
-                        /** @var self::A&self::B */
-                        public int $flag = 1;
-                    }
-
-                    final class Bad { use FlaggedFirstBad; const A = 1; const B = 2; }
-                    final class Good { use FlaggedFirstBad; const A = 1; const B = 1; }
-
-                    final class Good2 { use FlaggedFirstGood; const A = 1; const B = 1; }
-                    final class Bad2 { use FlaggedFirstGood; const A = 1; const B = 2; }',
-            ],
             'intersectionOfClassConstantsInThePropertyTypeOfAParentUsesItsConstants' => [
                 'code' => '<?php
                     final class Child extends Base {}
@@ -2111,6 +2753,60 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'propertySetToAStaticPropertyWithoutDefaultIsInitialized' => [
+                'code' => '<?php
+                    final class Locale {
+                        public static string $default;
+                        private string $name;
+
+                        private string $fallback;
+                        private string $copy;
+
+                        public function __construct(bool $c) {
+                            self::load();
+                            $this->name = self::$default;
+                            echo $this->name;
+                            $this->fallback = $c ? self::$default : "x";
+                            $default = self::$default;
+                            $this->copy = $default;
+                        }
+
+                        private static function load(): void {
+                            self::$default = "en";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticPropertyWithoutDefaultInitializedLazilyInTheConstructorIsNotRedundant' => [
+                'code' => '<?php
+                    final class A {
+                        private static \\Closure $create;
+                        /** @var array<string, int> */
+                        private static $keys;
+                        private static string $prefix;
+
+                        public function __construct() {
+                            self::$create ??= static fn(string $s): string => $s . "x";
+                            if (!isset(self::$keys)) {
+                                self::$keys = ["a" => 1];
+                            }
+                            echo self::$prefix ?? "default";
+                        }
+
+                        public function get(): \\Closure {
+                            return self::$create;
+                        }
+
+                        public static function has(string $k): bool {
+                            return isset(self::$keys[$k]);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'offsetWriteInitializesAnUninitializedArrayProperty' => [
                 'code' => '<?php
                     final class Bag
@@ -2149,6 +2845,30 @@ final class PropertyTypeTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'offsetWriteInitializesAnUninitializedPropertyWithoutType' => [
+                'code' => '<?php
+                    final class A {
+                        public $list;
+                        public $nested;
+                        public $default;
+                        public $destructured;
+
+                        public function __construct() {
+                            $this->list[] = 1;
+                            $this->nested["a"]["b"] = 1;
+                            $this->default["a"] ??= 1;
+                            [$this->destructured["a"]] = [1];
+                            echo count($this->list);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [
+                    'MissingPropertyType',
+                    'MixedArgument',
+                    'MixedArrayAccess',
+                    'MixedArrayAssignment',
+                ],
             ],
             'appendInitializesAnUninitializedPropertyOfAUnionWithArray' => [
                 'code' => '<?php
@@ -2314,6 +3034,127 @@ final class PropertyTypeTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'propertyThatAnAssignmentUnderAnUnknownNameMayHaveInitialized' => [
+                'code' => '<?php
+                    abstract class Model {
+                        /** @var string */
+                        protected $name;
+
+                        /** @param array<string, string> $values */
+                        public function __construct(array $values) {
+                            foreach ($values as $key => $value) {
+                                $this->{$key} = $value;
+                            }
+
+                            $this->name = $this->name ?: "none";
+                        }
+                    }
+
+                    final class User extends Model {
+                        /** @var string */
+                        protected $role;
+
+                        /** @var string */
+                        protected $copy;
+
+                        /** @param array<string, string> $values */
+                        public function __construct(array $values) {
+                            parent::__construct($values);
+                            $this->copy = $this->role;
+                            $this->role = $this->role ?: "guest";
+                        }
+
+                        public function getRole(): string {
+                            return $this->role . $this->copy;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DynamicPropertyAssignment', 'RiskyTruthyFalsyComparison'],
+            ],
+            'propertyThatAMethodMayHaveInitializedUnderAnUnknownName' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var string */
+                        public $name;
+
+                        public function __construct(string $key) {
+                            $this->set($key);
+                            echo $this->name;
+                            $this->name = "b";
+                        }
+
+                        private function set(string $key): void {
+                            $this->$key = "a";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DynamicPropertyAssignment'],
+            ],
+            'privatePropertyThatATraitMayHaveInitializedUnderAnUnknownName' => [
+                'code' => '<?php
+                    trait Fills {
+                        public function __construct(string $key) {
+                            $this->$key = "a";
+                            echo $this->name;
+                            $this->name = "b";
+                        }
+                    }
+
+                    final class A {
+                        use Fills;
+
+                        private string $name;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DynamicPropertyAssignment'],
+            ],
+            'propertyThatAnAssignmentUnderOneOfSeveralNamesMayHaveInitialized' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var string */
+                        public $a;
+
+                        /** @var string */
+                        public $b;
+
+                        public function __construct(string $value) {
+                            foreach (["a", "b"] as $key) {
+                                $this->$key = $value;
+                            }
+
+                            echo $this->a . $this->b;
+                            $this->a = $this->b = "c";
+                        }
+                    }',
+            ],
+            'propertyThatAWriteToAnOffsetUnderAnUnknownNameMayHaveInitialized' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var array<string> */
+                        public $list;
+
+                        public function __construct(string $key) {
+                            $this->$key[] = "a";
+                            echo count($this->list);
+                            $this->list = [];
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAssignment'],
+            ],
+            'propertyThatAReferenceTakenUnderAnUnknownNameMayHaveInitialized' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var array<string> */
+                        public $matches;
+
+                        public function __construct(string $key) {
+                            preg_match("/a/", "a", $this->$key);
+                            echo count($this->matches);
+                            $this->matches = [];
+                        }
+                    }',
             ],
             'propertyNamedByOneOfSeveralLiteralsHasTheTypeOfEach' => [
                 'code' => '<?php
@@ -3145,6 +3986,56 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'propertyInitialisedThroughACallableArrayOfThisCalledInTheConstructor' => [
+                'code' => '<?php
+                    final class ViaCallUserFunc {
+                        private int $prop;
+
+                        public function __construct(int $prop) {
+                            call_user_func([$this, "init"], $prop);
+                        }
+
+                        private function init(int $prop): void {
+                            $this->prop = $prop;
+                        }
+
+                        public function get(): int {
+                            return $this->prop;
+                        }
+                    }
+
+                    final class ViaCallUserFuncArray {
+                        private int $prop;
+
+                        public function __construct(int $prop) {
+                            call_user_func_array([$this, "init"], func_get_args());
+                        }
+
+                        private function init(int $prop): void {
+                            $this->prop = $prop;
+                        }
+
+                        public function get(): int {
+                            return $this->prop;
+                        }
+                    }
+
+                    final class ViaArrayCall {
+                        private int $prop;
+
+                        public function __construct(int $prop) {
+                            [$this, "init"]($prop);
+                        }
+
+                        private function init(int $prop): void {
+                            $this->prop = $prop;
+                        }
+
+                        public function get(): int {
+                            return $this->prop;
+                        }
+                    }',
+            ],
             'classInitialisesThePropertyThroughAPrivateMethodCalledFromTheConstructorOfItsTrait' => [
                 'code' => '<?php
                     interface H {}
@@ -3547,6 +4438,809 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'staticPropertyWrittenByClosurePassedInsideMethodIsForgotten' => [
+                'code' => '<?php
+                    final class Parser {
+                        public static bool $hasError = false;
+
+                        /** @param list<int> $values */
+                        public static function run(array $values): void {
+                            array_map(function (int $value): int {
+                                self::$hasError = true;
+                                return $value;
+                            }, $values);
+                        }
+                    }
+
+                    function check(): bool {
+                        Parser::$hasError = false;
+                        Parser::run([1]);
+                        /** @psalm-check-type-exact $error = bool */
+                        $error = Parser::$hasError;
+                        return $error;
+                    }',
+            ],
+            'staticPropertyAssignedByAStaticMethodPassedToACallIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Parser {
+                        private static bool $hasError = false;
+
+                        private static function parse(string $line): int {
+                            if (!is_numeric($line)) {
+                                self::$hasError = true;
+                            }
+
+                            return (int) $line;
+                        }
+
+                        /** @param list<string> $lines */
+                        public static function sum(array $lines): ?int {
+                            self::$hasError = false;
+                            $numbers = array_map(self::parse(...), $lines);
+
+                            if (self::$hasError) {
+                                return null;
+                            }
+
+                            return array_sum($numbers);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'staticPropertyAssignedByAClosurePassedToACallIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Parser {
+                        private static bool $hasError = false;
+
+                        /** @param list<string> $lines */
+                        public static function sum(array $lines): ?int {
+                            self::$hasError = false;
+                            $numbers = array_map(function (string $line): int {
+                                if (!is_numeric($line)) {
+                                    self::$hasError = true;
+                                }
+
+                                return (int) $line;
+                            }, $lines);
+
+                            if (self::$hasError) {
+                                return null;
+                            }
+
+                            return array_sum($numbers);
+                        }
+                    }',
+            ],
+            'staticPropertyPassedByReferenceByAClosureIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    function writeBool(bool &$value): void {
+                        $value = true;
+                    }
+
+                    final class Parser {
+                        private static bool $hasError = false;
+
+                        /** @param list<string> $lines */
+                        public static function sum(array $lines): ?int {
+                            self::$hasError = false;
+                            $numbers = array_map(function (string $line): int {
+                                if (!is_numeric($line)) {
+                                    writeBool(self::$hasError);
+                                }
+
+                                return (int) $line;
+                            }, $lines);
+
+                            if (self::$hasError) {
+                                return null;
+                            }
+
+                            return array_sum($numbers);
+                        }
+                    }',
+            ],
+            'staticPropertyAssignedByAMethodAClosureCallsIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Parser {
+                        private static bool $hasError = false;
+
+                        private static function parse(string $line): int {
+                            if (!is_numeric($line)) {
+                                self::$hasError = true;
+                            }
+
+                            return (int) $line;
+                        }
+
+                        /** @param list<string> $lines */
+                        public static function sum(array $lines): ?int {
+                            self::$hasError = false;
+                            $numbers = array_map(fn(string $line): int => self::parse($line), $lines);
+
+                            if (self::$hasError) {
+                                return null;
+                            }
+
+                            return array_sum($numbers);
+                        }
+                    }',
+            ],
+            'staticPropertyAssignedByAMethodOfAnotherClassAClosureCallsIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Registry {
+                        public static bool $ready = false;
+
+                        public static function mark(string $step): bool {
+                            self::$ready = $step !== "";
+
+                            return self::$ready;
+                        }
+                    }
+
+                    final class Boot {
+                        /** @param list<string> $steps */
+                        public static function start(array $steps): void {
+                            Registry::$ready = false;
+                            array_map(fn(string $step): bool => Registry::mark($step), $steps);
+
+                            if (Registry::$ready) {
+                                echo "ready";
+                            }
+                        }
+                    }',
+            ],
+            'staticPropertyAssignedByAnInheritedMethodAClosureCallsIsForgottenOnTheCalledClass' => [
+                'code' => '<?php
+                    class Base {
+                        public static bool $ready = false;
+
+                        public static function mark(string $step): bool {
+                            static::$ready = $step !== "";
+
+                            return static::$ready;
+                        }
+                    }
+
+                    final class Child extends Base {
+                        public static bool $ready = false;
+
+                        /** @param list<string> $steps */
+                        public static function run(array $steps): void {
+                            self::$ready = false;
+                            array_map(fn(string $step): bool => self::mark($step), $steps);
+
+                            if (self::$ready) {
+                                echo "ready";
+                            }
+                        }
+                    }',
+            ],
+            'transitiveCallbackWritesThroughBothInheritedMethodIds' => [
+                'code' => '<?php
+                    abstract class Base {
+                        public static bool $ready = false;
+
+                        public static function mark(string $step): void {
+                            static::$ready = $step !== "";
+                        }
+                    }
+
+                    final class First extends Base {
+                        public static bool $ready = false;
+                    }
+
+                    final class Second extends Base {
+                        public static bool $ready = false;
+                    }
+
+                    function markBoth(string $step): string {
+                        First::mark($step);
+                        Second::mark($step);
+                        return $step;
+                    }
+
+                    /** @param list<string> $steps */
+                    function run(array $steps): void {
+                        First::$ready = false;
+                        Second::$ready = false;
+                        array_map(fn(string $step): string => markBoth($step), $steps);
+
+                        if (First::$ready && Second::$ready) {
+                            echo "ready";
+                        }
+                    }',
+            ],
+            'staticPropertyAssignedByAnInvokedClosureIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Parser {
+                        private static bool $hasError = false;
+
+                        public static function parse(string $line): ?int {
+                            self::$hasError = false;
+                            $parseLine = function () use ($line): int {
+                                if (!is_numeric($line)) {
+                                    self::$hasError = true;
+                                }
+
+                                return (int) $line;
+                            };
+                            $result = $parseLine();
+
+                            if (self::$hasError) {
+                                return null;
+                            }
+
+                            return $result;
+                        }
+                    }',
+            ],
+            'staticPropertyAssignedByAClosureOfATraitMethodIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    trait ParserTrait {
+                        private static bool $hasError = false;
+
+                        /** @param list<string> $lines */
+                        public static function sum(array $lines): ?int {
+                            self::$hasError = false;
+                            $numbers = array_map(function (string $line): int {
+                                if (!is_numeric($line)) {
+                                    self::$hasError = true;
+                                }
+
+                                return (int) $line;
+                            }, $lines);
+
+                            if (self::$hasError) {
+                                return null;
+                            }
+
+                            return array_sum($numbers);
+                        }
+                    }
+
+                    final class Parser {
+                        use ParserTrait;
+                    }',
+            ],
+            'staticPropertyAssignedByAnInvokedFunctionIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Registry {
+                        public static bool $ready = false;
+                    }
+
+                    function markReady(): void {
+                        Registry::$ready = true;
+                    }
+
+                    function boot(): void {
+                        Registry::$ready = false;
+                        markReady();
+
+                        if (Registry::$ready) {
+                            echo "ready";
+                        }
+                    }',
+            ],
+            'staticPropertyAssignedByAStaticClosurePassedToACallIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Parser {
+                        private static bool $hasError = false;
+
+                        /** @param list<string> $lines */
+                        public static function sum(array $lines): ?int {
+                            self::$hasError = false;
+                            $numbers = array_map(static function (string $line): int {
+                                if (!is_numeric($line)) {
+                                    self::$hasError = true;
+                                }
+
+                                return (int) $line;
+                            }, $lines);
+
+                            if (self::$hasError) {
+                                return null;
+                            }
+
+                            return array_sum($numbers);
+                        }
+                    }',
+            ],
+            'staticPropertyAssignedByACallableArrayPassedToACallIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Parser {
+                        private static bool $hasError = false;
+
+                        private static function parse(string $line): int {
+                            if (!is_numeric($line)) {
+                                self::$hasError = true;
+                            }
+
+                            return (int) $line;
+                        }
+
+                        /** @param list<string> $lines */
+                        public static function sum(array $lines): ?int {
+                            self::$hasError = false;
+                            $numbers = array_map([self::class, "parse"], $lines);
+
+                            if (self::$hasError) {
+                                return null;
+                            }
+
+                            return array_sum($numbers);
+                        }
+                    }',
+            ],
+            'propertyPassedByReferenceToAMethodOfAnotherOrANewObjectIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Helper {
+                        /** @param list<string> $items */
+                        public function clear(array &$items): void {
+                            $items = [];
+                        }
+                    }
+
+                    final class Queue {
+                        /** @var list<string> */
+                        public array $q = [];
+
+                        public function __construct(private Helper $h) {}
+
+                        private function viaProperty(): void {
+                            $this->h->clear($this->q);
+                        }
+
+                        private function viaNew(): void {
+                            (new Helper())->clear($this->q);
+                        }
+
+                        public function run(): void {
+                            if ($this->q !== []) {
+                                $this->viaProperty();
+
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+
+                            if ($this->q !== []) {
+                                $this->viaNew();
+
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyPassedByReferenceToAMethodOfANewObjectOfTheClassIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    abstract class Base {
+                        /** @param list<string> $items */
+                        public function clear(array &$items): void {
+                            $items = [];
+                        }
+                    }
+
+                    final class Queue extends Base {
+                        /** @var list<string> */
+                        public array $q = [];
+
+                        private function viaSelf(): void {
+                            (new self())->clear($this->q);
+                        }
+
+                        private function viaStatic(): void {
+                            (new static())->clear($this->q);
+                        }
+
+                        public function run(): void {
+                            if ($this->q !== []) {
+                                $this->viaSelf();
+
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+
+                            if ($this->q !== []) {
+                                $this->viaStatic();
+
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }
+
+                    class Box {
+                        /** @param list<string> $items */
+                        public function clear(array &$items): void {
+                            $items = [];
+                        }
+                    }
+
+                    final class Crate extends Box {
+                        /** @var list<string> */
+                        public array $q = [];
+
+                        private function viaParent(): void {
+                            (new parent())->clear($this->q);
+                        }
+
+                        public function run(): void {
+                            if ($this->q !== []) {
+                                $this->viaParent();
+
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyPassedByNameToAByReferenceVariadicIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    function reset_all(int &...$refs): void {
+                        foreach ($refs as &$ref) {
+                            $ref = 0;
+                        }
+                    }
+
+                    final class Counter {
+                        public int $n = 0;
+
+                        private function reset(): void {
+                            reset_all(n: $this->n);
+                        }
+
+                        public function run(): void {
+                            $this->n = 5;
+                            $this->reset();
+                            if ($this->n === 5) {
+                                echo "unchanged";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'propertyPassedByReferenceToAMethodOfAnInheritedNullablePropertyIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    interface Clearer {
+                        /** @param list<string> $items */
+                        public function clear(array &$items): void;
+                    }
+
+                    final class Helper implements Clearer {
+                        public function clear(array &$items): void {
+                            $items = [];
+                        }
+                    }
+
+                    abstract class Base {
+                        protected ?Clearer $h = null;
+                    }
+
+                    final class Queue extends Base {
+                        /** @var list<string> */
+                        public array $q = [];
+
+                        private function viaProperty(): void {
+                            $this->h?->clear($this->q);
+                        }
+
+                        private function outer(): void {
+                            $this->viaProperty();
+                        }
+
+                        public function run(): void {
+                            if ($this->q !== []) {
+                                $this->viaProperty();
+
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+
+                            if ($this->q !== []) {
+                                $this->outer();
+
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'staticPropertyAssignedByAMethodTheCalledMethodCallsIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class B {
+                        /** @var list<int> */
+                        private static array $q = [];
+
+                        private static function clear(): void {
+                            self::$q = [];
+                        }
+
+                        private static function nested(): void {
+                            self::clear();
+                        }
+
+                        public static function run(): void {
+                            if (self::$q !== []) {
+                                self::nested();
+
+                                if (!self::$q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+            ],
+            'staticPropertyAssignedByAMethodTheCalledInstanceMethodCallsIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class B {
+                        /** @var list<int> */
+                        private static array $q = [];
+
+                        private function clear(): void {
+                            self::$q = [];
+                        }
+
+                        private function nested(): void {
+                            $this->clear();
+                        }
+
+                        public function run(): void {
+                            if (self::$q !== []) {
+                                $this->nested();
+
+                                if (!self::$q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+            ],
+            'staticPropertyAssignedThroughThreeCallsIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class B {
+                        public static bool $ready = false;
+
+                        private static function a(): void {
+                            self::$ready = true;
+                        }
+
+                        private static function b(): void {
+                            self::a();
+                        }
+
+                        private static function c(): void {
+                            self::b();
+                        }
+
+                        public static function run(): void {
+                            self::$ready = false;
+                            self::c();
+
+                            if (self::$ready) {
+                                echo "ready";
+                            }
+                        }
+                    }',
+            ],
+            'staticPropertyAssignedByARecursiveMethodIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class B {
+                        public static int $depth = 0;
+
+                        private static function down(int $n): void {
+                            self::$depth = $n;
+
+                            if ($n > 0) {
+                                self::up($n - 1);
+                            }
+                        }
+
+                        private static function up(int $n): void {
+                            self::down($n);
+                        }
+
+                        public static function run(): void {
+                            self::$depth = 0;
+                            self::up(3);
+
+                            if (self::$depth === 0) {
+                                echo "zero";
+                            }
+                        }
+                    }',
+            ],
+            'staticPropertyWhoseItemsACalledMethodWritesAndAMethodFurtherAssignsIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class B {
+                        /** @var list<int>|null */
+                        private static ?array $q = null;
+
+                        private static function outer(): void {
+                            self::add();
+                        }
+
+                        private static function add(): void {
+                            self::$q[] = 1;
+                            self::nested();
+                        }
+
+                        private static function nested(): void {
+                            self::clear();
+                        }
+
+                        private static function clear(): void {
+                            self::$q = null;
+                        }
+
+                        public static function run(): void {
+                            self::$q = [1];
+                            self::outer();
+
+                            if (self::$q === null) {
+                                echo "cleared";
+                            }
+                        }
+                    }',
+            ],
+            'propertyWhoseItemsACalledMethodWritesAndAMethodFurtherAssignsIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class B {
+                        /** @var list<int>|null */
+                        private ?array $q = null;
+
+                        private function outer(): void {
+                            $this->add();
+                        }
+
+                        private function add(): void {
+                            $this->q[] = 1;
+                            $this->nested();
+                        }
+
+                        private function nested(): void {
+                            $this->clear();
+                        }
+
+                        private function clear(): void {
+                            $this->q = null;
+                        }
+
+                        public function run(): void {
+                            $this->q = [1];
+                            $this->outer();
+
+                            if ($this->q === null) {
+                                echo "cleared";
+                            }
+                        }
+                    }',
+            ],
+            'staticPropertyAssignedThroughStaticTwoCallsAwayIsForgottenInTheCallingClass' => [
+                'code' => '<?php
+                    class Base {
+                        public static ?int $x = null;
+
+                        protected static function outer(): void {
+                            static::set();
+                        }
+
+                        protected static function set(): void {
+                            static::$x = 1;
+                        }
+                    }
+
+                    final class Child extends Base {
+                        public static ?int $x = null;
+
+                        public static function run(): void {
+                            self::$x = null;
+                            parent::outer();
+
+                            if (self::$x !== null) {
+                                echo "set";
+                            }
+                        }
+                    }',
+            ],
+            'staticPropertyAssignedByAMethodOfAnotherClassTheCalledMethodCallsIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Registry {
+                        public static bool $ready = false;
+
+                        public static function mark(): void {
+                            self::$ready = true;
+                        }
+                    }
+
+                    final class Boot {
+                        public static function start(): void {
+                            Registry::mark();
+                        }
+                    }
+
+                    final class App {
+                        public static function run(): void {
+                            Registry::$ready = false;
+                            Boot::start();
+
+                            if (Registry::$ready) {
+                                echo "ready";
+                            }
+                        }
+                    }',
+            ],
+            'staticPropertyAssignedByAParentMethodThroughParentIsForgottenInTheChildClass' => [
+                'code' => '<?php
+                    class Base {
+                        public static bool $ready = false;
+
+                        public static function mark(): void {
+                            self::$ready = true;
+                        }
+                    }
+
+                    final class Child extends Base {
+                        public static function mark(): void {
+                            parent::mark();
+                        }
+
+                        public static function run(): void {
+                            Base::$ready = false;
+                            self::mark();
+
+                            if (Base::$ready) {
+                                echo "ready";
+                            }
+                        }
+                    }',
+            ],
+            'staticPropertyAssignedByAnInheritedMethodIsTheOneOfTheClassTheMethodAppearsIn' => [
+                'code' => '<?php
+                    class RBase {
+                        public static bool $p = false;
+
+                        public static function mark(): void {
+                            self::$p = true;
+                        }
+                    }
+
+                    final class RChild extends RBase {
+                        public static bool $p = false;
+
+                        public static function go(): void {
+                            self::mark();
+                        }
+                    }
+
+                    function a(): void {
+                        RBase::$p = false;
+                        RChild::go();
+
+                        if (RBase::$p) {
+                            echo "written";
+                        }
+                    }',
+            ],
             'staticPropertyAssignedByAnInstanceMethodIsForgottenInALoop' => [
                 'code' => '<?php
                     final class Widget {
@@ -3838,7 +5532,7 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
-            'staticPropertyAssignedByAClosureOfAMethodIsAKnownLimit' => [
+            'staticPropertyAssignedByAClosureOfAMethodIsForgottenAfterTheCall' => [
                 'code' => '<?php
                     final class Holder {
                         public static int $n = 0;
@@ -3854,7 +5548,7 @@ final class PropertyTypeTest extends TestCase
                             self::$n = 0;
                             self::change();
 
-                            /** @psalm-check-type-exact $n = 0 */
+                            /** @psalm-check-type-exact $n = int */
                             $n = self::$n;
                         }
                     }',
@@ -3879,7 +5573,7 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
-            'staticPropertyAssignedByAFirstClassCallableIsAKnownLimit' => [
+            'staticPropertyAssignedByACalledFirstClassCallableIsForgottenAfterTheCall' => [
                 'code' => '<?php
                     final class Holder {
                         public static int $n = 0;
@@ -3893,10 +5587,13 @@ final class PropertyTypeTest extends TestCase
                             $change = self::change(...);
                             $change();
 
-                            /** @psalm-check-type-exact $n = 0 */
+                            /** @psalm-check-type-exact $n = int */
                             $n = self::$n;
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'staticArrayPropertyChangedByAMethodIsForgottenAfterTheCall' => [
                 'code' => '<?php
@@ -3919,6 +5616,91 @@ final class PropertyTypeTest extends TestCase
                             return false;
                         }
                     }',
+            ],
+            'nonNullStaticPropertyStaysNonNullAfterACallThatOnlyWritesItemsOfIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        /** @var list<int>|null */
+                        private static ?array $s = null;
+
+                        private static function add(): void {
+                            if (self::$s !== null) {
+                                self::$s[] = 1;
+                            }
+                        }
+
+                        /** @return list<int> */
+                        public static function get(): array {
+                            if (self::$s === null) {
+                                self::$s = [2];
+                            }
+
+                            self::add();
+
+                            return self::$s;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'nonNullStaticPropertyOfANamedClassStaysNonNullAfterACallThatOnlyWritesItemsOfIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class Registry {
+                        /** @var list<int>|null */
+                        public static ?array $items = null;
+                    }
+
+                    final class Adder {
+                        public static function add(): void {
+                            Registry::$items[] = 1;
+                        }
+                    }
+
+                    final class User {
+                        /** @return list<int> */
+                        public static function get(): array {
+                            if (Registry::$items === null) {
+                                Registry::$items = [2];
+                            }
+
+                            Adder::add();
+
+                            return Registry::$items;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'nullStaticPropertyMayHoldAnArrayAfterACallThatWritesItemsOfIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        /** @var list<int>|null */
+                        private static ?array $s = null;
+
+                        private static function add(): void {
+                            self::$s[] = 1;
+                        }
+
+                        public static function get(): void {
+                            self::$s = null;
+                            self::add();
+
+                            $after = self::$s;
+
+                            /** @psalm-check-type-exact $after = list<int>|null */
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'propertyPassedByReferenceToABuiltinByAMethodIsForgottenAfterTheCall' => [
                 'code' => '<?php
@@ -3996,6 +5778,677 @@ final class PropertyTypeTest extends TestCase
                             }
                         }
                     }',
+            ],
+            'propertyAssignedByAParentMethodIsForgottenAfterTheParentCall' => [
+                'code' => '<?php
+                    class Form {
+                        protected ?string $error = null;
+
+                        protected function validate(string $email): bool {
+                            $this->error = str_contains($email, "@") ? null : "invalid email";
+
+                            return true;
+                        }
+
+                        protected function check(string $email): void {
+                            $this->validate($email);
+                        }
+
+                        /** @psalm-mutation-free */
+                        final public function getError(): ?string {
+                            return $this->error;
+                        }
+                    }
+
+                    final class SignupForm extends Form {
+                        public function submit(string $email): string {
+                            $this->error = "not validated";
+                            parent::validate($email);
+
+                            if ($this->error === null) {
+                                return "sent";
+                            }
+
+                            return $this->error;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'propertyAssignedByAMethodTheAncestorMethodCallsIsForgottenAfterTheCallNamingTheAncestor' => [
+                'code' => '<?php
+                    class Form {
+                        protected ?string $error = null;
+
+                        protected function validate(string $email): bool {
+                            $this->error = str_contains($email, "@") ? null : "invalid email";
+
+                            return true;
+                        }
+
+                        protected function check(string $email): void {
+                            $this->validate($email);
+                        }
+
+                        /** @psalm-mutation-free */
+                        final public function getError(): ?string {
+                            return $this->error;
+                        }
+                    }
+
+                    class SignupForm extends Form {}
+
+                    final class ShortSignupForm extends SignupForm {
+                        public function submit(string $email): string {
+                            $this->error = "not validated";
+                            Form::check($email);
+
+                            return $this->error === null ? "sent" : $this->error;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'propertyAssignedByAParentMethodIsForgottenInTheRestOfTheCondition' => [
+                'code' => '<?php
+                    class Counter {
+                        protected int $count = 1;
+
+                        protected function reset(): bool {
+                            $this->count = random_int(0, 1);
+
+                            return true;
+                        }
+                    }
+
+                    final class PageCounter extends Counter {
+                        public function restart(): void {
+                            if ($this->count && parent::reset() && $this->count) {
+                                echo "counting";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'propertyWrittenByACallInTheMiddleOfAConditionIsForgottenInTheRestOfIt' => [
+                'code' => '<?php
+                    final class Job {
+                        public ?string $error = null;
+
+                        private function retry(): bool {
+                            $this->error = random_int(0, 1) ? "failed" : null;
+
+                            return true;
+                        }
+
+                        public function inTheBody(bool $log): void {
+                            if ($this->error !== null && $this->retry() && $log) {
+                                if ($this->error === null) {
+                                    echo "recovered";
+                                }
+                            }
+                        }
+
+                        public function inALaterOperand(bool $log): bool {
+                            return $this->error !== null && $this->retry() && $log && $this->error === null;
+                        }
+
+                        public function afterTheNegatedCondition(bool $log): void {
+                            if (!($this->error !== null && $this->retry() && $log)) {
+                                return;
+                            }
+
+                            if ($this->error === null) {
+                                echo "recovered";
+                            }
+                        }
+                    }',
+            ],
+            'propertyACallDoesNotWriteIsStillNarrowedInTheRestOfTheCondition' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+
+                        public function increment(): bool {
+                            $this->count++;
+
+                            return true;
+                        }
+                    }
+
+                    final class Page {
+                        public ?Counter $counter = null;
+                        public ?string $title = null;
+
+                        private function isLong(): bool {
+                            return $this->title !== null && strlen($this->title) > 10;
+                        }
+
+                        private function clearTitle(): bool {
+                            $this->title = random_int(0, 1) ? "new" : null;
+
+                            return true;
+                        }
+
+                        public function count(bool $log): int {
+                            if ($this->counter !== null && $this->counter->increment() && $log) {
+                                return $this->counter->count;
+                            }
+
+                            return 0;
+                        }
+
+                        public function title(bool $log): string {
+                            return $this->title !== null && $this->isLong() && $log ? $this->title : "";
+                        }
+
+                        public function titleTestedAgain(bool $log): string {
+                            return $this->title !== null && $this->clearTitle() && $this->title !== null && $log
+                                ? $this->title
+                                : "";
+                        }
+                    }',
+            ],
+            'getterOfAPropertyAssignedByAParentMethodIsForgottenAfterTheParentCall' => [
+                'code' => '<?php
+                    class Form {
+                        protected ?string $error = null;
+
+                        protected function validate(string $email): bool {
+                            $this->error = str_contains($email, "@") ? null : "invalid email";
+
+                            return true;
+                        }
+
+                        protected function check(string $email): void {
+                            $this->validate($email);
+                        }
+
+                        /** @psalm-mutation-free */
+                        final public function getError(): ?string {
+                            return $this->error;
+                        }
+                    }
+
+                    final class SignupForm extends Form {
+                        public function submit(string $email): string {
+                            if ($this->getError() !== null) {
+                                parent::validate($email);
+
+                                if ($this->getError() === null) {
+                                    return "sent";
+                                }
+                            }
+
+                            return "error";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'getterIsKeptAfterAParentCallOfAnOverriddenMethodWritingNothing' => [
+                'code' => '<?php
+                    class Form {
+                        protected ?string $error = null;
+
+                        protected function log(): void {
+                            $line = "log";
+                            echo $line;
+                        }
+
+                        /** @psalm-mutation-free */
+                        final public function getError(): ?string {
+                            return $this->error;
+                        }
+                    }
+
+                    final class SignupForm extends Form {
+                        #[Override]
+                        protected function log(): void {}
+
+                        public function error(): string {
+                            if ($this->getError() !== null) {
+                                parent::log();
+
+                                return $this->getError();
+                            }
+
+                            return "";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'itemsOfAPropertyWrittenByAParentMethodAreForgottenAfterTheParentCall' => [
+                'code' => '<?php
+                    class Form {
+                        /** @var array<string, string>|null */
+                        protected ?array $errors = null;
+
+                        protected function fail(string $field): void {
+                            $this->errors[$field] = "invalid";
+                        }
+                    }
+
+                    final class SignupForm extends Form {
+                        public function submit(string $field): int {
+                            $this->errors = [];
+                            parent::fail($field);
+
+                            return $this->errors === [] ? 0 : count($this->errors);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'propertyOfAGenericParentAssignedByItsMethodHasTheTypeTheChildBinds' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {
+                        /** @var T|null */
+                        protected mixed $value = null;
+
+                        /** @param T $value */
+                        protected function set(mixed $value): void {
+                            $this->value = $value;
+                        }
+                    }
+
+                    /** @extends Box<int> */
+                    final class IntBox extends Box {
+                        public function fill(): int {
+                            $this->value = null;
+                            parent::set(3);
+
+                            return $this->value === null ? 0 : $this->value;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'propertyOfAGenericParentAssignedByItsMethodHasTheTemplateOfTheGenericChild' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {
+                        /** @var list<T> */
+                        protected array $all = [];
+
+                        /** @param T $value */
+                        protected function add(mixed $value): void {
+                            $this->all[] = $value;
+                        }
+                    }
+
+                    /**
+                     * @template U of object
+                     * @extends Box<U>
+                     */
+                    final class ObjectBox extends Box {
+                        /**
+                         * @param U $value
+                         * @return list<U>
+                         */
+                        public function fill(object $value): array {
+                            $this->all = [];
+                            parent::add($value);
+
+                            return $this->all === [] ? [$value] : $this->all;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'itemsOfAPropertyOfAGenericParentWrittenByItsMethodKeepTheTemplateOfTheGenericChild' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {
+                        /** @var list<T> */
+                        protected array $all = [];
+
+                        /** @param T $value */
+                        protected function add(mixed $value): void {
+                            $this->all[] = $value;
+                        }
+                    }
+
+                    /**
+                     * @template U of object
+                     * @extends Box<U>
+                     */
+                    class ObjectBox extends Box {
+                        /**
+                         * @param U $value
+                         * @return list<U>
+                         */
+                        public function fill(object $value): array {
+                            $this->add($value);
+
+                            return $this->all;
+                        }
+
+                        /** @param U $value */
+                        protected function push(object $value): void {
+                            $this->all[] = $value;
+                        }
+                    }
+
+                    /**
+                     * @template W of object
+                     * @extends ObjectBox<W>
+                     */
+                    final class NamedBox extends ObjectBox {
+                        /**
+                         * @param W $value
+                         * @return list<W>
+                         */
+                        public function fillNamed(object $value): array {
+                            $this->push($value);
+
+                            return $this->all;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'itemsOfAPropertyOfAGenericParentWrittenByItsMethodHaveTheTypeTheReceiverBinds' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {
+                        /** @var list<T> */
+                        public array $all = [];
+
+                        /** @param T $value */
+                        public function add(mixed $value): void {
+                            $this->all[] = $value;
+                        }
+                    }
+
+                    /**
+                     * @template U of object
+                     * @extends Box<U>
+                     */
+                    final class ObjectBox extends Box {}
+
+                    /** @return ObjectBox<stdClass> */
+                    function bound(): ObjectBox {
+                        return new ObjectBox();
+                    }
+
+                    function unbound(): ObjectBox {
+                        return new ObjectBox();
+                    }
+
+                    $bound = bound();
+                    $bound->add(new stdClass());
+                    $bound_items = $bound->all;
+                    $unbound = unbound();
+                    $unbound->add(new stdClass());
+                    $unbound_items = $unbound->all;',
+                'assertions' => [
+                    '$bound_items===' => 'list<stdClass>',
+                    '$unbound_items===' => 'list<object>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'selfOfATraitPropertyWrittenByAMethodIsTheClassUsingTheTrait' => [
+                'code' => '<?php
+                    trait Linked {
+                        public ?self $next = null;
+
+                        public function advance(): void {
+                            $this->next = $this->next?->next;
+                        }
+                    }
+
+                    /** @template T */
+                    final class Box {
+                        use Linked;
+
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /** @return Box<int> */
+                    function box(): Box {
+                        return new Box(1);
+                    }
+
+                    $box = box();
+                    $box->advance();
+                    $next = $box->next;',
+                'assertions' => [
+                    '$next===' => 'Box|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'itemsOfAPropertyWrittenByAMethodOfAClassInBetweenHaveTheTypeTheReceiverBinds' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {
+                        /** @var list<T> */
+                        public array $all = [];
+                    }
+
+                    /**
+                     * @template U of object
+                     * @extends Box<U>
+                     */
+                    class ObjectBox extends Box {
+                        /** @param U $value */
+                        public function push(object $value): void {
+                            $this->all[] = $value;
+                        }
+                    }
+
+                    /**
+                     * @template W of object
+                     * @extends ObjectBox<W>
+                     */
+                    final class NamedBox extends ObjectBox {}
+
+                    final class Foo {}
+
+                    /** @return NamedBox<stdClass> */
+                    function named(): NamedBox {
+                        return new NamedBox();
+                    }
+
+                    /**
+                     * @param NamedBox<Foo> $box
+                     * @return list<Foo>
+                     */
+                    function foos(NamedBox $box): array {
+                        $box->push(new Foo());
+                        return $box->all;
+                    }
+
+                    $named = named();
+                    $named->push(new stdClass());
+                    $named_items = $named->all;',
+                'assertions' => [
+                    '$named_items===' => 'list<stdClass>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'itemsOfAPropertyOfTheParentWrittenByAMethodOfThisKeepTheTemplateOfTheClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {
+                        /** @var list<T> */
+                        public array $all = [];
+                    }
+
+                    /**
+                     * @template U of object
+                     * @extends Box<U>
+                     */
+                    final class ObjectBox extends Box {
+                        /** @param U $value */
+                        public function push(object $value): void {
+                            $this->all[] = $value;
+                        }
+
+                        /**
+                         * @param U $value
+                         * @return list<U>
+                         */
+                        public function pushed(object $value): array {
+                            $this->push($value);
+                            return $this->all;
+                        }
+                    }',
+            ],
+            'privatePropertyWithTheNameOfAPrivateOneAssignedByAParentMethodIsKept' => [
+                'code' => '<?php
+                    class Form {
+                        private ?string $name = null;
+
+                        protected function rename(?string $name): void {
+                            $this->name = $name;
+                        }
+
+                        public function name(): ?string {
+                            return $this->name;
+                        }
+                    }
+
+                    final class SignupForm extends Form {
+                        private ?string $name = null;
+
+                        public function submit(): string {
+                            $this->name = "signup";
+                            parent::rename(null);
+
+                            return $this->name;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'privatePropertyWithTheNameOfAPrivateOneOfTheGrandparentAssignedByAParentMethodIsKept' => [
+                'code' => '<?php
+                    class Form {
+                        private ?string $name = null;
+
+                        protected function rename(?string $name): void {
+                            $this->name = $name;
+                        }
+
+                        public function name(): ?string {
+                            return $this->name;
+                        }
+                    }
+
+                    class NamedForm extends Form {
+                        protected function clear(): void {
+                            $this->rename(null);
+                        }
+                    }
+
+                    final class SignupForm extends NamedForm {
+                        private ?string $name = null;
+
+                        public function submit(): string {
+                            $this->name = "signup";
+                            parent::clear();
+
+                            return $this->name;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'privatePropertyOfATraitTheParentUsesTooIsKeptAfterTheParentCall' => [
+                'code' => '<?php
+                    trait Named {
+                        private ?string $name = null;
+                    }
+
+                    class Form {
+                        use Named;
+
+                        protected function clear(): void {
+                            $this->name = null;
+                        }
+                    }
+
+                    final class SignupForm extends Form {
+                        use Named;
+
+                        public function submit(): string {
+                            $this->name = "signup";
+                            parent::clear();
+
+                            return $this->name;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'propertyAssignedByTheConstructorOfABuiltinParentIsForgottenAfterTheParentCall' => [
+                'code' => '<?php
+                    final class InvalidEmail extends Exception {
+                        public function __construct(string $email) {
+                            $this->message = "invalid";
+                            parent::__construct("invalid " . $email);
+
+                            if ($this->message === "invalid a") {
+                                echo "a";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'magicPropertyAssignedByAParentMethodIsForgottenAfterTheParentCall' => [
+                'code' => '<?php
+                    /** @property ?string $error */
+                    class Form {
+                        /** @var array<string, ?string> */
+                        private array $data = [];
+
+                        public function __get(string $name): ?string {
+                            return $this->data[$name] ?? null;
+                        }
+
+                        public function __set(string $name, ?string $value): void {
+                            $this->data[$name] = $value;
+                        }
+
+                        protected function clear(): void {
+                            $this->error = null;
+                        }
+                    }
+
+                    /** @property ?string $error */
+                    final class SignupForm extends Form {
+                        public function submit(): string {
+                            $this->error = "not validated";
+                            parent::clear();
+
+                            return $this->error === null ? "sent" : "error";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
             ],
             'propertyPassedByReferenceToAFunctionThroughAnotherMethodIsForgottenAfterTheCall' => [
                 'code' => '<?php
@@ -4503,6 +6956,195 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'propertyInitialisedByAMethodCalledInFinallyOfInheritedConstructorThatReturns' => [
+                'code' => '<?php
+                    abstract class Command {
+                        public function __construct() {
+                            try {
+                                return;
+                            } finally {
+                                $this->setUp();
+                            }
+                        }
+
+                        abstract protected function setUp(): void;
+                    }
+
+                    final class Plain extends Command {
+                        public string $result;
+
+                        #[Override]
+                        protected function setUp(): void {
+                            $this->result = "set";
+                        }
+                    }',
+            ],
+            'propertyInitialisedByAMethodCalledInFinallyOfInheritedConstructorWithAConditionalReturn' => [
+                'code' => '<?php
+                    abstract class Command {
+                        public function __construct(bool $b) {
+                            try {
+                                if ($b) {
+                                    return;
+                                }
+                            } finally {
+                                $this->setUp();
+                            }
+                        }
+
+                        abstract protected function setUp(): void;
+                    }
+
+                    final class Plain extends Command {
+                        public string $result;
+
+                        #[Override]
+                        protected function setUp(): void {
+                            $this->result = "set";
+                        }
+                    }',
+            ],
+            'propertyInitialisedByFinallyOfInheritedConstructorWithAConditionalReturn' => [
+                'code' => '<?php
+                    abstract class Command {
+                        public string $result;
+
+                        public function __construct(bool $b) {
+                            try {
+                                if ($b) {
+                                    return;
+                                }
+                            } finally {
+                                $this->result = "set";
+                            }
+                        }
+                    }
+
+                    final class Plain extends Command {}',
+            ],
+            'propertyInitialisedByAMethodCalledInFinallyOfConstructorWithAConditionalReturn' => [
+                'code' => '<?php
+                    final class Conditional {
+                        public string $p;
+
+                        public function __construct(bool $b) {
+                            try {
+                                if ($b) {
+                                    return;
+                                }
+                            } finally {
+                                $this->init();
+                            }
+                        }
+
+                        private function init(): void {
+                            $this->p = "x";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyInitialisedByAMethodCalledInFinallyOfConstructorThatReturnsInACatch' => [
+                'code' => '<?php
+                    final class InACatch {
+                        public string $p;
+
+                        public function __construct() {
+                            try {
+                                $this->risky();
+                            } catch (\Exception $e) {
+                                return;
+                            } finally {
+                                $this->init();
+                            }
+                        }
+
+                        private function risky(): void {}
+
+                        private function init(): void {
+                            $this->p = "x";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyInitialisedByAMethodCalledInFinallyOfConstructorThatReturnsInANestedTry' => [
+                'code' => '<?php
+                    final class Nested {
+                        public string $p;
+
+                        public function __construct(bool $b) {
+                            try {
+                                try {
+                                    if ($b) {
+                                        return;
+                                    }
+                                } finally {
+                                    echo "inner";
+                                }
+                            } finally {
+                                $this->init();
+                            }
+                        }
+
+                        private function init(): void {
+                            $this->p = "x";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyInitialisedByAMethodCalledInFinallyOfAnAbstractParentConstructorThatReturns' => [
+                'code' => '<?php
+                    abstract class ParentWithFinally {
+                        public string $p;
+
+                        public function __construct(bool $b) {
+                            try {
+                                if ($b) {
+                                    return;
+                                }
+                            } finally {
+                                $this->init();
+                            }
+                        }
+
+                        private function init(): void {
+                            $this->p = "x";
+                        }
+                    }
+
+                    final class ChildOfParentWithFinally extends ParentWithFinally {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyInitialisedByAMethodCalledInFinallyOfConstructorWithoutAReturn' => [
+                'code' => '<?php
+                    abstract class Command {
+                        public function __construct() {
+                            try {
+                                echo "x";
+                            } finally {
+                                $this->setUp();
+                            }
+                        }
+
+                        abstract protected function setUp(): void;
+                    }
+
+                    final class Plain extends Command {
+                        public string $result;
+
+                        #[Override]
+                        protected function setUp(): void {
+                            $this->result = "set";
+                        }
+                    }',
+            ],
             'propertyCheckedWithIssetMayBeLeftUninitialisedByAReturnOfConstructor' => [
                 'code' => '<?php
                     final class Canary {}
@@ -4753,6 +7395,46 @@ final class PropertyTypeTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['RedundantPropertyInitializationCheck', 'RedundantCondition', 'TypeDoesNotContainType'],
             ],
+            'nullablePropertyReadOnlyWhereIssetHoldsMayBeLeftUninitialisedByAReturnOfConstructor' => [
+                'code' => '<?php
+                    final class A {
+                        private ?stdClass $x;
+
+                        public function __construct(bool $b) {
+                            if ($b) {
+                                return;
+                            }
+
+                            $this->x = new stdClass();
+                        }
+
+                        public function has(): bool {
+                            return isset($this->x);
+                        }
+                    }',
+            ],
+            'nullablePropertyReadOnlyWhereIssetHoldsMayBeLeftUninitialisedByAReturnOfTheConstructorOfATrait' => [
+                'code' => '<?php
+                    trait Init {
+                        public function __construct(bool $b) {
+                            if ($b) {
+                                return;
+                            }
+
+                            $this->x = new stdClass();
+                        }
+
+                        public function has(): bool {
+                            return isset($this->x);
+                        }
+                    }
+
+                    final class A {
+                        use Init;
+
+                        private ?stdClass $x;
+                    }',
+            ],
             'propertyInitialisedBeforeEveryReturnOfConstructor' => [
                 'code' => '<?php
                     final class A {
@@ -4797,6 +7479,239 @@ final class PropertyTypeTest extends TestCase
                             }
 
                             $this->value = $v;
+                        }
+                    }',
+            ],
+            'propertyInitialisedByAMethodThatReturnsOrThrows' => [
+                'code' => '<?php
+                    final class Plain {
+                        public int $a;
+
+                        public function __construct() {
+                            $this->init();
+                        }
+
+                        private function init(): void {
+                            if (random_int(0, 1) === 1) {
+                                $this->a = 1;
+
+                                return;
+                            }
+
+                            throw new Exception();
+                        }
+                    }
+
+                    final class AfterAReturn {
+                        public int $a;
+
+                        public function __construct(bool $b) {
+                            if ($b) {
+                                $this->a = 1;
+
+                                return;
+                            }
+
+                            $this->init();
+                        }
+
+                        private function init(): void {
+                            switch (random_int(0, 1)) {
+                                case 1:
+                                    $this->a = 1;
+
+                                    return;
+                                default:
+                                    throw new Exception();
+                            }
+                        }
+                    }
+
+                    final class InACondition {
+                        public int $a;
+
+                        public function __construct(bool $b) {
+                            if ($this->init() || $b) {
+                                $this->a = 1;
+                            }
+                        }
+
+                        private function init(): bool {
+                            if (random_int(0, 1) === 1) {
+                                throw new Exception();
+                            }
+
+                            $this->a = 2;
+
+                            return random_int(0, 1) === 1;
+                        }
+                    }',
+            ],
+            'propertyInitialisedBeforeReturnOfConstructorThatElseCallsAMethodThatAlwaysThrows' => [
+                'code' => '<?php
+                    final class A {
+                        public int $a;
+
+                        public function __construct(bool $b) {
+                            if ($b) {
+                                $this->a = 1;
+
+                                return;
+                            }
+
+                            $this->fail($b);
+                        }
+
+                        private function fail(bool $b): void {
+                            if ($b) {
+                                throw new LogicException();
+                            }
+
+                            $this->throwIt();
+                        }
+
+                        private function throwIt(): void {
+                            throw new Exception();
+                        }
+                    }',
+            ],
+            'propertyInitialisedBeforeReturnOfConstructorThatElseCallsAMethodWhoseReturnIsNotReached' => [
+                'code' => '<?php
+                    final class ReturnAfterTheCall {
+                        public int $a;
+
+                        public function __construct(bool $b) {
+                            if ($b) {
+                                $this->a = 1;
+
+                                return;
+                            }
+
+                            $this->fail();
+                        }
+
+                        private function fail(): int {
+                            $this->throwIt();
+
+                            return 1;
+                        }
+
+                        private function throwIt(): void {
+                            throw new Exception();
+                        }
+                    }
+
+                    final class ReturnOfTheCall {
+                        public int $a;
+
+                        public function __construct(bool $b) {
+                            if ($b) {
+                                $this->a = 1;
+
+                                return;
+                            }
+
+                            $this->fail();
+                        }
+
+                        private function fail(): int {
+                            return $this->throwIt();
+                        }
+
+                        private function throwIt(): int {
+                            throw new Exception();
+                        }
+                    }',
+            ],
+            'propertyInitialisedBeforeReturnOfConstructorThatElseCallsAMethodOfItsParentThatAlwaysThrows' => [
+                'code' => '<?php
+                    abstract class P {
+                        protected function fail(): void {
+                            throw new Exception();
+                        }
+                    }
+
+                    final class A extends P {
+                        public int $a;
+
+                        public function __construct(bool $b) {
+                            if ($b) {
+                                $this->a = 1;
+
+                                return;
+                            }
+
+                            $this->fail();
+                        }
+                    }',
+            ],
+            'propertyInitialisedBeforeReturnOfConstructorThatElseCallsAMethodWhoseFinallyThrows' => [
+                'code' => '<?php
+                    final class A {
+                        public int $a;
+
+                        public function __construct(bool $b) {
+                            if ($b) {
+                                $this->a = 1;
+
+                                return;
+                            }
+
+                            $this->fail();
+                        }
+
+                        private function fail(): int {
+                            try {
+                                return 1;
+                            } finally {
+                                throw new Exception();
+                            }
+                        }
+                    }',
+            ],
+            'propertyInitialisedBeforeTheOnlyReachedReturnOfConstructor' => [
+                'code' => '<?php
+                    final class A {
+                        public int $a;
+
+                        public function __construct(bool $b) {
+                            if ($b) {
+                                $this->a = 1;
+
+                                return;
+                            }
+
+                            $this->throwIt();
+
+                            return;
+                        }
+
+                        private function throwIt(): void {
+                            throw new Exception();
+                        }
+                    }',
+            ],
+            'propertyInitialisedByAMethodOfATraitThatReturnsOrThrows' => [
+                'code' => '<?php
+                    trait Init {
+                        private function init(): void {
+                            if (random_int(0, 1) === 1) {
+                                $this->a = 1;
+
+                                return;
+                            }
+
+                            throw new Exception();
+                        }
+                    }
+
+                    final class A {
+                        use Init;
+
+                        public int $a;
+
+                        public function __construct() {
+                            $this->init();
                         }
                     }',
             ],
@@ -5000,6 +7915,33 @@ final class PropertyTypeTest extends TestCase
                         public function read(): string
                         {
                             return $this->b->prop;
+                        }
+                    }',
+            ],
+            'protectedPropertyOfTheTraitOfAParentRedeclaredInASubclassAccessedFromASibling' => [
+                'code' => '<?php
+                    trait T
+                    {
+                        protected string $prop = "";
+                    }
+
+                    class A
+                    {
+                        use T;
+                    }
+
+                    class B extends A
+                    {
+                        protected string $prop = "b";
+                    }
+
+                    class C extends A
+                    {
+                        public function read(B $b): string
+                        {
+                            $b->prop = "c";
+
+                            return $b->prop;
                         }
                     }',
             ],
@@ -5609,6 +8551,15 @@ final class PropertyTypeTest extends TestCase
                 ],
                 'ignored_issues' => ['MixedAssignment'],
             ],
+            'propertyNamedZeroKeepsItsType' => [
+                'code' => '<?php
+                    $o = new stdClass;
+                    $o->{"0"} = 5;
+                    $x = $o->{"0"};',
+                'assertions' => [
+                    '$x===' => '5',
+                ],
+            ],
             'variablePropertyAssignmentWithADash' => [
                 'code' => '<?php
                     $o = new stdClass();
@@ -5813,6 +8764,30 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'unsetOfTheLastElementWithImportedFunctionsKeepsAPropertyAList' => [
+                'code' => '<?php
+                    namespace App;
+
+                    use function array_key_last as lastKey;
+                    use function count as size;
+
+                    final class Registry {
+                        /** @var list<int> */
+                        public array $types = [];
+
+                        public function removeLast(): void {
+                            if ($this->types) {
+                                unset($this->types[size($this->types) - 1]);
+                            }
+                        }
+
+                        public function removeLastKey(): void {
+                            if ($this->types) {
+                                unset($this->types[lastKey($this->types)]);
+                            }
+                        }
+                    }',
+            ],
             'unsetOfTheLastElementOfAListPropertyKeepsItAList' => [
                 'code' => '<?php
                     final class Registry {
@@ -5917,6 +8892,41 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'privateMethodOfAParentConstructorNamedAsAPrivateOneOfTheChild' => [
+                'code' => <<<'PHP'
+                    <?php
+                    abstract class Shape {
+                        protected int $sides;
+                        public function __construct() { $this->init(); }
+                        private function init(): void { $this->sides = 4; }
+                    }
+
+                    final class Square extends Shape {
+                        public function reset(): int { $this->init(); return $this->sides; }
+                        private function init(): void {}
+                    }
+                    PHP,
+            ],
+            'privateMethodOfATraitOfAParentNamedAsAPrivateOneOfTheChild' => [
+                'code' => <<<'PHP'
+                    <?php
+                    trait HasSides {
+                        private function boot(): void { $this->init(); }
+                        private function init(): void { $this->sides = 4; }
+                    }
+
+                    abstract class Shape {
+                        use HasSides;
+                        protected int $sides;
+                        public function __construct() { $this->boot(); }
+                    }
+
+                    final class Square extends Shape {
+                        public function reset(): int { $this->init(); return $this->sides; }
+                        private function init(): void {}
+                    }
+                    PHP,
+            ],
             'constructorAssignsAPrivatePropertyOfATraitFirst' => [
                 'code' => '<?php
                     trait T {
@@ -5949,6 +8959,69 @@ final class PropertyTypeTest extends TestCase
                         public function __construct() {
                             $this->a = Factory::make();
                             $this->b = Factory::make() * 2;
+                        }
+                    }',
+            ],
+            'constructorsWrittenInAnotherCaseInitialiseProperties' => [
+                'code' => '<?php
+                    class A {
+                        protected int $a;
+
+                        public function __Construct() {
+                            $this->a = 1;
+                        }
+                    }
+
+                    final class B extends A {
+                        private int $b;
+
+                        public function __CONSTRUCT(int $b) {
+                            parent::__Construct();
+                            $this->b = $b + $this->a;
+                        }
+
+                        public function get(): int {
+                            return $this->b;
+                        }
+                    }',
+            ],
+            'promotedPropertyOfAParentConstructorCalledInAnotherCase' => [
+                'code' => '<?php
+                    class A {
+                        public function __construct(public string $title) {}
+                    }
+
+                    final class B extends A {
+                        public int $length;
+
+                        public function __construct() {
+                            parent::__Construct("a");
+                            $this->length = strlen($this->title);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'propertySetToNullInADestructorWrittenInAnotherCase' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var int */
+                        private $a = 1;
+
+                        public function __Destruct() {
+                            $this->a = null;
+                        }
+                    }',
+            ],
+            'immutableClassWithAConstructorWrittenInAnotherCase' => [
+                'code' => '<?php
+                    /** @psalm-immutable */
+                    final class A {
+                        public int $a;
+
+                        public function __Construct(int $a) {
+                            $this->a = $a;
                         }
                     }',
             ],
@@ -6436,6 +9509,153 @@ final class PropertyTypeTest extends TestCase
                     '$next' => 'Node|null',
                 ],
             ],
+            'selfClassInAPropertyTypeIsTheNameOfTheClass' => [
+                'code' => '<?php
+                    final class Other {}
+
+                    final class Example {
+                        /** @var list{Other::class|self::class} */
+                        public array $names;
+
+                        public function __construct(bool $b) {
+                            $this->names = [$b ? self::class : Other::class];
+                        }
+                    }',
+            ],
+            'selfClassAndParentClassInAPropertyTypeAreThoseOfTheDeclaringClass' => [
+                'code' => '<?php
+                    class Base {}
+
+                    class Node extends Base {
+                        /** @var self::class */
+                        public string $name = Node::class;
+
+                        /** @var parent::class */
+                        public string $parent = Base::class;
+
+                        /** @var self::class */
+                        public static string $static = Node::class;
+                    }
+
+                    final class ChildNode extends Node {}
+
+                    $child = new ChildNode();
+                    $child->name = Node::class;
+                    $name = (new ChildNode())->name;
+                    $parent = (new ChildNode())->parent;
+                    $static = ChildNode::$static;',
+                'assertions' => [
+                    '$name===' => 'Node::class',
+                    '$parent===' => 'Base::class',
+                    '$static===' => 'Node::class',
+                ],
+            ],
+            'selfClassAndParentClassAsKeysOfAShapeInAPropertyType' => [
+                'code' => '<?php
+                    class Base {}
+
+                    final class Node extends Base {
+                        /** @var array{self::class: int, parent::class?: string} */
+                        public array $shape = [Node::class => 1];
+
+                        /** @var array{parent::class: int}|array{other: string} */
+                        public array $either = [Base::class => 1];
+
+                        /** @var array{self: int} */
+                        public array $string_key = ["self" => 1];
+                    }
+
+                    $shape = (new Node())->shape;
+                    $either = (new Node())->either;
+                    $string_key = (new Node())->string_key;',
+                'assertions' => [
+                    '$shape===' => 'array{Base::class?: string, Node::class: int}',
+                    '$either===' => 'array{Base::class: int}|array{other: string}',
+                    '$string_key===' => 'array{self: int}',
+                ],
+            ],
+            'selfClassInAnInheritedDocblockPropertyTypeIsTheParentClass' => [
+                'code' => '<?php
+                    class Node {
+                        /** @var self::class */
+                        public string $name = Node::class;
+
+                        /** @var array{self::class: int} */
+                        public array $shape = [Node::class => 1];
+
+                        /** @var array{self::class: int}|array{other: string} */
+                        public array $either = [Node::class => 1];
+                    }
+
+                    final class ChildNode extends Node {
+                        public string $name = Node::class;
+                        public array $shape = [Node::class => 2];
+                        public array $either = [Node::class => 2];
+                    }
+
+                    $child = new ChildNode();
+                    $name = $child->name;
+                    $shape = $child->shape;
+                    $either = $child->either;',
+                'assertions' => [
+                    '$name===' => 'Node::class',
+                    '$shape===' => 'array{Node::class: int}',
+                    '$either===' => 'array{Node::class: int}|array{other: string}',
+                ],
+            ],
+            'selfClassAndTheParentClassAreARequiredKeyOfAnInheritedDocblockShape' => [
+                'code' => '<?php
+                    class Node {
+                        /** @var array{self::class: int}|array{Node::class: string} */
+                        public array $either = [Node::class => 1];
+                    }
+
+                    final class ChildNode extends Node {
+                        public array $either = [Node::class => 2];
+                    }
+
+                    $child = new ChildNode();
+                    foreach ($child->either as $value) {}
+                    $value_by_key = $child->either[Node::class];',
+                'assertions' => [
+                    '$value===' => 'int|string',
+                    '$value_by_key===' => 'int|string',
+                ],
+            ],
+            'selfClassAndTheParentClassAreTheSameKeyOfAnInheritedUnsealedDocblockShape' => [
+                'code' => '<?php
+                    class Node {
+                        /** @var array{self::class: int, ...<string, bool>}|array{Node::class: string, ...<string, bool>} */
+                        public array $either = [Node::class => "a"];
+                    }
+
+                    final class ChildNode extends Node {
+                        public array $either = [Node::class => "b"];
+                    }
+
+                    foreach ((new ChildNode())->either as $value) {}',
+                'assertions' => [
+                    '$value===' => 'bool|int|string',
+                ],
+            ],
+            'selfClassBesideAConstantKeyOfAnInheritedDocblockShapeIsTheParentClass' => [
+                'code' => '<?php
+                    class Node {
+                        public const NAME = "name";
+
+                        /** @var array{self::class: int, self::NAME: string} */
+                        public array $shape = [Node::class => 1, "name" => "a"];
+                    }
+
+                    final class ChildNode extends Node {
+                        public array $shape = [Node::class => 2, "name" => "b"];
+                    }
+
+                    $shape = (new ChildNode())->shape;',
+                'assertions' => [
+                    '$shape===' => 'array{Node::class: int, name: string}',
+                ],
+            ],
             'perPropertySuppress' => [
                 'code' => '<?php
                     class A {
@@ -6446,6 +9666,28 @@ final class PropertyTypeTest extends TestCase
                         public $a;
 
                         public function __construct() { }
+                    }',
+            ],
+            'perPropertySuppressAmongOtherIssues' => [
+                'code' => '<?php
+                    class A {
+                        /** @psalm-suppress MissingPropertyType, PropertyNotSetInConstructor */
+                        public int $a;
+
+                        /**
+                         * @psalm-suppress MissingPropertyType
+                         * @psalm-suppress PropertyNotSetInConstructor
+                         */
+                        public int $b;
+
+                        public function __construct() { }
+                    }',
+            ],
+            'propertyTagNamedInTheDescriptionOfAProperty' => [
+                'code' => '<?php
+                    class A {
+                        /** Replaces the @property tag of the class */
+                        public int $a = 0;
                     }',
             ],
             'analyzePropertyMappedClass' => [
@@ -6684,6 +9926,40 @@ final class PropertyTypeTest extends TestCase
                     'MixedAssignment',
                 ],
             ],
+            'propertyOfAMixedValueIsStillAnArrayAfterAnItemOfItIsWritten' => [
+                'code' => '<?php
+                    /** @param mixed $r */
+                    function f($r, bool $b): int {
+                        if (is_array($r->items) && $b) {
+                            $r->items["a"] = 1;
+                            $r->items["b"] = 2;
+                            return count($r->items);
+                        }
+                        return 0;
+                    }
+
+                    /** @param mixed $r */
+                    function g($r): int {
+                        if (isset($r->items) && is_array($r->items)) {
+                            $r->items["a"] = 1;
+                            return count($r->items);
+                        }
+                        return 0;
+                    }
+
+                    /** @param mixed $r */
+                    function h($r, bool $b): int {
+                        if (is_array($r->items) && $b) {
+                            while (rand(0, 1)) {
+                                $r->items["a"] = 1;
+                            }
+                            return count($r->items);
+                        }
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedPropertyFetch', 'MixedPropertyAssignment'],
+            ],
             'propertySetInBothIfBranches' => [
                 'code' => '<?php
                     class Foo
@@ -6796,13 +10072,13 @@ final class PropertyTypeTest extends TestCase
                     }
 
                     class B extends A {
-                        public static function aa(): ?string {
+                        public function aa(): ?string {
                             return rand(0, 1) ? "bar" : null;
                         }
                     }
 
                     class C extends A {
-                        public static function aa(): ?string {
+                        public function aa(): ?string {
                             return "bar";
                         }
                     }',
@@ -7983,6 +11259,144 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'uninitializedPropertyWithoutNativeTypeTakenByReference' => [
+                'code' => '<?php
+                    final class Matcher {
+                        /** @var array<array-key, string> */
+                        private $matches;
+                        /** @var array<int, int> */
+                        private $filled;
+                        /** @var list<string> */
+                        private $aliased;
+                        /** @var list<string> */
+                        private $item;
+                        /** @var list<string> */
+                        private $nullable;
+
+                        public function __construct() {
+                            self::fillNullable($this->nullable);
+                            preg_match("/a/", "a", $this->matches);
+                            $this->fill($this->filled);
+                            $aliased = &$this->aliased;
+                            $aliased = ["a"];
+                            $items = [&$this->item];
+                            $items[0] = ["a"];
+                            echo count($this->matches) + count($this->filled) + count($this->aliased);
+                        }
+
+                        /**
+                         * @param mixed $x
+                         * @param-out array<int, int> $x
+                         */
+                        private function fill(&$x): void {
+                            $x = [1 => 1];
+                        }
+
+                        public function count(): int {
+                            return count($this->matches) + count($this->filled)
+                                + count($this->aliased) + count($this->item) + count($this->nullable);
+                        }
+
+                        /** @param-out list<string> $x */
+                        private static function fillNullable(?array &$x): void {
+                            $x = ["a"];
+                        }
+                    }',
+            ],
+            'uninitializedPropertyGivenByReferenceToATemplateParameter' => [
+                'code' => '<?php
+                    final class Runner {
+                        /** @var array<array-key, mixed> */
+                        private $out;
+                        /** @var list<string> */
+                        private $filled;
+                        /** @var list<string> */
+                        private $nullable;
+
+                        public function __construct() {
+                            exec("ls", $this->out);
+                            self::fill($this->filled);
+                            self::fillNullable($this->nullable);
+                        }
+
+                        public function count(): int {
+                            return count($this->out) + count($this->filled) + count($this->nullable);
+                        }
+
+                        /**
+                         * @template T as mixed
+                         * @param T $x
+                         * @param-out list<string> $x
+                         */
+                        private static function fill(&$x): void {
+                            $x = ["a"];
+                        }
+
+                        /**
+                         * @template T
+                         * @param T $x
+                         * @param-out list<string> $x
+                         */
+                        private static function fillNullable(?array &$x): void {
+                            $x = ["a"];
+                        }
+                    }',
+            ],
+            'uninitializedPropertyComparedToNullAndTakenByReference' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var string */
+                        private $a;
+                        /** @var string */
+                        private $b;
+                        /** @var string */
+                        private $c;
+                        /** @var string */
+                        private $d;
+                        /** @var array<array-key, string> */
+                        private $e;
+
+                        public function __construct() {
+                            $a = &$this->a;
+                            if ($this->a === null) {
+                                $a = "a";
+                            }
+                            $b = &$this->b;
+                            if ($this->b === null) {
+                                $this->b = "b";
+                            }
+                            if ($this->c === null) {
+                                $c = &$this->c;
+                                $c = "c";
+                            }
+                            if (is_null($this->d)) {
+                                echo 1;
+                            }
+                            $d = &$this->d;
+                            $d = "d";
+                            if ($this->e === null) {
+                                preg_match("/e/", "e", $this->e);
+                            }
+                            echo strlen($this->a . $b . $this->b . $this->c . $this->d) + count($this->e);
+                        }
+                    }',
+            ],
+            'referenceToAnUninitializedPropertyWithANullableNativeType' => [
+                'code' => '<?php
+                    final class A {
+                        private ?string $name;
+
+                        public function __construct() {
+                            $name = &$this->name;
+                            $name = "a";
+                            echo strlen($this->name);
+                        }
+
+                        public function getName(): ?string {
+                            return $this->name;
+                        }
+                    }',
+            ],
             'dontCarryAssertionsOver' => [
                 'code' => '<?php
                     class A
@@ -8173,6 +11587,106 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'staticPropertyFetchUnderALiteralName' => [
+                'code' => '<?php
+                    final class A {
+                        public static int $foo = 1;
+                        public static ?string $bar = null;
+                    }
+
+                    $name = "bar";
+                    $foo = A::${"foo"};
+                    $bar = A::$$name;
+                    $bar_of_object = (new A())::$$name;',
+                'assertions' => [
+                    '$foo===' => 'int',
+                    '$bar===' => 'null|string',
+                    '$bar_of_object===' => 'null|string',
+                ],
+            ],
+            'staticPropertyCheckedOrAssignedUnderALiteralName' => [
+                'code' => '<?php
+                    final class A {
+                        public static ?DateTime $a = null;
+                        /** @var list<DateTime>|null */
+                        public static ?array $list = null;
+
+                        public static function assigned(): DateTime {
+                            $name = "a";
+                            if (self::$$name === null) {
+                                self::$$name = new DateTime();
+                            }
+
+                            return self::$$name;
+                        }
+
+                        public static function coalesced(): DateTime {
+                            self::${"a"} ??= new DateTime();
+
+                            return self::$a;
+                        }
+
+                        public static function checked(): string {
+                            return self::${"a"} !== null ? self::$a->format("c") : "";
+                        }
+
+                        public static function isSet(): string {
+                            return isset(self::${"a"}) ? self::${"a"}->format("c") : "";
+                        }
+
+                        /** @return non-empty-list<DateTime> */
+                        public static function pushed(): array {
+                            self::${"list"} = [];
+                            self::${"list"}[] = new DateTime();
+
+                            return self::$list;
+                        }
+
+                        public static function known(): string {
+                            self::$a = null;
+                            self::${"a"} = new DateTime();
+
+                            return self::$a->format("c");
+                        }
+
+                        public static function assignedInALoop(): DateTime {
+                            self::${"a"} = null;
+                            for (;;) {
+                                if (self::${"a"} !== null) {
+                                    break;
+                                }
+                                self::${"a"} = self::find();
+                            }
+
+                            return self::${"a"};
+                        }
+
+                        public static function assignedInACondition(): string {
+                            if (!self::${"a"} && (self::${"a"} = self::find()) && self::${"a"}->format("Y") > 2000) {
+                                return self::${"a"}->format("c");
+                            }
+
+                            return "";
+                        }
+
+                        private static function find(): ?DateTime {
+                            return rand(0, 1) ? new DateTime() : null;
+                        }
+                    }',
+            ],
+            'staticPropertyFetchAfterExtract' => [
+                'code' => '<?php
+                    final class A {
+                        public static int $foo = 1;
+                    }
+
+                    /** @param array<string, mixed> $values */
+                    function f(array $values): int {
+                        extract($values);
+
+                        return A::$foo;
+                    }',
+            ],
             'staticPropertyFetchViaClassStringOfUnknownClass' => [
                 'code' => '<?php
                     /** @param class-string $class */
@@ -8199,6 +11713,509 @@ final class PropertyTypeTest extends TestCase
                     /** @param class-string $class */
                     function f(string $class): void {
                         $class::$p = 2;
+                    }',
+            ],
+            'staticPropertyAssignedThroughAClassStringMayHoldTheValueInTheNamedClass' => [
+                'code' => '<?php
+                    class Base {
+                        public static ?int $p = null;
+                    }
+
+                    /** @param class-string<Base> $class */
+                    function f(string $class): void {
+                        Base::$p = null;
+                        $class::$p = 1;
+                        $p = Base::$p;
+                        /** @psalm-check-type-exact $p = 1|null */;
+                    }',
+            ],
+            'staticPropertyAssignedThroughAnUnknownClassStringMayHoldTheValueInTheNamedClass' => [
+                'code' => '<?php
+                    class Base {
+                        public static ?int $p = null;
+                    }
+
+                    /** @param class-string $class */
+                    function f(string $class): void {
+                        Base::$p = null;
+                        $class::$p = 1;
+                        $p = Base::$p;
+                        /** @psalm-check-type-exact $p = 1|null */;
+                    }',
+            ],
+            'staticPropertyAssignedThroughAnObjectMayHoldTheValueInTheNamedClass' => [
+                'code' => '<?php
+                    class Base {
+                        public static ?int $p = null;
+                    }
+
+                    function f(Base $object): void {
+                        Base::$p = null;
+                        $object::$p = 1;
+                        $p = Base::$p;
+                        /** @psalm-check-type-exact $p = 1|null */;
+                    }',
+            ],
+            'staticPropertyAssignedThroughAnObjectOfAChildClassMayHoldTheValueInTheParentClass' => [
+                'code' => '<?php
+                    class Base {
+                        public static ?int $p = null;
+                    }
+
+                    final class Child extends Base {}
+
+                    final class Other {
+                        public static ?int $p = null;
+                    }
+
+                    function f(Child $child): void {
+                        Base::$p = null;
+                        Other::$p = null;
+                        $child::$p = 1;
+                        $p = Base::$p;
+                        /** @psalm-check-type-exact $p = 1|null */;
+                        $other = Other::$p;
+                        /** @psalm-check-type-exact $other = null */;
+                    }',
+            ],
+            'staticPropertyAssignedThroughAnObjectOfAParentClassMayBeTheOneAChildClassRedeclares' => [
+                'code' => '<?php
+                    class Base {
+                        public static ?int $p = null;
+                    }
+
+                    final class Child extends Base {
+                        public static ?int $p = null;
+                    }
+
+                    function f(Base $object): void {
+                        Child::$p = null;
+                        $object::$p = 1;
+                        $p = Child::$p;
+                        /** @psalm-check-type-exact $p = 1|null */;
+                    }',
+            ],
+            'staticPropertyAssignedThroughAPossiblyNullObjectIsKeptInAnotherClass' => [
+                'code' => '<?php
+                    class Base {
+                        public static ?int $p = null;
+                    }
+
+                    final class Other {
+                        public static ?int $p = null;
+                    }
+
+                    function f(?Base $object): void {
+                        Other::$p = null;
+                        /** @psalm-suppress PossiblyNullPropertyFetch */
+                        $object::$p = 1;
+                        $other = Other::$p;
+                        /** @psalm-check-type-exact $other = null */;
+                    }',
+            ],
+            'staticPropertyAssignedThroughAnObjectOfSeveralClassesHoldsWhatEachOneConvertsItTo' => [
+                'code' => '<?php
+                    final class A {
+                        public static float $p = 0.0;
+                    }
+
+                    final class B {
+                        public static int $p = 0;
+                    }
+
+                    final class C {
+                        public static string $p = "";
+                    }
+
+                    /** @param A|B|C $object */
+                    function f(object $object): void {
+                        A::$p = 0.5;
+                        B::$p = 0;
+                        C::$p = "c";
+                        /** @psalm-suppress PossiblyInvalidPropertyAssignmentValue */
+                        $object::$p = 1;
+                        $a = A::$p;
+                        /** @psalm-check-type-exact $a = 0.5|1.0 */;
+                        $b = B::$p;
+                        /** @psalm-check-type-exact $b = 0|1 */;
+                        $c = C::$p;
+                        /** @psalm-check-type-exact $c = "c" */;
+                    }',
+            ],
+            'staticPropertyAssignedAValuePhpConvertsThroughAChildClassIsForgottenInTheParentClass' => [
+                'code' => '<?php
+                    class Base {
+                        public static string $p = "";
+                    }
+
+                    final class Child extends Base {}
+
+                    function f(): void {
+                        Base::$p = "a";
+                        /** @psalm-suppress InvalidPropertyAssignmentValue */
+                        Child::$p = 1;
+                        $p = Base::$p;
+                        /** @psalm-check-type-exact $p = string */;
+                    }',
+            ],
+            'staticPropertyAssignedThroughAnUnknownClassStringNextToAPropertyOfAMissingClass' => [
+                'code' => '<?php
+                    /** @param class-string $class */
+                    function f(string $class): void {
+                        /** @psalm-suppress UndefinedClass */
+                        if (Missing::$p === 1) {
+                            $class::$p = 2;
+                        }
+                    }',
+            ],
+            'staticPropertyInitializedAsStaticIsSetAsSelf' => [
+                'code' => '<?php
+                    class A {
+                        private static ?A $private = null;
+                        protected static ?A $protected = null;
+                        /** @var array<string, int>|null */
+                        protected static ?array $map = null;
+
+                        final public function __construct() {}
+
+                        public static function viaStatic(): A {
+                            if (self::$private === null) {
+                                static::$private = new A();
+                            }
+
+                            return self::$private;
+                        }
+
+                        public static function viaSelf(): A {
+                            if (!static::$protected) {
+                                self::$protected = new A();
+                            }
+
+                            return static::$protected;
+                        }
+
+                        public static function countMap(): int {
+                            if (self::$map === null) {
+                                static::$map = ["a" => 1];
+                            }
+
+                            return count(self::$map);
+                        }
+                    }
+
+                    class B extends A {}',
+                'assertions' => [],
+                'ignored_issues' => ['UnsafeStaticAccess'],
+            ],
+            'staticPropertyAssignedAsSelfInALoopIsReadAsStatic' => [
+                'code' => '<?php
+                    class A {
+                        public static int $n = 0;
+                        private static ?A $a = null;
+
+                        final public function __construct() {}
+
+                        public static function f(int $k): void {
+                            static::$n = 0;
+
+                            while ($k-- > 0) {
+                                if (static::$n === 5) {
+                                    echo "again";
+                                }
+
+                                self::$n = 5;
+                            }
+                        }
+
+                        /** @param list<int> $list */
+                        public static function g(array $list): void {
+                            foreach ($list as $_) {
+                                if (self::$a === null) {
+                                    static::$a = new A();
+                                }
+
+                                self::$a->h();
+                            }
+                        }
+
+                        public function h(): void {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnsafeStaticAccess'],
+            ],
+            'staticPropertyWrittenByAPartialApplicationMayKeepItsValue' => [
+                'code' => '<?php
+                    class Base {
+                        public static ?int $p = null;
+                    }
+
+                    final class Child extends Base {}
+
+                    /** @param-out int $i */
+                    function set(int $value, ?int &$i): void {
+                        $i = $value;
+                    }
+
+                    function f(): void {
+                        Base::$p = null;
+                        $set = set(?, Child::$p);
+                        $p = Base::$p;
+                        /** @psalm-check-type-exact $p = int|null */;
+                        $set(1);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.6',
+            ],
+            'staticPropertyInitializedThroughTheParentClassIsSetInTheChildClass' => [
+                'code' => '<?php
+                    class Base {
+                        public static ?int $p = null;
+                    }
+
+                    final class Child extends Base {}
+
+                    /** @param-out int $i */
+                    function set(?int &$i): void {
+                        $i = 1;
+                    }
+
+                    function assigned(): int {
+                        if (Child::$p === null) {
+                            Base::$p = 1;
+                        }
+
+                        return Child::$p;
+                    }
+
+                    function passedByReference(): int {
+                        if (Child::$p === null) {
+                            set(Base::$p);
+                        }
+
+                        return Child::$p;
+                    }',
+            ],
+            'staticPropertyAssignedAsSelfMayNotBeTheOneOfStaticAGrandchildClassRedeclares' => [
+                'code' => '<?php
+                    class A {
+                        public static ?string $p = null;
+
+                        public static function f(): void {
+                            static::$p = "a";
+                            self::$p = null;
+                            $p = static::$p;
+                            /** @psalm-check-type-exact $p = "a"|null */;
+                        }
+                    }
+
+                    class B extends A {}
+
+                    final class C extends B {
+                        public static ?string $p = null;
+                    }',
+            ],
+            'staticPropertyAssignedThroughAnObjectOfATemplateTypeIntersectedWithItsClass' => [
+                'code' => '<?php
+                    class A {}
+
+                    class B {
+                        public static int $p = 1;
+                    }
+
+                    /**
+                     * @template T of A
+                     * @param T&B $o
+                     */
+                    function f($o): int {
+                        $o::$p = 2;
+
+                        return $o::$p;
+                    }',
+            ],
+            'staticPropertyReboundThroughAChildClassLeavesWhatItReferenced' => [
+                'code' => '<?php
+                    class Base {
+                        public static ?int $p = null;
+                    }
+
+                    final class Child extends Base {}
+
+                    function f(): int {
+                        $first = 1;
+                        Base::$p = &$first;
+                        $second = null;
+                        Child::$p = &$second;
+
+                        return $first;
+                    }',
+            ],
+            'staticPropertyAssignedThroughAChildClassWritesToWhatItReferences' => [
+                'code' => '<?php
+                    class Base {
+                        public static ?int $p = null;
+                    }
+
+                    final class Child extends Base {}
+
+                    function f(): void {
+                        $first = 1;
+                        Base::$p = &$first;
+                        Child::$p = null;
+                        /** @psalm-check-type-exact $first = null */;
+                    }',
+            ],
+            'staticPropertyPassedByReferenceThroughAnObjectMayHoldTheValueInTheNamedClass' => [
+                'code' => '<?php
+                    class Base {
+                        public static ?int $p = null;
+                    }
+
+                    /** @param-out int $i */
+                    function set(?int &$i): void {
+                        $i = 5;
+                    }
+
+                    function f(Base $object): void {
+                        Base::$p = null;
+                        set($object::$p);
+                        $p = Base::$p;
+                        /** @psalm-check-type-exact $p = int|null */;
+                    }',
+            ],
+            'itemOfAStaticPropertyAssignedThroughAnObjectMayBeInTheNamedClass' => [
+                'code' => '<?php
+                    class Base {
+                        /** @var array<string, int> */
+                        public static array $list = [];
+                    }
+
+                    function f(Base $object): int {
+                        Base::$list = [];
+                        $object::$list["b"] = 2;
+
+                        if (isset(Base::$list["b"])) {
+                            return 1;
+                        }
+
+                        return 0;
+                    }',
+            ],
+            'staticPropertyEmptiedThroughAnObjectMayBeFilledByACall' => [
+                'code' => '<?php
+                    class Base {
+                        /** @var list<string> */
+                        public static array $list = [];
+                    }
+
+                    function fill(): void {
+                        Base::$list[] = "a";
+                    }
+
+                    function f(Base $object): bool {
+                        $object::$list = [];
+                        fill();
+
+                        return $object::$list === ["a"];
+                    }',
+            ],
+            'staticPropertyAssignedThroughAnObjectIsForgottenInTheClausesOfTheNamedClass' => [
+                'code' => '<?php
+                    class Base {
+                        public static ?int $p = null;
+                    }
+
+                    function f(Base $object): void {
+                        if (Base::$p === null) {
+                            $object::$p = 1;
+
+                            if (Base::$p !== null) {
+                                echo "set";
+                            }
+                        }
+                    }',
+            ],
+            'staticPropertyAssignedThroughSelfInABranchMayHoldTheValueAsStatic' => [
+                'code' => '<?php
+                    class A {
+                        public static ?string $p = null;
+
+                        public static function f(bool $b): void {
+                            static::$p = "a";
+
+                            if ($b) {
+                                self::$p = null;
+                            }
+
+                            $p = static::$p;
+                            /** @psalm-check-type-exact $p = "a"|null */;
+                        }
+                    }',
+            ],
+            'staticPropertyAssignedThroughAChildClassInABranchMayHoldTheValueInTheParentClass' => [
+                'code' => '<?php
+                    class Base {
+                        public static ?int $p = null;
+                    }
+
+                    final class Child extends Base {}
+
+                    function f(bool $b): void {
+                        Base::$p = 1;
+                        $b && Child::$p = null;
+                        $p = Base::$p;
+                        /** @psalm-check-type-exact $p = 1|null */;
+                    }',
+            ],
+            'staticPropertyAssignedThroughAChildClassInALoopMayHoldTheValueInTheParentClass' => [
+                'code' => '<?php
+                    class Base {
+                        public static int $p = 0;
+                    }
+
+                    final class Child extends Base {}
+
+                    function f(): void {
+                        Base::$p = 0;
+
+                        while (Base::$p < 3) {
+                            Child::$p = Child::$p + 1;
+                        }
+                    }',
+            ],
+            'mixedAssignedToAStaticPropertyThroughAnObjectInABranchIsForgottenInTheNamedClass' => [
+                'code' => '<?php
+                    class Base {
+                        public static ?int $p = null;
+                    }
+
+                    /** @psalm-suppress MixedAssignment */
+                    function f(Base $object, mixed $value, bool $b): void {
+                        Base::$p = null;
+
+                        if ($b) {
+                            $object::$p = $value;
+                        }
+
+                        $p = Base::$p;
+                        /** @psalm-check-type-exact $p = int|null */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticPropertyAssignmentViaAnObjectOfATemplateType' => [
+                'code' => '<?php
+                    class A {
+                        public static int $p = 1;
+                    }
+
+                    /**
+                     * @template T of A
+                     * @param T $o
+                     */
+                    function f($o): void {
+                        $o::$p = 2;
                     }',
             ],
             'staticPropertyFetchViaThis' => [
@@ -8370,6 +12387,172 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'propertyInitializedWhereAMethodTheConstructorCallsFindsItNotSet' => [
+                'code' => '<?php
+                    final class Theme {
+                        private bool $isBlock;
+
+                        public function __construct() {
+                            $this->load();
+
+                            echo $this->isBlock ? "block" : "classic";
+                        }
+
+                        private function load(): bool {
+                            if (!isset($this->isBlock)) {
+                                $this->isBlock = is_dir(__DIR__);
+                            }
+
+                            return $this->isBlock;
+                        }
+                    }
+
+                    final class ThemeWithCoalesce {
+                        private bool $isBlock;
+
+                        public function __construct() {
+                            $this->load();
+
+                            echo $this->isBlock ? "block" : "classic";
+                        }
+
+                        private function load(): bool {
+                            return $this->isBlock ??= is_dir(__DIR__);
+                        }
+                    }
+
+                    final class ThemeWithReturn {
+                        private bool $isBlock;
+
+                        public function __construct() {
+                            $this->load();
+
+                            echo $this->isBlock ? "block" : "classic";
+                        }
+
+                        private function load(): bool {
+                            if (isset($this->isBlock)) {
+                                return $this->isBlock;
+                            }
+
+                            return $this->isBlock = is_dir(__DIR__);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantPropertyInitializationCheck'],
+                'php_version' => '8.1',
+            ],
+            'propertyReadWhereAnIssetOnTheLeftOfAnAndHoldsIsInitialized' => [
+                'code' => '<?php
+                    final class Input {
+                        public string $name = "a";
+                    }
+
+                    final class Runtime {
+                        private Input $input;
+
+                        public function __construct(bool $debug) {
+                            if (isset($this->input) && $debug) {
+                                echo $this->input->name;
+                            }
+
+                            $this->input = new Input();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyReadAfterAReturnWhereIssetIsFalseIsInitialized' => [
+                'code' => '<?php
+                    final class Input {
+                        public string $name = "a";
+                    }
+
+                    final class AfterAReturn {
+                        private Input $input;
+
+                        public function __construct(bool $debug) {
+                            if (!isset($this->input) || $debug) {
+                                $this->input = new Input();
+
+                                return;
+                            }
+
+                            echo $this->input->name;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyThatIsNotEmptyIsInitialized' => [
+                'code' => '<?php
+                    final class A {
+                        public string $p;
+
+                        /** @param array<string, mixed> $args */
+                        public function __construct(array $args) {
+                            if (isset($args["p"]) && is_string($args["p"])) {
+                                $this->p = $args["p"];
+                            }
+
+                            if (empty($this->p)) {
+                                $this->p = "default";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyInitializedInEveryBranchOfAMethodTheConstructorCalls' => [
+                'code' => '<?php
+                    final class Or_ {
+                        private bool $p;
+
+                        public function __construct() {
+                            $this->load();
+                        }
+
+                        private function load(): void {
+                            isset($this->p) || $this->p = true;
+                        }
+                    }
+
+                    final class NullableProperty {
+                        private ?bool $p;
+
+                        public function __construct() {
+                            $this->load();
+                        }
+
+                        private function load(): void {
+                            if (!isset($this->p)) {
+                                $this->p = null;
+                            }
+                        }
+                    }
+
+                    final class AssignedInTheElse {
+                        private bool $p;
+
+                        public function __construct() {
+                            $this->load();
+                        }
+
+                        private function load(): void {
+                            if (isset($this->p)) {
+                                echo "set";
+                            } else {
+                                $this->p = true;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantPropertyInitializationCheck'],
+                'php_version' => '8.1',
+            ],
             'issetOfUninitializedPropertyInConstructor' => [
                 'code' => '<?php
                     class X {
@@ -8404,6 +12587,339 @@ final class PropertyTypeTest extends TestCase
                             }
                         }
                     }',
+            ],
+            'propertyWithoutANativeTypeAndANullablePropertyTagReadInConstructor' => [
+                'code' => '<?php
+                    /** @property int|null $p */
+                    final class A {
+                        public $p;
+
+                        public function __construct() {
+                            if ($this->p === null) {
+                                $this->p = 1;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingPropertyType'],
+            ],
+            'propertyWithAPropertyTagOfAStubbedParentReadAfterItsConstructor' => [
+                'code' => '<?php
+                    final class Foo {
+                        public int $z = 0;
+                    }
+
+                    /** @extends ReflectionClass<Foo> */
+                    final class FooReflection extends ReflectionClass {
+                        private int $k;
+
+                        public function __construct(int $k) {
+                            parent::__construct(Foo::class);
+                            $this->k = $k;
+                            $class = $this->name;
+                            echo (new $class)->z;
+                        }
+
+                        public function getK(): int {
+                            return $this->k;
+                        }
+                    }',
+            ],
+            'narrowedMagicPropertyReadInAClosure' => [
+                'code' => '<?php
+                    /** @property int|null $p */
+                    final class A {
+                        public function __get(string $name): ?int {
+                            return $name === "p" ? 1 : null;
+                        }
+
+                        /** @return Closure(): ?int */
+                        public function read(): Closure {
+                            if ($this->p === null) {
+                                return fn(): ?int => null;
+                            }
+
+                            return fn(): ?int => $this->p;
+                        }
+                    }',
+            ],
+            'propertyWithoutNativeTypeIsComparedToNullInTheConstructor' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var string */
+                        protected $a;
+
+                        /** @var string */
+                        protected $b;
+
+                        /** @var string */
+                        protected $c;
+
+                        /** @var string */
+                        protected $d;
+
+                        public function __construct() {
+                            if (null === $this->a) {
+                                $this->a = "a";
+                            }
+                            if ($this->b !== null) {
+                                echo strlen($this->b);
+                            } else {
+                                $this->b = "b";
+                            }
+                            $this->c = $this->c === null ? "c" : $this->c;
+                            if (is_null($this->d)) {
+                                $this->d = "d";
+                            }
+                            echo $this->a . $this->b . $this->c . $this->d;
+                        }
+                    }',
+            ],
+            'propertyWithoutTypeIsComparedToNullInTheConstructor' => [
+                'code' => '<?php
+                    abstract class A {
+                        protected $a;
+
+                        protected $b;
+
+                        public function __construct() {
+                            if ($this->a !== null) {
+                                var_dump($this->a);
+                            }
+                            $this->a = 1;
+
+                            if (!is_null($this->b)) {
+                                var_dump($this->b);
+                            }
+                            $this->b = 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ForbiddenCode', 'MissingPropertyType'],
+            ],
+            'propertyWithANonAsciiNameIsComparedToNullInTheConstructor' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var string */
+                        protected $été;
+
+                        public function __construct() {
+                            if ($this->été === null) {
+                                $this->été = "a";
+                            }
+                            echo $this->été;
+                        }
+                    }',
+            ],
+            'propertyADynamicNameMayHaveSetIsComparedToNullInTheConstructor' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var string */
+                        protected $a;
+
+                        /** @param "a"|"b" $name */
+                        public function __construct(string $name) {
+                            $this->$name = "x";
+                            if ($this->a === null) {
+                                $this->a = "a";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedThisPropertyAssignment'],
+            ],
+            'propertyWithoutNativeTypeGetsAnItemInTheConstructorWhereItIsNull' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var array<string, int> */
+                        protected $foo;
+
+                        public function __construct() {
+                            if ($this->foo === null) {
+                                $this->foo["a"] = 1;
+                            }
+                            echo count($this->foo);
+                        }
+                    }',
+            ],
+            'iterableAndUntypedPropertiesGetAnItemInTheConstructorWhereTheyAreNull' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var iterable<string, int> */
+                        protected $foo;
+
+                        /** @var mixed */
+                        protected $bar;
+
+                        protected $baz;
+
+                        public function __construct() {
+                            if ($this->foo === null) {
+                                $this->foo["a"] = 1;
+                            }
+                            if ($this->bar === null) {
+                                $this->bar["a"] = 1;
+                            }
+                            if ($this->baz === null) {
+                                $this->baz["a"] = 1;
+                            }
+                            echo json_encode([$this->foo, $this->bar, $this->baz]);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingPropertyType'],
+            ],
+            'propertyWithoutNativeTypeGetsANestedItemInTheConstructorWhereItIsNull' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var array<string, array<string, int>> */
+                        protected $foo;
+
+                        public function __construct() {
+                            if ($this->foo === null) {
+                                $this->foo["a"]["b"] = 1;
+                            }
+                            echo count($this->foo);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullArrayAssignment'],
+            ],
+            'propertyWithoutNativeTypeIsComparedToNullInAMethodTheConstructorCalls' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var string */
+                        protected $foo;
+
+                        public function __construct() {
+                            $this->init();
+                        }
+
+                        private function init(): void {
+                            if ($this->foo === null) {
+                                $this->foo = "foo";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DocblockTypeContradiction'],
+            ],
+            'propertyWithoutNativeTypeIsComparedToNullInATraitTheClassUses' => [
+                'code' => '<?php
+                    trait T {
+                        private function init(): void {
+                            if ($this->foo === null) {
+                                $this->foo = "foo";
+                            }
+                        }
+                    }
+
+                    abstract class A {
+                        use T;
+
+                        /** @var string */
+                        protected $foo;
+
+                        public function __construct() {
+                            $this->init();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DocblockTypeContradiction'],
+            ],
+            'propertyWithoutNativeTypeIsNotNullAfterTheConstructorThrowsWhereItIs' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var string */
+                        protected $foo;
+
+                        public function __construct() {
+                            $this->init();
+                            if ($this->foo === null) {
+                                throw new Exception();
+                            }
+                            echo $this->foo;
+                        }
+
+                        abstract protected function init(): void;
+                    }',
+            ],
+            'propertyWhoseTemplateAChildClassMakesNullableIsCopiedInTheConstructor' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class A {
+                        /** @var T */
+                        protected $foo;
+
+                        /** @param T $foo */
+                        public function __construct($foo) {
+                            $this->foo = $foo;
+                        }
+                    }
+
+                    /** @extends A<?ArrayObject<int, int>> */
+                    abstract class B extends A {
+                        public function __construct() {
+                            $copy = $this->foo;
+                            echo $copy === null ? 0 : $copy->count();
+                        }
+                    }',
+            ],
+            'propertyWithANativeTypeThatAMethodAssertsToBeNullIsSet' => [
+                'code' => '<?php
+                    abstract class A {
+                        protected ?string $foo;
+
+                        public function __construct() {
+                            $this->init();
+                            echo (string) $this->foo;
+                        }
+
+                        /** @psalm-assert null $this->foo */
+                        abstract protected function init(): void;
+                    }',
+            ],
+            'uninitializedPropertyWithANativeTypeIsNotNull' => [
+                'code' => '<?php
+                    final class A {
+                        public string $foo;
+
+                        /** @param ArrayAccess<string, string> $bag */
+                        public function __construct(ArrayAccess $bag) {
+                            echo strlen($this->foo);
+                            echo strlen(string: $this->foo);
+                            echo strlen(...[$this->foo]);
+                            echo $bag[$this->foo];
+                            $bag["x"] = $this->foo;
+                            $this->foo = "foo";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UninitializedProperty'],
+                'php_version' => '8.0',
+            ],
+            'uninitializedPropertyWithANativeTypeOfAParentOrATraitIsNotNull' => [
+                'code' => '<?php
+                    abstract class Base {
+                        protected string $foo;
+                    }
+
+                    trait HasBar {
+                        private string $bar;
+                    }
+
+                    final class A extends Base {
+                        use HasBar;
+
+                        public function __construct() {
+                            echo strlen($this->foo);
+                            echo strlen($this->bar);
+                            $this->foo = "foo";
+                            $this->bar = "bar";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UninitializedProperty'],
             ],
             'memoizePropertyAfterSetting' => [
                 'code' => '<?php
@@ -8710,6 +13226,96 @@ final class PropertyTypeTest extends TestCase
 
                     final class WithoutConstructor {
                         public int $prop { get => 5 * 40; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'hookedPropertyReadInConstructor' => [
+                'code' => '<?php
+                    abstract class Counter {
+                        abstract public int $initial { get; }
+
+                        /** @var positive-int */
+                        public int $step { get => 5; }
+
+                        public int $value;
+
+                        public function __construct() {
+                            $this->value = $this->initial + $this->step;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'hookedPropertyTestedInConstructor' => [
+                'code' => '<?php
+                    abstract class Counter {
+                        abstract public int $initial { get; set; }
+
+                        abstract public int $step { get; set; }
+
+                        abstract public int $limit { get; }
+
+                        public int $value;
+
+                        public function __construct() {
+                            if (!isset($this->initial)) {
+                                $this->initial = 1;
+                            }
+
+                            $this->step ??= 1;
+                            $this->value = $this->limit ?? 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'hookedPropertyReadInMethodCalledByConstructor' => [
+                'code' => '<?php
+                    abstract class Counter {
+                        abstract public int $initial { get; }
+
+                        public int $value;
+
+                        public function __construct() {
+                            $this->init();
+                        }
+
+                        private function init(): void {
+                            $this->value = $this->initial;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'hookedPropertyOfAParentTraitOrInterfaceReadInConstructor' => [
+                'code' => '<?php
+                    abstract class Base {
+                        abstract public int $a { get; }
+                    }
+
+                    trait Computed {
+                        abstract public int $b { get; }
+
+                        public int $c { get => 3; }
+                    }
+
+                    interface HasD {
+                        public int $d { get; }
+                    }
+
+                    abstract class Counter extends Base implements HasD {
+                        use Computed;
+
+                        public int $value;
+
+                        public function __construct() {
+                            $this->value = $this->a + $this->b + $this->c + $this->d;
+                        }
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -9331,6 +13937,31 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => ['MissingConstructor'],
                 'php_version' => '8.0',
             ],
+            'issetOnATypedPropertyOfAUnionOrATemplateChecksWhetherItWasSet' => [
+                'code' => '<?php
+                    final class Book {
+                        public string $name;
+                    }
+
+                    final class Film {
+                        public string $name = "";
+                    }
+
+                    function title(Book|Film $work): string {
+                        return $work->name ?? "untitled";
+                    }
+
+                    /**
+                     * @template T of Book
+                     * @param T $book
+                     */
+                    function hasName(Book $book): bool {
+                        return isset($book->name) ? true : false;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingConstructor'],
+                'php_version' => '8.0',
+            ],
             'optionalObjectShapePropertyAssignedToAVariableIsNotPossiblyUndefined' => [
                 'code' => '<?php
                     /** @param object{p?: bool} $o */
@@ -9392,6 +14023,232 @@ final class PropertyTypeTest extends TestCase
                         $o->q = "a";
                         $q = $o->q;
                         /** @psalm-check-type-exact $q = \'a\' */
+                    }',
+            ],
+            'unsetPropertyOfACastObjectIsMarkedUnsetInItsShape' => [
+                'code' => '<?php
+                    function f(): void {
+                        $s = (object) ["a" => "v", "b" => 1];
+                        unset($s->a);
+                        /** @psalm-check-type-exact $s = object{a?: never, b: 1}&stdClass */
+                        $a = $s->a;
+                        /** @psalm-check-type-exact $a = null */
+                        unset($s->b);
+                        /** @psalm-check-type-exact $s = object{a?: never, b?: never}&stdClass */
+                    }',
+            ],
+            'unsetPropertyOfAnObjectShapeParamIsMarkedUnsetInItsShape' => [
+                'code' => '<?php
+                    /**
+                     * @param object{a: int, b: string}|stdClass $o
+                     */
+                    function f(object $o): void {
+                        unset($o->a);
+                        /** @psalm-check-type-exact $o = object{a?: never, b: string}|stdClass */
+                    }
+
+                    /** @var stdClass&object{a: int, b: string} $p */
+                    $p = new stdClass();
+                    unset($p->a);
+                    $p_without_a = $p;
+                    unset($p->b);',
+                'assertions' => [
+                    '$p_without_a===' => 'stdClass&object{a?:never, b:string}',
+                    '$p===' => 'stdClass&object{a?:never, b?:never}',
+                ],
+            ],
+            'unsetPropertyNamedByALiteralIsMarkedUnsetInTheShape' => [
+                'code' => '<?php
+                    function f(): void {
+                        $s = (object) ["a" => 1, "b" => 2, "c" => 3];
+                        $name = "a";
+                        unset($s->{$name});
+                        unset($s->{"b"});
+                        /** @psalm-check-type-exact $s = object{a?: never, b?: never, c: 3}&stdClass */
+                    }',
+            ],
+            'propertyAssignedAgainAfterItsUnsetKeepsTheAssignedType' => [
+                'code' => '<?php
+                    /**
+                     * @param object{a: int, b: string} $o
+                     * @param object{a: int} $p
+                     */
+                    function f(object $o, object $p): void {
+                        unset($o->a);
+                        $o->a = 42;
+                        /** @psalm-check-type-exact $o->a = 42 */
+                        unset($p->a);
+                        $p->a = 43;
+                        /** @psalm-check-type-exact $p->a = 43 */
+                    }',
+            ],
+            'objectShapeOfAPropertyAssignedAgainAfterItsUnsetHoldsTheAssignedType' => [
+                'code' => '<?php
+                    /** @param object{a: int, b: string} $o */
+                    function f(object $o): void {
+                        unset($o->a);
+                        $o->a = 42;
+                        /** @psalm-check-type-exact $o = object{a: 42, b: string} */
+                        g($o);
+                        unset($o->a);
+                        /** @psalm-check-type-exact $o = object{a?: never, b: string} */
+                    }
+
+                    /** @param object{a: int, b: string} $o */
+                    function g(object $o): void {}',
+            ],
+            'objectShapeOfAPropertyACallWritesAfterItsUnsetHoldsAnyValue' => [
+                'code' => '<?php
+                    final class A {}
+
+                    /** @param object{a: int, b: string} $o */
+                    function f(object $o): void {
+                        unset($o->a);
+                        w($o);
+                        /** @psalm-check-type-exact $o = object{a: mixed, b: string} */
+                    }
+
+                    /** @param A&object{a: int, b: string} $o */
+                    function g(object $o): void {
+                        unset($o->a);
+                        w($o);
+                        /** @psalm-check-type-exact $o = A&object{a: mixed, b: string} */
+                    }
+
+                    function w(object $o): void {
+                        $o->a = 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedPropertyFetch'],
+            ],
+            'objectShapeOfAPropertyWrittenAfterAConditionalUnsetHoldsTheWrittenType' => [
+                'code' => '<?php
+                    /** @param object{a: int, b: string} $o */
+                    function f(object $o, bool $c): void {
+                        if ($c) {
+                            unset($o->a);
+                        }
+                        $o->a = 42;
+                        /** @psalm-check-type-exact $o = object{a: 42, b: string} */
+                        takesShape($o);
+                    }
+
+                    /** @param object{a: int, b: string} $o */
+                    function inALoop(object $o, int $n): void {
+                        for ($i = 0; $i < $n; $i++) {
+                            unset($o->a);
+                        }
+                        $o->a = 42;
+                        takesShape($o);
+                    }
+
+                    /** @param object{a: int, b: string} $o */
+                    function writtenInABranchFirst(object $o, bool $c): void {
+                        unset($o->a);
+                        if ($c) {
+                            $o->a = 1;
+                        }
+                        $o->a = 42;
+                        takesShape($o);
+                    }
+
+                    /** @param object{a?: int, b: string} $o */
+                    function declaredOptional(object $o): void {
+                        $o->a = 42;
+                        takesShape($o);
+                    }
+
+                    /** @param object{a: int, b: string} $o */
+                    function byACall(object $o, bool $c): void {
+                        if ($c) {
+                            unset($o->a);
+                        }
+                        w($o);
+                        /** @psalm-check-type-exact $o = object{a?: int, b: string} */
+                    }
+
+                    function w(object $o): void {
+                        $o->a = 1;
+                    }
+
+                    /** @param object{a: int, b: string} $o */
+                    function takesShape(object $o): void {}',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedPropertyFetch'],
+            ],
+            'objectShapeOfAPropertyThatMayBeUnsetKeepsItsTypeAfterACallThatMayWriteIt' => [
+                'code' => '<?php
+                    /** @param object{a?: int, b: string} $o */
+                    function takesOptional(object $o): void {
+                        echo $o->b;
+                    }
+
+                    function fill(object $o): void {
+                        $o->a = 5;
+                    }
+
+                    /** @param object{a?: int, b: string} $o */
+                    function f(object $o): void {
+                        fill($o);
+                        takesOptional($o);
+                    }
+
+                    /** @param object{a?: int, b: string} $o */
+                    function g(object $o): int {
+                        fill($o);
+                        $x = $o->a;
+                        /** @psalm-check-type-exact $x = int|null */;
+                        return $x ?? 0;
+                    }
+
+                    /**
+                     * @param object{a?: int, b: string} $o
+                     * @return object{a?: int, b: string}
+                     */
+                    function h(object $o): object {
+                        fill($o);
+                        return $o;
+                    }',
+            ],
+            'shapeOfADeclaredPropertyAssignedAgainAfterItsUnsetHoldsTheAssignedType' => [
+                'code' => '<?php
+                    final class Foo {
+                        public int $a = 1;
+                        public ?string $b = null;
+                    }
+
+                    /** @param Foo&object{a: int, b: string} $f */
+                    function g(Foo $f): void {
+                        unset($f->b);
+                        $f->b = "again";
+                        /** @psalm-check-type-exact $f = Foo&object{a: int, b: \'again\'} */
+                        takesFooShape($f);
+                    }
+
+                    /** @param Foo&object{a: int, b: string} $f */
+                    function inABranch(Foo $f, bool $c): string {
+                        unset($f->b);
+                        if ($c) {
+                            $f->b = "again";
+                        }
+                        $b = $f->b;
+                        /** @psalm-check-type-exact $b = \'again\'|null */
+                        return $b ?? "";
+                    }
+
+                    /** @param Foo&object{a: int, b: string} $f */
+                    function takesFooShape(Foo $f): void {}',
+            ],
+            'unsetPropertyOfAnObjectShapeInABranchIsCombined' => [
+                'code' => '<?php
+                    /** @param object{a: int, b: string} $o */
+                    function f(object $o, bool $c): void {
+                        $o->b = "x";
+                        if ($c) {
+                            unset($o->a);
+                        }
+                        /** @psalm-check-type-exact $o = object{a?: int, b: string} */
+                        /** @psalm-check-type-exact $o->b = \'x\' */
                     }',
             ],
             'castObjectPropertyAssignedBeforeABranchWritingAnotherOfItsPropertiesKeepsItsType' => [
@@ -9459,6 +14316,93 @@ final class PropertyTypeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'propertyInitialisedByAMethodCalledInAConditionInFinallyOfConstructorThatReturns' => [
+                'code' => '<?php
+                    abstract class Command {
+                        public function __construct() {
+                            try {
+                                return;
+                            } finally {
+                                if (rand(0, 1)) {
+                                    $this->setUp();
+                                }
+                            }
+                        }
+
+                        abstract protected function setUp(): void;
+                    }
+
+                    final class Plain extends Command {
+                        public string $result;
+
+                        #[Override]
+                        protected function setUp(): void {
+                            $this->result = "set";
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'propertyNotInitialisedByTheMethodCalledInFinallyOfConstructorThatReturns' => [
+                'code' => '<?php
+                    abstract class Command {
+                        public function __construct() {
+                            try {
+                                return;
+                            } finally {
+                                $this->other();
+                            }
+                        }
+
+                        protected function other(): void {}
+                    }
+
+                    final class Plain extends Command {
+                        public string $result;
+
+                        public function setUp(): void {
+                            $this->result = "set";
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'propertyNotInitialisedThroughACallableArrayOfAnotherObject' => [
+                'code' => '<?php
+                    final class A {
+                        private int $prop;
+
+                        public function __construct(self $other, int $prop) {
+                            call_user_func([$other, "init"], $prop);
+                        }
+
+                        private function init(int $prop): void {
+                            $this->prop = $prop;
+                        }
+
+                        public function get(): int {
+                            return $this->prop;
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'propertyReadInTheArgumentsOfACallableArrayOfThisBeforeItsMethodInitialisesIt' => [
+                'code' => '<?php
+                    final class A {
+                        private int $prop;
+
+                        public function __construct() {
+                            call_user_func([$this, "init"], $this->prop);
+                        }
+
+                        private function init(int $prop): void {
+                            $this->prop = $prop;
+                        }
+
+                        public function get(): int {
+                            return $this->prop;
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
+            ],
             'initializationCheckInAMethodCalledAfterTheConstructor' => [
                 'code' => '<?php
                     final class Some {
@@ -9475,6 +14419,106 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'RedundantPropertyInitializationCheck',
+            ],
+            'initializationCheckOfAPropertyWithAPropertyTagInAMethodCalledAfterTheConstructor' => [
+                'code' => '<?php
+                    /** @property string $locale */
+                    final class Some {
+                        private string $locale;
+
+                        public function __construct(string $locale) {
+                            $this->locale = $locale;
+                        }
+
+                        public function reset(): void {
+                            if (!isset($this->locale)) {
+                                $this->locale = "";
+                            }
+                        }
+                    }',
+                'error_message' => 'RedundantPropertyInitializationCheck',
+            ],
+            'issetOfAStaticPropertyOnAPossiblyNullObjectIsPossiblyNull' => [
+                'code' => '<?php
+                    final class K {
+                        public static int $k = 1;
+                    }
+
+                    function f(?K $x): void {
+                        if (isset($x::$k)) {
+                            echo "set";
+                        }
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:35',
+            ],
+            'issetOfAStaticPropertyOnAPossiblyNullTemplateIsPossiblyNull' => [
+                'code' => '<?php
+                    final class K {
+                        public static int $k = 1;
+                    }
+
+                    /**
+                     * @template T of ?K
+                     * @param T $x
+                     */
+                    function f($x): void {
+                        if (isset($x::$k)) {
+                            echo "set";
+                        }
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:35',
+            ],
+            'staticPropertyFetchOnAPossiblyNullObjectIsPossiblyNull' => [
+                'code' => '<?php
+                    final class K {
+                        public static int $k = 1;
+                    }
+
+                    function f(?K $x): int {
+                        return $x::$k;
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32 - Cannot get property on possibly null variable $x of type K|null',
+                'error_levels' => ['MixedReturnStatement', 'MixedInferredReturnType'],
+                'php_version' => '8.2',
+            ],
+            'staticPropertyFetchOnNullNamesTheExpression' => [
+                'code' => '<?php
+                    final class K {
+                        public static int $k = 1;
+                    }
+
+                    function f(null $x): int {
+                        return $x::$k;
+                    }',
+                'error_message' => 'NullPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32 - Cannot get property on null variable $x',
+                'error_levels' => ['MixedReturnStatement', 'MixedInferredReturnType'],
+                'php_version' => '8.2',
+            ],
+            'staticPropertyFetchOnMixedNamesTheVariable' => [
+                'code' => '<?php
+                    final class K {
+                        public static int $k = 1;
+                    }
+
+                    function f(mixed $x): int {
+                        return $x::$k;
+                    }',
+                'error_message' => 'MixedPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32 - Cannot fetch property on mixed var $x',
+                'error_levels' => ['MixedReturnStatement', 'MixedInferredReturnType'],
+                'php_version' => '8.2',
+            ],
+            'staticPropertyFetchOnAnIntNamesTheVariable' => [
+                'code' => '<?php
+                    final class K {
+                        public static int $k = 1;
+                    }
+
+                    function f(int $x): int {
+                        return $x::$k;
+                    }',
+                'error_message' => 'InvalidPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32 - Cannot fetch property on non-object $x of type int',
+                'error_levels' => ['MixedReturnStatement', 'MixedInferredReturnType'],
+                'php_version' => '8.2',
             ],
             'daysOfDateIntervalAreNotWritable' => [
                 'code' => '<?php
@@ -9697,6 +14741,31 @@ final class PropertyTypeTest extends TestCase
                 'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:41',
                 'error_levels' => [],
             ],
+            'uninitializedPropertyReadByALiteralName' => [
+                'code' => '<?php
+                    final class A {
+                        public string $p;
+
+                        public function __construct() {
+                            echo $this->{"p"};
+                            $this->p = "";
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:34',
+            ],
+            'uninitializedPropertyWithAPropertyTagReadInConstructor' => [
+                'code' => '<?php
+                    /** @property-read string $p */
+                    final class A {
+                        public string $p;
+
+                        public function __construct() {
+                            echo $this->p;
+                            $this->p = "";
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:34',
+            ],
             'propertyAMethodSetsReadInANestedArgumentOfTheCall' => [
                 'code' => '<?php
                     final class A {
@@ -9735,6 +14804,65 @@ final class PropertyTypeTest extends TestCase
                 'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:41',
                 'error_levels' => [],
             ],
+            'readOfAnUninitializedPropertyAssignedToAnotherInTheConstructorIsReported' => [
+                'code' => '<?php
+                    final class A {
+                        private string $a;
+                        private string $b;
+
+                        public function __construct() {
+                            $this->a = $this->b;
+                            echo $this->a;
+                            $this->b = "x";
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:40 - Cannot use uninitialized property $this->b',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'propertySetToItsOwnValueOrANullableParamInAMethodTheConstructorCallsIsNotSet' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var string */
+                        private $message;
+
+                        public function __construct(?string $message) {
+                            $this->init($message);
+                        }
+
+                        private function init(?string $message): void {
+                            $this->message = $message ?? $this->message;
+                        }
+
+                        public function get(): string {
+                            return $this->message;
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:33',
+            ],
+            'propertySetToAPropertyNotSetYetInAMethodTheConstructorCallsIsNotSet' => [
+                'code' => '<?php
+                    final class B {
+                        private string $a;
+                        private string $b;
+
+                        public function __construct() {
+                            $this->init();
+                            $this->b = "x";
+                        }
+
+                        private function init(): void {
+                            $this->a = $this->b;
+                        }
+
+                        public function get(): string {
+                            return $this->a . $this->b;
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:40',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'promotedPropertyOfTheParentReadInAnArgumentOfItsConstructor' => [
                 'code' => '<?php
                     class A {
@@ -9767,6 +14895,17 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:49',
                 'error_levels' => [],
+            ],
+            'methodWhoseNameStartsLikeTheDestructor' => [
+                'code' => '<?php
+                    class A {
+                        public int $count = 0;
+
+                        public function __destructAll(): void {
+                            $this->count = "none";
+                        }
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
             ],
             'nullOfAValueDoesNotMakeItPossiblyValidForANullableTemplateProperty' => [
                 'code' => '<?php
@@ -10021,6 +15160,60 @@ final class PropertyTypeTest extends TestCase
                 'error_message' => 'UninitializedProperty',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'offsetWriteToAnUninitializedPropertyWithoutNativeTypeDocumentedAsAnObject' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var ArrayObject<int, int> */
+                        public $object;
+
+                        public function __construct() {
+                            $this->object[] = 1;
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
+            ],
+            'compoundWriteToAnUninitializedPropertyWithoutType' => [
+                'code' => '<?php
+                    final class A {
+                        public $text;
+
+                        public function __construct() {
+                            $this->text .= "a";
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
+                'error_levels' => ['MissingPropertyType', 'MixedOperand'],
+            ],
+            'readOfAnUninitializedPropertyWithoutTypeInTheKeyOfAnOffsetWriteToIt' => [
+                'code' => '<?php
+                    final class A {
+                        public $list;
+
+                        public function __construct() {
+                            $this->list[count($this->list)] = 1;
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:47',
+                'error_levels' => [
+                    'MissingPropertyType',
+                    'MixedArgument',
+                    'MixedArrayAssignment',
+                    'PossiblyNullArgument',
+                ],
+            ],
+            'readOfAnUninitializedPropertyWithoutTypeInTheValueOfAnOffsetWrite' => [
+                'code' => '<?php
+                    final class A {
+                        public $list;
+                        public $value;
+
+                        public function __construct() {
+                            $this->list["a"] = $this->value;
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:48',
+                'error_levels' => ['MissingPropertyType', 'MixedArrayAssignment', 'MixedAssignment'],
             ],
             'compoundOffsetWriteToAnUninitializedPropertyOfAUnionWithArray' => [
                 'code' => '<?php
@@ -10430,6 +15623,42 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'PossiblyNullArgument',
             ],
+            'propertyWrittenByACallInTheMiddleOfAConditionMayBeNullInTheBody' => [
+                'code' => '<?php
+                    final class Job {
+                        public ?string $error = null;
+
+                        private function retry(): bool {
+                            $this->error = random_int(0, 1) ? "failed" : null;
+
+                            return true;
+                        }
+
+                        public function log(bool $log): void {
+                            if ($this->error !== null && $this->retry() && $log) {
+                                echo strlen($this->error);
+                            }
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'propertyWrittenByACallInTheMiddleOfAConditionMayBeNullInALaterOperand' => [
+                'code' => '<?php
+                    final class Job {
+                        public ?string $error = null;
+
+                        private function retry(): bool {
+                            $this->error = random_int(0, 1) ? "failed" : null;
+
+                            return true;
+                        }
+
+                        public function isLong(bool $log): bool {
+                            return $this->error !== null && $this->retry() && $log && strlen($this->error) > 10;
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
             'propertyNamedByOneOfSeveralLiteralsIsForgottenAfterAMethodCall' => [
                 'code' => '<?php
                     final class A {
@@ -10671,6 +15900,143 @@ final class PropertyTypeTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'propertyPassedByValueToAMethodOfAnotherObjectIsKeptAfterTheCall' => [
+                'code' => '<?php
+                    final class Helper {
+                        /** @param list<string> $items */
+                        public function count(array $items): int {
+                            return count($items);
+                        }
+                    }
+
+                    final class Queue {
+                        /** @var list<string> */
+                        public array $q = [];
+
+                        public function __construct(private Helper $h) {}
+
+                        private function viaProperty(): void {
+                            $this->h->count($this->q);
+                            (new Helper())->count($this->q);
+                        }
+
+                        public function run(): void {
+                            if ($this->q !== []) {
+                                $this->viaProperty();
+
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:24:38 - Type non-empty-list<string> for $this->q is never falsy',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'staticPropertyItemWrittenThenAssignedThroughAReferenceByAMethodIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var list<int>|null */
+                        private static ?array $s = null;
+
+                        /** @param list<int>|null $x */
+                        private static function clear(?array &$x): void {
+                            $x = null;
+                        }
+
+                        private static function addThenClear(): void {
+                            self::$s[] = 1;
+                            self::clear(self::$s);
+                        }
+
+                        /** @return list<int> */
+                        public static function get(): array {
+                            self::$s = [2];
+                            self::addThenClear();
+
+                            return self::$s;
+                        }
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'staticPropertyAssignedAndItemWrittenByAMethodIsForgottenAfterTheCall' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        /** @var list<int>|null */
+                        private static ?array $s = null;
+
+                        private static function reset(): void {
+                            self::$s[] = 1;
+                            self::$s = null;
+                        }
+
+                        /** @return list<int> */
+                        public static function get(): array {
+                            self::$s = [2];
+                            self::reset();
+
+                            return self::$s;
+                        }
+                    }
+                    PHP,
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'staticPropertyIsKeptAfterACallsThatDoNotAssignIt' => [
+                'code' => '<?php
+                    final class Widget {
+                        private static bool $isSomething = false;
+
+                        public function run(): void {
+                            self::$isSomething = false;
+                            $this->helper();
+
+                            if (self::$isSomething) {
+                                echo "never";
+                            }
+                        }
+
+                        private function helper(): void {
+                            $this->inner();
+                        }
+
+                        private function inner(): void {
+                            echo "nothing";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:33 - Operand of type false is always falsy',
+            ],
+            'staticPropertyRedeclaredByTheChildIsKeptAfterACallOfAnInheritedMethodThatAssignsTheParentsOne' => [
+                'code' => '<?php
+                    class RBase {
+                        public static bool $p = false;
+
+                        public static function mark(): void {
+                            self::$p = true;
+                        }
+                    }
+
+                    final class RChild extends RBase {
+                        public static bool $p = false;
+
+                        public static function go(): void {
+                            self::mark();
+                        }
+                    }
+
+                    function b(): void {
+                        RChild::$p = false;
+                        RChild::go();
+
+                        if (RChild::$p) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:22:29 - Operand of type false is always falsy',
+            ],
             'staticPropertyIsKeptAfterACallThatDoesNotAssignIt' => [
                 'code' => '<?php
                     final class Widget {
@@ -10817,6 +16183,87 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'UndefinedThisPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:36 - Instance property Admin::$id is not defined',
             ],
+            'privatePropertyOfAnAncestorWrittenByAParentMethodIsNotDefinedInTheChild' => [
+                'code' => '<?php
+                    class Counter {
+                        private int $count = 0;
+
+                        protected function increment(): void {
+                            $this->count++;
+                        }
+                    }
+
+                    class NamedCounter extends Counter {
+                        protected function incrementTwice(): void {
+                            $this->increment();
+                            $this->increment();
+                        }
+                    }
+
+                    final class PageCounter extends NamedCounter {
+                        public function hit(): int {
+                            parent::incrementTwice();
+
+                            return $this->count;
+                        }
+                    }',
+                'error_message' => 'UndefinedThisPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:21:36',
+            ],
+            'undeclaredPropertyWrittenByAParentMethodIsNotDefinedInTheChild' => [
+                'code' => '<?php
+                    #[AllowDynamicProperties]
+                    class Counter {
+                        protected function start(): void {
+                            /** @psalm-suppress UndefinedThisPropertyAssignment */
+                            $this->count = 1;
+                        }
+                    }
+
+                    final class PageCounter extends Counter {
+                        public function hit(): void {
+                            parent::start();
+
+                            echo $this->count;
+                        }
+                    }',
+                'error_message' => 'UndefinedThisPropertyFetch',
+            ],
+            'propertySetWhenAGetterIsNotNullAfterAParentCallInTheConstructor' => [
+                'code' => '<?php
+                    class Form {
+                        private ?string $error = "a";
+
+                        protected function clear(): void {
+                            $this->error = null;
+                        }
+
+                        /** @psalm-mutation-free */
+                        final public function getError(): ?string {
+                            return $this->error;
+                        }
+                    }
+
+                    final class SignupForm extends Form {
+                        private int $status;
+
+                        public function __construct() {
+                            if ($this->getError() !== null) {
+                                parent::clear();
+
+                                if ($this->getError() !== null) {
+                                    $this->status = 1;
+                                }
+                            } else {
+                                $this->status = 0;
+                            }
+                        }
+
+                        public function status(): int {
+                            return $this->status;
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+            ],
             'privateTraitPropertyNotInitializedIsStillReportedInTheUsingClass' => [
                 'code' => '<?php
                     trait IdTrait {
@@ -10934,6 +16381,86 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'InaccessibleProperty',
             ],
+            'privatePropertyOfTheTraitOfAParentRedeclaredInASubclassIsInaccessibleFromASibling' => [
+                'code' => '<?php
+                    trait T
+                    {
+                        private string $prop = "";
+                    }
+
+                    class A
+                    {
+                        use T;
+                    }
+
+                    class B extends A
+                    {
+                        protected string $prop = "b";
+                    }
+
+                    class C extends A
+                    {
+                        public function read(B $b): string
+                        {
+                            return $b->prop;
+                        }
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:21:36 - Cannot access protected property B::$prop from context C',
+            ],
+            'protectedPropertyOfAClassWhoseParentIsMissingReadInAConstructor' => [
+                'code' => '<?php
+                    final class Comment extends Missing {
+                        protected string $uri = "";
+                    }
+
+                    final class Note {
+                        protected string $to;
+                        public function __construct(Comment $comment) {
+                            $this->to = $comment->uri;
+                        }
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:41',
+                'error_levels' => ['UndefinedClass', 'MissingDependency', 'UnanalyzedCode'],
+            ],
+            'protectedPropertyOfAClassWhoseParentIsMissingWrittenInAConstructor' => [
+                'code' => '<?php
+                    final class Comment extends Missing {
+                        protected string $uri = "";
+                    }
+
+                    final class Note {
+                        protected string $to;
+                        public function __construct(Comment $comment) {
+                            $comment->uri = "a";
+                            $this->to = "b";
+                        }
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:29',
+                'error_levels' => ['UndefinedClass', 'MissingDependency', 'UnanalyzedCode'],
+            ],
+            'privatePropertyOfATraitIsInaccessibleFromAnotherClassUsingIt' => [
+                'code' => '<?php
+                    trait T
+                    {
+                        private int $prop = 1;
+
+                        public function read(B $b): int
+                        {
+                            return $b->prop;
+                        }
+                    }
+
+                    class A
+                    {
+                        use T;
+                    }
+
+                    class B
+                    {
+                        use T;
+                    }',
+                'error_message' => 'InaccessibleProperty',
+            ],
             'undefinedPropertyAssignment' => [
                 'code' => '<?php
                     class A {
@@ -10962,6 +16489,22 @@ final class PropertyTypeTest extends TestCase
                         return $class::$p;
                     }',
                 'error_message' => 'InaccessibleProperty',
+            ],
+            'staticPropertyAssignmentUnderALiteralNameWithWrongType' => [
+                'code' => '<?php
+                    final class A {
+                        public static int $foo = 1;
+                    }
+
+                    A::${"foo"} = "a";',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'undefinedStaticPropertyAssignmentUnderALiteralName' => [
+                'code' => '<?php
+                    final class A {}
+
+                    A::${"foo"} = "a";',
+                'error_message' => 'UndefinedPropertyAssignment',
             ],
             'staticPropertyAssignmentViaClassStringWithWrongType' => [
                 'code' => '<?php
@@ -11007,6 +16550,100 @@ final class PropertyTypeTest extends TestCase
                     $class = A::class;
                     $class::$p = "x";',
                 'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'staticPropertyAssignmentWithATypeOnlyOneOfThePossibleClassesTakes' => [
+                'code' => '<?php
+                    final class A {
+                        public static int $p = 1;
+                    }
+
+                    final class B {
+                        public static string $p = "";
+                    }
+
+                    function f(A|B $o): void {
+                        $o::$p = 1;
+                    }',
+                'error_message' => 'PossiblyInvalidPropertyAssignmentValue',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticPropertyAssignmentWithATypeOnlyAClassWithAMixedPropertyTakes' => [
+                'code' => '<?php
+                    final class A {
+                        public static mixed $p = 1;
+                    }
+
+                    final class B {
+                        public static string $p = "";
+                    }
+
+                    function f(A|B $o): void {
+                        $o::$p = 1;
+                    }',
+                'error_message' => 'PossiblyInvalidPropertyAssignmentValue',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticPropertyAssignmentWithATypeNoneOfThePossibleClassesTakes' => [
+                'code' => '<?php
+                    final class A {
+                        public static int $p = 1;
+                    }
+
+                    final class B {
+                        public static string $p = "";
+                    }
+
+                    function f(A|B $o): void {
+                        $o::$p = [];
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:34',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticPropertyAssignmentWithWrongTypeNextToAClassWithoutTheProperty' => [
+                'code' => '<?php
+                    final class A {}
+
+                    final class B {
+                        public static int $p = 0;
+                    }
+
+                    /** @param A::class|B::class $class */
+                    function f(string $class): void {
+                        /** @psalm-suppress UndefinedPropertyAssignment */
+                        $class::$p = "x";
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'staticPropertyAssignmentViaAnObjectOfATemplateTypeWithWrongType' => [
+                'code' => '<?php
+                    class A {
+                        public static int $p = 1;
+                    }
+
+                    /**
+                     * @template T of A
+                     * @param T $o
+                     */
+                    function f($o): void {
+                        $o::$p = "x";
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'undefinedStaticPropertyAssignmentViaAnObjectOfATemplateType' => [
+                'code' => '<?php
+                    class A {}
+
+                    /**
+                     * @template T of A
+                     * @param T $o
+                     */
+                    function f($o): void {
+                        $o::$p = "x";
+                    }',
+                'error_message' => 'Static property A::$p is not defined',
             ],
             'privateStaticPropertyAssignmentViaClassString' => [
                 'code' => '<?php
@@ -11218,6 +16855,18 @@ final class PropertyTypeTest extends TestCase
                 'error_message' => 'MissingPropertyType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32 - Property A::$foo does not have a ' .
                     'declared type - consider int|null',
             ],
+            'missingTypeOfTheSecondPropertyOfAStatement' => [
+                'code' => '<?php
+                    class P {
+                        /** @var int */
+                        public $bar = 1;
+                    }
+                    class A extends P {
+                        public $bar = 2, $baz = "";
+                    }',
+                'error_message' => 'MissingPropertyType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:42 - Property A::$baz does not have a '
+                    . 'declared type - consider string',
+            ],
             'missingPropertyTypeWithConstructorInit' => [
                 'code' => '<?php
                     class A {
@@ -11313,6 +16962,99 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'MissingPropertyType - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:33 - Property Offsets::$offsets does not have a ' .
                     'declared type - consider list{int}|null',
+            ],
+            'missingPropertyTypeOfABigNestedDefaultIsArray' => [
+                'code' => '<?php
+                    final class Tags {
+                        private static $tags = [
+                            "big" => [' . str_repeat('["v" => ["a" => 1]], ["v" => ["b" => 1]], ', 51) . '],
+                            "small" => [["v" => ["c" => 1]], ["v" => ["d" => 1]]],
+                            ' . implode(', ', array_map(static fn(int $i): string => "\"t$i\" => []", range(0, 100))) . ',
+                        ];
+
+                        public static function reset(): void {
+                            self::$tags = null;
+                        }
+                    }',
+                'error_message' => 'Property Tags::$tags does not have a declared type - consider array|null',
+            ],
+            'missingPropertyTypeOfABigListIsAListOfItsValues' => [
+                'code' => '<?php
+                    final class Tags {
+                        private $tags = [' . implode(', ', range(1, 300)) . '];
+
+                        public function reset(): void {
+                            $this->tags = null;
+                        }
+                    }',
+                'error_message' => 'Property Tags::$tags does not have a declared type - consider list<int>|null',
+            ],
+            'missingPropertyTypeOfABigListOfShapesIsAListOfTheShape' => [
+                'code' => '<?php
+                    final class Tags {
+                        private $tags = [' . str_repeat('["a" => 1, "b" => "x"], ', 150) . '];
+
+                        public function reset(): void {
+                            $this->tags = null;
+                        }
+                    }',
+                'error_message' => 'Property Tags::$tags does not have a declared type - consider list<array{a: int, b: string}>|null',
+            ],
+            'missingPropertyTypeOfAListOfTwoRowsOf60KeysIsAListOfTheRow' => [
+                'code' => '<?php
+                    final class Tags {
+                        private $tags = [' . str_repeat('[' . implode(', ', array_map(static fn(int $i): string => "\"c$i\" => $i", range(0, 59))) . '], ', 2) . '];
+
+                        public function reset(): void {
+                            $this->tags = null;
+                        }
+                    }',
+                'error_message' => 'Property Tags::$tags does not have a declared type - consider list<array{c0: int',
+            ],
+            'missingPropertyTypeOfNestedListsNamesThem' => [
+                'code' => '<?php
+                    final class Tags {
+                        private $tags = null;
+
+                        /** @param list<list<list<list<list<list<list<int>>>>>>> $tags */
+                        public function set(array $tags): void {
+                            $this->tags = $tags;
+                        }
+                    }',
+                'error_message' => 'Property Tags::$tags does not have a declared type - consider list<list<list<list<list<list<list<int>>>>>>>|null',
+            ],
+            'missingPropertyTypeOfABigShapeIsAnArrayOfItsValues' => [
+                'code' => '<?php
+                    final class Tags {
+                        private $tags = [' . implode(', ', array_map(static fn(int $i): string => "\"t$i\" => $i", range(0, 100))) . '];
+
+                        public function reset(): void {
+                            $this->tags = null;
+                        }
+                    }',
+                'error_message' => 'Property Tags::$tags does not have a declared type - consider array<string, int>|null',
+            ],
+            'missingPropertyTypeOfABigArrayAbsorbsTheSmallArrayNextToIt' => [
+                'code' => '<?php
+                    final class Tags {
+                        private $tags = [
+                            ' . implode(', ', array_map(static fn(int $i): string => "\"t$i\" => $i", range(0, 100))) . ',
+                        ];
+
+                        public function reset(): void {
+                            $this->tags = rand(0, 1) ? ["other" => "x"] : 5;
+                        }
+                    }',
+                'error_message' => 'Property Tags::$tags does not have a declared type - consider array<string, int|string>|int',
+            ],
+            'missingPropertyTypeOfAShapeOf100KeysNamesThem' => [
+                'code' => '<?php
+                    final class Tags {
+                        private $tags = [
+                            ' . implode(', ', array_map(static fn(int $i): string => "\"t$i\" => $i", range(0, 99))) . ',
+                        ];
+                    }',
+                'error_message' => 'Property Tags::$tags does not have a declared type - consider array{t0: int, t10: int, t11: int',
             ],
             'missingPropertyTypeOfADefaultThatIsAConstantOfAnotherClass' => [
                 'code' => '<?php
@@ -11567,6 +17309,25 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'PropertyTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:35',
             ],
+            'unsetOfTheElementAFunctionNamedCountGivesLeavesAHoleInAListProperty' => [
+                'code' => '<?php
+                    namespace App;
+
+                    /** @param list<int> $values */
+                    function count(array $values): int { return \count($values) > 3 ? 2 : 1; }
+
+                    final class Registry {
+                        /** @var list<int> */
+                        public array $types = [];
+
+                        public function remove(): void {
+                            if ($this->types) {
+                                unset($this->types[count($this->types) - 1]);
+                            }
+                        }
+                    }',
+                'error_message' => 'PropertyTypeCoercion',
+            ],
             'unsetOfTheLastElementMayEmptyANonEmptyListProperty' => [
                 'code' => '<?php
                     final class Registry {
@@ -11640,6 +17401,69 @@ final class PropertyTypeTest extends TestCase
                     $a->foo = "bar";',
                 'error_message' => 'InvalidPropertyAssignment',
             ],
+            'propertyOfATemplateWithoutBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $a
+                     */
+                    function set($a): void {
+                        $a->id = 1;
+                    }',
+                'error_message' => 'MixedPropertyAssignment',
+            ],
+            'propertyOfATemplateBoundedByATemplateWithoutBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template U of T
+                     * @param U $a
+                     */
+                    function set($a): void {
+                        $a->id = 1;
+                    }',
+                'error_message' => 'MixedPropertyAssignment',
+            ],
+            'propertyOfATemplateWithoutBoundOrAnInt' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|int $a
+                     */
+                    function set($a): void {
+                        $a->id = 1;
+                    }',
+                'error_message' => 'PossiblyInvalidPropertyAssignment',
+                'error_levels' => ['MixedPropertyAssignment'],
+            ],
+            'propertyOfATemplateWithoutBoundOrNull' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|null $a
+                     */
+                    function set($a): void {
+                        $a->id = 1;
+                    }',
+                'error_message' => 'PossiblyNullPropertyAssignment',
+                'error_levels' => ['MixedPropertyAssignment'],
+            ],
+            'wrongValueForAPropertyOfATemplateWithoutBoundOrAClass' => [
+                'code' => '<?php
+                    final class Row {
+                        public int $id = 0;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T|Row $a
+                     */
+                    function set($a): void {
+                        $a->id = "x";
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+                'error_levels' => ['MixedPropertyAssignment'],
+            ],
             'badFetch' => [
                 'code' => '<?php
                     $a = "hello";
@@ -11699,7 +17523,7 @@ final class PropertyTypeTest extends TestCase
                     function f(?A $m): void {
                         echo $m::$foo;
                     }',
-                'error_message' => 'PossiblyNullPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:30 - Cannot get property on possibly null variable $m of type null',
+                'error_message' => 'PossiblyNullPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:30 - Cannot get property on possibly null variable $m of type A|null',
                 'error_levels' => [],
                 'php_version' => '8.2',
             ],
@@ -11922,6 +17746,14 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'MissingConstructor',
                 'error_levels' => ['PropertyNotSetInConstructor'],
+            ],
+            'redeclaredPropertyOfABuiltInClassWithoutAConstructorIsNotInitializedByItsConstructor' => [
+                'code' => '<?php
+                    final class X extends \\Exception {
+                        /** @var string */
+                        public $message;
+                    }',
+                'error_message' => 'MissingConstructor - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - X has an uninitialized property X::$message',
             ],
             'abstractClassInheritsNoConstructor' => [
                 'code' => '<?php
@@ -12352,6 +18184,153 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'PropertyNotSetInConstructor',
             ],
+            'notSetWhenConstructorCallsAMethodThatReturns' => [
+                'code' => '<?php
+                    final class A {
+                        private int $a;
+
+                        public function __construct(bool $b) {
+                            if ($b) {
+                                $this->a = 1;
+
+                                return;
+                            }
+
+                            $this->log();
+                        }
+
+                        private function log(): int {
+                            return print("b is false");
+                        }
+
+                        public function get(): int {
+                            return $this->a;
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'notSetWhenConstructorCallsAMethodOfItsTraitThatReturnsOrThrows' => [
+                'code' => '<?php
+                    trait Logs {
+                        private function log(): void {
+                            if (random_int(0, 1) === 1) {
+                                return;
+                            }
+
+                            throw new Exception();
+                        }
+                    }
+
+                    final class A {
+                        use Logs;
+
+                        public int $a;
+
+                        public function __construct(bool $b) {
+                            if ($b) {
+                                $this->a = 1;
+
+                                return;
+                            }
+
+                            $this->log();
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'notSetBeforeAReturnOfTheTraitMethodThatConstructorCalls' => [
+                'code' => '<?php
+                    trait Init {
+                        private function init(): void {
+                            if (random_int(0, 1) === 1) {
+                                return;
+                            }
+
+                            $this->a = 1;
+                        }
+                    }
+
+                    final class A {
+                        use Init;
+
+                        public int $a;
+
+                        public function __construct() {
+                            $this->init();
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'notSetWhenTheConditionOfAnAssignmentCallsAMethodThatReturns' => [
+                'code' => '<?php
+                    final class A {
+                        public int $a;
+
+                        public function __construct(int $n) {
+                            if ($n > 1 || $this->isNegative($n)) {
+                                $this->a = 1;
+                            }
+                        }
+
+                        private function isNegative(int $n): bool {
+                            return $n < 0;
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'notSetBeforeAReturnOfConstructorThatAGotoLeadsTo' => [
+                'code' => '<?php
+                    final class A {
+                        public int $a;
+
+                        public function __construct(int $n, bool $b) {
+                            if ($n > 1) {
+                                $this->a = 1;
+
+                                return;
+                            }
+
+                            if ($b) {
+                                goto end;
+                            }
+
+                            throw new Exception();
+
+                            end:
+
+                            return;
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'notSetAtTheEndOfTheMethodThatConstructorCallsThatAGotoLeadsTo' => [
+                'code' => '<?php
+                    final class A {
+                        public int $a;
+
+                        public function __construct(bool $b) {
+                            $this->init($b);
+                        }
+
+                        private function init(bool $b): void {
+                            if (random_int(0, 1) === 1) {
+                                $this->a = 1;
+
+                                return;
+                            }
+
+                            if ($b) {
+                                goto end;
+                            }
+
+                            throw new Exception();
+
+                            end:
+                            echo "end";
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+            ],
             'notSetBeforeReturnOfConstructor' => [
                 'code' => '<?php
                     final class A {
@@ -12487,6 +18466,17 @@ final class PropertyTypeTest extends TestCase
 
                         private function foo(): void {
                             $this->a = 5;
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor - src' . DIRECTORY_SEPARATOR . 'somefile.php:4',
+            ],
+            'propertyWithAPropertyTagNotSetInConstructor' => [
+                'code' => '<?php
+                    /** @property-read int $a */
+                    final class A {
+                        public int $a;
+
+                        public function __construct() {
                         }
                     }',
                 'error_message' => 'PropertyNotSetInConstructor - src' . DIRECTORY_SEPARATOR . 'somefile.php:4',
@@ -12761,6 +18751,160 @@ final class PropertyTypeTest extends TestCase
                     Y::$b = 5;',
                 'error_message' => 'InvalidPropertyAssignmentValue',
             ],
+            'selfClassInAPropertyTypeIsNotTheNameOfAChildClass' => [
+                'code' => '<?php
+                    class Node {
+                        /** @var self::class */
+                        public string $name = Node::class;
+                    }
+
+                    final class ChildNode extends Node {}
+
+                    $child = new ChildNode();
+                    $child->name = ChildNode::class;',
+                'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36'
+                    . ' - $child->name with declared type \'Node::class\' cannot be assigned type',
+            ],
+            'inheritedDocblockShapesNamingSelfRefineTheNativeArray' => [
+                'code' => '<?php
+                    class Node {
+                        /** @var array{next: self, id: int}|array{previous: self} */
+                        public array $links;
+
+                        public function __construct() {
+                            $this->links = ["previous" => $this];
+                        }
+                    }
+
+                    final class ChildNode extends Node {
+                        public array $links;
+                    }
+
+                    if (is_array((new ChildNode())->links)) {}',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:25',
+            ],
+            'inheritedDocblockListsNamingSelfRefineTheNativeArray' => [
+                'code' => '<?php
+                    class Node {
+                        /** @var list{self}|list{int, self, string} */
+                        public array $links;
+
+                        public function __construct() {
+                            $this->links = [$this];
+                        }
+                    }
+
+                    final class ChildNode extends Node {
+                        public array $links;
+                    }
+
+                    $child = new ChildNode();
+                    if (array_is_list($child->links)) {}',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:16:25',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyNotInitializedWhereAMethodTheConstructorCallsSetsItOnlyConditionally' => [
+                'code' => '<?php
+                    final class Theme {
+                        private bool $isBlock;
+
+                        public function __construct() {
+                            $this->load();
+                        }
+
+                        private function load(): void {
+                            if (rand(0, 1)) {
+                                $this->isBlock = true;
+                            }
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyNotInitializedWhereAMethodTheConstructorCallsOnlyChecksItIsSet' => [
+                'code' => '<?php
+                    final class Theme {
+                        private bool $isBlock;
+
+                        public function __construct() {
+                            $this->load();
+                        }
+
+                        private function load(): void {
+                            if (isset($this->isBlock)) {
+                                echo "set";
+                            }
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+                'error_levels' => ['RedundantPropertyInitializationCheck'],
+                'php_version' => '8.1',
+            ],
+            'issetOnTheLeftOfAnAndDoesNotInitializeThePropertyAfterTheIf' => [
+                'code' => '<?php
+                    final class Input {
+                        public string $name = "a";
+                    }
+
+                    final class ReadAfter {
+                        private Input $input;
+
+                        public function __construct(bool $debug) {
+                            if (isset($this->input) && $debug) {
+                                echo "x";
+                            }
+
+                            echo $this->input->name;
+                            $this->input = new Input();
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
+                'error_levels' => ['PossiblyNullPropertyFetch'],
+                'php_version' => '8.1',
+            ],
+            'propertyOnlyCheckedWithAnIssetOnTheLeftOfAnAndIsNotSetInTheConstructor' => [
+                'code' => '<?php
+                    final class Input {
+                        public string $name = "a";
+                    }
+
+                    final class NeverSet {
+                        private Input $input;
+
+                        public function __construct(bool $debug) {
+                            if (isset($this->input) && $debug) {
+                                echo "x";
+                            }
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+                'error_levels' => ['RedundantPropertyInitializationCheck'],
+                'php_version' => '8.1',
+            ],
+            'propertyNotInitializedWhereAMethodTheConstructorCallsReturnsWhenItIsNotSet' => [
+                'code' => '<?php
+                    final class Theme {
+                        private bool $isBlock;
+
+                        public function __construct() {
+                            $this->load();
+                        }
+
+                        private function load(): void {
+                            if (!isset($this->isBlock)) {
+                                return;
+                            }
+
+                            echo "set";
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+                'error_levels' => ['RedundantPropertyInitializationCheck'],
+                'php_version' => '8.1',
+            ],
             'uninitializedProperty' => [
                 'code' => '<?php
                     class A {
@@ -12770,6 +18914,499 @@ final class PropertyTypeTest extends TestCase
                         public function __construct() {
                             echo strlen($this->foo);
                             $this->foo = "foo";
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
+            ],
+            'uninitializedPropertyWithANativeTypeComparedToNull' => [
+                'code' => '<?php
+                    class A {
+                        public ?string $foo;
+
+                        public function __construct() {
+                            if ($this->foo === null) {
+                                $this->foo = "foo";
+                            }
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
+            ],
+            'uninitializedPropertyReadAfterAComparisonToNullThatDoesNotSetIt' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var string */
+                        protected $foo;
+
+                        public function __construct() {
+                            if ($this->foo === null) {
+                                echo 1;
+                            }
+                            echo $this->foo;
+                            $this->foo = "foo";
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:34',
+                'error_levels' => ['NoValueGivenDocblockType'],
+            ],
+            'uninitializedPropertyReadWhereItIsNull' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var string */
+                        protected $foo;
+
+                        public function __construct() {
+                            if (is_null($this->foo)) {
+                                echo $this->foo;
+                            }
+                            $this->foo = "foo";
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:38',
+                'error_levels' => ['NoValueGivenDocblockType'],
+            ],
+            'propertyThatAMethodSetIsComparedToNullInTheConstructor' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var string */
+                        protected $foo;
+
+                        public function __construct() {
+                            $this->init();
+                            if ($this->foo === null) {
+                                echo 1;
+                            }
+                        }
+
+                        private function init(): void {
+                            $this->foo = "foo";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'propertyIsComparedToNullInAClosure' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var string */
+                        protected $foo;
+
+                        public function __construct() {
+                            $this->foo = "foo";
+                        }
+
+                        public function getClosure(): Closure {
+                            return function (): void {
+                                if ($this->foo === null) {
+                                    echo 1;
+                                }
+                            };
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'propertyIsComparedNotToBeNullInAClosure' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var string */
+                        protected $foo;
+
+                        public function __construct() {
+                            $this->foo = "foo";
+                        }
+
+                        public function getClosure(): Closure {
+                            return function (): void {
+                                if ($this->foo !== null) {
+                                    echo 1;
+                                }
+                            };
+                        }
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType',
+            ],
+            'propertyIsGivenToIsNullInAClosure' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var string */
+                        protected $foo;
+
+                        public function __construct() {
+                            $this->foo = "foo";
+                        }
+
+                        public function getClosure(): Closure {
+                            return function (): void {
+                                if (is_null($this->foo)) {
+                                    echo 1;
+                                }
+                            };
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'propertyAGetHookGivesIsComparedToNullInTheConstructor' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var string */
+                        public $foo {
+                            get => "foo";
+                        }
+
+                        public function __construct() {
+                            if ($this->foo === null) {
+                                echo 1;
+                            }
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'propertyIsComparedToNullAgainInTheConstructorAfterItIsSet' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var string */
+                        protected $foo;
+
+                        public function __construct(string $foo) {
+                            if ($this->foo === null) {
+                                $this->foo = $foo;
+                            }
+                            if ($this->foo !== null) {
+                                echo 1;
+                            }
+                        }
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:10:33',
+            ],
+            'propertyOnlyComparedToNullIsNotSetInTheConstructor' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var string */
+                        protected $foo;
+
+                        public function __construct() {
+                            if ($this->foo === null) {
+                                echo 1;
+                            }
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+                'error_levels' => ['NoValueGivenDocblockType'],
+            ],
+            'propertyOnlyComparedToNullInAMethodIsNotSetInTheConstructor' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var string */
+                        protected $foo;
+
+                        public function __construct() {
+                            $this->init();
+                        }
+
+                        private function init(): void {
+                            if ($this->foo !== null) {
+                                echo $this->foo;
+                            }
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+                'error_levels' => ['RedundantConditionGivenDocblockType'],
+            ],
+            'propertyWithANativeTypeOnlyComparedToNullInAMethodIsNotSetInTheConstructor' => [
+                'code' => '<?php
+                    abstract class A {
+                        protected string $foo;
+
+                        public function __construct() {
+                            $this->init();
+                        }
+
+                        private function init(): void {
+                            if ($this->foo !== null) {
+                                echo $this->foo;
+                            }
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+                'error_levels' => ['RedundantCondition'],
+            ],
+            'propertyWithANativeTypeOnlyComparedToNullInATraitIsNotSetInTheConstructor' => [
+                'code' => '<?php
+                    trait T {
+                        private function init(): void {
+                            if ($this->foo === null) {
+                                $this->foo = "foo";
+                            }
+                        }
+                    }
+
+                    abstract class A {
+                        use T;
+
+                        protected ?string $foo;
+
+                        public function __construct() {
+                            $this->init();
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'propertyOnlyComparedToANullVariableInAMethodIsNotSetInTheConstructor' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var ArrayObject<int, int> */
+                        protected $foo;
+
+                        public function __construct() {
+                            $this->init();
+                        }
+
+                        private function init(): void {
+                            $null = null;
+                            if ($this->foo !== $null) {
+                                echo 1;
+                            }
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+                'error_levels' => ['RedundantConditionGivenDocblockType'],
+            ],
+            'propertyOnlyAssertedNotToBeNullInAMethodIsNotSetInTheConstructor' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $x
+                     * @psalm-assert-if-true !null $x
+                     */
+                    function isGiven($x): bool {
+                        return $x !== null;
+                    }
+
+                    abstract class A {
+                        /** @var ArrayObject<int, int> */
+                        protected $foo;
+
+                        public function __construct() {
+                            $this->init();
+                        }
+
+                        private function init(): void {
+                            if (isGiven($this->foo)) {
+                                echo 1;
+                            }
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+                'error_levels' => ['RedundantConditionGivenDocblockType'],
+            ],
+            'propertyOnlyComparedToNullInALoopOfAMethodIsNotSetInTheConstructor' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var ArrayObject<int, int> */
+                        protected $foo;
+
+                        public function __construct() {
+                            $this->init();
+                        }
+
+                        private function init(): void {
+                            foreach ([1, 2] as $_) {
+                                if ($this->foo !== null) {
+                                    continue;
+                                }
+                            }
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+                'error_levels' => ['RedundantConditionGivenDocblockType'],
+            ],
+            'propertySetByAnAbstractMethodIsOnlyReportedAsNotSetAfterAComparisonToNull' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var string */
+                        protected $foo;
+
+                        public function __construct() {
+                            $this->init();
+                        }
+
+                        private function init(): void {
+                            if ($this->foo === null) {
+                                $this->load();
+                            }
+                            echo strlen($this->foo);
+                        }
+
+                        abstract protected function load(): void;
+                    }',
+                // a null of the property would be reported first
+                'error_message' => 'PropertyNotSetInConstructor',
+                'error_levels' => ['DocblockTypeContradiction'],
+            ],
+            'uninitializedPropertyMayBeNullAfterAnIssetInAMethodTheConstructorCalls' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var ArrayObject<int, int> */
+                        protected $foo;
+
+                        public function __construct() {
+                            $this->init();
+                        }
+
+                        private function init(): void {
+                            if (!isset($this->foo)) {
+                                echo 1;
+                            }
+                            echo $this->foo->count();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => ['RedundantPropertyInitializationCheck'],
+            ],
+            'uninitializedPropertyMayBeNullAfterAMethodThatComparesItToNull' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var ArrayObject<int, int> */
+                        protected $foo;
+
+                        public function __construct() {
+                            $this->init();
+                            echo $this->foo->count();
+                            $this->foo = new ArrayObject([1]);
+                        }
+
+                        private function init(): void {
+                            if ($this->foo === null) {
+                                echo 1;
+                            }
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => ['UninitializedProperty', 'DocblockTypeContradiction'],
+            ],
+            'uninitializedPropertyCopiedAfterAMethodThatComparesItToNull' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var ArrayObject<int, int> */
+                        protected $foo;
+
+                        public function __construct() {
+                            $this->init();
+                            $copy = $this->foo;
+                            echo $copy->count();
+                        }
+
+                        private function init(): void {
+                            if ($this->foo === null) {
+                                echo 1;
+                            }
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:37',
+                'error_levels' => ['DocblockTypeContradiction'],
+            ],
+            'uninitializedPropertyCopiedAfterAComparisonToNull' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var ArrayObject<int, int> */
+                        protected $foo;
+
+                        public function __construct() {
+                            if ($this->foo === null) {
+                                echo 1;
+                            }
+                            $copy = $this->foo;
+                            echo $copy->count();
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:37',
+            ],
+            'uninitializedPropertyMayBeNullAfterAComparisonToNullAndAnIsset' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var ArrayObject<int, int> */
+                        protected $foo;
+
+                        public function __construct() {
+                            $this->init();
+                            $this->foo = new ArrayObject([1]);
+                        }
+
+                        private function init(): void {
+                            if ($this->foo === null) {
+                                echo 1;
+                            }
+                            if (!isset($this->foo)) {
+                                echo 2;
+                            }
+                            echo $this->foo->count();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [
+                    'UninitializedProperty',
+                    'DocblockTypeContradiction',
+                    'RedundantPropertyInitializationCheck',
+                ],
+            ],
+            'propertyWithANativeTypeOnlyComparedToNullIsNotSetInTheConstructor' => [
+                'code' => '<?php
+                    abstract class A {
+                        protected ?string $foo;
+
+                        public function __construct() {
+                            if ($this->foo !== null) {
+                                echo $this->foo;
+                            }
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+                'error_levels' => ['UninitializedProperty'],
+            ],
+            'uninitializedPropertyGivenToAnotherFunctionNamedIsNull' => [
+                'code' => '<?php
+                    namespace N;
+
+                    function is_null(string $value): bool {
+                        return $value === "null";
+                    }
+
+                    abstract class A {
+                        /** @var string */
+                        protected $foo;
+
+                        public function __construct() {
+                            if (is_null($this->foo)) {
+                                echo 1;
+                            }
+                            $this->foo = "foo";
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
+            ],
+            'uninitializedPropertyComparedToNullWithAnOrder' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var string */
+                        protected $foo;
+
+                        public function __construct() {
+                            if ($this->foo > null) {
+                                echo 1;
+                            }
+                            $this->foo = "foo";
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
+            ],
+            'uninitializedPropertyInAConstructorWrittenInAnotherCase' => [
+                'code' => '<?php
+                    final class A {
+                        private int $a;
+
+                        public function __Construct() {
+                            echo $this->a;
+                            $this->a = 5;
                         }
                     }',
                 'error_message' => 'UninitializedProperty',
@@ -12786,6 +19423,513 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'UninitializedProperty',
                 'error_levels' => ['MixedArgument'],
+            ],
+            'uninitializedPropertyReadBeforeAnAssignmentUnderAnUnknownName' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var string */
+                        public $name;
+
+                        public function __construct(string $key) {
+                            echo $this->name;
+                            $this->$key = "a";
+                            $this->name = "b";
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:34',
+                'error_levels' => ['DynamicPropertyAssignment'],
+            ],
+            'uninitializedPropertyReadAfterAnAssignmentUnderAnUnknownNameToAnotherObject' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var string */
+                        public $name;
+
+                        public function __construct(self $other, string $key) {
+                            $other->$key = "a";
+                            echo $this->name;
+                            $this->name = "b";
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:34',
+                'error_levels' => ['DynamicPropertyAssignment'],
+            ],
+            'uninitializedPropertyReadWhereNoAssignmentUnderAnUnknownNameRan' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var string */
+                        public $name;
+
+                        public function __construct(bool $set, string $key) {
+                            if ($set) {
+                                $this->$key = "a";
+                            } else {
+                                echo $this->name;
+                            }
+                            $this->name = "b";
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:38',
+                'error_levels' => ['DynamicPropertyAssignment'],
+            ],
+            'uninitializedPropertyReadAfterAnAssignmentUnderOneOfTheOtherNames' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var string */
+                        public $a = "";
+
+                        /** @var string */
+                        public $b = "";
+
+                        /** @var string */
+                        public $name;
+
+                        /** @param "a"|"b" $key */
+                        public function __construct(string $key) {
+                            $this->$key = "a";
+                            echo $this->name;
+                            $this->name = "b";
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:34',
+            ],
+            'uninitializedPropertyReadAfterAnAssignmentUnderOneOfManyOtherNames' => [
+                'code' => '<?php
+                    final class A {
+                        public string $name;
+
+                        public function __construct(stdClass $values) {
+                            foreach (["a", "b", "c", "d", "e", "f", "g", "h", "i"] as $key) {
+                                $this->$key = $values;
+                            }
+
+                            echo $this->name;
+                            $this->name = "b";
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:34',
+                'error_levels' => ['UndefinedThisPropertyAssignment', 'DynamicPropertyAssignment'],
+            ],
+            'offsetWriteToAnObjectThatAnAssignmentUnderAnUnknownNameMayHaveInitializedDoesNotSetIt' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var ArrayObject<int, int> */
+                        public ArrayObject $object;
+
+                        public function __construct(string $key) {
+                            $this->$key = new ArrayObject();
+                            $this->object[] = 1;
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+                'error_levels' => ['DynamicPropertyAssignment'],
+            ],
+            'uninitializedPrivatePropertyReadAfterTheParentAssignedAnUnknownName' => [
+                'code' => '<?php
+                    abstract class Model {
+                        public function __construct(string $key) {
+                            $this->$key = "a";
+                        }
+                    }
+
+                    final class User extends Model {
+                        private string $role;
+
+                        public function __construct(string $key) {
+                            parent::__construct($key);
+                            echo $this->role;
+                            $this->role = "b";
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:34',
+                'error_levels' => ['DynamicPropertyAssignment'],
+            ],
+            'propertyThatAnAssignmentUnderAnUnknownNameMayHaveInitializedIsNotSet' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var string */
+                        public $name;
+
+                        public function __construct(string $key) {
+                            $this->$key = "a";
+                            echo $this->name;
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+                'error_levels' => ['DynamicPropertyAssignment'],
+            ],
+            'uninitializedPropertyWithANativeTypeTakenByReference' => [
+                'code' => '<?php
+                    final class Matcher {
+                        /** @var array<array-key, string> */
+                        private array $matches;
+
+                        public function __construct() {
+                            preg_match("/a/", "a", $this->matches);
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
+            ],
+            'propertyThatAReferenceLeavesNullIsNotSet' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var list<string> */
+                        private $items;
+
+                        public function __construct() {
+                            $items = &$this->items;
+                            echo gettype($items);
+                        }
+
+                        public function count(): int {
+                            return count($this->items);
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'referenceToAnUninitializedPropertyIsNull' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var list<string> */
+                        private $items;
+
+                        public function __construct() {
+                            $items = &$this->items;
+                            echo count($items);
+                            $items = [];
+                        }
+
+                        public function count(): int {
+                            return count($this->items);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'referenceToAnUninitializedPropertyWithANativeMixedTypeIsNull' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var list<string> */
+                        private mixed $items;
+
+                        public function __construct() {
+                            $items = &$this->items;
+                            echo count($items);
+                            $items = [];
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'uninitializedPropertyReadBeforeItsReferenceIsWritten' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var list<string> */
+                        private $items;
+
+                        public function __construct() {
+                            $items = &$this->items;
+                            echo count($this->items);
+                            $items = [];
+                        }
+
+                        public function count(): int {
+                            return count($this->items);
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:40',
+            ],
+            'itemReferencingAnUninitializedPropertyIsNull' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var list<string> */
+                        private $items;
+
+                        public function __construct() {
+                            $all = [&$this->items];
+                            echo count($all[0]);
+                            $this->items = [];
+                        }
+
+                        public function count(): int {
+                            return count($this->items);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'referenceToAnUninitializedPropertyWithANativeType' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var list<string> */
+                        private array $items;
+
+                        public function __construct() {
+                            $items = &$this->items;
+                            $items = [];
+                        }
+
+                        public function count(): int {
+                            return count($this->items);
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
+            ],
+            'uninitializedPropertyGivenByReferenceToAParameterThatRefusesNull' => [
+                'code' => '<?php
+                    final class Matcher {
+                        /** @var array<int, int> */
+                        private $filled;
+
+                        public function __construct() {
+                            $this->fill($this->filled);
+                        }
+
+                        /** @param-out array<int, int> $x */
+                        private function fill(array &$x): void {
+                            $x = [1 => 1];
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
+            ],
+            'uninitializedPropertyGivenByReferenceToATemplateParameterThatRefusesNull' => [
+                'code' => '<?php
+                    final class Runner {
+                        /** @var array<int, int> */
+                        private $filled;
+
+                        public function __construct() {
+                            self::fill($this->filled);
+                        }
+
+                        /**
+                         * @template T as array
+                         * @param T $x
+                         * @param-out array<int, int> $x
+                         */
+                        private static function fill(&$x): void {
+                            $x = [1 => 1];
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
+            ],
+            'uninitializedPropertyGivenByReferenceToAParameterWhoseNativeTypeRefusesNull' => [
+                'code' => '<?php
+                    final class Runner {
+                        /** @var array<int, int> */
+                        private $filled;
+
+                        public function __construct() {
+                            self::fill($this->filled);
+                        }
+
+                        /**
+                         * @param mixed $x
+                         * @param-out array<int, int> $x
+                         */
+                        private static function fill(array &$x): void {
+                            $x = [1 => 1];
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
+            ],
+            'uninitializedPropertyGivenByReferenceToAClassTemplateThatIsNotNull' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Filler {
+                        /** @param T $x */
+                        public function fill(&$x): void {}
+                    }
+
+                    final class Runner {
+                        /** @var int */
+                        private $filled;
+
+                        /** @param Filler<int> $filler */
+                        public function __construct(Filler $filler) {
+                            $filler->fill($this->filled);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullPropertyAssignmentValue',
+            ],
+            'uninitializedPropertyTakenByReferenceIsStillNullAfterAComparisonToNull' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var string */
+                        private $name;
+
+                        public function __construct() {
+                            $name = &$this->name;
+                            if ($this->name === null) {
+                                echo 1;
+                            }
+                            echo strlen($this->name);
+                            $name = "a";
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:41',
+                'error_levels' => ['PossiblyNullArgument'],
+            ],
+            'uninitializedPropertyWithANullableNativeTypeComparedToNullBeforeItsReference' => [
+                'code' => '<?php
+                    final class A {
+                        private ?string $name;
+
+                        public function __construct() {
+                            if ($this->name === null) {
+                                $name = &$this->name;
+                                $name = "a";
+                            }
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:33',
+            ],
+            'referenceToAnUninitializedPropertyIsNullAfterAMethodThatComparesItToNull' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var list<string> */
+                        private $names;
+
+                        public function __construct() {
+                            $this->init();
+                            $names = &$this->names;
+                            echo count($names);
+                            $names = [];
+                        }
+
+                        private function init(): void {
+                            if ($this->names === null) {
+                                echo 1;
+                            }
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => ['DocblockTypeContradiction'],
+            ],
+            'uninitializedPropertyUnpackedIntoAByReferenceParameter' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var array<int, mixed> */
+                        private $items;
+
+                        public function __construct() {
+                            self::fill(...$this->items);
+                            $this->items = [];
+                        }
+
+                        /** @param mixed $x */
+                        private static function fill(&...$x): void {
+                            $x = [1];
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
+            ],
+            'uninitializedPropertyOfATraitGivenByReferenceInOnlyOneOfItsClasses' => [
+                'code' => '<?php
+                    trait Filled {
+                        /** @var list<int> */
+                        private $items;
+
+                        public function __construct() {
+                            self::fill($this->items);
+                            $this->items = [];
+                        }
+                    }
+
+                    final class ByReference {
+                        use Filled;
+
+                        /**
+                         * @param mixed $x
+                         * @param-out list<int> $x
+                         */
+                        private static function fill(&$x): void {
+                            $x = [1];
+                        }
+                    }
+
+                    final class ByValue {
+                        use Filled;
+
+                        /** @param mixed $x */
+                        private static function fill($x): void {
+                            echo gettype($x);
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
+            ],
+            'uninitializedPropertySortedByReference' => [
+                'code' => '<?php
+                    final class Sorter {
+                        /** @var array<int, int> */
+                        private $items;
+
+                        public function __construct() {
+                            sort($this->items);
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
+            ],
+            'uninitializedPropertyInANamedArgumentMayBeNull' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var string */
+                        public $foo;
+
+                        public function __construct() {
+                            echo strlen(string: $this->foo);
+                            $this->foo = "foo";
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => ['UninitializedProperty'],
+                'php_version' => '8.0',
+            ],
+            'uninitializedPropertyInAnUnpackedListMayBeNull' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var string */
+                        public $foo;
+
+                        public function __construct() {
+                            echo strlen(...[$this->foo]);
+                            $this->foo = "foo";
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => ['UninitializedProperty'],
+                'php_version' => '8.0',
+            ],
+            'uninitializedPropertyAsAnOffsetOfAnObjectMayBeNull' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var string */
+                        public $foo;
+
+                        /** @param ArrayAccess<string, string> $bag */
+                        public function __construct(ArrayAccess $bag) {
+                            echo $bag[$this->foo];
+                            $this->foo = "foo";
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => ['UninitializedProperty'],
+                'php_version' => '8.0',
+            ],
+            'uninitializedPropertyWrittenToAnOffsetOfAnObjectMayBeNull' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var string */
+                        public $foo;
+
+                        /** @param ArrayAccess<string, string> $bag */
+                        public function __construct(ArrayAccess $bag) {
+                            $bag["x"] = $this->foo;
+                            $this->foo = "foo";
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => ['UninitializedProperty'],
+                'php_version' => '8.0',
             ],
             'uninitializedObjectProperty' => [
                 'code' => '<?php
@@ -13604,6 +20748,42 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:35 - $b->zz is not isset has already been asserted',
             ],
+            'issetOfAnUndeclaredPropertyThatSucceededIsRedundantWhenItSucceedsAgain' => [
+                'code' => '<?php
+                    class B {
+                        public string $a = "";
+                    }
+
+                    function f(B $b, B $c): int {
+                        if (!isset($b->zz) && isset($c->zz)) {
+                            return 1;
+                        } elseif (!isset($b->zz) && !isset($c->zz)) {
+                            return 2;
+                        } elseif (isset($b->zz) && isset($c->zz)) {
+                            return 3;
+                        }
+
+                        return 0;
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:35 - $b->zz is isset has already been asserted',
+            ],
+            'issetOfAPropertyThatFailedIsRedundantWhenTheElseifNegatesIt' => [
+                'code' => '<?php
+                    class B {
+                        public ?string $a = null;
+                    }
+
+                    function f(B $b): int {
+                        if (isset($b->a)) {
+                            return 1;
+                        } elseif (!isset($b->a)) {
+                            return 2;
+                        }
+
+                        return 0;
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:35 - $b->a is not isset has already been asserted',
+            ],
             'issetDoesNotGuardTheAssignmentOnceThePropertyIsUnsetInABranch' => [
                 'code' => '<?php
                     class B {
@@ -13988,6 +21168,51 @@ final class PropertyTypeTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.4',
             ],
+            'abstractPropertyWithoutGetHookReadInConstructor' => [
+                'code' => '<?php
+                    abstract class Counter {
+                        abstract public int $initial { set; }
+
+                        public int $value;
+
+                        public function __construct() {
+                            $this->value = $this->initial;
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'backedPropertyWithAnAbstractHookReadInConstructor' => [
+                'code' => '<?php
+                    abstract class Counter {
+                        abstract public int $initial { get => $this->initial; set; }
+
+                        public function __construct() {
+                            echo $this->initial;
+                            $this->initial = 1;
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'backedPropertyWithGetHookReadInConstructor' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $initial { get => $this->initial * 2; }
+
+                        public int $value;
+
+                        public function __construct() {
+                            $this->value = $this->initial;
+                            $this->initial = 1;
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
             'backedPropertyWithShortSetHookNotSetInConstructor' => [
                 'code' => '<?php
                     final class A {
@@ -14163,6 +21388,28 @@ final class PropertyTypeTest extends TestCase
                 ',
                 'error_message' => 'UndefinedPropertyFetch',
             ],
+            'undefinedStaticPropertyFetchAfterExtract' => [
+                'code' => '<?php
+                    final class A {}
+
+                    /** @param array<string, mixed> $values */
+                    function f(array $values): void {
+                        extract($values);
+
+                        echo A::$prop;
+                    }',
+                'error_message' => 'UndefinedPropertyFetch',
+            ],
+            'staticReadOfNonStaticPropertyUnderALiteralName' => [
+                'code' => '<?php
+                    class A {
+                        /** @var int */
+                        public $prop = 1;
+                    }
+                    echo A::${"prop"};
+                ',
+                'error_message' => 'UndefinedPropertyFetch',
+            ],
             'staticWriteToNonStaticProperty' => [
                 'code' => '<?php
                     class A {
@@ -14269,6 +21516,28 @@ final class PropertyTypeTest extends TestCase
                 'error_message' => 'MixedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:21 - f() of type mixed cannot be assigned to',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'propertyOfAMixedValueAssignedAfterAConditionOnItIsMixed' => [
+                'code' => '<?php
+                    /** @param mixed $response */
+                    function f($response, bool $b): void {
+                        if ($response->error === false && $b) {
+                            $response->error = "text";
+                            echo strlen($response->error);
+                        }
+                    }',
+                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:41',
+                'error_levels' => ['MixedPropertyFetch', 'MixedPropertyAssignment'],
+            ],
+            'propertyOfAMixedValueReadAfterItIsAssignedIsAFetchOnTheMixedValue' => [
+                'code' => '<?php
+                    /** @param mixed $response */
+                    function f($response): void {
+                        $response->error = "text";
+                        echo $response->error;
+                    }',
+                'error_message' => 'MixedPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:30',
+                'error_levels' => ['MixedPropertyAssignment'],
             ],
             'arrayOffsetObjectOfPropertyAssignmentIsNamed' => [
                 'code' => '<?php
@@ -14670,6 +21939,18 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'boolAssignedToAPropertyOfTrue' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var true */
+                        public bool $p = true;
+                    }
+
+                    function f(A $a, bool $b): void {
+                        $a->p = $b;
+                    }',
+                'error_message' => 'PropertyTypeCoercion',
             ],
             'possiblyFalseAssignedToAPropertyOfTrueOrInt' => [
                 'code' => '<?php

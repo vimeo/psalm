@@ -43,10 +43,22 @@ class TNamedObject extends Atomic
     public ?string $imported_constant = null;
 
     /**
+     * The scalar (`bool`, `int` or `float`) a name like `Boolean` written in a docblock is if no class has it, unless
+     * the file imports the name
+     */
+    public ?string $scalar = null;
+
+    /**
      * Whether the object comes from narrowing a value of any type (`isset($mixed['a']['b'])`, `$mixed instanceof I`):
      * it may be of any class, unlike an object whose type is declared
      */
     public bool $from_mixed = false;
+
+    /**
+     * Whether the object is only what a value of any type may be, next to an array, once one of its offsets is checked
+     * (`isset($mixed['a'])`): unlike `$mixed instanceof ArrayAccess`, no check says that it is an object
+     */
+    public bool $from_checked_offset = false;
 
     /**
      * @return static
@@ -59,6 +71,52 @@ class TNamedObject extends Atomic
         $cloned = clone $this;
         $cloned->from_mixed = $from_mixed;
         return $cloned;
+    }
+
+    /**
+     * @return static
+     */
+    public function setFromCheckedOffset(bool $from_checked_offset): self
+    {
+        if ($this->from_checked_offset === $from_checked_offset) {
+            return $this;
+        }
+        $cloned = clone $this;
+        $cloned->from_checked_offset = $from_checked_offset;
+        return $cloned;
+    }
+
+    /**
+     * The member and method that handle an offset read, for the DOM collections and ResourceBundle: PHP reads their
+     * offsets, but they don't implement ArrayAccess.
+     *
+     * @return array{type: TNamedObject, method: 'item'|'getNamedItem'|'namedItem'|'get'}|null
+     * @internal
+     * @psalm-mutation-free
+     */
+    final public function getNativeOffsetAccessor(bool $by_name = false): ?array
+    {
+        $method = match (strtolower($this->value)) {
+            'domnodelist', 'dom\\nodelist' => 'item',
+            'domnamednodemap', 'dom\\namednodemap', 'dom\\dtdnamednodemap' => $by_name ? 'getNamedItem' : 'item',
+            'dom\\htmlcollection' => $by_name ? 'namedItem' : 'item',
+            'resourcebundle' => 'get',
+            default => null,
+        };
+
+        if ($method !== null) {
+            return ['type' => $this, 'method' => $method];
+        }
+
+        foreach ($this->extra_types as $extra_type) {
+            if ($extra_type instanceof self
+                && ($accessor = $extra_type->getNativeOffsetAccessor($by_name)) !== null
+            ) {
+                return $accessor;
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -174,25 +232,27 @@ class TNamedObject extends Atomic
         ?string $this_class,
         bool $use_phpdoc_format,
     ): string {
-        if ($this->value === 'static') {
-            return 'static';
-        }
+        return $this->getNamespacedClassName($namespace, $aliased_classes, $this_class)
+            . $this->getNamespacedIntersectionTypes($namespace, $aliased_classes, $this_class, $use_phpdoc_format);
+    }
 
-        $intersection_types = $this->getNamespacedIntersectionTypes(
-            $namespace,
-            $aliased_classes,
-            $this_class,
-            $use_phpdoc_format,
-        );
-
-        return Type::getStringFromFQCLN(
-            $this->value,
-            $namespace,
-            $aliased_classes,
-            $this_class,
-            true,
-            $this->is_static,
-        ) . $intersection_types;
+    /**
+     * The name of the class without its type arguments and the types it is intersected with
+     *
+     * @param  array<lowercase-string, string> $aliased_classes
+     */
+    protected function getNamespacedClassName(?string $namespace, array $aliased_classes, ?string $this_class): string
+    {
+        return $this->value === 'static'
+            ? 'static'
+            : Type::getStringFromFQCLN(
+                $this->value,
+                $namespace,
+                $aliased_classes,
+                $this_class,
+                true,
+                $this->is_static,
+            );
     }
 
     /**
@@ -308,7 +368,7 @@ class TNamedObject extends Atomic
         ?Codebase $codebase,
     ): self {
         $intersection = $this->replaceIntersectionTemplateTypesWithArgTypes($template_result, $codebase);
-        if (!$intersection) {
+        if ($intersection === null) {
             return $this;
         }
         $cloned = clone $this;

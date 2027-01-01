@@ -7,9 +7,6 @@ namespace Psalm\Tests\FileManipulation;
 use Override;
 use Psalm\Tests\TestConfig;
 
-/**
- * @psalm-immutable
- */
 final class RedundantCastManipulationTest extends FileManipulationTestCase
 {
     /**
@@ -260,6 +257,29 @@ final class RedundantCastManipulationTest extends FileManipulationTestCase
                             echo (int) $x;
                             $x = $v;
                         }
+                    }
+                ',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['RedundantCastGivenDocblockType'],
+                'safe_types' => true,
+            ],
+            'keepObjectCastOfATemplateThatMayNotBeAnObject' => [
+                'input' => '<?php
+                    /**
+                     * @template T of object|int
+                     * @param T $value
+                     */
+                    function f($value): object {
+                        return (object) $value;
+                    }
+                ',
+                'output' => '<?php
+                    /**
+                     * @template T of object|int
+                     * @param T $value
+                     */
+                    function f($value): object {
+                        return (object) $value;
                     }
                 ',
                 'php_version' => '8.0',

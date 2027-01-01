@@ -8,11 +8,17 @@ use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Config;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
+use Psalm\Issue\LooseEqualityComparison;
 use Psalm\IssueBuffer;
+use Psalm\Plugin\EventHandler\BeforeAddIssueInterface;
+use Psalm\Plugin\EventHandler\Event\BeforeAddIssueEvent;
+use Psalm\PluginRegistrationSocket;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_map;
+use function getcwd;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -49,12 +55,56 @@ final class LooseEqualityComparisonTest extends TestCase
         $this->assertSame(
             $expected,
             array_map(
-                static fn($issue): string => $issue->type === 'LooseEqualityComparison'
+                static fn(IssueData $issue): string => $issue->type === 'LooseEqualityComparison'
                     ? $issue->line_from . ':' . $issue->column_from . ' ' . $issue->message
                     : $issue->type . ' ' . $issue->line_from,
                 IssueBuffer::getIssuesDataForFile($file_path),
             ),
         );
+    }
+
+    public function testBeforeAddIssueReceivesLooseEqualityFromNonReportableFile(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->full_run = true;
+
+        $generated_file = (string) getcwd() . DIRECTORY_SEPARATOR . 'generated' . DIRECTORY_SEPARATOR . 'view.php';
+        $codebase = $this->project_analyzer->getCodebase();
+        self::assertFalse($codebase->config->reportIssueInFile('LooseEqualityComparison', $generated_file));
+
+        $event_handler = new class implements BeforeAddIssueInterface
+        {
+            /** @var list<bool> */
+            public static array $fixable = [];
+
+            #[Override]
+            public static function beforeAddIssue(BeforeAddIssueEvent $event): ?bool
+            {
+                if ($event->getIssue() instanceof LooseEqualityComparison) {
+                    self::$fixable[] = $event->isFixable();
+                }
+
+                return null;
+            }
+        };
+        (new PluginRegistrationSocket($codebase->config, $codebase))
+            ->registerHooksFromClass($event_handler::class);
+
+        $this->addFile(
+            $generated_file,
+            '<?php
+                $a = random_int(0, 1);
+                /** @var string $b */
+                $b = (string) random_int(0, 1);
+                $strict = $a == 1;
+                $loose = $a == $b;
+                $compared_by_value = new DateTimeImmutable() == new DateTimeImmutable();',
+        );
+        $this->analyzeFile($generated_file, new Context());
+        self::assertFalse($codebase->config->reportIssueInFile('LooseEqualityComparison', $generated_file));
+
+        self::assertSame([true, false], $event_handler::$fixable);
+        self::assertSame([], IssueBuffer::getIssuesDataForFile($generated_file));
     }
 
     /**

@@ -9,6 +9,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\CacheMode;
+use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
 use Psalm\Internal\Provider\FileProvider;
@@ -319,6 +320,154 @@ final class AutoloadedFilesTest extends TestCase
             'AUTOLOADED_DEPRECATED',
             ['DeprecatedConstant'],
         ];
+    }
+
+    /**
+     * @return iterable<string, array{string, string, string, string, bool}>
+     * @psalm-pure
+     */
+    public static function providerChangedConstants(): iterable
+    {
+        yield 'define' => [
+            'define("AUTOLOADED_METHOD_DEFINE", 1);',
+            'define("AUTOLOADED_METHOD_DEFINE", "a");',
+            'AUTOLOADED_METHOD_DEFINE',
+            '',
+            false,
+        ];
+        yield 'guarded define' => [
+            'defined("AUTOLOADED_METHOD_GUARDED") || define("AUTOLOADED_METHOD_GUARDED", 1);',
+            'defined("AUTOLOADED_METHOD_GUARDED") || define("AUTOLOADED_METHOD_GUARDED", "a");',
+            'AUTOLOADED_METHOD_GUARDED',
+            '',
+            false,
+        ];
+        yield 'define inside a top-level function' => [
+            'function autoloaded_method_function_define(): void { define("AUTOLOADED_METHOD_FUNCTION_DEFINE", 1); }'
+                . ' autoloaded_method_function_define();',
+            'function autoloaded_method_function_define(): void { define("AUTOLOADED_METHOD_FUNCTION_DEFINE", "a"); }'
+                . ' autoloaded_method_function_define();',
+            'AUTOLOADED_METHOD_FUNCTION_DEFINE',
+            '',
+            false,
+        ];
+        yield 'global const' => [
+            'const AUTOLOADED_METHOD_CONST = 1;',
+            'const AUTOLOADED_METHOD_CONST = "a";',
+            'AUTOLOADED_METHOD_CONST',
+            '',
+            false,
+        ];
+        yield 'namespaced const' => [
+            'namespace AutoloadedMethodNs; const VALUE = 1;',
+            'namespace AutoloadedMethodNs; const VALUE = "a";',
+            'VALUE',
+            'AutoloadedMethodNs',
+            false,
+        ];
+        yield 'namespaced const with differently cased namespace' => [
+            'namespace AutoloadedMethodCaseNs; const VALUE = 1;',
+            'namespace AutoloadedMethodCaseNs; const VALUE = "a";',
+            'VALUE',
+            'autoloadedmethodcasens',
+            true,
+        ];
+        yield 'namespaced const added above a global fallback' => [
+            'namespace { define("AUTOLOADED_METHOD_FALLBACK", 1); }',
+            'namespace { define("AUTOLOADED_METHOD_FALLBACK", 1); }'
+                . ' namespace AutoloadedFallbackNs { const AUTOLOADED_METHOD_FALLBACK = "a"; }',
+            'AUTOLOADED_METHOD_FALLBACK',
+            'AutoloadedFallbackNs',
+            false,
+        ];
+    }
+
+    /**
+     * A method whose result the first analysis cached is analysed again after a constant it reads changes.
+     */
+    #[DataProvider('providerChangedConstants')]
+    public function testMethodIsAnalyzedAgainAfterConstantChange(
+        string $initial_declaration,
+        string $changed_declaration,
+        string $expression,
+        string $caller_namespace,
+        bool $analyze_declaration,
+    ): void {
+        $caller_code = ($caller_namespace !== '' ? "namespace $caller_namespace; " : '')
+            . "final class Caller { public function go(): int { return $expression; } }";
+
+        $this->write(['helpers.php' => $initial_declaration]);
+        $this->write(['Caller.php' => $caller_code]);
+        $this->write(['autoloader.php' => "require_once __DIR__ . '/helpers.php';"]);
+
+        $this->project_analyzer = $this->createProjectAnalyzer(false);
+        $codebase = $this->project_analyzer->getCodebase();
+
+        $this->project_analyzer->serverMode();
+        $codebase->scanFiles();
+
+        $helpers = $this->dir . DIRECTORY_SEPARATOR . 'helpers.php';
+
+        if ($analyze_declaration) {
+            $codebase->reloadFiles($this->project_analyzer, [$helpers]);
+            $codebase->analyzer->addFilesToAnalyze([$helpers => $helpers]);
+            $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+        }
+
+        $caller = $this->dir . DIRECTORY_SEPARATOR . 'Caller.php';
+        $codebase->reloadFiles($this->project_analyzer, [$caller]);
+        $codebase->analyzer->addFilesToAnalyze([$caller => $caller]);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $this->assertSame([], IssueBuffer::getIssuesDataForFile($caller));
+
+        $codebase->file_provider->closeFile($helpers);
+        $this->write(['helpers.php' => $changed_declaration]);
+        $codebase->reloadFiles($this->project_analyzer, [$helpers]);
+
+        if ($analyze_declaration) {
+            $codebase->analyzer->addFilesToAnalyze([$helpers => $helpers]);
+            $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+        }
+
+        $codebase->reloadFiles($this->project_analyzer, [$caller]);
+        $codebase->analyzer->addFilesToAnalyze([$caller => $caller]);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $this->assertEqualsCanonicalizing(
+            ['InvalidReturnStatement', 'InvalidReturnType'],
+            array_column(IssueBuffer::getIssuesDataForFile($caller), 'type'),
+        );
+    }
+
+    public function testNativeConstantDoesNotCreateUseGraphNode(): void
+    {
+        $this->write(['helpers.php' => 'define("AUTOLOADED_METHOD_TRACKED", 1);']);
+        $this->write([
+            'Caller.php' => 'final class Caller { public function go(): int {'
+                . ' return strlen(PHP_EOL) + AUTOLOADED_METHOD_TRACKED; } }',
+        ]);
+        $this->write(['autoloader.php' => "require_once __DIR__ . '/helpers.php';"]);
+
+        $this->project_analyzer = $this->createProjectAnalyzer(false);
+        $codebase = $this->project_analyzer->getCodebase();
+
+        $this->project_analyzer->serverMode();
+        $codebase->scanFiles();
+
+        $caller = $this->dir . DIRECTORY_SEPARATOR . 'Caller.php';
+        $codebase->reloadFiles($this->project_analyzer, [$caller]);
+        $codebase->analyzer->addFilesToAnalyze([$caller => $caller]);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        self::assertSame(
+            [],
+            $codebase->code_use_graph->getReferencingNodes(CodeUseGraph::constantNode('PHP_EOL')),
+        );
+        self::assertNotSame(
+            [],
+            $codebase->code_use_graph->getReferencingNodes(CodeUseGraph::constantNode('AUTOLOADED_METHOD_TRACKED')),
+        );
     }
 
     /**

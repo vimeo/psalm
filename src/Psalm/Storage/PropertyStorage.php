@@ -178,7 +178,7 @@ final class PropertyStorage implements HasAttributesInterface
     }
 
     /**
-     * @param ClassLikeAnalyzer::VISIBILITY_* $visibility
+     * @param int $visibility one of the ClassLikeAnalyzer::VISIBILITY_* constants
      * @psalm-pure
      */
     public static function getVisibilityText(int $visibility): string

@@ -54,6 +54,7 @@
         <xs:attribute name="strictOptionalCallableParams" type="xs:boolean" default="false" />
         <xs:attribute name="ensureOverrideAttribute" type="xs:boolean" default="true" />
         <xs:attribute name="suggestPurityAnnotations" type="xs:boolean" default="false" />
+        <xs:attribute name="reportMissingIterableValueType" type="xs:boolean" default="false" />
         <xs:attribute name="assumeGettersMutationFree" type="xs:boolean" default="true" />
         <xs:attribute name="findUnusedCode" type="xs:boolean" default="true" />
         <xs:attribute name="markAllNonInternalCodeAsApi" type="xs:boolean" default="false" />
@@ -63,12 +64,13 @@
         <xs:attribute name="forceJit" type="xs:boolean" default="false" />
         <xs:attribute name="noCache" type="xs:boolean" default="false" />
         <xs:attribute name="arrayCache" type="xs:boolean" default="true" />
-        <xs:attribute name="findUnusedVariablesAndParams" type="xs:boolean" default="false" />
+        <xs:attribute name="findUnusedVariablesAndParams" type="xs:boolean" />
         <xs:attribute name="findUnusedPsalmSuppress" type="xs:boolean" default="false" />
         <xs:attribute name="findUnusedBaselineEntry" type="xs:boolean" default="true" />
         <xs:attribute name="allowAddBaselineEntries" type="xs:boolean" default="true" />
         <xs:attribute name="findUnusedIssueHandlerSuppression" type="xs:boolean" default="true" />
         <xs:attribute name="hideExternalErrors" type="xs:boolean" default="false" />
+        <xs:attribute name="hideAllErrorsExceptPassedFiles" type="xs:boolean" default="false" />
         <xs:attribute name="hoistConstants" type="xs:boolean" default="false" />
         <xs:attribute name="ignoreInternalFunctionFalseReturn" type="xs:boolean" default="false" />
         <xs:attribute name="ignoreInternalFunctionNullReturn" type="xs:boolean" default="false" />
@@ -103,8 +105,8 @@
         <xs:attribute name="limitMethodComplexity" type="xs:boolean" default="false" />
         <xs:attribute name="disableSuppressAll" type="xs:boolean" default="true" />
         <xs:attribute name="triggerErrorExits" type="TriggerErrorExitsType" default="default" />
-        <xs:attribute name="threads" type="xs:integer" />
-        <xs:attribute name="scanThreads" type="xs:integer" />
+        <xs:attribute name="threads" type="ThreadsType" />
+        <xs:attribute name="scanThreads" type="ThreadsType" />
         <xs:anyAttribute processContents="skip" />
     </xs:complexType>
 
@@ -279,6 +281,7 @@
             <xs:element name="AbstractMethodCall" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="AmbiguousConstantInheritance" type="ClassConstantIssueHandlerType" minOccurs="0" />
             <xs:element name="ArgumentTypeCoercion" type="ArgumentIssueHandlerType" minOccurs="0" />
+            <xs:element name="AssertTypeMismatch" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="AssignmentToVoid" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="CallableByReferenceMismatch" type="ArgumentIssueHandlerType" minOccurs="0" />
             <xs:element name="CheckType" type="IssueHandlerType" minOccurs="0" />
@@ -299,6 +302,7 @@
             <xs:element name="DeprecatedFunction" type="FunctionIssueHandlerType" minOccurs="0" />
             <xs:element name="DeprecatedInterface" type="ClassIssueHandlerType" minOccurs="0" />
             <xs:element name="DeprecatedMethod" type="MethodIssueHandlerType" minOccurs="0" />
+            <xs:element name="DeprecatedParameter" type="ArgumentIssueHandlerType" minOccurs="0" />
             <xs:element name="DeprecatedProperty" type="PropertyIssueHandlerType" minOccurs="0" />
             <xs:element name="DeprecatedSyntax" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="DeprecatedTrait" type="IssueHandlerType" minOccurs="0" />
@@ -315,6 +319,7 @@
             <xs:element name="DuplicateProperty" type="PropertyIssueHandlerType" minOccurs="0" />
             <xs:element name="DynamicPropertyAssignment" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="EmptyArrayAccess" type="IssueHandlerType" minOccurs="0" />
+            <xs:element name="ErrorCommentMismatch" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="ExtensionRequirementViolation" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="FalsableReturnStatement" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="FalseOperand" type="IssueHandlerType" minOccurs="0" />
@@ -400,6 +405,7 @@
             <xs:element name="LiteralKeyUnshapedArray" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="LoopInvalidation" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="LooseEqualityComparison" type="IssueHandlerType" minOccurs="0" />
+            <xs:element name="MagicReturnTypeMismatch" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="MethodSignatureMismatch" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="MethodSignatureMustOmitReturnType" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="MethodSignatureMustProvideReturnType" type="IssueHandlerType" minOccurs="0" />
@@ -416,6 +422,7 @@
             <xs:element name="MissingFile" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="MissingInterfaceImmutableAnnotation" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="MissingImmutableAnnotation" type="IssueHandlerType" minOccurs="0" />
+            <xs:element name="MissingIterableValueType" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="MissingOverrideAttribute" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="MissingParamType" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="MissingPropertyType" type="PropertyIssueHandlerType" minOccurs="0" />
@@ -424,6 +431,7 @@
             <xs:element name="MissingReturnType" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="MissingStrictParameter" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="MissingTemplateParam" type="IssueHandlerType" minOccurs="0" />
+            <xs:element name="MissingTypeArguments" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="MissingThrowsDocblock" type="ClassIssueHandlerType" minOccurs="0" />
             <xs:element name="MixedArgument" type="ArgumentIssueHandlerType" minOccurs="0" />
             <xs:element name="MixedArgumentTypeCoercion" type="ArgumentIssueHandlerType" minOccurs="0" />
@@ -454,6 +462,7 @@
             <xs:element name="NonStaticSelfCall" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="NonVariableReferenceReturn" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="NoValue" type="IssueHandlerType" minOccurs="0" />
+            <xs:element name="NoValueGivenDocblockType" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="NullableReturnStatement" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="NullArgument" type="ArgumentIssueHandlerType" minOccurs="0" />
             <xs:element name="NullArrayAccess" type="IssueHandlerType" minOccurs="0" />
@@ -575,7 +584,9 @@
             <xs:element name="TraitMethodSignatureMismatch" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="TypeDoesNotContainNull" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="TypeDoesNotContainType" type="IssueHandlerType" minOccurs="0" />
+            <xs:element name="UnanalyzedCode" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="UncaughtThrowInGlobalScope" type="IssueHandlerType" minOccurs="0" />
+            <xs:element name="UncheckedTest" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="UndefinedAttributeClass" type="ClassIssueHandlerType" minOccurs="0" />
             <xs:element name="UndefinedClass" type="ClassIssueHandlerType" minOccurs="0" />
             <xs:element name="UndefinedConstant" type="IssueHandlerType" minOccurs="0" />
@@ -601,12 +612,14 @@
             <xs:element name="UnimplementedInterfaceMethod" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="UninitializedProperty" type="PropertyIssueHandlerType" minOccurs="0" />
             <xs:element name="UnnecessaryVarAnnotation" type="IssueHandlerType" minOccurs="0" />
+            <xs:element name="UnreachableCatch" type="ClassIssueHandlerType" minOccurs="0" />
             <xs:element name="UnrecognizedExpression" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="UnrecognizedStatement" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="UnresolvableConstant" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="UnresolvableInclude" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="UnsafeGenericInstantiation" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="UnsafeInstantiation" type="IssueHandlerType" minOccurs="0" />
+            <xs:element name="UnsafeStaticAccess" type="ClassIssueHandlerType" minOccurs="0" />
             <xs:element name="UnsupportedPropertyReferenceUsage" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="UnsupportedReferenceUsage" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="UnusedBaselineEntry" type="IssueHandlerType" minOccurs="0" />
@@ -615,6 +628,7 @@
             <xs:element name="UnusedConstructor" type="MethodIssueHandlerType" minOccurs="0" />
             <xs:element name="UnusedDocblockParam" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="UnusedIssueHandlerSuppression" type="IssueHandlerType" minOccurs="0" />
+            <xs:element name="UnusedExpression" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="UnusedForeachValue" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="UnusedFunctionCall" type="FunctionIssueHandlerType" minOccurs="0" />
             <xs:element name="UnusedMethod" type="MethodIssueHandlerType" minOccurs="0" />
@@ -872,6 +886,13 @@
         </xs:restriction>
     </xs:simpleType>
 
+    <xs:simpleType name="ThreadsType">
+        <!-- a number, auto (the CPUs Psalm may use), -N (auto minus N) or N% (N percent of auto) -->
+        <xs:restriction base="xs:string">
+            <xs:pattern value="[1-9][0-9]*|auto|-[1-9][0-9]*|[1-9][0-9]?%|100%"/>
+        </xs:restriction>
+    </xs:simpleType>
+
     <xs:simpleType name="TypeCoveragePercentageType">
         <!-- a percentage from 0 to 100 with at most two decimals, the same pattern as for the command line option;
              a string, so that whitespace isn't collapsed -->
@@ -899,11 +920,17 @@
             <xs:enumeration value="gmp"/>
             <xs:enumeration value="ibm_db2"/>
             <xs:enumeration value="imagick"/>
+            <xs:enumeration value="inotify"/>
+            <xs:enumeration value="interbase"/>
             <xs:enumeration value="intl"/>
             <xs:enumeration value="ldap"/>
+            <xs:enumeration value="lz4"/>
+            <xs:enumeration value="mcrypt"/>
+            <xs:enumeration value="memcache"/>
             <xs:enumeration value="memcached"/>
             <xs:enumeration value="mongodb"/>
             <xs:enumeration value="mysqli"/>
+            <xs:enumeration value="oci8"/>
             <xs:enumeration value="openssl"/>
             <xs:enumeration value="pdo"/>
             <xs:enumeration value="pgsql"/>
@@ -912,8 +939,12 @@
             <xs:enumeration value="rdkafka"/>
             <xs:enumeration value="redis"/>
             <xs:enumeration value="simplexml"/>
+            <xs:enumeration value="snmp"/>
             <xs:enumeration value="soap"/>
+            <xs:enumeration value="sqlite"/>
+            <xs:enumeration value="sqlsrv"/>
             <xs:enumeration value="xdebug"/>
+            <xs:enumeration value="xhprof"/>
             <xs:enumeration value="zip"/>
             <xs:enumeration value="zstd"/>
         </xs:restriction>

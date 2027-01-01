@@ -230,6 +230,47 @@ final class IssueBufferTest extends TestCase
         );
     }
 
+    public function testLessSpecificReturnTypeIsNotFixableInATrait(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                trait T {
+                    private function inTrait(): ?string {
+                        return "a";
+                    }
+                }
+
+                final class A {
+                    use T;
+
+                    private function inClass(): ?string {
+                        return "a";
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $fixable = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $fixable[$issue->type . ' ' . $issue->line_from] = $issue->is_fixable;
+        }
+        ksort($fixable);
+
+        $this->assertSame(
+            [
+                'LessSpecificReturnType 11' => true,
+                'LessSpecificReturnType 3' => false,
+            ],
+            $fixable,
+        );
+    }
+
     public function testAnIssuePsalterFixesOnlyWhenNamedStaysFixable(): void
     {
         Config::getInstance()->check_for_throws_docblock = true;
@@ -287,7 +328,7 @@ final class IssueBufferTest extends TestCase
 
     public function testPrintSuccessMessageWorks(): void
     {
-        $project_analyzer = $this->createMock(ProjectAnalyzer::class);
+        $project_analyzer = $this->createStub(ProjectAnalyzer::class);
         $project_analyzer->stdout_report_options = new ReportOptions;
         ob_start();
         IssueBuffer::printSuccessMessage($project_analyzer);
@@ -356,6 +397,65 @@ final class IssueBufferTest extends TestCase
     }
 
     /**
+     * The issue of a trait that the analyses of two classes find is the one of the first file, whose class it names
+     *
+     * @param list<string> $order
+     */
+    #[DataProvider('providerAnalysisOrders')]
+    public function testAnIssueOfATraitNamesTheClassOfTheFirstFile(array $order, bool $by_workers): void
+    {
+        $dir = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR;
+        $this->addFile(
+            $dir . 'T.php',
+            '<?php
+                trait T {
+                    public function f(): void {
+                        if (isset(self::$counts)) {}
+                    }
+                }',
+        );
+        $this->addFile($dir . 'A.php', '<?php class A { use T; private static array $counts = []; }');
+        $this->addFile($dir . 'B.php', '<?php class B { use T; private static array $counts = []; }');
+        $config = Config::getInstance();
+        $config->throw_exception = false;
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->addFilesToAnalyze([$dir . 'A.php' => $dir . 'A.php', $dir . 'B.php' => $dir . 'B.php']);
+        $codebase->scanFiles();
+        $issues = [];
+
+        foreach ($order as $file) {
+            Analyzer::analysisWorker($config, $this->project_analyzer->progress, $dir . $file);
+
+            if ($by_workers) {
+                $issues[] = IssueBuffer::clear();
+            }
+        }
+
+        foreach ($issues as $worker_issues) {
+            IssueBuffer::addIssues($worker_issues);
+        }
+
+        $messages = [];
+        foreach (IssueBuffer::getIssuesData()[$dir . 'T.php'] as $issue) {
+            $messages[] = $issue->message;
+        }
+
+        self::assertSame(['Type array<array-key, mixed> for A::$counts is always isset'], $messages);
+    }
+
+    /**
+     * @return iterable<string, array{list<string>, bool}>
+     * @psalm-pure
+     */
+    public static function providerAnalysisOrders(): iterable
+    {
+        yield 'first file first' => [['A.php', 'B.php'], false];
+        yield 'last file first' => [['B.php', 'A.php'], false];
+        yield 'two workers' => [['A.php', 'B.php'], true];
+        yield 'two workers, last file first' => [['B.php', 'A.php'], true];
+    }
+
+    /**
      * The issues of a group that two workers send, in either order, leave the one at the earliest location: by file
      * path, then line, then column. An issue of another type or message, or of no group, stays.
      */
@@ -414,6 +514,70 @@ final class IssueBufferTest extends TestCase
         self::assertSame(['/path/b.php' => ['b 1:1']], self::labels(IssueBuffer::getIssuesData()));
     }
 
+    public function testClearCacheEndsTheRecordingsLeftOpen(): void
+    {
+        IssueBuffer::startUnrepeatedRecording();
+        IssueBuffer::startRecording();
+
+        IssueBuffer::clearCache();
+
+        self::assertFalse(IssueBuffer::isRecording());
+
+        IssueBuffer::startRecording();
+        $is_repeated = IssueBuffer::isRecordingRepeatedAnalysis();
+        IssueBuffer::stopRecording();
+
+        self::assertTrue($is_repeated);
+    }
+
+    public function testAFixableIssueAPluginCountsItselfIsAddedToThoseOfTheIssues(): void
+    {
+        IssueBuffer::clearCache();
+        $issue = self::issue('a.php', 3, 1, 'fixable', group_key: null, type: 'MissingReturnType');
+        $issue->is_fixable = true;
+        IssueBuffer::addIssues(['/path/a.php' => [$issue]]);
+        IssueBuffer::addFixableIssue('MissingReturnType');
+        IssueBuffer::addFixableIssues(['APluginIssue' => 2]);
+
+        $counts = IssueBuffer::getFixableIssues();
+        IssueBuffer::clearCache();
+
+        self::assertSame(['APluginIssue' => 2, 'MissingReturnType' => 2], $counts);
+    }
+
+    public function testFixableIssuesAreCountedOnceFromTheIssuesOfTheWorkers(): void
+    {
+        $fixable = static function (string $type, int $line): IssueData {
+            $issue = self::issue('a.php', $line, 1, $type, group_key: null, type: $type);
+            $issue->is_fixable = true;
+
+            return $issue;
+        };
+        $not_fixable = self::issue('a.php', 9, 1, 'not fixable', group_key: null, type: 'MissingReturnType');
+
+        $info = $fixable('MissingParamType', 5);
+        $info->severity = IssueData::SEVERITY_INFO;
+
+        IssueBuffer::clear();
+
+        // a trait method the classes of two workers use is analysed by both
+        IssueBuffer::addIssues(['/path/a.php' => [$fixable('MissingReturnType', 3), $not_fixable]]);
+        IssueBuffer::addIssues(['/path/a.php' => [
+            $fixable('MissingReturnType', 3),
+            $fixable('MissingReturnType', 5),
+            $info,
+        ]]);
+
+        $counts = IssueBuffer::getFixableIssues();
+        IssueBuffer::remove('/path/a.php', 'MissingParamType', 0);
+        $counts_after_removal = IssueBuffer::getFixableIssues();
+        IssueBuffer::clear();
+
+        self::assertSame(['MissingParamType' => 1, 'MissingReturnType' => 2], $counts);
+        self::assertSame(['MissingReturnType' => 2], $counts_after_removal);
+        self::assertSame([], IssueBuffer::getFixableIssues());
+    }
+
     /**
      * @return iterable<string, array{bool}>
      * @psalm-pure
@@ -435,7 +599,7 @@ final class IssueBufferTest extends TestCase
     }
 
     /**
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
      */
     private static function addIssuesOfTwoWorkers(bool $reverse): void
     {

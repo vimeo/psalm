@@ -13,6 +13,8 @@ use Psalm\Internal\RuntimeCaches;
 use Psalm\Internal\Scanner\ParsedDocblock;
 
 use function array_values;
+use function str_replace;
+use function trim;
 
 final class DocCommentTest extends BaseTestCase
 {
@@ -209,6 +211,66 @@ final class DocCommentTest extends BaseTestCase
         $this->assertSame($expectedDoc, $docComment->render('    '));
     }
 
+    public function testEmptyLinesAroundADescriptionAreRemoved(): void
+    {
+        $parsed = DocComment::parsePreservingLength(
+            new Doc("/**\n *\n *   \n *     first\n *\n *  second\n *\n * @internal\n *\n */"),
+        );
+
+        $this->assertSame("    first\n\n second", $parsed->description);
+        $this->assertSame('', DocComment::parsePreservingLength(new Doc("/**\n *\n *\n */"))->description);
+    }
+
+    public function testRenderKeepsTheLinesOfTheDescription(): void
+    {
+        $docblock = <<<'PHP'
+            /**
+             * Reads:
+             *   - one
+             *     * two
+             * * three
+             *
+             *     $a = 1;
+             * 	$tab = 2;
+             * ***
+             * 0
+             *
+             * @internal
+             */
+
+            PHP;
+
+        $this->assertSame($docblock, DocComment::parsePreservingLength(new Doc(trim($docblock)))->render(''));
+        $this->assertSame(
+            $docblock,
+            DocComment::parsePreservingLength(new Doc(str_replace("\n", "\r\n", trim($docblock))))->render(''),
+        );
+    }
+
+    public function testTheBorderOfADocblockIsNotInItsDescription(): void
+    {
+        $this->assertSame(
+            "one\n\ntwo\nthree",
+            DocComment::parsePreservingLength(
+                new Doc("/**\n ***********\n ** one\n **\n    two\n\t*three\n ***********/"),
+            )->description,
+        );
+        $this->assertSame('one', DocComment::parsePreservingLength(new Doc('/**   one   */'))->description);
+        $this->assertSame('**one**', DocComment::parsePreservingLength(new Doc('/** **one** */'))->description);
+    }
+
+    public function testSinceIsAPhpVersionInAStubOrWithThePhpSuffix(): void
+    {
+        $version = DocComment::parsePreservingLength(new Doc('/** @since 8.3.1 */'));
+        $php_version = DocComment::parsePreservingLength(new Doc('/** @since 8.3.1 PHP */'));
+
+        $this->assertSame(80_300, $version->parseSincePhpVersionId('a.phpstub'));
+        $this->assertSame(80_300, $php_version->parseSincePhpVersionId('a.phpstub'));
+        $this->assertNull($version->parseSincePhpVersionId('a.php', true));
+        $this->assertSame(80_300, $php_version->parseSincePhpVersionId('a.php', true));
+        $this->assertNull($php_version->parseSincePhpVersionId('a.php'));
+    }
+
     public function testParsingWithCommonPrefixes(): void
     {
         ParsedDocblock::addNewLineBetweenAnnotations(true);
@@ -279,6 +341,14 @@ final class DocCommentTest extends BaseTestCase
 
         $this->assertSame(['string'], array_values(DocComment::parsePreservingLength($b)->tags['return']));
         $this->assertSame(['int'], array_values(DocComment::parsePreservingLength($a)->tags['return']));
+    }
+
+    public function testSuppressListIsKeyedByTheOffsetOfEachIssue(): void
+    {
+        $this->assertSame(
+            [0 => 'InvalidArgument', 17 => 'UnusedVariable', 33 => 'MixedAssignment', 49 => 'MixedClone'],
+            DocComment::parseSuppressList('InvalidArgument, UnusedVariable, MixedAssignment,MixedClone because'),
+        );
     }
 
     public function testUnrecognisedPsalmTagIsReportedOnEveryParse(): void

@@ -25,6 +25,7 @@
         <file name="stubs/phpparser.phpstub"/>
     </stubs>
     <enableExtensions>
+        <extension name="lz4"/>
         <extension name="zstd"/>
     </enableExtensions>
     <projectFiles>
@@ -39,7 +40,6 @@
         <file name="psalm-review"/>
         <file name="psalter"/>
         <ignoreFiles>
-            <file name="src/Psalm/Internal/PhpTraverser/CustomTraverser.php"/>
             <file name="tests/ErrorBaselineTest.php"/>
             <file name="tests/Internal/CallMapTest.php"/>
             <file name="vendor/symfony/console/Command/Command.php"/>

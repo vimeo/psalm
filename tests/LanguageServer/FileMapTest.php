@@ -23,7 +23,7 @@ use function count;
 
 final class FileMapTest extends TestCase
 {
-    protected Codebase $codebase;
+    private Codebase $codebase;
 
     #[Override]
     public function setUp(): void
@@ -81,7 +81,7 @@ final class FileMapTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
         [ $type_map ] = $codebase->analyzer->getMapsForFile('somefile.php');
 
-        $this->assertTrue(!empty($type_map));
+        $this->assertNotEmpty($type_map);
 
         $codebase->file_provider->setOpenContents('somefile.php', '');
         $codebase->reloadFiles($this->project_analyzer, ['somefile.php']);
@@ -124,6 +124,44 @@ final class FileMapTest extends TestCase
             ],
             $type_map,
         );
+    }
+
+    public function testArrayMapPreservesEmptyArgumentType(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+            $empty = [];
+            $others = [1, 2];
+            array_map("max", $empty, $others);',
+        );
+
+        $codebase = $this->codebase;
+        $codebase->file_provider->openFile('somefile.php');
+        $codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
+        [, $type_map] = $codebase->analyzer->getMapsForFile('somefile.php');
+
+        // the second $empty
+        $this->assertSame('array<never, never>', $type_map[90][1] ?? null);
+    }
+
+    public function testAConstantIsReferencedByTheNameOfTheOneRead(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace App;
+
+                const OWN = 1;
+
+                echo OWN, PHP_EOL;',
+        );
+        $this->codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
+        [$reference_map] = $this->codebase->analyzer->getMapsForFile('somefile.php');
+
+        $this->assertSame(['App\OWN', 'PHP_EOL'], array_column($reference_map, 1));
     }
 
     public function testReferencesAreRecordedForLanguageServer(): void

@@ -267,6 +267,17 @@ final class NamespaceTest extends TestCase
                         }
                     }',
             ],
+            'phpStormMetadataIsNotAnalysedAsCode' => [
+                'code' => '<?php
+                    namespace PHPSTORM_META {
+                        override(\App\make(0), map(["" => "@"]));
+                        exitPoint(\App\Response::send());
+                    }
+
+                    namespace App {
+                        function make(string $class): string { return $class; }
+                    }',
+            ],
             'argvReference' => [
                 'code' => '<?php
                     namespace Foo;
@@ -419,6 +430,22 @@ final class NamespaceTest extends TestCase
                     }',
                 'error_message' => 'UndefinedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:47 - Class, interface or enum named App\\Static\\Missing does not exist',
             ],
+            'importedFunctionIsNotANamespace' => [
+                'code' => '<?php
+                    namespace Lib {
+                        function foo(): void {}
+                    }
+                    namespace Lib\foo {
+                        function bar(): void {}
+                    }
+                    namespace App {
+                        use function Lib\foo;
+
+                        foo();
+                        foo\bar();
+                    }',
+                'error_message' => 'UndefinedFunction - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:25 - Function App\foo\bar does not exist',
+            ],
             'callNamespacedFunctionFromEmptyNamespace' => [
                 'code' => '<?php
                     namespace A {
@@ -450,6 +477,17 @@ final class NamespaceTest extends TestCase
                         \A\foo();
                     }',
                 'error_message' => 'UndefinedFunction',
+            ],
+            'namespaceAfterPhpStormMetadataIsAnalysed' => [
+                'code' => '<?php
+                    namespace PHPSTORM_META {
+                        override(\App\make(0), map(["" => "@"]));
+                    }
+
+                    namespace App {
+                        missing();
+                    }',
+                'error_message' => 'UndefinedFunction - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25',
             ],
             'callMissingImportedFunctionNamedLikeABuiltin' => [
                 'code' => '<?php

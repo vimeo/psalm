@@ -6,12 +6,15 @@ namespace Psalm\Tests;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PhpParser\Comment\Doc;
-use PhpParser\Node\Stmt\Class_;
-use Psalm\Aliases;
 use Psalm\Internal\PhpVisitor\Reflector\ClassLikeDocblockParser;
+use Psalm\Internal\Scanner\TemplateTag;
+use Psalm\Storage\Capabilities;
 use Psalm\Storage\TemplateVariance;
 
+use function array_column;
+use function array_map;
 use function array_values;
+use function get_object_vars;
 
 final class ClassLikeDocblockParserTest extends TestCase
 {
@@ -22,11 +25,79 @@ final class ClassLikeDocblockParserTest extends TestCase
  *
  */
 ';
-        $node = new Class_(null);
         $php_parser_doc = new Doc($doc);
-        $class_docblock = ClassLikeDocblockParser::parse($node, $php_parser_doc, new Aliases());
+        $class_docblock = ClassLikeDocblockParser::parse($php_parser_doc);
 
         $this->assertSame('Some Description', $class_docblock->description);
+    }
+
+    /**
+     * @param non-empty-string $message
+     */
+    #[DataProvider('providerMalformedTag')]
+    public function testMalformedTagLeavesTheOtherTags(string $tag, string $message): void
+    {
+        $class_docblock = ClassLikeDocblockParser::parse(new Doc('/**
+ * ' . $tag . '
+ * @template T
+ * @extends A<T>
+ * @implements B<T>
+ * @mixin C
+ * @property int $p
+ * @method int m()
+ * @psalm-import-type Row from D
+ * @psalm-immutable
+ * @psalm-suppress MixedReturnStatement
+ */'));
+
+        $this->assertCount(1, $class_docblock->errors);
+        $this->assertStringStartsWith($message, $class_docblock->errors[0]->getMessage());
+
+        $this->assertSame(['T'], array_column($class_docblock->templates, 'name'));
+        $this->assertSame(['A<T>'], $class_docblock->template_extends);
+        $this->assertSame(['B<T>'], $class_docblock->template_implements);
+        $this->assertSame(['C'], $class_docblock->mixins);
+        $this->assertSame([['name' => '$p', 'type' => 'int', 'tag' => 'property']], $class_docblock->properties);
+        $this->assertSame(['int m()'], array_column($class_docblock->methods, 'entry'));
+        $this->assertSame([['Row', 'from', 'D']], array_column($class_docblock->imported_types, 'parts'));
+        $this->assertSame(Capabilities::MUTATION_FREE, $class_docblock->capabilities);
+        $this->assertSame(['MixedReturnStatement'], array_values($class_docblock->suppressed_issues));
+    }
+
+    /**
+     * @return iterable<string, array{string, non-empty-string}>
+     * @psalm-pure
+     */
+    public static function providerMalformedTag(): iterable
+    {
+        yield 'extends' => ['@extends A<int]>', 'Invalid string'];
+        yield 'implements' => ['@implements A<int]>', 'Invalid string'];
+        yield 'requireExtends' => ['@psalm-require-extends A<int]>', 'Invalid string'];
+        yield 'requireImplements' => ['@psalm-require-implements A<int]>', 'Invalid string'];
+        yield 'yield' => ['@psalm-yield A<int]>', 'Invalid string'];
+        yield 'inheritors' => ['@psalm-inheritors A<int]>', 'Invalid string'];
+        yield 'mixin' => ['@mixin', '@mixin annotation used without specifying class'];
+        yield 'importType' => ['@psalm-import-type A<int]>', 'Invalid string'];
+        yield 'property' => ['@property array<int]> $q', 'Invalid string'];
+        yield 'propertyWithoutName' => ['@property int', 'Badly-formatted @property'];
+        yield 'propertyRead' => ['@psalm-property-read int $1', 'Badly-formatted @property name'];
+        yield 'internal' => ['@psalm-internal', 'psalm-internal annotation used without'];
+        yield 'taintPropertyBag' => ['@psalm-taint-property-bag properties', '@psalm-taint-property-bag "properties"'];
+        yield 'namedArguments' => [
+            "@no-named-arguments\n * @arguments-by-name",
+            '@no-named-arguments and @arguments-by-name cannot be used together',
+        ];
+    }
+
+    public function testMalformedPropertyDoesNotSealTheProperties(): void
+    {
+        $sealed = ClassLikeDocblockParser::parse(new Doc("/**\n * @property int \$p\n */"));
+        $this->assertTrue($sealed->sealed_properties);
+
+        $unreadable = ClassLikeDocblockParser::parse(
+            new Doc("/**\n * @property int \$p\n * @property array<int]> \$q\n */"),
+        );
+        $this->assertNull($unreadable->sealed_properties);
     }
 
     public function testPreferPsalmPrefixedAnnotationsOverPhpstanOnes(): void
@@ -36,12 +107,11 @@ final class ClassLikeDocblockParserTest extends TestCase
  * @phpstan-template T of int
  */
 ';
-        $node = new Class_(null);
         $php_parser_doc = new Doc($doc);
-        $class_docblock = ClassLikeDocblockParser::parse($node, $php_parser_doc, new Aliases());
+        $class_docblock = ClassLikeDocblockParser::parse($php_parser_doc);
         $this->assertSame(
-            [['T', 'of', 'string', TemplateVariance::Covariant, 33]],
-            $class_docblock->templates,
+            [['T', 'string', null, null, TemplateVariance::Covariant, 33, 0]],
+            self::getTemplates($class_docblock->templates),
         );
     }
 
@@ -56,28 +126,18 @@ final class ClassLikeDocblockParserTest extends TestCase
  * @template TE of string
  */
 ';
-        $node = new Class_(null);
         $php_parser_doc = new Doc($doc, 10);
-        $class_docblock = ClassLikeDocblockParser::parse($node, $php_parser_doc, new Aliases());
+        $class_docblock = ClassLikeDocblockParser::parse($php_parser_doc);
 
         $this->assertSame(
             [
-                ['TA', 'of', 'int', TemplateVariance::Invariant, 23],
-                ['TB', null, null, TemplateVariance::Invariant, 86],
-                ['TC', 'of', 'callable(int=): void', TemplateVariance::Covariant, 120],
-                ['TD', 'of', 'array{x?: int}', TemplateVariance::Invariant, 183],
-                ['TE', 'of', 'string', TemplateVariance::Invariant, 251],
+                ['TA', 'int', null, '5', TemplateVariance::Invariant, 23, 11],
+                ['TB', null, null, '\'a=b\'', TemplateVariance::Invariant, 86, 13],
+                ['TC', 'callable(int=): void', null, 'callable(int=): void', TemplateVariance::Covariant, 120, 14],
+                ['TD', 'array{x?: int}', null, 'array{x?: int}', TemplateVariance::Invariant, 183, 15],
+                ['TE', 'string', null, null, TemplateVariance::Invariant, 251, 16],
             ],
-            $class_docblock->templates,
-        );
-        $this->assertSame(
-            [
-                'TA' => ['type' => '5', 'line_number' => 11],
-                'TB' => ['type' => '\'a=b\'', 'line_number' => 13],
-                'TC' => ['type' => 'callable(int=): void', 'line_number' => 14],
-                'TD' => ['type' => 'array{x?: int}', 'line_number' => 15],
-            ],
-            $class_docblock->template_defaults,
+            self::getTemplates($class_docblock->templates),
         );
     }
 
@@ -93,27 +153,58 @@ final class ClassLikeDocblockParserTest extends TestCase
              * @template TF of string
              */
             DOC;
-        $node = new Class_(null);
-        $class_docblock = ClassLikeDocblockParser::parse($node, new Doc($doc, 10), new Aliases());
+        $class_docblock = ClassLikeDocblockParser::parse(new Doc($doc, 10));
 
         $this->assertSame(
             [
-                ['TA', 'of', '\'a\\\'=b\'', TemplateVariance::Invariant, 17],
-                ['TB', 'of', '"c\\"=d"', TemplateVariance::Invariant, 44],
-                ['TC', 'of', '\'e\\\\\'', TemplateVariance::Invariant, 81],
-                ['TD', 'of', '"f\\\\" description = text', TemplateVariance::Invariant, 114],
-                ['TE', 'of', 'int', TemplateVariance::Invariant, 158],
-                ['TF', 'of', 'string', TemplateVariance::Invariant, 183],
+                ['TA', '\'a\\\'=b\'', null, null, TemplateVariance::Invariant, 17, 11],
+                ['TB', '"c\\"=d"', null, '"c\\"=d"', TemplateVariance::Invariant, 44, 12],
+                ['TC', '\'e\\\\\'', null, '\'e\\\\\'', TemplateVariance::Invariant, 81, 13],
+                ['TD', '"f\\\\"', null, null, TemplateVariance::Invariant, 114, 14],
+                ['TE', 'int', null, '', TemplateVariance::Invariant, 158, 15],
+                ['TF', 'string', null, null, TemplateVariance::Invariant, 183, 16],
             ],
-            $class_docblock->templates,
+            self::getTemplates($class_docblock->templates),
         );
+    }
+
+    public function testTemplateLowerBounds(): void
+    {
+        $doc = <<<'DOC'
+            /**
+             * @template TA super Cat
+             * @template TB of Animal super Cat = Animal the item
+             * @template-covariant TC super Cat as Animal description
+             * @template TD of array{super: int} super array{super: int}
+             * @template TE super
+             * @template TF of int of string
+             */
+            DOC;
+        $class_docblock = ClassLikeDocblockParser::parse(new Doc($doc, 10));
+
         $this->assertSame(
             [
-                'TB' => ['type' => '"c\\"=d"', 'line_number' => 12],
-                'TC' => ['type' => '\'e\\\\\'', 'line_number' => 13],
-                'TE' => ['type' => '', 'line_number' => 15],
+                ['TA', null, 'Cat', null, TemplateVariance::Invariant, 17, 11],
+                ['TB', 'Animal', 'Cat', 'Animal', TemplateVariance::Invariant, 43, 12],
+                ['TC', 'Animal', 'Cat', null, TemplateVariance::Covariant, 107, 13],
+                ['TD', 'array{super: int}', 'array{super: int}', null, TemplateVariance::Invariant, 155, 14],
+                ['TE', null, '', null, TemplateVariance::Invariant, 216, 15],
+                ['TF', 'int', null, null, TemplateVariance::Invariant, 238, 16],
             ],
-            $class_docblock->template_defaults,
+            self::getTemplates($class_docblock->templates),
+        );
+    }
+
+    /**
+     * @param list<TemplateTag> $templates
+     * @return list<list<mixed>> the name, upper bound, lower bound, default, variance, offset and line of each
+     * @psalm-pure
+     */
+    private static function getTemplates(array $templates): array
+    {
+        return array_map(
+            static fn(TemplateTag $template): array => array_values(get_object_vars($template)),
+            $templates,
         );
     }
 
@@ -296,7 +387,7 @@ final class ClassLikeDocblockParserTest extends TestCase
                 'returnType' => 'static',
                 'is_static' => false,
                 'params' => [
-                    'value' => ['type' => 'string'],
+                    'value' => ['type' => "'default'|'exclusive'|'none'|'shared'"],
                 ],
             ],
             // Multiple parenthesized union parameters

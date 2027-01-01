@@ -105,19 +105,21 @@ final class Review
 
         /** @psalm-suppress RiskyTruthyFalsyComparison */
         $mode = match ($modeKey) {
-            IdeDetector::IDE_VS_CODE_SERVER => static fn(string $file, int $line, int $column) => 'code-server -r ' .
+            IdeDetector::IDE_VS_CODE_SERVER => static fn(string $file, int $line, int $column): string
+                => 'code-server -r ' .
                     escapeshellarg($file) . ':' .
                     escapeshellarg((string)$line) . ':' .
                     escapeshellarg((string)$column),
 
-            IdeDetector::IDE_PHPSTORM => static fn(string $file, int $line, int $column) => (PHP_OS_FAMILY === 'Darwin'
+            IdeDetector::IDE_PHPSTORM => static fn(string $file, int $line, int $column): string
+                => (PHP_OS_FAMILY === 'Darwin'
                 ? (($phpstormPath = getenv('PHPSTORM'))
                     ? 'open -na ' . escapeshellarg($phpstormPath) . ' --args'
                     : 'open -nb com.jetbrains.PhpStorm --args')
                 : escapeshellarg(getenv('PHPSTORM') ?: 'phpstorm')
                 ). ' --line ' . escapeshellarg((string) $line) . " --column {$column} " . escapeshellarg($file),
 
-            IdeDetector::IDE_VS_CODE, 'vscode' => static fn(string $file, int $line, int $column)
+            IdeDetector::IDE_VS_CODE, 'vscode' => static fn(string $file, int $line, int $column): string
                  => 'code --goto ' . escapeshellarg($file) . ':' .
                  escapeshellarg((string) $line) . ':' .
                  escapeshellarg((string) $column),
@@ -139,11 +141,11 @@ final class Review
         foreach ($args as $issue) {
             if (str_starts_with($issue, '~') || str_starts_with($issue, '-')) {
                 $issue = substr($issue, 1);
-                $issues = array_filter($issues, static fn(array $i) => $i['type'] !== $issue);
+                $issues = array_filter($issues, static fn(array $i): bool => $i['type'] !== $issue);
             } elseif ($issue === 'inv' || $issue === 'rev') {
                 $issues = array_reverse($issues);
             } else {
-                $issues = array_filter($issues, static fn(array $i) => $i['type'] === $issue);
+                $issues = array_filter($issues, static fn(array $i): bool => $i['type'] === $issue);
             }
         }
 

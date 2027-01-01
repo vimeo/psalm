@@ -8,6 +8,8 @@ use Override;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use const DIRECTORY_SEPARATOR;
+
 final class PropertiesOfTest extends TestCase
 {
     use ValidCodeAnalysisTestTrait;
@@ -261,6 +263,65 @@ final class PropertiesOfTest extends TestCase
                     }
                 ',
             ],
+            'propertiesOfAFinalClassWithAParentIsSealed' => [
+                'code' => '<?php
+                    class A {
+                        public string $foo = "";
+                    }
+
+                    final class B extends A {
+                        public int $bar = 0;
+                    }
+
+                    /**
+                     * @psalm-suppress InvalidReturnType
+                     * @return properties-of<B>
+                     */
+                    function b() {}
+
+                    $b = b();',
+                'assertions' => [
+                    '$b===' => 'array{bar: int, foo: string}',
+                ],
+            ],
+            'propertiesOfAFinalClassWithAMissingParentIsUnsealed' => [
+                'code' => '<?php
+                    final class B extends Missing {
+                        public int $bar = 0;
+                    }
+
+                    /**
+                     * @psalm-suppress InvalidReturnType
+                     * @return properties-of<B>
+                     */
+                    function b() {}
+
+                    $b = b();',
+                'assertions' => [
+                    '$b===' => 'array{bar: int, ...<string, mixed>}',
+                ],
+                'ignored_issues' => ['UndefinedClass', 'UnanalyzedCode'],
+            ],
+            'propertiesOfAFinalClassWithAMissingTraitIsUnsealed' => [
+                'code' => '<?php
+                    /** @psalm-suppress UndefinedTrait */
+                    final class B {
+                        use MissingTrait;
+
+                        public int $bar = 0;
+                    }
+
+                    /**
+                     * @psalm-suppress InvalidReturnType
+                     * @return properties-of<B>
+                     */
+                    function b() {}
+
+                    $b = b();',
+                'assertions' => [
+                    '$b===' => 'array{bar: int, ...<string, mixed>}',
+                ],
+            ],
             'allPropertiesOfContainsNoStatic' => [
                 'code' => '<?php
                     class A {
@@ -454,6 +515,396 @@ final class PropertiesOfTest extends TestCase
                         return $a["b"]["s"] ?? "";
                     }',
             ],
+            'propertiesOfAClassWhosePropertiesNameSelf' => [
+                'code' => '<?php
+                    final class Q {
+                        /** @var ?self */
+                        public $next = null;
+
+                        public function hi(): int {
+                            return 1;
+                        }
+                    }
+
+                    /** @param properties-of<Q> $p */
+                    function getHi(array $p): int {
+                        return $p["next"] ? $p["next"]->hi() : 0;
+                    }',
+            ],
+            'propertiesOfAClassWhosePropertiesNameConstantsParentAndAliases' => [
+                'code' => '<?php
+                    class Base {}
+
+                    /** @psalm-type Point = array{x: int} */
+                    final class Col extends Base {
+                        const RED = 1;
+                        const BLUE = 2;
+                        const NAMES = ["r" => self::RED];
+
+                        /** @var self::RED|self::BLUE */
+                        public $color = 1;
+                        /** @var key-of<self::NAMES> */
+                        public $name = "r";
+                        /** @var ?parent */
+                        public $base = null;
+                        /** @var Point */
+                        public $point = ["x" => 1];
+                    }
+
+                    /** @return properties-of<Col> */
+                    function get(): array {
+                        return ["color" => Col::BLUE, "name" => "r", "base" => null, "point" => ["x" => 2]];
+                    }
+
+                    $color = get()["color"];
+                    $name = get()["name"];
+                    $base = get()["base"];
+                    $point = get()["point"];',
+                'assertions' => [
+                    '$color===' => '1|2',
+                    '$name===' => "'r'",
+                    '$base===' => 'Base|null',
+                    '$point===' => 'array{x: int}',
+                ],
+            ],
+            'propertiesOfAPropertyHeldInAList' => [
+                'code' => '<?php
+                    final class B {
+                        public string $s = "";
+                    }
+
+                    final class A {
+                        /** @var list<properties-of<B>> */
+                        public array $l = [];
+                        /** @var list<properties-of<self>> */
+                        public array $me = [];
+                    }
+
+                    /** @param properties-of<A> $a */
+                    function getS(array $a): string {
+                        return $a["l"][0]["s"] ?? "";
+                    }',
+            ],
+            'propertiesOfStaticAreThoseOfTheObject' => [
+                'code' => '<?php
+                    class A {
+                        public int $a = 1;
+
+                        /** @return properties-of<static> */
+                        public function asArray(): array {
+                            throw new Exception();
+                        }
+                    }
+
+                    final class B extends A {
+                        public string $b = "";
+                    }
+
+                    $b = (new B())->asArray();',
+                'assertions' => [
+                    '$b===' => 'array{a: int, b: string}',
+                ],
+            ],
+            'staticInThePropertiesOfAGenericClassHasItsTypeArguments' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {
+                        /** @var T */
+                        public $v;
+                        /** @var ?static */
+                        public $next = null;
+
+                        /** @param T $v */
+                        public function __construct($v) {
+                            $this->v = $v;
+                        }
+                    }
+
+                    /**
+                     * @template U
+                     * @extends Box<list<U>>
+                     */
+                    final class ListBox extends Box {}
+
+                    /** @param properties-of<ListBox<int>> $props */
+                    function get(array $props): void {
+                        /** @psalm-check-type-exact $props = array{v: list<int>, next: ListBox<int>|null} */;
+                    }',
+            ],
+            'propertiesOfStaticHaveTheTypeArgumentsTheObjectPassesToTheParent' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {
+                        /** @var ?T */
+                        public $v = null;
+
+                        /** @return properties-of<static> */
+                        public function props(): array {
+                            throw new Exception();
+                        }
+
+                        /** @return properties-of<static> */
+                        public static function make(): array {
+                            throw new Exception();
+                        }
+                    }
+
+                    /**
+                     * @template U
+                     * @extends Box<list<U>>
+                     */
+                    final class ListBox extends Box {}
+
+                    /** @extends Box<int> */
+                    final class IntBox extends Box {}
+
+                    /**
+                     * @template G of Box<int>
+                     * @param ListBox<int> $l
+                     * @param G $g
+                     */
+                    function get(ListBox $l, Box $g): void {
+                        $list = $l->props();
+                        $called = [$l, "props"]();
+                        $int = (new IntBox())->props();
+                        $static = IntBox::make();
+                        $template = $g->props()["v"];
+                        /** @psalm-check-type-exact $list = array{v: list<int>|null} */;
+                        /** @psalm-check-type-exact $called = array{v: list<int>|null} */;
+                        /** @psalm-check-type-exact $int = array{v: int|null} */;
+                        /** @psalm-check-type-exact $static = array{v: int|null} */;
+                        /** @psalm-check-type-exact $template = int|null */;
+                    }',
+            ],
+            'propertiesOfStaticInAMethodOfAMixinAreThoseOfTheMixin' => [
+                'code' => '<?php
+                    class Plain {
+                        public int $p = 1;
+
+                        /** @return properties-of<static> */
+                        public function props(): array {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @template T */
+                    class Box {
+                        /** @var ?T */
+                        public $v = null;
+
+                        /** @return properties-of<static> */
+                        public function props(): array {
+                            throw new Exception();
+                        }
+                    }
+
+                    interface HasProps {
+                        /** @return properties-of<static> */
+                        public function props();
+                    }
+
+                    /** @mixin HasProps */
+                    final class MixInterface {
+                        public int $other = 1;
+
+                        public function __call(string $n, array $a): mixed {
+                            return null;
+                        }
+                    }
+
+                    /** @mixin Plain */
+                    final class MixPlain {
+                        public function __call(string $n, array $a): mixed {
+                            return null;
+                        }
+                    }
+
+                    /** @mixin Box<int> */
+                    final class MixBox {
+                        public function __call(string $n, array $a): mixed {
+                            return null;
+                        }
+                    }
+
+                    $p = (new MixPlain())->props()["p"];
+                    $v = (new MixBox())->props()["v"];
+                    $i = (new MixInterface())->props();',
+                'assertions' => [
+                    '$p===' => 'int',
+                    '$v===' => 'int|null',
+                    '$i===' => 'properties-of<HasProps>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'propertiesInheritedFromAGenericClassHaveTheTypeArgumentsPassedToIt' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {
+                        /** @var ?T */
+                        public $v = null;
+                    }
+
+                    /** @template X */
+                    trait Tr {
+                        /** @var ?X */
+                        public $x = null;
+                    }
+
+                    /** @extends Box<int> */
+                    final class IntBox extends Box {
+                        /** @use Tr<string> */
+                        use Tr;
+                    }
+
+                    /**
+                     * @template U
+                     * @extends Box<list<U>>
+                     */
+                    final class ListBox extends Box {
+                        /** @use Tr<array<string, U>> */
+                        use Tr;
+
+                        /** @return properties-of<self> */
+                        public function props(): array {
+                            return ["v" => $this->v, "x" => $this->x];
+                        }
+                    }
+
+                    /**
+                     * @param properties-of<IntBox> $int
+                     * @param properties-of<ListBox<int>> $list
+                     * @param ListBox<int> $box
+                     */
+                    function get(array $int, array $list, ListBox $box): void {
+                        $props = $box->props();
+                        /** @psalm-check-type-exact $int = array{x: string|null, v: int|null} */;
+                        /** @psalm-check-type-exact $list = array{x: array<string, int>|null, v: list<int>|null} */;
+                        /** @psalm-check-type-exact $props = array{x: array<string, int>|null, v: list<int>|null} */;
+                    }',
+            ],
+            'typeArgumentsOfTheClassOfPropertiesOfAreExpanded' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var ?T */
+                        public $v = null;
+                        /** @var ?static */
+                        public $next = null;
+                    }
+
+                    /** @psalm-type Id = array{id: int} */
+                    final class Z {
+                        /** @param properties-of<Box<Id>> $p */
+                        public function id(array $p): int {
+                            return $p["next"]->v["id"] ?? 0;
+                        }
+
+                        /** @param properties-of<Box<properties-of<Box<int>>>> $p */
+                        public function nested(array $p): int {
+                            return $p["v"]["v"] ?? 0;
+                        }
+                    }',
+            ],
+            'propertiesOfTheSameClassInAPropertyAreAnArray' => [
+                'code' => '<?php
+                    class A {
+                        public int $n = 1;
+                        /** @var ?properties-of<static> */
+                        public ?array $snap = null;
+                    }
+
+                    final class B extends A {
+                        public string $s = "";
+                    }
+
+                    /** @param properties-of<B> $p */
+                    function get(array $p): void {
+                        /** @psalm-check-type-exact $p = array{s: string, n: int, snap: array<string, mixed>|null} */;
+                    }',
+            ],
+            'staticInThePropertiesOfAClassIsThatClass' => [
+                'code' => '<?php
+                    class A {
+                        const array K = ["a" => 1];
+                        /** @var ?static */
+                        public $next = null;
+                        /** @var key-of<static::K> */
+                        public $k = "a";
+                    }
+
+                    final class B extends A {
+                        const array K = ["b" => 1];
+
+                        public function hi(): int {
+                            return 1;
+                        }
+                    }
+
+                    /** @param properties-of<B> $p */
+                    function hi(array $p): int {
+                        return $p["next"]?->hi() ?? 0;
+                    }
+
+                    /** @return properties-of<B> */
+                    function get(B $b): array {
+                        return ["next" => $b->next, "k" => $b->k];
+                    }
+
+                    $k = get(new B())["k"];
+                    hi(["next" => new B(), "k" => "b"]);',
+                'assertions' => [
+                    '$k===' => "'b'",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'propertiesOfAClassInARecursiveAliasOfOneOfThem' => [
+                'code' => '<?php
+                    /** @psalm-type Tree = array{props?: properties-of<A>, kids?: list<Tree>} */
+                    final class A {
+                        public int $n = 1;
+                        /** @var Tree */
+                        public array $tree = [];
+                    }
+
+                    /** @param properties-of<A> $p */
+                    function first(array $p): void {
+                        echo count($p["tree"]);
+                    }
+
+                    /** @psalm-import-type Tree from A */
+                    final class U {
+                        /** @param Tree $t */
+                        public function f(array $t): int {
+                            $x = $t["props"] ?? null;
+                            return $x === null ? 0 : $x["n"];
+                        }
+                    }',
+            ],
+            'propertiesOfParentInATrait' => [
+                'code' => '<?php
+                    trait T {
+                        /** @return properties-of<parent> */
+                        public function parentProperties(): array {
+                            throw new Exception();
+                        }
+                    }
+
+                    class A {
+                        public int $a = 1;
+                    }
+
+                    final class B extends A {
+                        use T;
+                        public string $b = "";
+                    }
+
+                    $a = (new B())->parentProperties()["a"];',
+                'assertions' => [
+                    '$a===' => 'int',
+                ],
+            ],
         ];
     }
 
@@ -633,6 +1084,21 @@ final class PropertiesOfTest extends TestCase
                     }
                 ',
                 'error_message' => 'InvalidReturnStatement',
+            ],
+            'propertiesOfAClassWithAConstantPropertyRejectsAnotherValue' => [
+                'code' => '<?php
+                    final class Col {
+                        const RED = 1;
+                        /** @var self::* */
+                        public int $c = 1;
+                    }
+
+                    /** @param properties-of<Col> $p */
+                    function make(array $p): void {}
+
+                    make(["c" => Col::RED]);
+                    make(["c" => 5]);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:26',
             ],
         ];
     }

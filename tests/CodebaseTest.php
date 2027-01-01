@@ -35,13 +35,13 @@ use Psalm\Plugin\EventHandler\Event\AfterClassLikeExistenceCheckEvent;
 use Psalm\Plugin\EventHandler\Event\AfterClassLikeVisitEvent;
 use Psalm\Plugin\EventHandler\Event\BeforeAddIssueEvent;
 use Psalm\PluginRegistrationSocket;
+use Psalm\Storage\AttributeArg;
 use Psalm\Type;
 
 use function array_keys;
 use function array_map;
 use function array_values;
 use function debug_zval_dump;
-use function get_class;
 use function getcwd;
 use function ob_get_clean;
 use function ob_start;
@@ -58,6 +58,8 @@ final class CodebaseTest extends TestCase
     {
         parent::setUp();
         $this->codebase = $this->project_analyzer->getCodebase();
+        // as in an analysis by Psalm
+        $this->codebase->populator->may_share_equal_values = true;
     }
 
     #[DataProvider('typeContainments')]
@@ -190,6 +192,43 @@ final class CodebaseTest extends TestCase
             array_keys($provider->get($ns . 'j')->dependent_classlikes),
         );
         self::assertSame([$ns . 'd'], array_keys($provider->get($ns . 'b')->dependent_classlikes));
+    }
+
+    #[Test]
+    public function dependentClasslikesIncludeTransitiveDependentsScannedLater(): void
+    {
+        $this->addFile('first.php', '<?php namespace Psalm\CurrentTest; class A {} class B extends A {}');
+        $this->codebase->scanFiles();
+
+        $this->addFile(
+            'second.php',
+            '<?php namespace Psalm\CurrentTest; class C extends B {} class D extends C {}',
+        );
+        $this->codebase->scanFiles();
+
+        $ns = 'psalm\\currenttest\\';
+        $provider = $this->codebase->classlike_storage_provider;
+
+        self::assertSame(
+            [$ns . 'b', $ns . 'c', $ns . 'd'],
+            array_keys($provider->get($ns . 'a')->dependent_classlikes),
+        );
+    }
+
+    #[Test]
+    public function dependentClasslikesIncludeTheClassesWhoseParentIsScannedLater(): void
+    {
+        $this->addFile('first.php', '<?php namespace Psalm\CurrentTest; class A {} class C extends B {}');
+        $this->codebase->scanFiles();
+
+        $this->addFile('second.php', '<?php namespace Psalm\CurrentTest; class B extends A {}');
+        $this->codebase->scanFiles();
+
+        $ns = 'psalm\\currenttest\\';
+        $dependents = $this->codebase->classlike_storage_provider->get($ns . 'a')->dependent_classlikes;
+
+        self::assertArrayHasKey($ns . 'b', $dependents);
+        self::assertArrayHasKey($ns . 'c', $dependents);
     }
 
     #[Test]
@@ -340,6 +379,63 @@ final class CodebaseTest extends TestCase
     }
 
     #[Test]
+    public function attributeArgTypeResolvesConstants(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace Psalm\CurrentTest;
+
+                #[Attr(
+                    "literal",
+                    Names::METHOD,
+                    ChildNames::METHOD,
+                    [Names::class, Names::METHOD],
+                    PHP_VERSION_ID > 80500 ? Names::METHOD : Names::NUMBER,
+                    Names::CIRCULAR,
+                    Names::MISSING,
+                    Missing::METHOD,
+                    name: self::OWN,
+                )]
+                class A {
+                    const OWN = Names::NUMBER;
+                }
+
+                class Names {
+                    const METHOD = "format";
+                    const NUMBER = 1 + 1;
+                    const CIRCULAR = self::CIRCULAR;
+                }
+
+                class ChildNames extends Names {}
+
+                #[\Attribute]
+                class Attr {}
+            ',
+        );
+        $this->codebase->scanner->addFileToDeepScan('somefile.php');
+        $this->codebase->scanFiles();
+
+        $args = $this->codebase->classlike_storage_provider->get('psalm\\currenttest\\a')->attributes[0]->args;
+
+        self::assertSame(
+            [
+                "'literal'",
+                "'format'",
+                "'format'",
+                "list{Psalm\\CurrentTest\\Names::class, 'format'}",
+                "'format'|2",
+                'mixed',
+                'mixed',
+                'mixed',
+                '2',
+            ],
+            array_map(fn(AttributeArg $arg): string => $this->codebase->getAttributeArgType($arg)->getId(), $args),
+        );
+        self::assertSame('name', $args[8]->name);
+    }
+
+    #[Test]
     public function equalIdTablesShareOneArray(): void
     {
         $this->addFile(
@@ -371,6 +467,9 @@ final class CodebaseTest extends TestCase
                 class D extends P implements I {
                     public function m(): void {}
                 }
+                class E extends D {
+                    public function m(): void {}
+                }
                 class Q {
                     public int $x = 0;
                 }
@@ -387,6 +486,13 @@ final class CodebaseTest extends TestCase
         $a = $provider->get('Psalm\CurrentTest\A');
         $c = $provider->get('Psalm\CurrentTest\C');
 
+        // A and D override the same methods, E overrides another one of the same name
+        self::assertGreaterThan(self::refcount($c->overridden_method_ids), self::refcount($a->overridden_method_ids));
+        self::assertSame(['Psalm\CurrentTest\I'], array_keys($a->overridden_method_ids['m']));
+        self::assertSame(
+            ['Psalm\CurrentTest\D', 'Psalm\CurrentTest\I'],
+            array_keys($provider->get('Psalm\CurrentTest\E')->overridden_method_ids['m']),
+        );
         // A shares its tables of overridden members with B, its other tables with D; C's are its own
         self::assertGreaterThan(
             self::refcount($c->overridden_method_ids['count']),
@@ -525,7 +631,7 @@ final class CodebaseTest extends TestCase
             }
         };
         (new PluginRegistrationSocket($this->codebase->config, $this->codebase))
-            ->registerHooksFromClass(get_class($hook));
+            ->registerHooksFromClass($hook::class);
 
         $this->addFile(
             'somefile.php',
@@ -543,6 +649,41 @@ final class CodebaseTest extends TestCase
         $this->analyzeFile('somefile.php', new Context);
 
         self::assertEqualsCanonicalizing([4, 7], $hook::$lines);
+    }
+
+    #[Test]
+    public function aSharedTemplateIsCheckedInEachPosition(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @template-covariant T */
+                interface A {
+                    /** @return T */
+                    public function a();
+
+                    /** @param T $x */
+                    public function b($x): void;
+                }
+            ',
+        );
+
+        $this->analyzeFile($file_path, new Context);
+
+        $methods = $this->codebase->classlike_storage_provider->get('a')->methods;
+
+        self::assertSame($methods['a']->return_type, $methods['b']->params[0]->type);
+        self::assertSame(
+            [['InvalidTemplateParam', 7]],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->type, $issue->line_from],
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
     }
 
     #[Test]
@@ -628,7 +769,7 @@ final class CodebaseTest extends TestCase
             }
         };
         (new PluginRegistrationSocket($this->codebase->config, $this->codebase))
-            ->registerHooksFromClass(get_class($hook));
+            ->registerHooksFromClass($hook::class);
         $this->codebase->classlike_storage_provider->cache = new ClassLikeStorageCacheProvider($this->codebase->config, '', CacheMode::Memory);
 
         $this->analyzeFile('somefile.php', new Context);
@@ -870,7 +1011,9 @@ final class CodebaseTest extends TestCase
                 }
                 if ($issue instanceof InvalidReturnStatement && $event->isFixable() === false) {
                     return false;
-                } elseif ($issue instanceof InvalidReturnType && $event->isFixable() === true) {
+                }
+
+                if ($issue instanceof InvalidReturnType && $event->isFixable() === true) {
                     return false;
                 }
                 return null;
@@ -878,7 +1021,7 @@ final class CodebaseTest extends TestCase
         };
 
         (new PluginRegistrationSocket($this->codebase->config, $this->codebase))
-            ->registerHooksFromClass(get_class($eventHandler));
+            ->registerHooksFromClass($eventHandler::class);
 
         $this->analyzeFile('somefile.php', new Context);
         self::assertSame(0, IssueBuffer::getErrorCount());
@@ -902,7 +1045,7 @@ final class CodebaseTest extends TestCase
         };
 
         (new PluginRegistrationSocket($this->codebase->config, $this->codebase))
-            ->registerHooksFromClass(get_class($eventHandler));
+            ->registerHooksFromClass($eventHandler::class);
 
         $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
         $this->addFile($file_path, '<?php');
@@ -957,7 +1100,9 @@ final class CodebaseTest extends TestCase
                 }
                 if ($issue instanceof InvalidReturnStatement && $event->isFixable() === false) {
                     return false;
-                } elseif ($issue instanceof InvalidReturnType && $event->isFixable() === true) {
+                }
+
+                if ($issue instanceof InvalidReturnType && $event->isFixable() === true) {
                     return false;
                 }
                 return null;
@@ -965,7 +1110,7 @@ final class CodebaseTest extends TestCase
         };
 
         (new PluginRegistrationSocket($this->codebase->config, $this->codebase))
-            ->registerHooksFromClass(get_class($eventHandler));
+            ->registerHooksFromClass($eventHandler::class);
 
         $this->analyzeFile(
             (string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'somefile.php',

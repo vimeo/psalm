@@ -9,6 +9,7 @@ use PhpToken;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\FileManipulation;
+use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Issue\LooseEqualityComparison;
@@ -25,6 +26,7 @@ use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
+use function array_all;
 use function count;
 use function in_array;
 use function is_numeric;
@@ -85,11 +87,14 @@ final class LooseEqualityAnalyzer
             return;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
         $file_path = $statements_analyzer->getFilePath();
         $is_fixing = $codebase->alter_code && isset($codebase->issues_to_fix['LooseEqualityComparison']);
 
-        if (!$is_fixing && !$codebase->config->reportIssueInFile('LooseEqualityComparison', $file_path)) {
+        if (!$is_fixing
+            && !$codebase->config->reportIssueInFile('LooseEqualityComparison', $file_path)
+            && !$codebase->config->eventDispatcher->hasBeforeAddIssueHandlers()
+        ) {
             return;
         }
 
@@ -103,11 +108,15 @@ final class LooseEqualityAnalyzer
             return;
         }
 
-        $is_strict = !$is_compared_by_value && self::compareStrictly(
-            $left_kinds,
-            $right_kinds,
-            $codebase->analysis_php_version_id >= 8_00_00,
-        );
+        $is_strict = !$is_compared_by_value
+            && self::compareStrictly(
+                $left_kinds,
+                $right_kinds,
+                $codebase->analysis_php_version_id >= 8_00_00,
+            )
+            && (ProjectAnalyzer::getInstance()->replace_loose_comparisons_of_docblock_types
+                || (!self::isGivenByDocblock($stmt->left, $left_type, $left_kinds)
+                    && !self::isGivenByDocblock($stmt->right, $right_type, $right_kinds)));
         $suppressed_issues = $statements_analyzer->getSuppressedIssues();
 
         // the parser doesn't tell `<>` from `!=`
@@ -159,6 +168,24 @@ final class LooseEqualityAnalyzer
     }
 
     /**
+     * Whether the value may be of another kind if a docblock is wrong: PHP guarantees the kind a cast gives, but not
+     * the literals a docblock lists
+     *
+     * @psalm-pure
+     */
+    private static function isGivenByDocblock(PhpParser\Node\Expr $operand, ?Union $type, int $kinds): bool
+    {
+        $cast_kind = match (true) {
+            $operand instanceof PhpParser\Node\Expr\Cast\Int_ => self::INT,
+            $operand instanceof PhpParser\Node\Expr\Cast\Bool_ => self::BOOL,
+            $operand instanceof PhpParser\Node\Expr\Cast\String_ => self::STRING,
+            default => null,
+        };
+
+        return $kinds !== $cast_kind && $type !== null && ($type->from_docblock || $type->kind_from_docblock);
+    }
+
+    /**
      * @psalm-pure
      */
     private static function compareStrictly(int $left_kinds, int $right_kinds, bool $is_php_8): bool
@@ -168,13 +195,10 @@ final class LooseEqualityAnalyzer
             return false;
         }
 
-        foreach (self::STRICT_WITH as $kind => $strict_with) {
-            if (($left_kinds & $kind) && ($right_kinds & ~$strict_with)) {
-                return false;
-            }
-        }
-
-        return true;
+        return array_all(
+            self::STRICT_WITH,
+            static fn(int $strict_with, int $kind): bool => !(($left_kinds & $kind) && ($right_kinds & ~$strict_with)),
+        );
     }
 
     /**
@@ -189,7 +213,7 @@ final class LooseEqualityAnalyzer
             return self::OTHER;
         }
 
-        $kinds = self::getKinds($statements_analyzer->getCodebase(), $type);
+        $kinds = self::getKinds($statements_analyzer->codebase, $type);
 
         if ($type->possibly_undefined
             || $type->possibly_undefined_from_try

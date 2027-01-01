@@ -13,7 +13,9 @@ use Psalm\Type\Atomic\TLiteralString;
 interface StringInterpreterInterface
 {
     /**
-     * Called after a statement has been checked
+     * Called when Psalm builds the type of a literal string
+     *
+     * Return null to leave it to the next event handler, then to Psalm.
      */
     public static function getTypeFromValue(StringInterpreterEvent $event): ?TLiteralString;
 }

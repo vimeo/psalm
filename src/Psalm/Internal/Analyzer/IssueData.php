@@ -39,6 +39,13 @@ final class IssueData
     public ?string $headline_outline = null;
 
     /**
+     * The file whose analysis found the issue
+     *
+     * @internal
+     */
+    public ?string $analyzed_file = null;
+
+    /**
      * @internal
      * @param self::SEVERITY_* $severity
      * @param ?list<DataFlowNodeData|array{label: string, entry_path_type: string}> $taint_trace
@@ -82,5 +89,28 @@ final class IssueData
             $shortcode > 0 => 'https://psalm.dev/' . str_pad((string) $shortcode, 3, "0", STR_PAD_LEFT),
             default => '',
         };
+    }
+
+    /**
+     * The fields the JSON and XML reports show
+     *
+     * @internal
+     * @return array<array-key, mixed>
+     * @psalm-mutation-free
+     */
+    public function toReportArray(): array
+    {
+        // get_object_vars() would leave a copy of the properties in memory for each issue
+        $fields = (array) $this;
+        unset(
+            $fields['dupe_key'],
+            $fields['group_key'],
+            $fields['is_fixable'],
+            $fields['headline'],
+            $fields['headline_outline'],
+            $fields['analyzed_file'],
+        );
+
+        return $fields;
     }
 }

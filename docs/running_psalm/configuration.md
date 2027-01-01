@@ -147,7 +147,7 @@ The PHPDoc `@method` annotation normally only applies to classes with a `__call`
   usePhpDocPropertiesWithoutMagicCall="[bool]"
 >
 ```
-The PHPDoc `@property`, `@property-read` and `@property-write` annotations normally only apply to classes with `__get`/`__set` methods. Setting this to `true` allows you to use the `@property`, `@property-read` and `@property-write` annotations to override property existence checks and resulting property types. Defaults to `false`.
+The PHPDoc `@property`, `@property-read` and `@property-write` annotations normally only apply to classes with `__get`/`__set` methods, with `#[AllowDynamicProperties]`, or that extend `ArrayObject` or `ArrayIterator` (Psalm doesn't check that the object is created with `ARRAY_AS_PROPS`). Setting this to `true` allows you to use the `@property`, `@property-read` and `@property-write` annotations to override property existence checks and resulting property types. Defaults to `false`.
 
 #### disableVarParsing
 
@@ -335,7 +335,20 @@ When `true`, Psalm infers property types from assignments seen in straightforwar
   findUnusedVariablesAndParams="[bool]"
 >
 ```
-When `true`, Psalm will attempt to find all unused variables, the equivalent of running with `--find-unused-variables`. If not given, it takes the value of `findUnusedCode` when that is set; otherwise it is `true` at `errorLevel="1"` (unless `reportMixedIssues="false"`) and `false` at the other levels.
+When `true`, Psalm will attempt to find all unused variables and parameters, the equivalent of running with `--find-unused-variables`. Defaults to the value of `findUnusedCode`.
+
+Set it to `false` to look for the other unused code only. `--find-unused-variables` and `--find-unused-code` on the command line still report them.
+
+```php
+<?php // findUnusedCode="true" findUnusedVariablesAndParams="false"
+
+function f(int $a): int {
+    $unused = 5; // no issue
+    return $a;
+}
+
+final class Unused {} // UnusedClass
+```
 
 #### findUnusedCode
 ```xml
@@ -343,7 +356,7 @@ When `true`, Psalm will attempt to find all unused variables, the equivalent of 
   findUnusedCode="[bool]"
 >
 ```
-When `true`, Psalm will attempt to find all unused code (including unused variables), the equivalent of running with `--find-unused-code`. Defaults to `true`.
+When `true`, Psalm will attempt to find all unused code (including unused variables, unless `findUnusedVariablesAndParams="false"`), the equivalent of running with `--find-unused-code`. Defaults to `true`.
 
 Unused-code detection is based on a graph of references between code elements, resolved by reachability from the program's entry points (the public API, top-level code, free functions, and code outside of the project directories). As a result, a class, method, property or constant that is referenced only by other unused code — including cycles of otherwise unreferenced code — is reported as unused. Suppressing an unused-code issue (e.g. `@psalm-suppress UnusedClass`) only silences the report for that symbol; it does not turn the symbol into an entry point, so code that only it references is still reported.
 
@@ -498,6 +511,14 @@ When `true`, Psalm will report class and interface methods that override a metho
 ```
 When `true`, Psalm will report code that could carry a purity annotation: [MissingPureAnnotation](issues/MissingPureAnnotation.md), [MissingImmutableAnnotation](issues/MissingImmutableAnnotation.md), [MissingAbstractPureAnnotation](issues/MissingAbstractPureAnnotation.md) and [MissingInterfaceImmutableAnnotation](issues/MissingInterfaceImmutableAnnotation.md). Defaults to `false`. Running `psalm --alter --issues=MissingPureAnnotation` or `--issues=MissingImmutableAnnotation` turns it on for that run. Capability checks (`ImpureFunctionCall` and the like) compare a call with what the callee declares, whatever this is set to.
 
+#### reportMissingIterableValueType
+```xml
+<psalm
+  reportMissingIterableValueType="[bool]"
+>
+```
+When `true`, Psalm will report the declared types that have an `array`, a `list` or an `iterable` without the type of its values ([MissingIterableValueType](issues/MissingIterableValueType.md)). Defaults to `false`. How Psalm reads these types does not change.
+
 #### assumeGettersMutationFree
 ```xml
 <psalm
@@ -532,7 +553,7 @@ function name(Lib $lib): string
   loadLibraryStubs="[bool]"
 >
 ```
-When `true`, Psalm loads the stubs it ships for the libraries your code uses (in `stubs/libraries`), which declare how their methods pass taints along and what they may do (their [capabilities](../annotating_code/purity_model.md)). A stub is only loaded when the scan finds one of the classes it declares, or the scanned code (e.g. the files your autoloader includes) declares one of its functions, and it only refines what it declares of them. Defaults to `true`.
+When `true`, Psalm loads the stubs it ships for the libraries your code uses (in `stubs/libraries`), which declare how their methods pass taints along and what they may do (their [capabilities](../annotating_code/purity_model.md)). A stub is only loaded when the scan finds one of the classes it declares, or the scanned code (e.g. the files your autoloader includes) declares one of its functions, and it only refines what it declares of them. A stub targeting a specific major version is skipped when the project's `installed.json` or `composer.lock` declares a different major version of that package. Defaults to `true`.
 
 #### loadLibraryPlugins
 ```xml
@@ -567,6 +588,21 @@ Set the php version Psalm should assume when checking and/or fixing the project.
 ```
 
 This can be overridden on the command-line using the `--php-version=` flag which takes the highest precedence over both the `phpVersion` setting and the version derived from `composer.json`.
+
+The version applies to the files of `projectFiles`. Psalm reads the other files of a `vendor` directory in the newest PHP version it supports, since an installed package may need a newer version than the oldest one the project supports:
+
+```php
+<?php // phpVersion="7.4"
+// vendor/lib/Level.php: enum Level { case Low; }  // no issue, Level exists
+// src/Level.php:        enum Level { case Low; }  // ParseError
+```
+
+Psalm reads the `composer.json` next to the config file, or else the nearest one above it. The plugins and the extensions of the project come from the same file:
+
+```
+composer.json      {"require": {"php": "^8.1"}}
+build/psalm.xml    PHP 8.1
+```
 
 #### skipChecksOnUnresolvableIncludes
 ```xml
@@ -629,6 +665,16 @@ When `false`, Psalm will not consider issue at lower level than `errorLevel` as 
 
 When `false`, Psalm will not report `ParamNameMismatch` issues in your code anymore. This does not replace the use of individual `@no-named-arguments` to prevent external access to a library's method or to reduce the type to a `list` when using variadics
 
+#### allowInternalNamedArgumentCalls
+
+```xml
+<psalm
+  allowInternalNamedArgumentCalls="[bool]"
+>
+```
+
+When `false`, Psalm reports `NamedArgumentNotAllowed` for calls with named arguments to `@internal` functions and methods, and no longer reports `ParamNameMismatch` for them. Defaults to `true`.
+
 #### triggerErrorExits
 
 ```xml
@@ -648,6 +694,22 @@ Describe the behavior of trigger_error. `always` means it always exits, `never` 
 >
 ```
 If your application registers one or more custom autoloaders, and/or declares universal constants/functions, this autoloader script will be executed by Psalm before scanning starts. Psalm always registers composer's autoloader by default.
+
+To find the file of a class only a custom autoloader knows, Psalm runs that autoloader, and so the file. If the file calls `exit()`, Psalm stops with an error. Define what the file checks in the autoloader script:
+
+```php
+<?php
+// lib/Child.php starts with: if (!defined('BASEPATH')) { exit; }
+define('BASEPATH', __DIR__);
+
+spl_autoload_register(static function (string $class): void {
+    if (is_file(__DIR__ . "/lib/$class.php")) {
+        require __DIR__ . "/lib/$class.php";
+    }
+});
+```
+
+A plugin that implements `ClassFilePathProviderInterface` can also give Psalm the path of the file, which is then not run.
 
 #### throwExceptionOnError
 ```xml
@@ -679,7 +741,7 @@ Whether or not to report issues only for files that were passed explicitly as ar
   cacheDirectory="[string]"
 >
 ```
-The directory used to store Psalm's cache data. Psalm creates it recursively when initializing the cache. When it is inside the `<projectFiles>` or `<extraFiles>` directories, Psalm doesn't look for files in it.
+The directory used to store Psalm's cache data. Psalm creates it recursively when initializing the cache. When it is inside the `<projectFiles>` or `<extraFiles>` directories, Psalm doesn't look for files in it. See [Caching](caching.md) for what it holds and what Psalm deletes from it.
 
 Except on Windows, the PHP process Psalm restarts in keeps the compiled code of Psalm in its `opcache` subdirectory (`opcache.file_cache`), unless the cache is off (`--no-cache`, `noCache`).
 
@@ -703,6 +765,8 @@ Whether or not to ignore side effects of includes.
 
 Ignoring include side effects can significantly speed up scans on legacy codebases, but changes to variables or variables defined inside of included files will not be visible to Psalm (functions, constants and classes will still be visible anyway, especially if the hoistConstants, allConstantsGlobal, allFunctionsGlobal configuration parameters are set to true).  
 
+The variables that are set before the include count as used, and an empty array may have been filled by the included file.
+
 Defaults to `false`.
 
 #### respectIncludeOnce
@@ -713,7 +777,7 @@ Defaults to `false`.
 ```
 Whether or not to process files after the first `require_once()` or `include_once()` call.  
 
-By default, Psalm treats `require_once()` and `include_once()` calls as if they were `require()` or `include()` calls in an attempt to consider all possible permutations of file include order.  Respecting `require_once()` and `include_once()` behavior can significantly speed up scans on codebases with circular `require_once()` or `include_once()` calls.  While potentially less comprehensive, this setting aims to more closely mimic PHP's runtime behavior.
+By default, Psalm treats `require_once()` and `include_once()` calls as if they were `require()` or `include()` calls in an attempt to consider all possible permutations of file include order, except for files whose top-level code only declares functions and classes or includes other files.  Respecting `require_once()` and `include_once()` behavior can significantly speed up scans on codebases with circular `require_once()` or `include_once()` calls.  While potentially less comprehensive, this setting aims to more closely mimic PHP's runtime behavior.
 
 Defaults to `false`.
 
@@ -733,23 +797,23 @@ Allows you to hard-code a serializer for Psalm to use when caching data. By defa
 ```
 Allows you to hard-code a compressor for Psalm's cache. The default is `auto`: `ext-zstd` (version 0.15.0 or later) if it's enabled, otherwise `ext-zlib` deflate if it's enabled, otherwise no compression.
 If the extension of the compressor you ask for is missing, Psalm warns and uses `auto`.
-Caches are stored per compressor, so to restore a cache built on another machine (for example on CI), set the compressor explicitly.
+Each compressor has its own cache. A cache restored on another machine is only used if the PHP extensions, the project path and [the other inputs of the cache](caching.md#what-starts-a-new-cache) are the same too.
 
 #### threads
 ```xml
 <psalm
-        threads="[int]"
+        threads="[int|auto|-int|int%]"
 >
 ```
-Allows you to hard-code the number of threads Psalm will use (similar to `--threads` on the command line). This value will be used in place of detecting threads from the host machine, but will be overridden by using `--threads` or `--debug` (which sets threads to 1) on the command line
+The number of threads Psalm will use, with the values of `--threads` on the command line: a number, `auto` (one per CPU Psalm may use, within a CPU limit of the container: the default), `-2` (two fewer than `auto`) or `50%` (half of `auto`). `-N` and `N%` keep a committed config right on every machine. It is overridden by `--threads` (except `--threads=auto`, which uses it) or `--debug` (which sets threads to 1) on the command line.
 
 #### scanThreads
 ```xml
 <psalm
-        scanThreads="[int]"
+        scanThreads="[int|auto|-int|int%]"
 >
 ```
-Allows you to hard-code the number of threads Psalm will use during the scan phase (as opposed to the analysis phase, controlled by the `threads` field) (similar to `--scan-threads` on the command line). This value will be used in place of detecting threads from the host machine, but will be overridden by using `--scan-threads`, `--threads` or `--debug` (which sets threads to 1) on the command line.
+The number of threads Psalm will use during the scan phase (as opposed to the analysis phase, controlled by `threads`), with the same values as `threads`. It is overridden by `--scan-threads` or `--threads` (except `auto`, which uses it) or `--debug` (which sets threads to 1) on the command line.
 
 #### maxStringLength
 ```xml
@@ -793,7 +857,16 @@ $d = getList();
 assert(count($d) < 500); // $d: list<int>
 ```
 
-`array_merge()` and `array_replace()` also return a shape of up to this many keys when they add no item under a new int key.
+`array_merge()` and `array_replace()` also return a shape of up to this many keys when they add no item under a new int key,
+and so does `array_fill()` with literal arguments.
+
+`MissingPropertyType` and `--alter` suggest a shorter type for an array that holds more types than this, nested ones included:
+```php
+class A {
+    private $small = ["a" => 1, "b" => 2];  // consider array{a: int, b: int}
+    private $big = [1, 2, /* ... */ 300];   // consider list<int>
+}
+```
 
 Please note that changing this setting might introduce unwanted side effects and those side effects won't be considered as bugs.
 
@@ -936,6 +1009,7 @@ The `name` of a `<directory>` or `<file>` can contain `*`, which matches any par
     <directory name="src/*/Generated" />  <!-- src/Foo/Generated, src/Bar/Generated -->
     <directory name="src/**/cache" />     <!-- src/cache, src/Foo/cache, src/Foo/Bar/cache -->
     <file name="src/**/*.tpl.php" />      <!-- src/a.tpl.php, src/Foo/b.tpl.php -->
+    <directory name="src/[[]id]/*" />     <!-- src/[id]/Foo: beside a wildcard, write [ as [[] -->
   </ignoreFiles>
 </projectFiles>
 ```
@@ -1056,7 +1130,7 @@ Psalm also ships stubs for some libraries, loaded when your code uses them (see 
 Psalm also ships stubs for some extensions, loaded when your code uses them (see [disableExtensions](#disableextensions)).
 
 #### &lt;ignoreExceptions&gt;
-Optional. A list of exceptions to not report for `checkForThrowsDocblock` or `checkForThrowsInGlobalScope`. The `class` tag will make Psalm ignore only instances of the specified class, while `classAndDescendants` will make Psalm also ignore subclasses. If an exception has `onlyGlobalScope` set to `true`, only `checkForThrowsInGlobalScope` is ignored for that exception, e.g.
+Optional. A list of exceptions to not report for `checkForThrowsDocblock` or `checkForThrowsInGlobalScope`. The `class` tag will make Psalm ignore only instances of the specified class, while `classAndDescendants` will make Psalm also ignore subclasses, and the classes that implement it if it is an interface. If an exception has `onlyGlobalScope` set to `true`, only `checkForThrowsInGlobalScope` is ignored for that exception, e.g.
 ```xml
 <ignoreExceptions>
   <class name="fully\qualified\path\Exc" onlyGlobalScope="true" />
@@ -1072,7 +1146,8 @@ Optional. If your codebase uses global variables that are accessed with the `glo
 </globals>
 ```
 
-In a function, `global` gives the variable this type, whatever the file scope assigned to it:
+In a function, `global` gives the variable this type, whatever the file scope assigned to it, unless an inline `@var` or a
+`@global` tag of the function gives another:
 ```php
 // <var name="x" type="int|null" />
 $x = null;
@@ -1102,7 +1177,7 @@ The example above declares global variables as shown below
     - `data` e.g. like `["id" => "123", "title" => "Nice"]`
 
 #### &lt;forbiddenFunctions&gt;
-Optional. Allows you to specify a list of functions and methods that should emit the [`ForbiddenCode`](issues/ForbiddenCode.md) issue type. A method is written `Class::method` and matches calls on that class and on its subclasses that inherit the method, `new` for `Class::__construct`, and first-class callables. A subclass that overrides the method needs its own entry. Calls Psalm cannot resolve to a declared method (`__call`, `[$object, 'method']()`, `call_user_func()`) are not reported. `message` replaces the default issue message.
+Optional. Allows you to specify a list of functions and methods that should emit the [`ForbiddenCode`](issues/ForbiddenCode.md) issue type. A function is reported where it is called or made a first-class callable (`dd(...)`). A method is written `Class::method` and matches calls on that class and on its subclasses that inherit the method, `new` for `Class::__construct`, and first-class callables. A subclass that overrides the method needs its own entry. Calls Psalm cannot resolve to a declared method (`__call`, `[$object, 'method']()`, `call_user_func()`) are not reported. `message` replaces the default issue message.
 
 ```xml
 <forbiddenFunctions>
@@ -1118,6 +1193,7 @@ Optional. Allows you to specify a list of constants that should emit the [`Forbi
 ```xml
 <forbiddenConstants>
   <constant name="FILTER_VALIDATE_URL" />
+  <constant name="Some\Name\Space\LEGACY" />
 </forbiddenConstants>
 ```
 

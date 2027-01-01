@@ -238,6 +238,10 @@ final class TaintedCallTest extends DeferredAnalyzerTestCase
         ];
         yield 'source' => ['echo call_through("input");', 'TaintedHtml'];
         yield 'static method' => ['call_through("Page::show", (string) $_GET["x"]);', 'TaintedHtml'];
+        yield 'static method of a class_alias()' => [
+            'class_alias("Page", "OldPage"); call_through("OldPage::show", (string) $_GET["x"]);',
+            'TaintedHtml',
+        ];
         yield 'builtin without a stub' => ['call_through("shell_exec", (string) $_GET["x"]);', 'TaintedShell'];
         yield 'command' => ['call_through("proc_open", (string) $_GET["x"]);', 'TaintedShell'];
         yield 'call event adding to the return of a PHP function call' => ['echo dirty("safe");', 'TaintedHtml'];

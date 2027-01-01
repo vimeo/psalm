@@ -462,8 +462,6 @@ return [
     'wincache_unlock' => Capabilities::IO,
     'wincache_refresh_if_changed' => Capabilities::IO,
     'class_alias' => Capabilities::WRITE_GLOBALS | Capabilities::READ_GLOBALS,
-    'class_exists' => Capabilities::ALL, // impure by virtue of triggering autoloader
-    'enum_exists' => Capabilities::ALL, // impure by virtue of triggering autoloader
     // php environment
     'ini_set' => Capabilities::WRITE_GLOBALS | Capabilities::READ_GLOBALS,
     'ini_alter' => Capabilities::WRITE_GLOBALS | Capabilities::READ_GLOBALS,
@@ -504,6 +502,7 @@ return [
     // "now" by default, and relative dates are relative to now
     'date_create' => Capabilities::TIME,
     'date_create_immutable' => Capabilities::TIME,
+    'intlcal_get_now' => Capabilities::TIME,
     'uniqid' => Capabilities::IO,
     'lcg_value' => Capabilities::IO,
     'shuffle' => Capabilities::WRITE_GLOBALS | Capabilities::READ_GLOBALS | Capabilities::WRITE_REFS,
@@ -518,6 +517,8 @@ return [
     'getenv' => Capabilities::READ_GLOBALS,
     'ini_get' => Capabilities::READ_GLOBALS,
     'date_default_timezone_get' => Capabilities::READ_GLOBALS,
+    'locale_get_default' => Capabilities::READ_GLOBALS,
+    'intltz_create_default' => Capabilities::READ_GLOBALS,
     'error_get_last' => Capabilities::READ_GLOBALS,
     // the call stack differs per call site
     'debug_backtrace' => Capabilities::READ_GLOBALS,
@@ -1067,9 +1068,17 @@ return [
     'date_timestamp_set' => Capabilities::WRITE_PROPS,
     'date_timezone_set' => Capabilities::WRITE_PROPS,
     'date_modify' => Capabilities::WRITE_PROPS,
-    // intl: they change the object they are given
+    // intl: they change the object they are given, if only the error of its last call
+    'collator_asort' => Capabilities::WRITE_PROPS | Capabilities::WRITE_REFS,
+    'collator_compare' => Capabilities::WRITE_PROPS,
+    'collator_get_sort_key' => Capabilities::WRITE_PROPS,
     'collator_set_attribute' => Capabilities::WRITE_PROPS,
     'collator_set_strength' => Capabilities::WRITE_PROPS,
+    'collator_sort' => Capabilities::WRITE_PROPS | Capabilities::WRITE_REFS,
+    'collator_sort_with_sort_keys' => Capabilities::WRITE_PROPS | Capabilities::WRITE_REFS,
+    'datefmt_format' => Capabilities::WRITE_PROPS | Capabilities::TIME,
+    'datefmt_localtime' => Capabilities::WRITE_PROPS | Capabilities::WRITE_REFS | Capabilities::TIME,
+    'datefmt_parse' => Capabilities::WRITE_PROPS | Capabilities::WRITE_REFS | Capabilities::TIME,
     'datefmt_set_calendar' => Capabilities::WRITE_PROPS,
     'datefmt_set_lenient' => Capabilities::WRITE_PROPS,
     'datefmt_set_pattern' => Capabilities::WRITE_PROPS,
@@ -1088,6 +1097,10 @@ return [
     'intlcal_set_time_zone' => Capabilities::WRITE_PROPS,
     'intlgregcal_set_gregorian_change' => Capabilities::WRITE_PROPS,
     'msgfmt_set_pattern' => Capabilities::WRITE_PROPS,
+    'numfmt_format' => Capabilities::WRITE_PROPS,
+    'numfmt_format_currency' => Capabilities::WRITE_PROPS,
+    'numfmt_parse' => Capabilities::WRITE_PROPS | Capabilities::WRITE_REFS,
+    'numfmt_parse_currency' => Capabilities::WRITE_PROPS | Capabilities::WRITE_REFS,
     'numfmt_set_attribute' => Capabilities::WRITE_PROPS,
     'numfmt_set_pattern' => Capabilities::WRITE_PROPS,
     'numfmt_set_symbol' => Capabilities::WRITE_PROPS,

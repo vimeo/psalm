@@ -79,10 +79,18 @@ final class ArrayType
     }
 
     /**
+     * @psalm-mutation-free
+     */
+    public static function isNonEmpty(Atomic $type): bool
+    {
+        return $type instanceof TNonEmptyArray || ($type instanceof TKeyedArray && $type->isNonEmpty());
+    }
+
+    /**
      * The array part of a type whose other parts can never be arrays, as false in the result of file()
      *
      * @return TArray|TKeyedArray|TClassStringMap|null
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     public static function getOnlyArray(Union $type): ?Atomic
     {
@@ -133,7 +141,7 @@ final class ArrayType
         }
 
         if ($refined) {
-            return $key_type->getBuilder()->setTypes($types)->freeze();
+            return $key_type->setTypes($types);
         }
 
         return null;

@@ -281,6 +281,31 @@ final class DateTimeTest extends TestCase
                     '$mod' => 'Subclass',
                 ],
             ],
+            'modifyOfThisReturnsStatic' => [
+                'code' => '<?php
+                    class Date extends DateTimeImmutable
+                    {
+                        public function tomorrow(): static { return $this->modify("+1 day"); }
+
+                        public function yesterday(): static { return parent::modify("-1 day"); }
+
+                        public static function after(Date $date): self
+                        {
+                            $after = $date->modify("+1 day");
+                            /** @psalm-check-type-exact $after = Date */;
+
+                            return $after;
+                        }
+                    }',
+            ],
+            'parentFormatInASubclass' => [
+                'code' => '<?php
+                    final class Date extends DateTimeImmutable
+                    {
+                        /** @return numeric-string */
+                        public function year(): string { return parent::format("Y"); }
+                    }',
+            ],
             'formatAfterModify' => [
                 'code' => '<?php
                     $datetime = new DateTime();

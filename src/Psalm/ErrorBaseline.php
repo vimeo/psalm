@@ -16,18 +16,19 @@ use function array_count_values;
 use function array_filter;
 use function array_map;
 use function array_reduce;
+use function count;
 use function get_loaded_extensions;
 use function implode;
 use function ksort;
 use function libxml_clear_errors;
 use function libxml_get_errors;
 use function libxml_use_internal_errors;
-use function min;
 use function phpversion;
 use function preg_replace_callback;
 use function sort;
 use function sprintf;
 use function str_replace;
+use function strnatcasecmp;
 use function trim;
 use function usort;
 
@@ -176,20 +177,16 @@ final class ErrorBaseline
             }
 
             foreach ($existingIssuesCount as $issueType => $existingIssueType) {
-                if (!isset($newIssues[$file][$issueType])) {
-                    unset($existingIssuesCount[$issueType]);
-
-                    continue;
-                }
-
-                $existingIssuesCount[$issueType]['o'] = min(
-                    $existingIssueType['o'],
-                    $newIssues[$file][$issueType]['o'],
-                );
-                $existingIssuesCount[$issueType]['s'] = self::intersectCodeSamples(
+                $samples = self::intersectCodeSamples(
                     $existingIssueType['s'],
-                    $newIssues[$file][$issueType]['s'],
+                    $newIssues[$file][$issueType]['s'] ?? [],
                 );
+
+                if ($samples === []) {
+                    unset($existingIssuesCount[$issueType]);
+                } else {
+                    $existingIssuesCount[$issueType] = ['o' => count($samples), 's' => $samples];
+                }
             }
         }
 
@@ -227,7 +224,7 @@ final class ErrorBaseline
     /**
      * @param array<string, list<IssueData>> $issues
      * @return array<string,array<string,array{o:int, s:array<int, string>}>>
-     * @psalm-capabilities write-refs|read-props
+     * @psalm-capabilities read-props
      */
     private static function countIssueTypesByFile(array $issues): array
     {
@@ -278,7 +275,7 @@ final class ErrorBaseline
         if ($include_php_versions) {
             $extensions = [...get_loaded_extensions(), ...get_loaded_extensions(true)];
 
-            usort($extensions, 'strnatcasecmp');
+            usort($extensions, strnatcasecmp(...));
 
             $filesNode->setAttribute('php-version', implode(";\n\t", [
                 'php:' . PHP_VERSION,

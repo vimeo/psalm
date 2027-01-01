@@ -12,12 +12,12 @@ use PhpParser\Node\Expr;
  * @internal
  * @psalm-immutable
  */
-final class WrittenExpr
+final readonly class WrittenExpr
 {
     public function __construct(
-        public readonly Expr $expr,
-        public readonly string $file_path,
-        public readonly ?string $class,
+        public Expr $expr,
+        public string $file_path,
+        public ?string $class,
     ) {
     }
 

@@ -5,14 +5,17 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
+use PhpParser\Node\Arg;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
-use Psalm\Internal\Analyzer\SourceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Type\ArrayType;
+use Psalm\Internal\Type\AtomicKind;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Issue\InvalidArgument;
 use Psalm\Issue\PossiblyInvalidArgument;
@@ -23,25 +26,31 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TArrayKey;
-use Psalm\Type\Atomic\TBool;
-use Psalm\Type\Atomic\TClassStringMap;
-use Psalm\Type\Atomic\TFalse;
-use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TObject;
+use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
-use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Union;
 
+use function array_all;
+use function array_any;
+use function array_filter;
+use function array_slice;
 use function count;
 use function is_string;
 
 /**
+ * What a row gives under a column: a null type if it never has it, and whether its type names the column
+ *
+ * @psalm-type Column = array{type: ?Union, may_be_missing: bool, is_listed: bool}
  * @internal
  */
 final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderInterface
@@ -57,10 +66,14 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
     }
 
     #[Override]
-    public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): Union
+    public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): ?Union
     {
         $statements_source = $event->getStatementsSource();
         $call_args = $event->getCallArgs();
+        // an unpacked argument may give the rows or the value column; one in the place of the index is an unknown one
+        if (array_any(array_slice($call_args, 0, 2), static fn(Arg $arg): bool => $arg->unpack)) {
+            return null;
+        }
         if (!$statements_source instanceof StatementsAnalyzer
             || count($call_args) < 2
         ) {
@@ -68,297 +81,354 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
         }
         $context = $event->getContext();
         $code_location = $event->getCodeLocation();
+        $codebase = $statements_source->getCodebase();
 
-        $value_column_name = null;
-        $value_column_name_is_null = false;
-        // calculate value column name
-        if (($second_arg_type = $statements_source->node_data->getType($call_args[1]->value))) {
-            if ($second_arg_type->isSingleIntLiteral()) {
-                $value_column_name = $second_arg_type->getSingleIntLiteral()->value;
-            } elseif ($second_arg_type->isSingleStringLiteral()) {
-                $value_column_name = $second_arg_type->getSingleStringLiteral()->value;
-            }
-            $value_column_name_is_null = $second_arg_type->isNull();
+        $array_type = $statements_source->node_data->getType($call_args[0]->value);
+        $value_column = $statements_source->node_data->getType($call_args[1]->value) ?? Type::getMixed();
+        // without an index column, or with a null one, the values are appended
+        $index_column = isset($call_args[2])
+            ? $statements_source->node_data->getType($call_args[2]->value) ?? Type::getMixed()
+            : Type::getNull();
+
+        $array = $array_type
+            ? ArrayType::getOnlyArray(ArrayAnalyzer::getUnpackedType($codebase, $array_type))
+            : null;
+
+        // an empty array has no rows to take a column from
+        if ($array instanceof TArray && $array->isEmptyArray()) {
+            return Type::getEmptyArray();
         }
 
-        $key_column_name = null;
-        $key_column_name_is_null = false;
-        $third_arg_type = null;
-        // calculate key column name
-        if (isset($call_args[2])) {
-            $third_arg_type = $statements_source->node_data->getType($call_args[2]->value);
+        $row_type = $array ? ArrayType::infer($array)?->value : null;
 
-            if ($third_arg_type) {
-                if ($third_arg_type->isSingleIntLiteral()) {
-                    $key_column_name = $third_arg_type->getSingleIntLiteral()->value;
-                } elseif ($third_arg_type->isSingleStringLiteral()) {
-                    $key_column_name = $third_arg_type->getSingleStringLiteral()->value;
-                }
-                $key_column_name_is_null = $third_arg_type->isNull();
-            }
-        }
-
-
-        // the columns of rows that are objects are read as their properties
-        if ($first_arg_type = $statements_source->node_data->getType($call_args[0]->value)) {
+        if ($row_type) {
+            // the columns of rows that are objects are read as their properties
             self::addColumnPropertyReferences(
                 $statements_source,
                 $context,
                 $code_location,
-                $first_arg_type,
-                [$value_column_name, $key_column_name],
+                $row_type,
+                [...self::getColumnNames($value_column), ...self::getColumnNames($index_column)],
             );
         }
 
-        $row_type = $row_shape = null;
-        $input_array_not_empty = false;
-
-        // calculate row shape
-        if (($first_arg_type = $statements_source->node_data->getType($call_args[0]->value))
-            && $first_arg_type->isSingleAtomic()
-            && $first_arg_type->hasArray()
-        ) {
-            $input_array = $first_arg_type->getArray();
-            if ($input_array instanceof TKeyedArray && !$input_array->fallback_params
-                && ($value_column_name !== null || $value_column_name_is_null)
-                && !($third_arg_type && !$key_column_name)
-            ) {
-                $properties = [];
-                $ok = true;
-                $last_custom_key = -1;
-                $is_list = true;
-                $had_possibly_undefined = false;
-
-                // This incorrectly assumes that the array is sorted, may be problematic
-                // Will be fixed when order is enforced
-                $key = -1;
-                // without a column, every row is appended as it is, whatever its shape
-                $appends_rows = $value_column_name_is_null && $key_column_name === null;
-
-                foreach ($input_array->properties as $property) {
-                    $row_shape = null;
-
-                    if (!$appends_rows) {
-                        $row_shape = self::getRowShape(
-                            $property,
-                            $statements_source,
-                            $context,
-                            $code_location,
-                        );
-
-                        if (!$row_shape) {
-                            // a named column is only read from a row that is an array or an object
-                            if ($value_column_name !== null
-                                && !$property->hasArray()
-                                && !$property->hasObjectType()
-                                && !$property->hasIterable()
-                                && !$property->hasMixed()
-                                && !$property->hasTemplate()
-                            ) {
-                                continue;
-                            }
-                            $ok = false;
-                            break;
-                        }
-
-                        if (!$row_shape instanceof TKeyedArray) {
-                            if ($value_column_name !== null
-                                && $row_shape instanceof TArray
-                                && $row_shape->isEmptyArray()
-                            ) {
-                                continue;
-                            }
-                            $ok = false;
-                            break;
-                        }
-                    }
-
-                    if ($row_shape instanceof TKeyedArray && $value_column_name !== null) {
-                        if (isset($row_shape->properties[$value_column_name])) {
-                            $result_element_type = $row_shape->properties[$value_column_name];
-                        } elseif ($row_shape->fallback_params) {
-                            $ok = false;
-                            break;
-                        } else {
-                            continue;
-                        }
-                    } else {
-                        $result_element_type = $property;
-                    }
-
-                    // array_column() skips a missing row, and a row without the value column
-                    $possibly_undefined = $property->possibly_undefined || $result_element_type->possibly_undefined;
-
-                    if ($row_shape instanceof TKeyedArray && $key_column_name !== null) {
-                        if (isset($row_shape->properties[$key_column_name])) {
-                            $result_key_type = $row_shape->properties[$key_column_name];
-                            // a row without the index column is appended under the next int key
-                            if ($result_key_type->possibly_undefined) {
-                                $ok = false;
-                                break;
-                            }
-                            if ($result_key_type->isSingleIntLiteral()) {
-                                $key = $result_key_type->getSingleIntLiteral()->value;
-                                if ($is_list && $last_custom_key !== $key-1) {
-                                    $is_list = false;
-                                }
-                                $last_custom_key = $key;
-                            } elseif ($result_key_type->isSingleStringLiteral()) {
-                                $key = $result_key_type->getSingleStringLiteral()->value;
-                                $is_list = false;
-                            } else {
-                                $ok = false;
-                                break;
-                            }
-                        } else {
-                            $ok = false;
-                            break;
-                        }
-                    } else {
-                        // after a skipped row, the following values may move to a lower offset
-                        if ($had_possibly_undefined) {
-                            $ok = false;
-                            break;
-                        }
-                        /** @psalm-suppress StringIncrement Actually always an int in this branch */
-                        ++$key;
-                    }
-
-                    if ($possibly_undefined && isset($properties[$key])) {
-                        // an earlier row's value stays under this key when this row is skipped
-                        $result_element_type = Type::combineUnionTypes($properties[$key], $result_element_type);
-                        $possibly_undefined = $properties[$key]->possibly_undefined;
-                    }
-
-                    $properties[$key] = $result_element_type->setPossiblyUndefined($possibly_undefined);
-
-                    if ($had_possibly_undefined) {
-                        $is_list = false;
-                    }
-
-                    $had_possibly_undefined = $had_possibly_undefined || $possibly_undefined;
-                }
-                if ($ok) {
-                    if (!$properties) {
-                        return Type::getEmptyArray();
-                    }
-                    return new Union([TKeyedArray::make(
-                        $properties,
-                        null,
-                        $input_array->fallback_params,
-                        $is_list,
-                    )]);
-                }
-            }
-
-            if ($input_array instanceof TKeyedArray) {
-                $row_type = $input_array->getGenericValueType();
-            } elseif ($input_array instanceof TArray) {
-                $row_type = $input_array->type_params[1];
-            }
-
-            $row_shape = self::getRowShape(
-                $row_type,
+        if ($array instanceof TKeyedArray && $array->fallback_params === null) {
+            $shape = self::getShapeOfColumn(
                 $statements_source,
                 $context,
                 $code_location,
+                $array->properties,
+                $value_column,
+                $index_column,
             );
 
-            $input_array_not_empty = $input_array instanceof TNonEmptyArray ||
-                ($input_array instanceof TKeyedArray && $input_array->isNonEmpty());
+            if ($shape) {
+                return $shape;
+            }
         }
 
+        $columns = $row_type
+            ? self::readRow($statements_source, $context, $code_location, $row_type, $value_column, $index_column)
+            : null;
 
-        $result_key_type = Type::getArrayKey();
-        $result_element_type = null !== $row_type && $value_column_name_is_null ? $row_type : null;
-        $have_at_least_one_res = false;
-        // calculate results
-        if ($row_shape instanceof TKeyedArray) {
-            if ((null !== $value_column_name) && isset($row_shape->properties[$value_column_name])) {
-                $result_element_type = $row_shape->properties[$value_column_name];
-                // When the selected key is possibly_undefined, the resulting array can be empty
-                if ($input_array_not_empty && $result_element_type->possibly_undefined !== true) {
-                    $have_at_least_one_res = true;
-                }
-                //array_column skips undefined elements so resulting type is necessarily defined
-                $result_element_type = $result_element_type->setPossiblyUndefined(false);
-            } elseif (!$value_column_name_is_null) {
-                // a column the shape doesn't list is one of the other items of an unsealed shape, if any
-                $result_element_type = null !== $value_column_name && $row_shape->fallback_params !== null
-                    ? $row_shape->fallback_params[1]
-                    : Type::getMixed();
+        $value_type = $columns['value']['type'] ?? Type::getMixed();
+        $is_non_empty = $array && $columns && ArrayType::isNonEmpty($array) && !$columns['value']['may_be_missing'];
+
+        if ($index_column->isNull()) {
+            return $is_non_empty ? Type::getNonEmptyList($value_type) : Type::getList($value_type);
+        }
+
+        $key_type = $columns
+            ? self::getKeyType($statements_source, $code_location, $columns['value'], $columns['index'])
+            : Type::getArrayKey();
+
+        if ($key_type->isNever()) {
+            return Type::getNever();
+        }
+
+        return new Union([
+            $is_non_empty ? new TNonEmptyArray([$key_type, $value_type]) : new TArray([$key_type, $value_type]),
+        ]);
+    }
+
+    /**
+     * The shape of the result for a shape of rows, or null if the keys it would have aren't known
+     *
+     * @param non-empty-array<int|string, Union> $rows
+     */
+    private static function getShapeOfColumn(
+        StatementsAnalyzer $statements_source,
+        Context $context,
+        CodeLocation $code_location,
+        array $rows,
+        Union $value_column,
+        Union $index_column,
+    ): ?Union {
+        $properties = [];
+        $class_strings = [];
+        $is_list = true;
+        $had_possibly_undefined = false;
+
+        // This incorrectly assumes that the array is sorted, may be problematic
+        // Will be fixed when order is enforced
+        foreach ($rows as $row_type) {
+            ['value' => $value, 'index' => $index] = self::readRow(
+                $statements_source,
+                $context,
+                $code_location,
+                $row_type,
+                $value_column,
+                $index_column,
+            );
+
+            if ($value['type'] === null) {
+                continue;
             }
 
-            if ((null !== $key_column_name) && isset($row_shape->properties[$key_column_name])) {
-                $key_column_type = $row_shape->properties[$key_column_name];
-                $codebase = $statements_source->getCodebase();
-                $invalid_key_types = self::getTypesThatCannotBeKeys($codebase, $key_column_type);
+            if (!$value['is_listed']) {
+                return null;
+            }
 
-                // array_column() skips the rows without the value column before it reads their index
-                if ($value_column_name_is_null) {
-                    $rows_may_be_skipped = false;
-                    $rows_are_all_skipped = false;
-                } elseif (null !== $value_column_name && isset($row_shape->properties[$value_column_name])) {
-                    $rows_may_be_skipped = $row_shape->properties[$value_column_name]->possibly_undefined;
-                    $rows_are_all_skipped = false;
-                } else {
-                    $rows_may_be_skipped = true;
-                    $rows_are_all_skipped = null !== $value_column_name && $row_shape->fallback_params === null;
+            if ($index_column->isNull()) {
+                // after a skipped row, the following values may move to a lower offset
+                if ($had_possibly_undefined) {
+                    return null;
                 }
 
-                if ($invalid_key_types !== [] && !$rows_are_all_skipped) {
-                    // a row without the index column is appended
-                    $all_invalid = !$rows_may_be_skipped
-                        && !$key_column_type->possibly_undefined
-                        && count($invalid_key_types) === count($key_column_type->getAtomicTypes());
-
-                    IssueBuffer::maybeAdd(
-                        $all_invalid
-                            ? new InvalidArgument(
-                                'The index column has the type ' . $key_column_type->getId()
-                                . ', which cannot be an array key',
-                                $code_location,
-                                'array_column',
-                            )
-                            : new PossiblyInvalidArgument(
-                                'The index column has the type ' . $key_column_type->getId()
-                                . ', which may not be an array key',
-                                $code_location,
-                                'array_column',
-                            ),
-                        $statements_source->getSuppressedIssues(),
-                    );
-
-                    if ($all_invalid && $codebase->analysis_php_version_id >= 8_00_00) {
-                        return Type::getNever();
-                    }
-                }
-
-                $result_key_type = self::castToArrayKey($codebase, $key_column_type);
-
+                $key = count($properties);
+            } else {
                 // a row without the index column is appended under the next int key
-                if ($key_column_type->possibly_undefined) {
-                    $result_key_type = Type::combineUnionTypes($result_key_type, Type::getInt());
+                if ($index['type'] === null || $index['may_be_missing']) {
+                    return null;
                 }
+
+                $keys = self::getColumnNames($index['type']);
+
+                if (count($keys) !== 1) {
+                    return null;
+                }
+
+                $key = $keys[0];
+
+                if ($index['type']->getSingleAtomic() instanceof TLiteralClassString) {
+                    $class_strings[(string) $key] = true;
+                }
+
+                $is_list = $is_list && !$had_possibly_undefined && $key === count($properties);
+            }
+
+            $value_type = $value['type'];
+            // array_column() skips a missing row, and a row without the value column
+            $possibly_undefined = $row_type->possibly_undefined || $value['may_be_missing'];
+            $had_possibly_undefined = $had_possibly_undefined || $possibly_undefined;
+
+            if ($possibly_undefined && isset($properties[$key])) {
+                // an earlier row's value stays under this key when this row is skipped
+                $value_type = Type::combineUnionTypes($properties[$key], $value_type);
+                $possibly_undefined = $properties[$key]->possibly_undefined;
+            }
+
+            $properties[$key] = $value_type->setPossiblyUndefined($possibly_undefined);
+        }
+
+        return $properties !== []
+            ? new Union([TKeyedArray::make($properties, $class_strings ?: null, null, $is_list)])
+            : Type::getEmptyArray();
+    }
+
+    /**
+     * What array_column() reads of a row that may be of several types. The index column is that of the rows that have
+     * the value column, if any, as array_column() skips the others.
+     *
+     * @return array{value: Column, index: Column}
+     */
+    private static function readRow(
+        StatementsAnalyzer $statements_source,
+        Context $context,
+        CodeLocation $code_location,
+        Union $row_type,
+        Union $value_column,
+        Union $index_column,
+    ): array {
+        $whole_row = $value_column->isNull();
+        $values = [];
+        $indexes = [];
+        $indexes_of_skipped_rows = [];
+        $rows = ArrayAnalyzer::getUnpackedType($statements_source->getCodebase(), $row_type)->getAtomicTypes();
+
+        foreach ($rows as $row) {
+            $row_shape = self::getRowShape($row, $statements_source, $context, $code_location);
+            $value = $whole_row
+                ? ['type' => $row_type->setPossiblyUndefined(false), 'may_be_missing' => false, 'is_listed' => true]
+                : self::readColumn($row_shape, $value_column);
+            $index = self::readColumn($row_shape, $index_column);
+            $values[] = $value;
+
+            if ($value['type'] !== null) {
+                $indexes[] = $index;
+            } else {
+                $indexes_of_skipped_rows[] = $index;
             }
         }
 
-        // a column of a row typed as a generic array is one of its values
-        if ($row_shape instanceof TArray && $second_arg_type && self::isNeverNull($second_arg_type)) {
-            $result_element_type = $row_shape->type_params[1];
+        return [
+            'value' => $whole_row ? $values[0] : self::combineColumns($values),
+            'index' => self::combineColumns($indexes ?: $indexes_of_skipped_rows),
+        ];
+    }
+
+    /**
+     * @param TArray|TKeyedArray|null $row_shape null if nothing is known of the row
+     * @return Column
+     * @psalm-capabilities read-props|write-this-props
+     */
+    private static function readColumn(?Atomic $row_shape, Union $column): array
+    {
+        // a null column takes the whole row, even one without columns
+        if ($row_shape === null || !self::isNeverNull($column)) {
+            return ['type' => Type::getMixed(), 'may_be_missing' => true, 'is_listed' => false];
         }
 
-        if ($third_arg_type && !$key_column_name_is_null) {
-            $type = $have_at_least_one_res ?
-                new TNonEmptyArray([$result_key_type, $result_element_type ?? Type::getMixed()])
-                : new TArray([$result_key_type, $result_element_type ?? Type::getMixed()]);
-        } else {
-            $type = $have_at_least_one_res ?
-                Type::getNonEmptyListAtomic($result_element_type ?? Type::getMixed())
-                : Type::getListAtomic($result_element_type ?? Type::getMixed());
+        if ($row_shape instanceof TArray) {
+            return $row_shape->isEmptyArray()
+                ? ['type' => null, 'may_be_missing' => true, 'is_listed' => true]
+                : ['type' => $row_shape->type_params[1], 'may_be_missing' => true, 'is_listed' => false];
         }
 
-        return new Union([$type]);
+        $names = self::getColumnNames($column);
+
+        if ($names === []) {
+            return [
+                'type' => $row_shape->getValueTypeOfUnknownKey()->setPossiblyUndefined(false),
+                'may_be_missing' => true,
+                'is_listed' => false,
+            ];
+        }
+
+        $columns = [];
+
+        foreach ($names as $name) {
+            $type = $row_shape->properties[$name] ?? null;
+            $is_listed = $type !== null || $row_shape->fallback_params === null;
+
+            $columns[] = [
+                // a column the shape doesn't list is one of the other items of an unsealed shape
+                'type' => $is_listed ? $type?->setPossiblyUndefined(false) : $row_shape->fallback_params[1] ?? null,
+                'may_be_missing' => $type->possibly_undefined ?? true,
+                'is_listed' => $is_listed,
+            ];
+        }
+
+        return self::combineColumns($columns);
+    }
+
+    /**
+     * @param list<Column> $columns
+     * @return Column
+     * @psalm-capabilities read-props|write-this-props
+     */
+    private static function combineColumns(array $columns): array
+    {
+        $type = null;
+
+        foreach ($columns as $column) {
+            if ($column['type'] !== null) {
+                $type = Type::combineUnionTypes($type, $column['type'], allow_mixed_union: false);
+            }
+        }
+
+        return [
+            'type' => $type,
+            'may_be_missing' => array_any($columns, static fn(array $column): bool => $column['may_be_missing']),
+            'is_listed' => array_all($columns, static fn(array $column): bool => $column['is_listed']),
+        ];
+    }
+
+    /**
+     * The names a column may have, or none if they aren't all known
+     *
+     * @return list<int|string>
+     * @psalm-pure
+     */
+    private static function getColumnNames(Union $column): array
+    {
+        $names = [];
+
+        foreach ($column->getAtomicTypes() as $atomic) {
+            if (!$atomic instanceof TLiteralInt && !$atomic instanceof TLiteralString) {
+                return [];
+            }
+
+            $names[] = $atomic->value;
+        }
+
+        return $names;
+    }
+
+    /**
+     * The type of the keys made of an index column, after reporting what can't be a key: never if no row has a
+     * valid one
+     *
+     * @param Column $value
+     * @param Column $index
+     */
+    private static function getKeyType(
+        StatementsAnalyzer $statements_source,
+        CodeLocation $code_location,
+        array $value,
+        array $index,
+    ): Union {
+        $index_type = $index['type'];
+
+        if ($index_type === null || !$index['is_listed']) {
+            return Type::getArrayKey();
+        }
+
+        $codebase = $statements_source->getCodebase();
+        $key_types = [];
+        $has_invalid_type = false;
+
+        foreach ($index_type->getAtomicTypes() as $atomic_type) {
+            $cast_types = self::castToArrayKeys($codebase, $atomic_type);
+            $has_invalid_type = $has_invalid_type || $cast_types === [];
+            $key_types = [...$key_types, ...$cast_types];
+        }
+
+        // the index of a row without the value column is not read
+        if ($has_invalid_type && $value['type'] !== null) {
+            // a row without the index column is appended
+            $all_invalid = !$value['may_be_missing'] && !$index['may_be_missing'] && $key_types === [];
+
+            IssueBuffer::maybeAdd(
+                $all_invalid
+                    ? new InvalidArgument(
+                        'The index column has the type ' . $index_type->getId() . ', which cannot be an array key',
+                        $code_location,
+                        'array_column',
+                    )
+                    : new PossiblyInvalidArgument(
+                        'The index column has the type ' . $index_type->getId() . ', which may not be an array key',
+                        $code_location,
+                        'array_column',
+                    ),
+                $statements_source->getSuppressedIssues(),
+            );
+
+            if ($all_invalid && $codebase->analysis_php_version_id >= 8_00_00) {
+                return Type::getNever();
+            }
+        }
+
+        if ($key_types === []) {
+            return Type::getArrayKey();
+        }
+
+        // a row without the index column is appended under the next int key
+        if ($index['may_be_missing']) {
+            $key_types[] = new TInt();
+        }
+
+        return ArrayAnalyzer::castArrayKeyType(TypeCombiner::combine($key_types));
     }
 
     /**
@@ -379,181 +449,146 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
     }
 
     /**
-     * The parts of the index column type that array_column() throws a TypeError for: arrays, and objects that
-     * aren't cast to a string
+     * The keys array_column() sets for a value of the index column: null, bools, floats and, before PHP 8, objects
+     * with a __toString() are cast to the array key they stand for. None for what it throws a TypeError for: arrays,
+     * and the other objects.
      *
      * @return list<Atomic>
      */
-    private static function getTypesThatCannotBeKeys(Codebase $codebase, Union $key_type): array
+    private static function castToArrayKeys(Codebase $codebase, Atomic $type): array
     {
-        $invalid = [];
-
-        foreach ($key_type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TArray
-                || $atomic_type instanceof TKeyedArray
-                || ($atomic_type instanceof TNamedObject && !self::isCastToAString($codebase, $atomic_type))
-            ) {
-                $invalid[] = $atomic_type;
-            }
+        if ($type instanceof TArray || $type instanceof TKeyedArray) {
+            return [];
         }
 
-        return $invalid;
+        if ($type instanceof TNamedObject) {
+            return $codebase->analysis_php_version_id < 8_00_00
+                && $codebase->classOrInterfaceExists($type->value)
+                && $codebase->methodExists(new MethodIdentifier($type->value, '__tostring'))
+                    ? [new TString()]
+                    : [];
+        }
+
+        if ($type instanceof TNull) {
+            return [Type::getAtomicStringFromLiteral('')];
+        }
+
+        if ($type instanceof TInt
+            || $type instanceof TString
+            || $type instanceof TArrayKey
+            || $type instanceof TTemplateParam
+        ) {
+            return [$type];
+        }
+
+        return ArrayFetchAnalyzer::getOffsetCastTypes($type);
     }
 
     /**
-     * Before PHP 8, an object with a __toString() in the index column is cast to a string; since then it is a
-     * TypeError, like any other object
-     */
-    private static function isCastToAString(Codebase $codebase, TNamedObject $object): bool
-    {
-        return $codebase->analysis_php_version_id < 8_00_00
-            && $codebase->classOrInterfaceExists($object->value)
-            && $codebase->methodExists(new MethodIdentifier($object->value, '__tostring'));
-    }
-
-    /**
-     * The type of the key array_column() sets for a value: null, bools, floats and, before PHP 8, objects with a
-     * __toString() are cast to the array key they stand for. What can't be a key is left out (see
-     * getTypesThatCannotBeKeys()), and a type that is nothing but that is an array key.
-     */
-    private static function castToArrayKey(Codebase $codebase, Union $key_type): Union
-    {
-        $atomic_types = [];
-
-        foreach ($key_type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TNull) {
-                $atomic_types[] = Type::getAtomicStringFromLiteral('');
-            } elseif ($atomic_type instanceof TFalse) {
-                $atomic_types[] = new TLiteralInt(0);
-            } elseif ($atomic_type instanceof TTrue) {
-                $atomic_types[] = new TLiteralInt(1);
-            } elseif ($atomic_type instanceof TBool) {
-                $atomic_types[] = new TLiteralInt(0);
-                $atomic_types[] = new TLiteralInt(1);
-            } elseif ($atomic_type instanceof TFloat) {
-                $atomic_types[] = new TInt();
-            } elseif ($atomic_type instanceof TInt
-                || $atomic_type instanceof TString
-                || $atomic_type instanceof TArrayKey
-                || $atomic_type instanceof TTemplateParam
-            ) {
-                $atomic_types[] = $atomic_type;
-            } elseif ($atomic_type instanceof TNamedObject && self::isCastToAString($codebase, $atomic_type)) {
-                $atomic_types[] = new TString();
-            } elseif ($atomic_type instanceof TArray
-                || $atomic_type instanceof TKeyedArray
-                || $atomic_type instanceof TNamedObject
-            ) {
-                continue;
-            } else {
-                $atomic_types[] = new TArrayKey();
-            }
-        }
-
-        if ($atomic_types === []) {
-            return Type::getArrayKey();
-        }
-
-        return ArrayAnalyzer::castArrayKeyType(TypeCombiner::combine($atomic_types));
-    }
-
-    /**
-     * @return TArray|TKeyedArray|TClassStringMap|null
+     * The columns of a row, or null if nothing is known of them
+     *
+     * @return TArray|TKeyedArray|null
      */
     private static function getRowShape(
-        ?Union $row_type,
-        SourceAnalyzer $statements_source,
+        Atomic $row,
+        StatementsAnalyzer $statements_source,
         Context $context,
         CodeLocation $code_location,
     ): ?Atomic {
-        if ($row_type && $row_type->isSingleAtomic()) {
-            if ($row_type->hasArray()) {
-                return $row_type->getArray();
-            } elseif ($row_type->hasObjectType()) {
-                $row_shape = GetObjectVarsReturnTypeProvider::getGetObjectVarsReturnType(
-                    $row_type,
-                    $statements_source,
-                    $context,
-                    $code_location,
-                );
-
-                // array_column() also reads the columns that __isset() says are set
-                $object_type = $row_type->getSingleAtomic();
-                if ($object_type instanceof TNamedObject
-                    && $statements_source->getCodebase()->methodExists(
-                        new MethodIdentifier($object_type->value, '__isset'),
-                    )
-                ) {
-                    if ($row_shape instanceof TKeyedArray) {
-                        return TKeyedArray::make(
-                            $row_shape->properties,
-                            null,
-                            [Type::getString(), Type::getMixed()],
-                        );
-                    }
-
-                    return new TArray([Type::getString(), Type::getMixed()]);
-                }
-
-                return $row_shape;
-            }
+        if ($row instanceof TArray || $row instanceof TKeyedArray) {
+            return $row;
         }
-        return null;
+
+        if (!$row instanceof TObject && !$row instanceof TNamedObject) {
+            // a row that is neither an array nor an object has no columns
+            return AtomicKind::isNeverArray($row) ? Type::getEmptyArrayAtomic() : null;
+        }
+
+        $row_shape = GetObjectVarsReturnTypeProvider::getGetObjectVarsReturnType(
+            new Union([$row]),
+            $statements_source,
+            $context,
+            $code_location,
+        );
+
+        if (!self::mayHaveOtherColumns($statements_source->getCodebase(), $row)) {
+            return $row_shape;
+        }
+
+        return $row_shape instanceof TKeyedArray
+            ? TKeyedArray::make($row_shape->properties, null, [Type::getString(), Type::getMixed()])
+            : new TArray([Type::getString(), Type::getMixed()]);
     }
 
     /**
-     * @param list<int|string|null> $column_names
+     * Whether an object may have columns that its type doesn't declare: those that __isset() says are set, dynamic
+     * properties, and those of the classes that `object{id: int}` or an interface stand for
+     */
+    private static function mayHaveOtherColumns(Codebase $codebase, TObject|TNamedObject $row): bool
+    {
+        if (!$row instanceof TNamedObject) {
+            return $row instanceof TObjectWithProperties;
+        }
+
+        $storage = $codebase->classlikes->getStorageFor($row->value);
+
+        return $storage === null
+            || $storage->is_interface
+            || isset($storage->parent_classes['stdclass'])
+            || $storage->hasAttributeIncludingParents('AllowDynamicProperties', $codebase)
+            || $codebase->methodExists(new MethodIdentifier($row->value, '__isset'));
+    }
+
+    /**
+     * @param list<int|string> $column_names
      */
     private static function addColumnPropertyReferences(
         StatementsAnalyzer $statements_source,
         Context $context,
         CodeLocation $code_location,
-        Union $array_type,
+        Union $row_type,
         array $column_names,
     ): void {
+        $column_names = array_filter($column_names, is_string(...));
+
+        if ($column_names === []) {
+            return;
+        }
+
         $codebase = $statements_source->getCodebase();
 
-        foreach ($array_type->getAtomicTypes() as $array_atomic) {
-            if ($array_atomic instanceof TArray) {
-                $row_types = $array_atomic->type_params[1]->getAtomicTypes();
-            } elseif ($array_atomic instanceof TKeyedArray) {
-                $row_types = $array_atomic->getGenericValueType()->getAtomicTypes();
-            } else {
+        foreach (ArrayAnalyzer::getUnpackedType($codebase, $row_type)->getAtomicTypes() as $row_atomic) {
+            if (!$row_atomic instanceof TNamedObject
+                || !$codebase->classOrInterfaceExists($row_atomic->value)
+            ) {
                 continue;
             }
 
-            foreach ($row_types as $row_atomic) {
-                if (!$row_atomic instanceof TNamedObject
-                    || !$codebase->classOrInterfaceExists($row_atomic->value)
+            $declaring_property_ids = $codebase->classlike_storage_provider->get($row_atomic->value)
+                ->declaring_property_ids;
+
+            foreach ($column_names as $column_name) {
+                $property_id = $row_atomic->value . '::$' . $column_name;
+
+                // array_column() reads the properties of an object that are visible where it is called
+                if (isset($declaring_property_ids[$column_name])
+                    && ClassLikeAnalyzer::checkPropertyVisibility(
+                        $property_id,
+                        $context,
+                        $statements_source,
+                        $code_location,
+                        $statements_source->getSuppressedIssues(),
+                        false,
+                    ) === true
                 ) {
-                    continue;
-                }
-
-                $declaring_property_ids = $codebase->classlike_storage_provider->get($row_atomic->value)
-                    ->declaring_property_ids;
-
-                foreach ($column_names as $column_name) {
-                    // array_column() reads the properties of an object that are visible where it is called
-                    if (is_string($column_name)
-                        && isset($declaring_property_ids[$column_name])
-                        && ClassLikeAnalyzer::checkPropertyVisibility(
-                            $row_atomic->value . '::$' . $column_name,
-                            $context,
-                            $statements_source,
-                            $code_location,
-                            $statements_source->getSuppressedIssues(),
-                            false,
-                        ) === true
-                    ) {
-                        $codebase->properties->propertyExists(
-                            $codebase,
-                            $row_atomic->value . '::$' . $column_name,
-                            true,
-                            $statements_source,
-                            $context,
-                            $code_location,
-                        );
-                    }
+                    $codebase->properties->propertyExists(
+                        $codebase,
+                        $property_id,
+                        true,
+                        $statements_source,
+                        $context,
+                        $code_location,
+                    );
                 }
             }
         }
