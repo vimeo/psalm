@@ -33,6 +33,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\EmptyAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\EncapsulatedStringAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\EvalAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExitAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
@@ -94,6 +95,7 @@ use Psalm\Type\Union;
 use function array_all;
 use function array_filter;
 use function array_map;
+use function array_values;
 use function count;
 use function in_array;
 use function is_string;
@@ -102,6 +104,8 @@ use function spl_object_id;
 use function str_contains;
 use function strpos;
 use function strtolower;
+
+use const ARRAY_FILTER_USE_KEY;
 
 /**
  * @internal
@@ -238,7 +242,6 @@ final class ExpressionAnalyzer
                 || $stmt instanceof PhpParser\Node\Expr\Instanceof_
                 || $stmt instanceof PhpParser\Node\Expr\FuncCall
                 || (($stmt instanceof PhpParser\Node\Expr\MethodCall
-                        || $stmt instanceof PhpParser\Node\Expr\NullsafeMethodCall
                         || $stmt instanceof PhpParser\Node\Expr\StaticCall)
                     && ($statements_analyzer->node_data->getIfTrueAssertions($stmt) !== null
                         || $statements_analyzer->node_data->getIfFalseAssertions($stmt) !== null)))
@@ -293,7 +296,49 @@ final class ExpressionAnalyzer
             return;
         }
 
+        // a call that asserts nothing about its arguments is asserted truthy itself, which is only a condition
+        $call_id = $stmt instanceof PhpParser\Node\Expr\CallLike
+            ? ExpressionIdentifier::getExtendedVarId($stmt, $context->self, $statements_analyzer)
+            : null;
+
+        if ($call_id !== null) {
+            $anded_assertions = array_values(array_filter(array_map(
+                static function (array $assertions) use ($call_id): array {
+                    unset($assertions[$call_id]);
+
+                    return $assertions;
+                },
+                $anded_assertions,
+            )));
+        }
+
+        self::reportChecksThatAlwaysOrNeverHold($statements_analyzer, $stmt, $context, $anded_assertions);
+    }
+
+    /**
+     * Reconciles the assertions of a check that is not a condition (`return $a instanceof A;`, `is_int($i);`) to report
+     * those that always or never hold, as in an `if`. A variable of type never is where the code can't run, as under
+     * an impossible condition, and is left out
+     *
+     * @param list<array<string, non-empty-list<non-empty-list<Assertion>>>> $anded_assertions
+     */
+    public static function reportChecksThatAlwaysOrNeverHold(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $stmt,
+        Context $context,
+        array $anded_assertions,
+    ): void {
         foreach ($anded_assertions as $assertions) {
+            $assertions = array_filter(
+                $assertions,
+                static fn(string $var_id): bool => !($context->vars_in_scope[$var_id] ?? null)?->isNever(),
+                ARRAY_FILTER_USE_KEY,
+            );
+
+            if ($assertions === []) {
+                continue;
+            }
+
             $changed_var_ids = [];
 
             Reconciler::reconcileKeyedTypes(

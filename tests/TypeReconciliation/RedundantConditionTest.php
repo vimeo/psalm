@@ -35,6 +35,57 @@ final class RedundantConditionTest extends TestCase
      * @return iterable<string, array{string, list<string>}>
      * @psalm-pure
      */
+    public function testCheckOutsideAConditionUnderAnImpossibleConditionIsNotReportedAgain(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class A {}
+
+                /** @param int $x */
+                function f($x): bool {
+                    if (is_string($x)) {
+                        return $x instanceof A;
+                    }
+                    return false;
+                }
+
+                /** @param int $x */
+                function g($x): bool {
+                    if (is_string($x)) {
+                        return in_array($x, [1, 2], true);
+                    }
+                    return false;
+                }
+
+                /** @param int $x */
+                function h($x): void {
+                    if (is_string($x)) {
+                        is_int($x);
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            [
+                'DocblockTypeContradiction 6:25',
+                'DocblockTypeContradiction 14:25',
+                'DocblockTypeContradiction 22:25',
+            ],
+            array_map(
+                static fn(IssueData $issue): string
+                    => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public static function redundantOperandsOfAnAndProvider(): iterable
     {
         $header = '<?php
@@ -3609,6 +3660,40 @@ final class RedundantConditionTest extends TestCase
                     function ofNullable(?I $o): bool {
                         return $o instanceof I;
                     }',
+            ],
+            'callReturningTrueOrFalseOutsideAConditionIsAValue' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function check(int $o): true {
+                        if ($o < 0) {
+                            throw new InvalidArgumentException("negative");
+                        }
+                        return true;
+                    }
+
+                    /** @psalm-pure */
+                    function refuse(int $o): false {
+                        return false;
+                    }
+
+                    function f(int $o): bool {
+                        return check($o);
+                    }
+
+                    function g(int $o): bool {
+                        return refuse($o);
+                    }
+
+                    function h(int $o): array {
+                        check($o);
+                        refuse($o);
+                        $checked = check($o);
+                        $refused = refuse($o);
+                        return [$checked, $refused];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall'],
+                'php_version' => '8.2',
             ],
             'checkOutsideAConditionThatMayHoldIsNotReported' => [
                 'code' => '<?php

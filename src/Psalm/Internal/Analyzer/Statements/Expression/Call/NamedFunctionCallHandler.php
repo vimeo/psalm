@@ -60,11 +60,9 @@ use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
-use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
 use function array_all;
-use function array_map;
 use function array_pop;
 use function array_values;
 use function count;
@@ -394,27 +392,12 @@ final class NamedFunctionCallHandler
                 $codebase,
             );
 
-            $changed_vars = [];
-
-            foreach ($anded_assertions as $assertions) {
-                $referenced_var_ids = array_map(
-                    static fn(array $_): bool => true,
-                    $assertions,
-                );
-
-                Reconciler::reconcileKeyedTypes(
-                    $assertions,
-                    $assertions,
-                    $context->vars_in_scope,
-                    $context->references_in_scope,
-                    $changed_vars,
-                    $referenced_var_ids,
-                    $statements_analyzer,
-                    [],
-                    $context->inside_loop,
-                    new CodeLocation($statements_analyzer, $stmt),
-                );
-            }
+            ExpressionAnalyzer::reportChecksThatAlwaysOrNeverHold(
+                $statements_analyzer,
+                $stmt,
+                $context,
+                $anded_assertions,
+            );
 
             return;
         }
