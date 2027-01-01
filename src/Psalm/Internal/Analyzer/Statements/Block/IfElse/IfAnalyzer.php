@@ -38,6 +38,7 @@ use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_diff;
 use function array_diff_key;
 use function array_filter;
@@ -53,6 +54,9 @@ use function is_int;
 use function spl_object_id;
 use function str_contains;
 use function str_ends_with;
+use function str_starts_with;
+
+use const ARRAY_FILTER_USE_KEY;
 
 /**
  * @internal
@@ -167,17 +171,17 @@ final class IfAnalyzer
             foreach ($reconcilable_if_types as $var_id => $_) {
                 $if_context->vars_possibly_in_scope[$var_id] = true;
             }
-        }
 
-        if ($changed_var_ids !== []) {
-            self::forgetWhatDependsOnReconciledVars(
-                $statements_analyzer,
-                $if_context,
-                $changed_var_ids,
-                $entry_types,
-                $cond_referenced_var_ids,
-                $reconcilable_if_types,
-            );
+            if ($changed_var_ids !== []) {
+                self::forgetWhatDependsOnReconciledVars(
+                    $statements_analyzer,
+                    $if_context,
+                    $changed_var_ids,
+                    $entry_types,
+                    $cond_referenced_var_ids,
+                    $reconcilable_if_types,
+                );
+            }
         }
 
         $narrowed_var_ids = self::forgetWhatDependsOnVarsNarrowedInTheCondition(
@@ -503,7 +507,7 @@ final class IfAnalyzer
      *
      * @param array<string, bool> $reconciled_var_ids
      * @param array<string, Union> $types_before
-     * @param array<string, bool> $cond_referenced_var_ids
+     * @param array<string, mixed> $cond_referenced_var_ids only the keys are read
      * @param array<string, mixed> $asserted_types the types the condition asserted, by variable id
      */
     public static function readAgainWhatDependsOnReconciledVars(
@@ -708,11 +712,21 @@ final class IfAnalyzer
             }
         }
 
-        if ($narrowed_var_ids !== []) {
+        // an array whose shape changed because the condition narrowed one of its offsets keeps its other offsets
+        $forgotten_var_ids = array_filter(
+            $narrowed_var_ids,
+            static fn(string $var_id): bool => !array_any(
+                array_keys($changed_by_condition),
+                static fn(string $changed_var_id): bool => str_starts_with($changed_var_id, $var_id . '['),
+            ),
+            ARRAY_FILTER_USE_KEY,
+        );
+
+        if ($forgotten_var_ids !== []) {
             self::forgetWhatDependsOnReconciledVars(
                 $statements_analyzer,
                 $branch_context,
-                $narrowed_var_ids,
+                $forgotten_var_ids,
                 $pre_condition_types,
                 $cond_referenced_var_ids + $changed_by_condition + $changed_var_ids,
                 [],

@@ -244,8 +244,8 @@ final class AndAnalyzer
                     $types_before_left,
                     // what the left side asserts through a variable (`$set = isset($a[$k]); $set && ...`) is as set
                     // as what it reads
-                    $left_referenced_var_ids + array_fill_keys(array_keys($left_type_assertions), true),
-                    $left_type_assertions,
+                    $left_referenced_var_ids + $left_type_assertions,
+                    [],
                 );
             }
         }

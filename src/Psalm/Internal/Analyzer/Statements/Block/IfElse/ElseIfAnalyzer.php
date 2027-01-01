@@ -255,17 +255,17 @@ final class ElseIfAnalyzer
                     $outer_context->include_location,
                 ),
             );
-        }
 
-        if ($newly_reconciled_var_ids !== []) {
-            IfAnalyzer::forgetWhatDependsOnReconciledVars(
-                $statements_analyzer,
-                $elseif_context,
-                $newly_reconciled_var_ids,
-                $entry_types,
-                $cond_referenced_var_ids,
-                $reconcilable_elseif_types,
-            );
+            if ($newly_reconciled_var_ids !== []) {
+                IfAnalyzer::forgetWhatDependsOnReconciledVars(
+                    $statements_analyzer,
+                    $elseif_context,
+                    $newly_reconciled_var_ids,
+                    $entry_types,
+                    $cond_referenced_var_ids,
+                    $reconcilable_elseif_types,
+                );
+            }
         }
 
         $narrowed_var_ids = IfAnalyzer::forgetWhatDependsOnVarsNarrowedInTheCondition(

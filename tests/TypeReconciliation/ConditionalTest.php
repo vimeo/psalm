@@ -4967,6 +4967,30 @@ final class ConditionalTest extends TestCase
                     '$e===' => 'Data',
                 ],
             ],
+            'offsetNarrowedOnTheLeftOfAnAndKeepsTheOtherOffsetsOfItsArray' => [
+                'code' => '<?php
+                    function inBranch(array $info): string {
+                        if (!is_string($info["a"]["name"])) {
+                            return "";
+                        }
+                        if (!empty($info["v"]["x"]) && !empty($info["v"]["y"])) {
+                            return $info["a"]["name"];
+                        }
+                        return "";
+                    }
+
+                    function afterIf(array $info): string {
+                        if (!is_string($info["a"]["name"])) {
+                            return "";
+                        }
+                        if (!empty($info["v"]["x"]) && !empty($info["v"]["y"])) {
+                            $info["v"]["r"] = 1;
+                        }
+                        return $info["a"]["name"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess'],
+            ],
             'instanceofOnTheLeftOfAnAndNarrowsTheTypeAfterAnIfWhoseElseLeaves' => [
                 'code' => '<?php
                     interface Data {}
