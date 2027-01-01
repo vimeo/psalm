@@ -147,7 +147,7 @@ final class TraitAnalyzer extends ClassLikeAnalyzer
      */
     public function isUsedByAClassRelatedTo(Codebase $codebase, string $fq_class_name): bool
     {
-        foreach (self::getUsers($codebase, $this->getFQCLN()) as $user) {
+        foreach (self::getUsers($this->getFQCLN()) as $user) {
             if (self::areRelatedClasses($codebase, $user, $fq_class_name)) {
                 return true;
             }
@@ -167,7 +167,7 @@ final class TraitAnalyzer extends ClassLikeAnalyzer
         $class_lc = strtolower($fq_class_name);
         $users = [];
 
-        foreach (self::getUsers($codebase, $this->getFQCLN()) as $user_lc => $user) {
+        foreach (self::getUsers($this->getFQCLN()) as $user_lc => $user) {
             $user_storage = $codebase->classlike_storage_provider->get($user_lc);
 
             if ($user_lc !== $class_lc
@@ -214,7 +214,7 @@ final class TraitAnalyzer extends ClassLikeAnalyzer
      * @return array<lowercase-string, string> the classes using the trait, by their lowercase names
      * @psalm-capabilities read-props|read-globals|write-globals
      */
-    public static function getUsers(Codebase $codebase, string $trait): array
+    public static function getUsers(string $trait): array
     {
         ReadRecorder::traitUsers($trait);
 

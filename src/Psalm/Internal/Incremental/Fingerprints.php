@@ -102,7 +102,7 @@ final class Fingerprints
                 return $this->hasher->hash([array_keys($descendants), $storage->has_children]);
 
             case self::TRAIT_USERS:
-                $users = TraitAnalyzer::getUsers($codebase, $name);
+                $users = TraitAnalyzer::getUsers($name);
                 ksort($users);
 
                 return $this->hasher->hash($users);
