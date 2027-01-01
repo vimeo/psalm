@@ -471,6 +471,24 @@ final class TypeAnnotationTest extends TestCase
                 }"];
         }
 
+        yield 'using a refused one and an alias declared again, then imported' => ["
+            /** $valid */
+            final class A {}
+
+            /**
+             * @psalm-type Refused = array{id: int name: string}
+             * @psalm-type Row = array{o?: list<Other>, b: Refused}
+             * @psalm-type Other = array{r?: list<Row>, i: int}
+             */
+            /**
+             * @psalm-import-type Row from A
+             * @psalm-type Other = array{i: int}
+             */
+            /** */
+            final class B {
+                /** @param Row \$a */
+                public function g(\$a): void { $check }
+            }"];
         yield 'refused, then imported directly and through another class' => ["
             /** $refused */
             final class A {}
