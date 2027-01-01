@@ -522,6 +522,9 @@ final class ForeachAnalyzer
         Context $foreach_context,
     ): void {
         $codebase = $statements_analyzer->codebase;
+        $self_class = $foreach_context->self;
+        // in a final class, `static` is that class
+        $is_final = $self_class !== null && $codebase->classlikes->getStorageFor($self_class)?->final === true;
 
         foreach ($var_comments as $var_comment) {
             if (!$var_comment->var_id || !$var_comment->type) {
@@ -531,9 +534,10 @@ final class ForeachAnalyzer
             $comment_type = TypeExpander::expandUnion(
                 $codebase,
                 $var_comment->type,
-                $foreach_context->self,
-                $foreach_context->self,
+                $self_class,
+                $self_class,
                 $statements_analyzer->getParentFQCLN(),
+                final: $is_final,
             );
             $comment_type = TypeParser::narrowIntersectedTemplates($comment_type, $codebase);
 

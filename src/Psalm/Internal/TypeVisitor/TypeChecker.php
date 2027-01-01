@@ -570,6 +570,9 @@ final class TypeChecker extends TypeVisitor
         }
 
         $defining_class = ClassTypeAlias::getTemplateDefiningClass($declaring_storage->name, $atomic->alias_name);
+        // in a final class, `static` is that class
+        $fq_class_name = $this->source->getFQCLN();
+        $is_final = $fq_class_name !== null && $codebase->classlikes->getStorageFor($fq_class_name)?->final === true;
         $given_types = [];
         $i = 0;
 
@@ -582,12 +585,27 @@ final class TypeChecker extends TypeVisitor
             }
 
             $bound = TemplateInferredTypeReplacer::replace($bound, new TemplateResult([], $given_types), $codebase);
-            $given_types[$template_param] = [$defining_class => $type_param];
+            $expanded_type_param = TypeExpander::expandUnion(
+                $codebase,
+                $type_param,
+                $declaring_storage->name,
+                $fq_class_name,
+                null,
+                final: $is_final,
+            );
+            $given_types[$template_param] = [$defining_class => $expanded_type_param];
 
             if (!UnionTypeComparator::isContainedBy(
                 $codebase,
-                TypeExpander::expandUnion($codebase, $type_param, $declaring_storage->name, null, null),
-                TypeExpander::expandUnion($codebase, $bound, $declaring_storage->name, null, null),
+                $expanded_type_param,
+                TypeExpander::expandUnion(
+                    $codebase,
+                    $bound,
+                    $declaring_storage->name,
+                    $declaring_storage->name,
+                    null,
+                    final: $declaring_storage->final,
+                ),
             )) {
                 IssueBuffer::maybeAdd(
                     new InvalidTemplateParam(

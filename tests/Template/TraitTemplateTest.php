@@ -869,6 +869,87 @@ final class TraitTemplateTest extends TestCase
                         }
                     }',
             ],
+            'staticOfAFinalClassNestedInTheTypeArgumentsOfATypeAlias' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {}
+
+                    /** @psalm-type Made<T of Box<Leaf>> = array{made: T} */
+                    final class Leaf
+                    {
+                        /** @param Made<Box<static>> $a */
+                        public function aliasParam(array $a): void
+                        {
+                            echo count($a);
+                        }
+                    }',
+            ],
+            'staticInTheBoundOfATypeAlias' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {}
+
+                    /** @psalm-type Made<T of Box<static>> = array{made: T} */
+                    class Node
+                    {
+                        /** @param Made<Box<static>> $a */
+                        public function aliasParam(array $a): void
+                        {
+                            echo count($a);
+                        }
+                    }
+
+                    /** @psalm-type Made<T of Box<static>> = array{made: T} */
+                    final class Leaf
+                    {
+                        /** @param Made<Box<static>> $a */
+                        public function aliasParam(array $a): void
+                        {
+                            echo count($a);
+                        }
+                    }',
+            ],
+            'staticOfAClassImportingATypeAliasWithATemplateInABound' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {}
+
+                    /** @psalm-type Pair<A, B of Box<A>> = array{a: A, b: B} */
+                    final class Pairs {}
+
+                    /** @psalm-import-type Pair from Pairs */
+                    class Node
+                    {
+                        /** @param Pair<static, Box<static>> $a */
+                        public function aliasParam(array $a): void
+                        {
+                            echo count($a);
+                        }
+                    }',
+            ],
+            'staticOfAFinalClassInTheVarOfAForeach' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {}
+
+                    final class Leaf
+                    {
+                        /** @param Box<static> $a */
+                        public function take(Box $a): void
+                        {
+                            echo $a::class;
+                        }
+
+                        /** @param list<mixed> $items */
+                        public function loop(array $items): void
+                        {
+                            /** @var Box<static> $item */
+                            foreach ($items as $item) {
+                                $this->take($item);
+                            }
+                        }
+                    }',
+            ],
             'staticInTheTypeArgumentsOfAUsedTrait' => [
                 'code' => '<?php
                     class Model {}
@@ -2007,6 +2088,22 @@ final class TraitTemplateTest extends TestCase
                             /** @var LeafFactory<Box<static>> $factory */
                             $factory = new LeafFactory();
                             echo $factory::class;
+                        }
+                    }',
+                'error_message' => 'InvalidTemplateParam',
+            ],
+            'staticOfAClassThatIsNotFinalNestedInTheTypeArgumentsOfATypeAlias' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {}
+
+                    /** @psalm-type Made<T of Box<Leaf>> = array{made: T} */
+                    class Leaf
+                    {
+                        /** @param Made<Box<static>> $a */
+                        public function aliasParam(array $a): void
+                        {
+                            echo count($a);
                         }
                     }',
                 'error_message' => 'InvalidTemplateParam',
