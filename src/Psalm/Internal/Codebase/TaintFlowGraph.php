@@ -68,6 +68,7 @@ use function array_filter;
 use function array_flip;
 use function array_intersect_key;
 use function array_key_exists;
+use function array_key_last;
 use function array_keys;
 use function array_pop;
 use function array_reverse;
@@ -154,6 +155,9 @@ final class TaintFlowGraph extends DataFlowGraph
      * unspecialized base id and specialization key (see DataFlowNode::make()).
      */
     public const SPECIALIZATION_SEPARATOR = ' specialized in ';
+
+    /** The nodes of a body followed for each of its calls (see getFlowsOfCall()) */
+    private const MAX_NODES_OF_CALL = 32;
 
     /**
      * How many closures an argument may go to at most, not counting those known to be given to the call it is in. Past
@@ -4602,24 +4606,52 @@ final class TaintFlowGraph extends DataFlowGraph
             }
         }
 
+        $input_taints = $codebase->getInputTaints();
+        // node id => the taints that may reach it
         $reached = [];
         $queue = [];
 
-        foreach ($this->sources as $id => $_) {
-            $reached[$id] = true;
-            $queue[] = $id;
+        foreach ($this->sources as $id => $row) {
+            $taints = $this->table->getTaints($row);
+            $reached[$id] = $taints | TaintShadows::of($taints);
+            $queue[$id] = true;
         }
 
         /** @var array<string, list<string>> $reverse */
         $reverse = [];
+        /** @var array<string, array<string, array{int, int}>> $transfers */
+        $transfers = [];
+        /** @var array<string, array<string, array{int, int}>|null> $call_flows */
+        $call_flows = [];
+        $walked = [];
 
         while ($queue) {
-            $id = array_pop($queue);
+            $id = array_key_last($queue);
+            unset($queue[$id]);
+            $taints = $reached[$id];
             $next_ids = ($this->forward_edges[$id] ?? []) + ($links[$id] ?? []);
             [$unspecialized_id, $specialization_key] = self::splitSpecializedId($id);
 
             if ($specialization_key !== null) {
-                $next_ids[$unspecialized_id] = true;
+                // what a call returns goes on from it, not into the body again
+                if (isset($this->forward_edges[$id]) && !DataFlowNode::isGivenToBody($unspecialized_id)) {
+                    $call_flows[$unspecialized_id] ??= [];
+                } elseif (!array_key_exists($unspecialized_id, $call_flows)) {
+                    $call_flows[$unspecialized_id] = $this->getFlowsOfCall($unspecialized_id, $links);
+                }
+
+                if ($call_flows[$unspecialized_id] === null) {
+                    $next_ids[$unspecialized_id] = true;
+                } else {
+                    foreach ($call_flows[$unspecialized_id] as $exit_id => $transfer) {
+                        $exit_id = $this->specializations[$exit_id][$specialization_key] ?? null;
+
+                        if ($exit_id !== null && !isset($next_ids[$exit_id])) {
+                            $next_ids[$exit_id] = true;
+                            $transfers[$id][$exit_id] = $transfer;
+                        }
+                    }
+                }
             } else {
                 foreach ($this->specializations[$id] ?? [] as $specialized_id) {
                     // a call doesn't take what the others give the parameter
@@ -4642,30 +4674,58 @@ final class TaintFlowGraph extends DataFlowGraph
                 }
             }
 
-            foreach ($next_ids as $next_id => $_) {
-                $reverse[$next_id][] = $id;
+            foreach ($next_ids as $next_id => $path) {
+                if (!isset($walked[$id])) {
+                    $reverse[$next_id][] = $id;
+                }
 
-                if (!isset($reached[$next_id])) {
-                    $reached[$next_id] = true;
-                    $queue[] = $next_id;
+                [$kept, $added] = $transfers[$id][$next_id]
+                    ?? ($path instanceof Path ? self::getTransfer($path) : [TaintKind::ALL, 0]);
+
+                // a flow of secrets doesn't become user input (see TaintFlowResolution::walkEdges())
+                if (($taints & ($input_taints | TaintKind::ENCODED_INPUT)) === 0) {
+                    $added &= ~($input_taints | TaintShadows::of($input_taints));
+                }
+
+                $next_taints = ($taints & $kept) | $added;
+                $known_taints = $reached[$next_id] ?? 0;
+
+                if (($next_taints & ~$known_taints) !== 0) {
+                    $reached[$next_id] = $known_taints | $next_taints;
+                    $queue[$next_id] = true;
                 }
             }
+
+            $walked[$id] = true;
         }
 
+        // node id => the taints that may reach a sink from it
         $on_flows = [];
 
-        foreach ($this->sinks as $id => $_) {
-            if (isset($reached[$id])) {
-                $on_flows[$id] = true;
-                $queue[] = $id;
+        foreach ($this->sinks as $id => $row) {
+            $taints = $this->table->getTaints($row) & ($reached[$id] ?? 0) & ~TaintShadows::INTERNAL;
+
+            if ($taints !== 0) {
+                $on_flows[$id] = $taints;
+                $queue[$id] = true;
             }
         }
 
         while ($queue) {
-            foreach ($reverse[array_pop($queue)] ?? [] as $id) {
-                if (!isset($on_flows[$id])) {
-                    $on_flows[$id] = true;
-                    $queue[] = $id;
+            $id = array_key_last($queue);
+            unset($queue[$id]);
+
+            foreach ($reverse[$id] ?? [] as $from_id) {
+                $path = $this->forward_edges[$from_id][$id] ?? null;
+                [$kept, $added] = $transfers[$from_id][$id]
+                    ?? ($path !== null ? self::getTransfer($path) : [TaintKind::ALL, 0]);
+                $taints = $reached[$from_id]
+                    & (($added & $on_flows[$id]) !== 0 ? TaintKind::ALL : $on_flows[$id] & $kept);
+                $known_taints = $on_flows[$from_id] ?? 0;
+
+                if (($taints & ~$known_taints) !== 0) {
+                    $on_flows[$from_id] = $known_taints | $taints;
+                    $queue[$from_id] = true;
                 }
             }
         }
@@ -4694,6 +4754,73 @@ final class TaintFlowGraph extends DataFlowGraph
         }
 
         return [$methods, $classes, $members];
+    }
+
+    /**
+     * The taints a flow keeps through $path, and those it may have past it whatever it had
+     *
+     * @return array{int, int}
+     * @psalm-pure
+     */
+    private static function getTransfer(Path $path): array
+    {
+        $decoded_taints = DataFlowGraph::DECODED_TAINTS[$path->type] ?? 0;
+        $added_taints = $path->added_taints | TaintShadows::restore($path->restored_taints) | $decoded_taints;
+
+        if ($decoded_taints !== 0) {
+            $added_taints |= TaintShadows::of($decoded_taints) | TaintKind::ENCODED_INPUT;
+        }
+
+        return [~$path->removed_taints, $added_taints & ~$path->removed_taints];
+    }
+
+    /**
+     * What goes through the body of a function-like from its parameter $param_id, the same for all its calls
+     * specialized: each exit, with the taints kept and added (see getTransfer()). Null if it isn't known without the
+     * flows of the other calls, or the body is too large: most are those of builtins.
+     *
+     * @param array<string, array<string, true>> $links see findSharedBodiesOnFlows()
+     * @return array<string, array{int, int}>|null
+     * @psalm-mutation-free
+     */
+    private function getFlowsOfCall(string $param_id, array $links): ?array
+    {
+        $flows = [$param_id => [TaintKind::ALL, 0]];
+        $queue = [$param_id];
+        $exits = [];
+
+        while ($queue) {
+            $id = array_pop($queue);
+            [$kept, $added] = $flows[$id];
+
+            if (count($flows) > self::MAX_NODES_OF_CALL
+                || isset($this->sinks[$id])
+                || isset($this->shared_state[$id])
+                || isset($this->closures[$id])
+                || isset($links[$id])
+                || str_contains($id, self::SPECIALIZATION_SEPARATOR)
+                || DataFlowNode::isPropertyOrGlobal($id)
+            ) {
+                return null;
+            }
+
+            if ($id !== $param_id && isset($this->specializations[$id])) {
+                $exits[$id] = $flows[$id];
+            }
+
+            foreach ($this->forward_edges[$id] ?? [] as $next_id => $path) {
+                [$path_kept, $path_added] = self::getTransfer($path);
+                [$known_kept, $known_added] = $flows[$next_id] ?? [0, 0];
+                $flow = [$known_kept | ($kept & $path_kept), $known_added | ($added & $path_kept) | $path_added];
+
+                if (!isset($flows[$next_id]) || $flow !== [$known_kept, $known_added]) {
+                    $flows[$next_id] = $flow;
+                    $queue[] = $next_id;
+                }
+            }
+        }
+
+        return $exits;
     }
 
     /**
