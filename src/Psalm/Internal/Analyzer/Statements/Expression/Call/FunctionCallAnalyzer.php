@@ -806,6 +806,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $stmt_type = Type::getClosure();
             }
 
+            // the closure calls the value it is made from, as that value itself
+            if ($input_type !== null && $input_type->parent_nodes !== []) {
+                $stmt_type = $stmt_type->setParentNodes($input_type->parent_nodes);
+            }
+
             $statements_analyzer->node_data->setType($real_stmt, $stmt_type);
 
             return true;

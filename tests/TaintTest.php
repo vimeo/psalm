@@ -12077,6 +12077,17 @@ final class TaintTest extends TestCase
                     echo (string) $length;',
                 'php_version' => '8.1',
             ],
+            'firstClassCallableMadeFromACallableParamGivenAnUntaintedClosure' => [
+                'code' => '<?php
+                    /** @param callable(string): string $e */
+                    function show(callable $e): void {
+                        $h = $e(...);
+                        echo $h((string) $_GET["a"]);
+                    }
+
+                    show(fn(string $_s): string => "literal");',
+                'php_version' => '8.1',
+            ],
             'arrayMapOfAFirstClassCallableOfABuiltinEscapes' => [
                 'code' => '<?php // --taint-analysis
                     /** @return list<string> */
@@ -28131,6 +28142,30 @@ final class TaintTest extends TestCase
 
                     f(static fn(string $_s): string => (string) $_GET["a"], 0);',
                 'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'returnOfACallableParamThroughAFirstClassCallableMadeFromIt' => [
+                'code' => '<?php
+                    /** @param callable(string): string $e */
+                    function show(callable $e): void {
+                        $h = $e(...);
+                        echo $h("x");
+                    }
+
+                    show(fn(string $s): string => $s . (string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'argumentOfAFirstClassCallableMadeFromACallableParam' => [
+                'code' => '<?php
+                    /** @param callable(string): string $e */
+                    function run(callable $e): void {
+                        $h = $e(...);
+                        $h((string) $_GET["q"]);
+                    }
+
+                    run(fn(string $s): string => (string) shell_exec($s));',
+                'error_message' => 'TaintedShell',
                 'php_version' => '8.1',
             ],
             'taintAssignedInAnEndlessLoopOfABranchWhenAnElseifAssignsTheVariable' => [
