@@ -156,6 +156,7 @@ final class ConstantTest extends TestCase
             'ODBC_TYPE' => 'non-empty-string',
             'PASSWORD_ARGON2_PROVIDER' => 'non-empty-string',
             'PCRE_VERSION' => 'non-empty-string',
+            'PHP_SAPI' => 'non-empty-string',
             'PHP_SHLIB_SUFFIX' => 'non-empty-string',
             'READLINE_LIB' => 'non-empty-string',
             'SODIUM_LIBRARY_VERSION' => 'non-empty-string',
