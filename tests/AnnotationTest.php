@@ -1465,6 +1465,36 @@ final class AnnotationTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedFunctionCall'],
             ],
+            'numberAndCallbackInAUnionWithObject' => [
+                'code' => '<?php
+                    /**
+                     * @param number|object $a
+                     * @param object|callback|null $b
+                     * @param Integer|object $c
+                     */
+                    function f($a, $b, $c): void {
+                        /** @psalm-check-type-exact $a = float|int|object */
+                        /** @psalm-check-type-exact $b = callable|null|object */
+                        /** @psalm-check-type-exact $c = int|object */
+                        echo gettype($a), gettype($b), gettype($c);
+                    }
+
+                    f(1.5, "strlen", 1);
+                    f(new stdClass(), null, new stdClass());',
+            ],
+            'classNamedNumberInAUnionWithObject' => [
+                'code' => '<?php
+                    final class Number {}
+
+                    /** @param Number|object $a */
+                    function f($a): void {
+                        /** @psalm-check-type-exact $a = object */
+                        echo get_class($a);
+                    }
+
+                    f(new Number());
+                    f(new stdClass());',
+            ],
             'numberAndCallbackNextToTheNativeTypes' => [
                 'code' => '<?php
                     /**
