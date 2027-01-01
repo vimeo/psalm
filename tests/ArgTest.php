@@ -4192,6 +4192,72 @@ final class ArgTest extends TestCase
                     }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:32 - Tried to unpack non-iterable',
             ],
+            'unpackIterableWhoseKeyTypeIsUnknown' => [
+                'code' => '<?php
+                    function joinAll(string ...$args): string {
+                        return implode(",", $args);
+                    }
+
+                    /** @param iterable<string> $strings */
+                    function a(iterable $strings): string {
+                        return joinAll(...$strings);
+                    }',
+                'error_message' => 'MixedArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:43 - Method joinAll called with unpacked iterable iterable<mixed, string> with keys of an unknown type (must be int|string',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'unpackGeneratorWhoseKeyTypeIsUnknown' => [
+                'code' => '<?php
+                    function joinAll(string ...$args): string {
+                        return implode(",", $args);
+                    }
+
+                    /** @param Generator<string> $strings */
+                    function b(Generator $strings): string {
+                        return joinAll(...$strings);
+                    }',
+                'error_message' => 'MixedArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:43 - Method joinAll called with unpacked iterable Generator<mixed, string, mixed, mixed> with keys of an unknown type (must be int|string',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'unpackIterableWhoseKeyTypeIsUnknownBeforePhp8' => [
+                'code' => '<?php
+                    function joinAll(string ...$args): string {
+                        return implode(",", $args);
+                    }
+
+                    /** @param iterable<string> $strings */
+                    function a(iterable $strings): string {
+                        return joinAll(...$strings);
+                    }',
+                'error_message' => 'MixedArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:43 - Method joinAll called with unpacked iterable iterable<mixed, string> with keys of an unknown type (must be int',
+                'error_levels' => [],
+                'php_version' => '7.4',
+            ],
+            'unpackUnionOfAnIterableWithInvalidKeysAndAGeneratorWithUnknownKeys' => [
+                'code' => '<?php
+                    function joinAll(string ...$args): string {
+                        return implode(",", $args);
+                    }
+
+                    /** @param iterable<object, string>|Generator<string> $strings */
+                    function a(iterable $strings): string {
+                        return joinAll(...$strings);
+                    }',
+                'error_message' => 'PossiblyInvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:43 - Method joinAll called with unpacked iterable',
+            ],
+            'unpackIterableWhoseKeysCannotBeArrayKeys' => [
+                'code' => '<?php
+                    function joinAll(string ...$args): string {
+                        return implode(",", $args);
+                    }
+
+                    /** @param iterable<object, string> $strings */
+                    function a(iterable $strings): string {
+                        return joinAll(...$strings);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:43 - Method joinAll called with unpacked iterable iterable<object, string> with invalid key',
+            ],
             'unpackTemplateBoundToAnArrayOfAnotherType' => [
                 'code' => '<?php
                     function foo(int ...$a): void {}
