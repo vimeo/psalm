@@ -2120,6 +2120,47 @@ final class IssetTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedArrayAccess', 'MixedArrayAssignment'],
             ],
+            'itemOfAMixedValueWrittenAfterItsTypeAndNonEmptyChecksHasTheWrittenType' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function f($m): int {
+                        if (is_array($m["k"]) && !empty($m["k"])) {
+                            $m["k"] = count($m["k"]);
+
+                            return $m["k"];
+                        }
+
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess', 'MixedArrayAssignment'],
+            ],
+            'itemOfAMixedValueWrittenAfterItsIssetAndNonEmptyChecksHasTheWrittenType' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function sameItem($m): int {
+                        if (isset($m["k"]) && is_array($m["k"]) && !empty($m["k"])) {
+                            $m["k"] = count($m["k"]);
+
+                            return $m["k"];
+                        }
+
+                        return 0;
+                    }
+
+                    /** @param mixed $m */
+                    function otherItem($m): int {
+                        if (isset($m["k"]) && is_array($m["k"]) && !empty($m["k"])) {
+                            $m["j"] = 1;
+
+                            return $m["j"];
+                        }
+
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess', 'MixedArrayAssignment'],
+            ],
             'isTypeCheckOfACoalesceToNullInALoopKeepsTheValueTypeOfTheArray' => [
                 'code' => '<?php
                     /** @return list<string|true> */
@@ -7788,6 +7829,21 @@ final class IssetTest extends TestCase
                     }',
                 'error_message' => 'MixedReturnStatement',
                 'error_levels' => ['MixedArrayAccess'],
+            ],
+            'itemOfAMixedValueCheckedToBeAnArrayAccessIsNotKnownAfterAWrite' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function f($m): int {
+                        if ($m instanceof ArrayAccess && is_array($m["k"]) && !empty($m["k"])) {
+                            $m["k"] = 1;
+
+                            return $m["k"];
+                        }
+
+                        return 0;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => ['MixedArrayAccess', 'MixedArrayAssignment'],
             ],
             'issetCastOffsetInvalidatedOnReassignment' => [
                 'code' => '<?php

@@ -3420,7 +3420,7 @@ final class ArrayAssignmentAnalyzer
         if ($root_var_id
             && $full_var_id
             && ($child_stmt_var_type = $statements_analyzer->node_data->getType($child_stmt->var))
-            && !$child_stmt_var_type->hasObjectType()
+            && !$child_stmt_var_type->hasKnownObjectType()
         ) {
             $extended_var_id = $root_var_id . implode('', $var_id_additions);
 
@@ -4249,7 +4249,7 @@ final class ArrayAssignmentAnalyzer
                 $context->remove($var_id, false);
                 $context->removeVarFromConflictingClauses($var_id);
             } elseif ($is_under_written_offset
-                && ($vars_in_scope[substr($var_id, 0, $array_position)] ?? null)?->hasObjectType()
+                && ($vars_in_scope[substr($var_id, 0, $array_position)] ?? null)?->hasKnownObjectType()
             ) {
                 // what offsetGet() of an object returns after its offsetSet() isn't known, but it isn't the old value
                 // anymore; unlike an unset item, it stays possibly set
