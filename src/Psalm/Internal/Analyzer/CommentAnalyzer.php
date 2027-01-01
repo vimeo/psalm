@@ -763,7 +763,7 @@ final class CommentAnalyzer
         $aliases = $statements_analyzer->getAliases();
         $template_type_map = $statements_analyzer->getTemplateTypeMap() ?? [];
         // the type aliases of the file the docblock is in, which an inherited method is not analysed as part of
-        $type_aliases = $codebase->file_storage_provider->get($statements_analyzer->getFilePath())->type_aliases;
+        $type_aliases = $statements_analyzer->getTypeAliases();
 
         // the unknown tags of the docblock of the statement are already reported
         $parsed_docblock = $statements_analyzer->getParsedDocblock($doc_comment);

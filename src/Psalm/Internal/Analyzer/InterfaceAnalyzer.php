@@ -12,11 +12,15 @@ use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\ClassConstAnalyzer;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\TypeChecker;
 use Psalm\Issue\DeprecatedInterface;
 use Psalm\Issue\ParseError;
 use Psalm\Issue\UndefinedInterface;
 use Psalm\IssueBuffer;
+use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\PropertyStorage;
+use Psalm\Type\Union;
 use UnexpectedValueException;
 
 use function strtolower;
@@ -262,12 +266,19 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
                         $storage = $class_storage->properties[$prop->name->name] ?? null;
 
                         if ($storage?->type && $storage->type_location && !$storage->inherited_type) {
-                            TypeChecker::checkIntMasks(
-                                $storage->type,
-                                $this,
-                                $storage->type_location,
-                                $storage->suppressed_issues + $suppressed_issues,
-                            );
+                            $this->checkPropertyType($class_storage, $storage, $storage->type, $storage->type_location);
+
+                            if ($storage->signature_type
+                                && $storage->signature_type_location
+                                && $storage->signature_type->getId() !== $storage->type->getId()
+                            ) {
+                                $this->checkPropertyType(
+                                    $class_storage,
+                                    $storage,
+                                    $storage->signature_type,
+                                    $storage->signature_type_location,
+                                );
+                            }
                         }
                     }
 
@@ -306,5 +317,29 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
         $this->analyzeMemberStatements($member_stmts, $interface_context, null);
 
         ClassConstAnalyzer::analyze($this->storage, $this->getCodebase());
+    }
+
+    /**
+     * Checks the classes that the docblock type or the native type of a property names
+     */
+    private function checkPropertyType(
+        ClassLikeStorage $class_storage,
+        PropertyStorage $property_storage,
+        Union $type,
+        CodeLocation $location,
+    ): void {
+        (new TypeChecker(
+            $this,
+            $location,
+            $property_storage->suppressed_issues + $class_storage->suppressed_issues,
+            [],
+            false,
+        ))->check(TypeExpander::expandUnion(
+            $this->getCodebase(),
+            $type,
+            $class_storage->name,
+            $class_storage->name,
+            null,
+        ));
     }
 }

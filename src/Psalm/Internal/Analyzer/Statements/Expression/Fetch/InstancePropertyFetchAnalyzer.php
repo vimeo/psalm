@@ -826,6 +826,14 @@ final class InstancePropertyFetchAnalyzer
             return $stmt_type->setProperties(['initialized' => true]);
         }
 
+        if ($context->reads_of_unset_properties !== null
+            && !$context->inside_isset
+            && !$context->inside_unset
+            && !$in_assignment
+        ) {
+            $context->reads_of_unset_properties->property_names[$prop_name] = true;
+        }
+
         $source = $statements_analyzer->getSource();
 
         if (!$source instanceof FunctionLikeAnalyzer
