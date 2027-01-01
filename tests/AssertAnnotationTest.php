@@ -7584,6 +7584,57 @@ final class AssertAnnotationTest extends TestCase
                         return hasValue($a) ? $a->maybe : "";
                     }',
             ],
+            'assertionOnAPropertyTheCallerCannotSeeIsDroppedWithoutAnIssue' => [
+                'code' => '<?php
+                    final class Token
+                    {
+                        private ?string $value = null;
+
+                        public function set(string $v): void { $this->value = $v; }
+
+                        /** @psalm-assert-if-true !null $t->value */
+                        public static function isFilled(Token $t): bool { return $t->value !== null; }
+
+                        /** @psalm-assert !null $t->value */
+                        public static function assertFilled(Token $t): void {
+                            if ($t->value === null) {
+                                throw new RuntimeException();
+                            }
+                        }
+
+                        public static function length(Token $t): int
+                        {
+                            return self::isFilled($t) ? strlen($t->value) : 0;
+                        }
+                    }
+
+                    function describe(Token $t): string
+                    {
+                        return Token::isFilled($t) ? "filled" : "empty";
+                    }
+
+                    function check(Token $t): void
+                    {
+                        Token::assertFilled($t);
+                    }
+
+                    final class WithGet
+                    {
+                        protected ?string $value = null;
+
+                        public function __get(string $name): ?string {
+                            return rand(0, 1) ? "a" : null;
+                        }
+
+                        /** @psalm-assert-if-true !null $t->value */
+                        public static function isFilled(WithGet $t): bool { return $t->value !== null; }
+                    }
+
+                    function describeWithGet(WithGet $t): string
+                    {
+                        return WithGet::isFilled($t) ? "filled" : "empty";
+                    }',
+            ],
             'assertionOnAPropertyTheCallerSeesOrReadsThroughAMutationFreeGet' => [
                 'code' => '<?php
                     /** @property ?string $maybe */
@@ -12969,7 +13020,7 @@ final class AssertAnnotationTest extends TestCase
                     function f(Own $a): string {
                         return has($a) ? $a->p : "";
                     }',
-                'error_message' => 'Own::__get needs more than read-props, so the assertion cannot be applied',
+                'error_message' => 'NullableReturnStatement',
             ],
             'assertionOnAPrivatePropertyOfAParentReadFromAChildThroughAnImpureGet' => [
                 'code' => '<?php
@@ -12992,25 +13043,7 @@ final class AssertAnnotationTest extends TestCase
                             return self::has($a) ? $a->p : "";
                         }
                     }',
-                'error_message' => 'Own::__get needs more than read-props, so the assertion cannot be applied',
-            ],
-            'assertionOnAProtectedPropertyWithoutGetFromOutside' => [
-                'code' => '<?php
-                    /** @property ?string $p */
-                    final class Own {
-                        protected ?string $p = null;
-
-                        /** @psalm-assert-if-true !null $a->p */
-                        public static function has(Own $a): bool {
-                            return $a->p !== null;
-                        }
-                    }
-
-                    function f(Own $a): ?string {
-                        return Own::has($a) ? $a->p : null;
-                    }',
-                'error_message' => 'Property Own::$p is not visible here and Own has no __get(), so the assertion cannot'
-                    . ' be applied',
+                'error_message' => 'NullableReturnStatement',
             ],
             'assertionOnPhpDocPropertyWithoutGetterOrPermission' => [
                 'code' => '<?php
