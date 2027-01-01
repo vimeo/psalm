@@ -507,6 +507,7 @@ final class AtomicPropertyFetchAnalyzer
             $lhs_type_part,
             $property_id,
             $has_magic_getter,
+            $getter_nodes,
             $stmt_var_id,
             $naive_property_exists,
             $override_property_visibility,
@@ -853,6 +854,10 @@ final class AtomicPropertyFetchAnalyzer
         return Type::getMixed()->setParentNodes([$property_node->id => $property_node]);
     }
 
+    /**
+     * @param array<string, DataFlowNode> $getter_nodes what flows out of the __get() of a property a `@property`
+     *                                                  documents, for analyze() to add to the type of the fetch
+     */
     private static function propertyFetchCanBeAnalyzed(
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
@@ -863,6 +868,7 @@ final class AtomicPropertyFetchAnalyzer
         TNamedObject $lhs_type_part,
         string $property_id,
         bool &$has_magic_getter,
+        array &$getter_nodes,
         ?string $stmt_var_id,
         bool $naive_property_exists,
         bool $override_property_visibility,
@@ -899,6 +905,21 @@ final class AtomicPropertyFetchAnalyzer
                     $property_id,
                     $in_assignment,
                 );
+
+                // the `@property` documents what __get() returns, which also carries what flows out of the call;
+                // through a class mixin PHP calls the getter of the class, whose nodes analyze() already has
+                if (!$in_assignment
+                    && $statements_analyzer->taint_flow_graph
+                    && $get_method_id->fq_class_name === $fq_class_name
+                ) {
+                    $getter_nodes = self::getNodesOfDocumentedGetterCall(
+                        $statements_analyzer,
+                        $stmt,
+                        $context,
+                        $lhs_type_part,
+                        $prop_name,
+                    );
+                }
 
                 $has_valid_fetch_type = true;
 
@@ -1015,12 +1036,12 @@ final class AtomicPropertyFetchAnalyzer
     }
 
     /**
-     * What flows out of the `__get()` of $lhs_type_part for a property its mixin documents. The read is checked as one
-     * of that property, not as a call: the issues and the effects of the call are dropped.
+     * What flows out of the `__get()` of $lhs_type_part for a property a `@property` of it or of its mixin documents.
+     * The read is checked as one of that property, not as a call: the issues and the effects of the call are dropped.
      *
      * @return array<string, DataFlowNode>
      */
-    private static function getNodesOfDocumentedGetterCall(
+    public static function getNodesOfDocumentedGetterCall(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\PropertyFetch $stmt,
         Context $context,
