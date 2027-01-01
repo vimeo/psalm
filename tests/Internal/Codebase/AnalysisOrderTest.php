@@ -6,15 +6,26 @@ namespace Psalm\Tests\Internal\Codebase;
 
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use Psalm\Internal\Codebase\AnalysisOrder;
 use Psalm\Plugin\EventHandler\BeforeFileAnalysisInterface;
 use Psalm\Plugin\EventHandler\Event\BeforeFileAnalysisEvent;
 use Psalm\Tests\TestCase;
 
 use function array_keys;
+use function extension_loaded;
+use function file;
+use function file_put_contents;
 use function getcwd;
+use function sort;
+use function sys_get_temp_dir;
+use function tempnam;
+use function unlink;
 
 use const DIRECTORY_SEPARATOR;
+use const FILE_APPEND;
+use const FILE_IGNORE_NEW_LINES;
+use const LOCK_EX;
 
 final class AnalysisOrderTest extends TestCase
 {
@@ -134,6 +145,59 @@ final class AnalysisOrderTest extends TestCase
             [self::path('b'), self::path('d'), self::path('a'), self::path('c'), self::path('e')],
             array_keys($analyzer->getFilesInPoolOrder(1)),
         );
+    }
+
+    #[RunInSeparateProcess]
+    public function testAnalysisWithPoolStartsWithTheMostComplexFile(): void
+    {
+        if (!extension_loaded('pcntl') || !extension_loaded('posix')) {
+            self::markTestSkipped('The analysis pool forks with pcntl');
+        }
+
+        $recorder = new class implements BeforeFileAnalysisInterface {
+            public static string $log = '';
+
+            private static bool $logged = false;
+
+            /** Logs the first file of each worker */
+            #[Override]
+            public static function beforeAnalyzeFile(BeforeFileAnalysisEvent $event): void
+            {
+                if (self::$logged) {
+                    return;
+                }
+
+                self::$logged = true;
+                file_put_contents(
+                    self::$log,
+                    $event->getStatementsSource()->getFilePath() . "\n",
+                    FILE_APPEND | LOCK_EX,
+                );
+            }
+        };
+        $recorder::$log = (string) tempnam(sys_get_temp_dir(), 'psalm_analysis_order');
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->eventDispatcher->registerClass($recorder::class);
+
+        $this->deepScan([
+            'a' => '<?php function a(): void {}',
+            'b' => '<?php function b(): void {}',
+            'c' => '<?php function c(): void {}',
+            'd' => '<?php function d(bool $a): void { if ($a) {} if ($a) {} }',
+        ]);
+
+        try {
+            $codebase->analyzer->analyzeFiles($this->project_analyzer, 2, false);
+            $first_files = file($recorder::$log, FILE_IGNORE_NEW_LINES);
+        } finally {
+            unlink($recorder::$log);
+        }
+
+        self::assertIsArray($first_files);
+        sort($first_files);
+
+        // both workers get a file before either is done with one, so these are the first two of the list
+        self::assertSame([self::path('a'), self::path('d')], $first_files);
     }
 
     public function testAnalysisWithoutPoolKeepsPathOrder(): void
