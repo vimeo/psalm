@@ -10,7 +10,6 @@ use Psalm\Type\Atomic\TArrayKey;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TMixed;
-use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\MutableTypeVisitor;
 use Psalm\Type\TypeNode;
@@ -44,9 +43,8 @@ final class MixedToTypeVariableReplacer extends MutableTypeVisitor
         if ($type instanceof TMixed
             || $type instanceof TArrayKey
             || ($type instanceof TArray
-                && !$type instanceof TNonEmptyArray
                 && $type->type_params[0]->isArrayKey()
-                && $type->type_params[1]->isMixed())
+                && $type->type_params[1]->hasMixed())
         ) {
             $type = new TTypeVariable('`_unknown');
         }

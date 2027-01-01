@@ -6682,6 +6682,12 @@ final class ConstantTest extends TestCase
             ],
             'overrideWhoseValueHasUnknownKeys' => [
                 'code' => '<?php
+                    final class Values {
+                        public const NAMES = [...Missing::NAMES, "a"];
+                        /** @var list<string> */
+                        public const DECLARED_NAMES = [...Missing::NAMES, "a"];
+                    }
+
                     class Base {
                         /** @var array<string, string> */
                         public const MAP = [];
@@ -6689,12 +6695,18 @@ final class ConstantTest extends TestCase
                         public const NAMES = [];
                         /** @var array{a: array<string, int>} */
                         public const SHAPE = ["a" => []];
+                        /** @var list<string> */
+                        public const MORE_NAMES = [];
+                        /** @var list<string> */
+                        public const OTHER_NAMES = [];
                     }
 
                     final class Child extends Base {
                         public const MAP = [Missing::KEY => "a"];
                         public const NAMES = [...Missing::NAMES, "a"];
                         public const SHAPE = ["a" => [Missing::KEY => 1]];
+                        public const MORE_NAMES = [...Values::NAMES, "b"];
+                        public const OTHER_NAMES = ["b", ...Values::DECLARED_NAMES];
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['UndefinedClass', 'MixedArrayOffset', 'InvalidOperand'],
