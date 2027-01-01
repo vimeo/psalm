@@ -57858,6 +57858,52 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintOfThePreviousIterationReachesTheCatch' => [
+                'code' => '<?php
+                    function f(): void {
+                        $a = "";
+                        try {
+                            foreach ([1, 2] as $_) {
+                                if (rand(0, 1)) {
+                                    throw new Exception();
+                                }
+                                $a = (string) $_GET["a"];
+                            }
+                            $a = "";
+                        } catch (Exception $_) {
+                            echo $a;
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintOfThePreviousIterationLeavesTheLoopAroundToo' => [
+                'code' => '<?php
+                    function f(): string {
+                        $a = "";
+                        while (rand(0, 1)) {
+                            foreach ([1, 2] as $_) {
+                                if (rand(0, 1)) {
+                                    break 2;
+                                }
+                                $a = (string) $_GET["a"];
+                            }
+                            $a = "";
+                        }
+                        return $a;
+                    }
+                    echo f();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintNotOverwrittenByTheRightSideOfACoalescingAssignment' => [
+                'code' => '<?php
+                    foreach ([1, 2] as $i) {
+                        $x = $i === 1 ? null : "a";
+                        $x ??= (string) strlen($b = "safe");
+                        echo $b ?? "", $x;
+                        $b = (string) $_GET["a"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'unpackedProgramOfACommandInAFinallyIsTainted' => [
                 'code' => '<?php // --taint-analysis
                     /** @param list<string> $args */

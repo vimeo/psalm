@@ -49,18 +49,21 @@ final class LoopStartTypes
     /**
      * @param array<string, array<int, array{Expr, Expr|null}>> $writes
      * @param array<string, true> $tested
+     * @param array<string, array<1|-1, array{int, bool}>> $limits
      */
     private function __construct(
         private readonly StatementsAnalyzer $statements_analyzer,
         private readonly Context $context,
         private readonly array $writes,
         private readonly array $tested,
+        private readonly array $limits,
     ) {
     }
 
     /**
      * @param array<string, array<int, array{Expr, Expr|null}>> $writes what the loop writes to each variable
      * @param array<string, true> $tested the variables a condition may narrow before they are copied
+     * @param array<string, array<1|-1, array{int, bool}>> $limits see LoopCarriedVars::$limits
      * @return Union|null null if the variable isn't in scope; where the code doesn't tell, what the variable holds
      *                    before the loop with any value instead of a literal, which the pass is then to confirm
      */
@@ -69,9 +72,10 @@ final class LoopStartTypes
         Context $context,
         array $writes,
         array $tested,
+        array $limits,
         string $name,
     ): ?Union {
-        $self = new self($statements_analyzer, $context, $writes, $tested);
+        $self = new self($statements_analyzer, $context, $writes, $tested, $limits);
 
         return $self->getTypeOfVar($name)?->addParentNodes($self->nodes);
     }
@@ -113,9 +117,13 @@ final class LoopStartTypes
                 $written_to = $written_to->var;
             }
 
-            // the declared type of a property covers what is written to it
+            // the declared type of a property covers what is written to it, and a condition may replace `null`, `false`
+            // or an empty value before the next iteration starts
             if ($written_to instanceof Expr\Variable && !$starts_over) {
-                $type = $value !== null ? $this->getTypeOnceWritten($type, $offsets, $value) ?? $type : $type;
+                $is_replaced = isset($this->tested[$name]) && $value !== null && self::isFalsy($value);
+                $type = $value !== null && !$is_replaced
+                    ? $this->getTypeOnceWritten($type, $offsets, $value, $this->limits[$name] ?? []) ?? $type
+                    : $type;
             }
 
             if ($this->statements_analyzer->data_flow_graph && $value !== null) {
@@ -124,6 +132,16 @@ final class LoopStartTypes
                     new CodeLocation($this->statements_analyzer, $written_to),
                 );
                 $this->nodes[$node->id] = $node;
+                $taint_flow_graph = $this->statements_analyzer->taint_flow_graph;
+                $start = self::getLiteralStart($value);
+
+                // for the keys of the keyed stores it is used as before the pass gets to the assignment
+                if ($start !== ''
+                    && $taint_flow_graph !== null
+                    && $taint_flow_graph->getStringStart($node->id) === null
+                ) {
+                    $taint_flow_graph->addStringStart($node, $start);
+                }
             }
         }
 
@@ -132,11 +150,12 @@ final class LoopStartTypes
 
     /**
      * @param list<Expr|null> $offsets
+     * @param array<1|-1, array{int, bool}> $limits
      */
-    private function getTypeOnceWritten(?Union $type, array $offsets, Expr $value): ?Union
+    private function getTypeOnceWritten(?Union $type, array $offsets, Expr $value, array $limits = []): ?Union
     {
         if ($offsets === []) {
-            $written = $this->getWrittenType($type, $value);
+            $written = $this->getWrittenType($type, $value, $limits);
 
             return $written !== null ? Type::combineUnionTypes($type, $written) : null;
         }
@@ -200,7 +219,10 @@ final class LoopStartTypes
             : null;
     }
 
-    private function getWrittenType(?Union $type, Expr $value): ?Union
+    /**
+     * @param array<1|-1, array{int, bool}> $limits
+     */
+    private function getWrittenType(?Union $type, Expr $value, array $limits): ?Union
     {
         if ($value instanceof Expr\AssignOp\Concat) {
             return self::isNeverEmpty($value->expr) ? Type::getNonEmptyString() : Type::getString();
@@ -215,7 +237,7 @@ final class LoopStartTypes
         };
 
         if ($step !== null && $type !== null) {
-            return self::getTypeOfCounter($type, $step);
+            return self::getTypeOfCounter($type, $step, $limits[$step > 0 ? 1 : -1] ?? null);
         }
 
         return $value instanceof Expr\AssignOp || $step !== null ? null : $this->getTypeOf($value);
@@ -224,7 +246,25 @@ final class LoopStartTypes
     /**
      * @psalm-pure
      */
-    private static function getTypeOfCounter(Union $type, int $step): ?Union
+    private static function isFalsy(Expr $expr): bool
+    {
+        return match (true) {
+            $expr instanceof Expr\ConstFetch => $expr->name->toLowerString() !== 'true',
+            $expr instanceof Node\Scalar\Int_ => $expr->value === 0,
+            $expr instanceof Node\Scalar\String_ => $expr->value === '' || $expr->value === '0',
+            $expr instanceof Expr\Array_ => $expr->items === [],
+            $expr instanceof Expr\Ternary => ($expr->if !== null && self::isFalsy($expr->if))
+                || self::isFalsy($expr->else),
+            $expr instanceof Expr\Assign => self::isFalsy($expr->expr),
+            default => false,
+        };
+    }
+
+    /**
+     * @param array{int, bool}|null $limit
+     * @psalm-pure
+     */
+    private static function getTypeOfCounter(Union $type, int $step, ?array $limit): ?Union
     {
         if (!$type->isInt()) {
             return null;
@@ -248,7 +288,12 @@ final class LoopStartTypes
                 : $bound;
         }
 
-        return new Union([$step > 0 ? new TIntRange($bound, null) : new TIntRange(null, $bound)]);
+        // one the variable starts past bounds nothing
+        $last = $limit !== null && ($step > 0 ? $limit[0] >= $bound : $limit[0] <= $bound)
+            ? $limit[0] + ($limit[1] ? 0 : $step)
+            : null;
+
+        return new Union([$step > 0 ? new TIntRange($bound, $last) : new TIntRange($last, $bound)]);
     }
 
     private function getTypeOf(Expr $expr): ?Union
@@ -313,6 +358,22 @@ final class LoopStartTypes
                 => self::isNeverEmpty($expr) ? Type::getNonEmptyString() : Type::getString(),
             default => null,
         };
+    }
+
+    /**
+     * The literal a string made of several parts starts with
+     *
+     * @psalm-mutation-free
+     */
+    private static function getLiteralStart(Expr $expr): string
+    {
+        while ($expr instanceof Expr\BinaryOp\Concat) {
+            $expr = $expr->left;
+        }
+
+        $part = $expr instanceof Node\Scalar\InterpolatedString ? $expr->parts[0] ?? null : $expr;
+
+        return $part instanceof Node\InterpolatedStringPart || $part instanceof Node\Scalar\String_ ? $part->value : '';
     }
 
     /**

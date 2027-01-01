@@ -116,18 +116,23 @@ final class LoopTypeWidener
      *                            of a finite set (`$token["state"] = "end"`)
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    private static function widenGrowingStrings(Union $start_type, Union $end_type, bool $only_extended): Union
-    {
+    private static function widenGrowingStrings(
+        Union $start_type,
+        Union $end_type,
+        bool $only_extended,
+        ?Union $start_items = null,
+    ): Union {
         // what is below a recursive alias is written in it: no pass makes it grow
         if ($start_type->getRecursiveParts() !== null || $end_type->getRecursiveParts() !== null) {
             return $end_type;
         }
 
+        $items = self::getListItems($start_type);
         $end_type = self::widenArrayValues(
             $start_type,
             $end_type,
             static fn(Union $start_value, Union $end_value): Union
-                => self::widenGrowingStrings($start_value, $end_value, true),
+                => self::widenGrowingStrings($start_value, $end_value, true, $items),
         );
 
         $start_values = [];
@@ -157,6 +162,7 @@ final class LoopTypeWidener
             $non_empty = $non_empty && $atomic->value !== '';
 
             $grows = $grows || (!in_array($atomic->value, $start_values, true)
+                && !isset($start_items?->getAtomicTypes()[$atomic->getKey()])
                 && (!$only_extended
                     || $non_empty_start_values === []
                     || array_any(
@@ -306,6 +312,19 @@ final class LoopTypeWidener
     }
 
     /**
+     * What the lists of the type hold: a literal that only moves to another item (`$l = ['a', ...$l]`) is not a new one
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function getListItems(Union $type): ?Union
+    {
+        return array_any(
+            $type->getAtomicTypes(),
+            static fn(Atomic $atomic): bool => $atomic instanceof TKeyedArray && !$atomic->is_list,
+        ) ? null : self::getArrayItems($type);
+    }
+
+    /**
      * Whether the arrays of the type hold shapes kept apart, at any level
      *
      * @psalm-capabilities read-props|write-this-props
@@ -326,11 +345,7 @@ final class LoopTypeWidener
      */
     public static function widenNewLiterals(Union $start_type, Union $end_type): Union
     {
-        // a literal that only moves to another item of a list (`$l = ['a', ...$l]`) is not a new one
-        $start_items = array_any(
-            $start_type->getAtomicTypes(),
-            static fn(Atomic $atomic): bool => $atomic instanceof TKeyedArray && !$atomic->is_list,
-        ) ? null : self::getArrayItems($start_type);
+        $start_items = self::getListItems($start_type);
         $end_type = self::widenArrayValues(
             $start_type,
             $end_type,
@@ -394,7 +409,19 @@ final class LoopTypeWidener
             ?? self::getWidenedStrings($start, $end, false)['']
             ?? ($end_type->allIntLiterals() && !$end_type->equals($start_type)
                 ? self::getTypeOfFlags($start_type, $end_type)
-                : $end_type);
+                : self::widenNewStrings($start_type, $end_type));
+    }
+
+    /**
+     * The strings the next iterations add to when the variable started as none (`$a = 5; while ($b) { $a .= 'x'; }`)
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function widenNewStrings(Union $start_type, Union $end_type): Union
+    {
+        return $start_type->hasString() || !$end_type->hasLiteralString()
+            ? $end_type
+            : self::widenNewLiterals($start_type, $end_type);
     }
 
     /**
@@ -567,6 +594,20 @@ final class LoopTypeWidener
         }
 
         return $widened_var_types;
+    }
+
+    /**
+     * Whether an iteration nested once more what it started with (`$node = ['next' => $node]`)
+     *
+     * @psalm-capabilities read-props|write-this-props
+     */
+    public static function nestsDeeper(Union $start_type, Union $end_type): bool
+    {
+        $start_depth = self::getArrayDepth($start_type);
+
+        return $start_depth !== null
+            && (self::getArrayDepth($end_type) ?? 0) > $start_depth
+            && self::getNestingKeys($start_type, $start_type, $end_type, []) !== [];
     }
 
     /**

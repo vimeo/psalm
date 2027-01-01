@@ -1901,6 +1901,168 @@ final class ForeachTest extends TestCase
                         }
                     }',
             ],
+            'jumpOutOfTheStatementAroundLeavesWhatThePreviousIterationAssigned' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $a = null;
+                    while (rand(0, 1)) {
+                        foreach ([1, 2] as $_) {
+                            if (rand(0, 1)) {
+                                break 2;
+                            }
+                            $a = "x";
+                        }
+                        $a = null;
+                    }
+                    $b = null;
+                    try {
+                        foreach ([1, 2] as $_) {
+                            if (rand(0, 1)) {
+                                throw new Exception();
+                            }
+                            $b = "x";
+                        }
+                        $b = null;
+                    } catch (Exception $_) {
+                    }
+                    PHP,
+                'assertions' => [
+                    '$a===' => '\'x\'|null',
+                    '$b===' => '\'x\'|null',
+                ],
+            ],
+            'valueMovingThroughCallsReachesTheFirstVariable' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @template T
+                     * @param T $t
+                     * @return T
+                     */
+                    function same($t) {
+                        return $t;
+                    }
+
+                    $a = $b = $c = $d = $e = $f = 0;
+                    foreach ([1, 2, 3, 4, 5, 6, 7] as $_) {
+                        if (is_string($a)) {
+                            echo "reached";
+                        }
+                        $a = same($b);
+                        $b = same($c);
+                        $c = same($d);
+                        $d = same($e);
+                        $e = same($f);
+                        $f = "s";
+                    }
+                    PHP,
+            ],
+            'nullReplacedBeforeTheNextIterationDoesNotReachIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        public function foo(): void {}
+                    }
+
+                    $x = new A();
+                    $y = new A();
+                    $z = new A();
+                    foreach ([1, 2] as $_) {
+                        $x->foo();
+                        $y->foo();
+                        $z->foo();
+                        if (rand(0, 1)) {
+                            $x = null;
+                            $y = null;
+                            $z = null;
+                        }
+                        if ($x === null) {
+                            $x = new A();
+                        }
+                        $y ??= new A();
+                        if (!$z) {
+                            throw new Exception();
+                        }
+                    }
+                    PHP,
+            ],
+            'coalescingAssignmentMayNotEvaluateItsRightSide' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $b = 1;
+                    foreach ([1, 2] as $i) {
+                        $x = $i === 1 ? null : "a";
+                        $x ??= (string) ($b = 5);
+                        if ($b === 7) {
+                            echo "reached";
+                        }
+                        $b = 7;
+                        echo $x;
+                    }
+                    PHP,
+            ],
+            'stringAddedToAVariableThatWasNoneGrows' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $t = 5;
+                    foreach ([1, 2, 3] as $_) {
+                        $t .= "x";
+                    }
+                    if ($t === "5xx") {
+                        echo "reached";
+                    }
+                    PHP,
+            ],
+            'literalHoldingAnotherOneOfTheListIsNotGrown' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param list<"switch"|"outer_switch"> $types */
+                    function takesTypes(array $types): void {
+                        echo count($types);
+                    }
+
+                    $types = ["switch"];
+                    foreach ([1, 2] as $_) {
+                        $types = ["outer_switch", ...$types];
+                    }
+                    takesTypes($types);
+                    PHP,
+            ],
+            'mixedOfAVariableDefinedLaterInTheLoopDoesNotStay' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function takesInt(?int $_i): void {}
+
+                    foreach ([1, 2, 3] as $i) {
+                        if ($i > 2) {
+                            /** @psalm-suppress PossiblyUndefinedGlobalVariable */
+                            takesInt($c);
+                        }
+                        /** @psalm-suppress PossiblyUndefinedGlobalVariable */
+                        $c = $b;
+                        $b = 1;
+                    }
+                    PHP,
+            ],
+            'counterStaysBelowWhatItIsComparedWith' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param int<0, 10> $i */
+                    function takesUpToTen(int $i): void {
+                        echo $i;
+                    }
+
+                    $a = $b = 0;
+                    foreach ([1, 2, 3] as $_) {
+                        takesUpToTen($a);
+                        takesUpToTen($b);
+                        if ($a < 10) {
+                            $a++;
+                        }
+                        $b = min(10, $b + 1);
+                    }
+                    PHP,
+            ],
             'foreachLinkedListBuiltByNestingIsWidened' => [
                 'code' => '<?php
                     /** @param list<string> $names */

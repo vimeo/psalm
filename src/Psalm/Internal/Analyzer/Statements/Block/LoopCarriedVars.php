@@ -85,6 +85,14 @@ final class LoopCarriedVars
     public array $tested = [];
 
     /**
+     * The last int a condition lets each variable go on from, upwards (1) or downwards (-1): 9 for `$a < 10`; and
+     * whether the condition has already added the step to it (`++$a < 10`)
+     *
+     * @var array<string, array<1|-1, array{int, bool}>>
+     */
+    public array $limits = [];
+
+    /**
      * The variables every break leaves with what its own iteration assigned, null without a break
      *
      * @var array<string, true>|null
@@ -92,9 +100,12 @@ final class LoopCarriedVars
     public ?array $assigned_at_breaks = null;
 
     /**
-     * Whether a jump leaves a statement around the loop too (`break 2`)
+     * The variables every jump out of a statement around the loop (`break 2`) leaves with what its own iteration
+     * assigned, null without one
+     *
+     * @var array<string, true>|null
      */
-    public bool $leaves_outer_statement = false;
+    public ?array $assigned_at_outer_jumps = null;
 
     private bool $reads_any = false;
 
@@ -173,6 +184,25 @@ final class LoopCarriedVars
         }
 
         return $self->reads_any ? null : $self;
+    }
+
+    /**
+     * Whether a variable is an operand of what is written to it (`$a .= 'b'`, `$a++`)
+     *
+     * @psalm-mutation-free
+     */
+    public function isOperandOfItsWrites(string $name): bool
+    {
+        foreach ($this->writes[$name] ?? [] as [$target, $value]) {
+            if ($target instanceof Expr\Variable
+                && ($value instanceof Expr\AssignOp || $value instanceof Expr\PreInc || $value instanceof Expr\PreDec
+                    || $value instanceof Expr\PostInc || $value instanceof Expr\PostDec)
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -357,7 +387,7 @@ final class LoopCarriedVars
                     $this->left_writes += $state;
                 }
             } else {
-                $this->leaves_outer_statement = true;
+                $this->assigned_at_outer_jumps = self::merge([$this->assigned_at_outer_jumps, $state]);
             }
 
             return null;
@@ -476,9 +506,62 @@ final class LoopCarriedVars
         }
 
         $this->addTested($expr);
+        $this->addLimit($expr);
         $state = $this->expr($expr, $state);
 
         return [$state, $state];
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private function addLimit(Expr $expr): void
+    {
+        [$lower, $higher, $is_strict] = match (true) {
+            $expr instanceof Expr\BinaryOp\Smaller => [$expr->left, $expr->right, true],
+            $expr instanceof Expr\BinaryOp\SmallerOrEqual => [$expr->left, $expr->right, false],
+            $expr instanceof Expr\BinaryOp\Greater => [$expr->right, $expr->left, true],
+            $expr instanceof Expr\BinaryOp\GreaterOrEqual => [$expr->right, $expr->left, false],
+            default => [null, null, false],
+        };
+
+        if ($lower === null || $higher === null) {
+            return;
+        }
+
+        foreach ([1 => [$lower, $higher], -1 => [$higher, $lower]] as $direction => [$counter, $limit]) {
+            $limit = self::getInt($limit);
+            // the value compared is the one the step gave
+            $is_stepped = $counter instanceof Expr\PreInc || $counter instanceof Expr\PreDec;
+
+            if ($is_stepped || $counter instanceof Expr\PostInc || $counter instanceof Expr\PostDec) {
+                $counter = $counter->var;
+            }
+
+            if ($limit === null || !$counter instanceof Expr\Variable || !is_string($counter->name)) {
+                continue;
+            }
+
+            $last = $is_strict ? $limit - $direction : $limit;
+            $known = $this->limits[$counter->name][$direction] ?? null;
+
+            if ($known === null || ($direction === 1 ? $last > $known[0] : $last < $known[0])) {
+                $this->limits[$counter->name][$direction] = [$last, $is_stepped];
+            }
+        }
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function getInt(Expr $expr): ?int
+    {
+        $value = $expr instanceof Expr\UnaryMinus ? $expr->expr : $expr;
+
+        // far enough from the bounds of the ints for a step
+        return $value instanceof Node\Scalar\Int_ && $value->value < 1 << 30
+            ? ($value === $expr ? $value->value : -$value->value)
+            : null;
     }
 
     /**
@@ -521,6 +604,14 @@ final class LoopCarriedVars
             || $expr instanceof Expr\PostInc || $expr instanceof Expr\PostDec
         ) {
             return $this->expr($expr->var, $this->addWrite($expr->var, $expr, $state));
+        }
+
+        if ($expr instanceof Expr\AssignOp\Coalesce) {
+            $this->addTested($expr->var);
+            $state = $this->expr($expr->var, $state);
+            $this->exprAside($expr->expr, $state);
+
+            return $this->addWrite($expr->var, $expr, $state);
         }
 
         if ($expr instanceof Expr\AssignOp) {
