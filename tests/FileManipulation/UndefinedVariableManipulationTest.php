@@ -687,6 +687,57 @@ final class UndefinedVariableManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['PossiblyUndefinedGlobalVariable'],
                 'safe_types' => true,
             ],
+            'variableOfAMethodCalledInIfOfAConstructor' => [
+                'input' => '<?php
+                    final class A {
+                        private string $name;
+
+                        public function __construct(bool $named) {
+                            if ($named) {
+                                $this->init();
+                                if (rand(0, 1)) {
+                                    $suffix = "named";
+                                }
+                            }
+                            echo $suffix;
+                        }
+
+                        private function init(): void {
+                            if (rand(0, 1)) {
+                                $name = "many";
+                            }
+                            $this->name = "none";
+                            echo $name;
+                        }
+                    }',
+                'output' => '<?php
+                    final class A {
+                        private string $name;
+
+                        public function __construct(bool $named) {
+                            $suffix = null;
+                            if ($named) {
+                                $this->init();
+                                if (rand(0, 1)) {
+                                    $suffix = "named";
+                                }
+                            }
+                            echo $suffix;
+                        }
+
+                        private function init(): void {
+                            $name = null;
+                            if (rand(0, 1)) {
+                                $name = "many";
+                            }
+                            $this->name = "none";
+                            echo $name;
+                        }
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['PossiblyUndefinedVariable'],
+                'safe_types' => true,
+            ],
             'unsetPossiblyUndefinedVariable' => [
                 'input' => '<?php
                     if (rand(0, 1)) {
@@ -753,8 +804,8 @@ final class UndefinedVariableManipulationTest extends FileManipulationTestCase
         ];
     }
 
-    #[DataProvider('providerIncludedFiles')]
-    public function testVariableOfAnIncludedFile(
+    #[DataProvider('providerOtherFiles')]
+    public function testVariableOfAnotherFile(
         string $page,
         string $view,
         string $expected_page,
@@ -788,7 +839,7 @@ final class UndefinedVariableManipulationTest extends FileManipulationTestCase
      * @return array<string, array{0: string, 1: string, 2: string, 3: string, 4?: string}>
      * @psalm-pure
      */
-    public static function providerIncludedFiles(): array
+    public static function providerOtherFiles(): array
     {
         $view = '<?php
 use ArrayObject as Values;
@@ -846,6 +897,37 @@ $show = fn() => include __DIR__ . "/view.php";
 $show();
 ';
 
+        // read in the loop, so that initializing the variable there would reset it
+        $view_with_loop = '<?php
+foreach ([1, 2] as $value) {
+    if ($value > 1) {
+        $title = "many";
+    }
+    echo $title;
+}
+';
+        $fixed_view_with_loop = '<?php
+$title = null;
+foreach ([1, 2] as $value) {
+    if ($value > 1) {
+        $title = "many";
+    }
+    echo $title;
+}
+';
+        $class_using_trait = '<?php
+final class UsesTrait {
+    use Init;
+
+    public function __construct(bool $named) {
+' . str_repeat("        // a comment\n", 30) . '
+        if ($named) {
+            $this->init();
+        }
+    }
+}
+';
+
         return [
             'includedInIf' => [$in_if, $view, $in_if, $fixed_view],
             'includedInIfOfALongerFile' => [$in_if_of_longer_file, $view, $in_if_of_longer_file, $fixed_view],
@@ -854,9 +936,41 @@ $show();
             'includedInFunction' => [$in_function, $view, $in_function, $fixed_view, 'PossiblyUndefinedVariable'],
             'includedInArrowFunction' => [
                 $in_arrow_function,
-                $view,
+                $view_with_loop,
                 $in_arrow_function,
-                $fixed_view,
+                $fixed_view_with_loop,
+                'PossiblyUndefinedVariable',
+            ],
+            'traitMethodCalledInIfOfAConstructor' => [
+                $class_using_trait,
+                '<?php
+trait Init {
+    private string $name;
+
+    private function init(): void {
+        if (rand(0, 1)) {
+            $name = "many";
+        }
+        $this->name = $name ?? "none";
+        echo $name;
+    }
+}
+',
+                $class_using_trait,
+                '<?php
+trait Init {
+    private string $name;
+
+    private function init(): void {
+        $name = null;
+        if (rand(0, 1)) {
+            $name = "many";
+        }
+        $this->name = $name ?? "none";
+        echo $name;
+    }
+}
+',
                 'PossiblyUndefinedVariable',
             ],
             'variableOfTheIncluderAssignedAfterTheInclude' => [
