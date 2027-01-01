@@ -51,6 +51,47 @@ final class WorkerManipulationTest extends DeferredAnalyzerTestCase
             }', $codebase->getFileContents(self::$src_dir_path . 'somefile.php'));
     }
 
+    public function testPropertyTypeOfAClassAnalysedAgainInAFileIncludingItIsKept(): void
+    {
+        $class_file_path = self::$src_dir_path . 'Service.php';
+        $including_file_path = self::$src_dir_path . 'somefile.php';
+        $this->project_analyzer = $this->createProjectAnalyzer();
+        $this->addFile($class_file_path, '<?php
+            final class Service {
+                private $set;
+                private $left;
+
+                public function __construct() {
+                    $this->set = 1;
+                }
+
+                public function leave(): void {
+                    $this->left = 2;
+                }
+            }');
+        $this->addFile($including_file_path, '<?php
+            require_once __DIR__ . "/Service.php";');
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->addFilesToAnalyze([$class_file_path => $class_file_path]);
+        $this->analyzeFile($class_file_path, new Context());
+        $this->analyzeFile($including_file_path, new Context());
+        $codebase->analyzer->updateFile($class_file_path, false);
+
+        $this->assertSame('<?php
+            final class Service {
+                private int $set;
+                private int|null $left = null;
+
+                public function __construct() {
+                    $this->set = 1;
+                }
+
+                public function leave(): void {
+                    $this->left = 2;
+                }
+            }', $codebase->getFileContents($class_file_path));
+    }
+
     public function testNoPropertyTypeIsAddedForAWriteFoundByAnotherWorker(): void
     {
         $this->project_analyzer = $this->createProjectAnalyzer();

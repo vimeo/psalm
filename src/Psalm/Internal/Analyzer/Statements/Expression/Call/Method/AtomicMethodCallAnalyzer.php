@@ -1584,6 +1584,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             $statements_analyzer,
             $context,
             $stmt->getArgs(),
+            $lhs_type_part_callable?->params,
             $capabilities,
             ImpureMethodCall::class,
             'method callable-object::__invoke',

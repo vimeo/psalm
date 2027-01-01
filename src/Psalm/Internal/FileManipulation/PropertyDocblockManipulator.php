@@ -27,9 +27,14 @@ final class PropertyDocblockManipulator extends DocblockManipulator
 
     private readonly int $typehint_area_start;
 
+    private readonly int $name_end;
+
     private ?string $new_php_type = null;
 
     private bool $type_is_php_compatible = false;
+
+    /** Whether the property needs the default value null that PHP only gives to those without a native type */
+    private bool $starts_as_null = false;
 
     private ?string $new_phpdoc_type = null;
 
@@ -65,6 +70,7 @@ final class PropertyDocblockManipulator extends DocblockManipulator
         $prop = $stmt->props[0];
 
         $this->typehint_area_start = (int)$prop->getAttribute('startFilePos') - 1;
+        $this->name_end = $prop->name->getEndFilePos() + 1;
 
         $stmt_start = (int)$stmt->getAttribute('startFilePos');
         $preceding_newline_pos = strrpos($file_contents, "\n", $stmt_start - strlen($file_contents));
@@ -100,6 +106,7 @@ final class PropertyDocblockManipulator extends DocblockManipulator
         string $phpdoc_type,
         bool $is_php_compatible,
         array $general_types,
+        bool $starts_as_null,
         ?string $description = null,
     ): void {
         $new_type = str_replace(['<mixed, mixed>', '<array-key, mixed>', '<never, never>'], '', $new_type);
@@ -109,6 +116,7 @@ final class PropertyDocblockManipulator extends DocblockManipulator
         $this->new_psalm_type = $new_type;
         $this->type_is_php_compatible = $is_php_compatible;
         $this->general_types = $general_types;
+        $this->starts_as_null = $starts_as_null;
         $this->type_description = $description;
     }
 
@@ -193,6 +201,14 @@ final class PropertyDocblockManipulator extends DocblockManipulator
                     $manipulator->typehint_area_start,
                     ' ' . $manipulator->new_php_type,
                 );
+
+                if ($manipulator->starts_as_null) {
+                    $file_manipulations[$manipulator->name_end] = new FileManipulation(
+                        $manipulator->name_end,
+                        $manipulator->name_end,
+                        ' = null',
+                    );
+                }
             }
 
             if (!$manipulator->new_php_type
