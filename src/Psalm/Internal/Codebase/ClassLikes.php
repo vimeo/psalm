@@ -2667,6 +2667,7 @@ final class ClassLikes
         }
 
         $potential_calls = [];
+        $reaching_names = [];
         $code_use_graph = $this->file_reference_provider->code_use_graph;
 
         foreach ($this->getProjectClassLikes() as $fq_class_name_lc => $class_storage) {
@@ -2751,6 +2752,7 @@ final class ClassLikes
                 if ($visibility === ClassLikeAnalyzer::VISIBILITY_PUBLIC) {
                     foreach ($names as $name => $_) {
                         $potential_calls[CodeUseGraph::dynamicNameNode($name)][$class_node][$method_node] = true;
+                        $reaching_names[$name] = true;
                     }
 
                     continue;
@@ -2807,13 +2809,10 @@ final class ClassLikes
             }
         }
 
-        foreach ($mixed_member_names as $name => $references) {
+        foreach ($reaching_names as $name => $_) {
             $name_node = CodeUseGraph::dynamicNameNode($name);
-            if (!isset($potential_calls[$name_node])) {
-                continue;
-            }
 
-            foreach ($references as $reference => $_) {
+            foreach ($mixed_member_names[$name] as $reference => $_true) {
                 // the node of a name has no class to wait for: PUBLIC_API is always reached
                 $potential_calls[self::getDynamicCallerNode($reference)][CodeUseGraph::PUBLIC_API][$name_node] = true;
             }

@@ -1395,6 +1395,8 @@ final class UnusedCodeTest extends TestCase
             'p::' => ['X::x' => true, 'Y::y' => true, 'P::run' => true, 'outside' => true, 'V::' => true],
             'd' => ['X::x' => true],
             'unknown' => ['X::x' => true],
+            // [$c, '404'] given as a callable: PHP makes the name an int key
+            '404' => ['X::x' => true],
         ]);
 
         $p_node = 'dynamic-name p::';
@@ -1426,6 +1428,7 @@ final class UnusedCodeTest extends TestCase
      *
      * @param array<string, array<string, array<string, true>>> $calls
      * @return list<string>
+     * @psalm-pure
      */
     private static function getDynamicCallees(array $calls, string $caller, string $class_node): array
     {
