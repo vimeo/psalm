@@ -6993,6 +6993,7 @@ final class AssertionFinder
                 ) {
                     // the check is only decided when none of the classes it may name is possible
                     $impossible_types = [];
+                    $trait_analyzer = $source->getSource()->getSource();
 
                     foreach ($instanceof_assertions as $instanceof_assertion) {
                         $instanceof_type = $instanceof_assertion->getAtomicType();
@@ -7001,6 +7002,11 @@ final class AssertionFinder
                         if (!$instanceof_type instanceof TNamedObject
                             || $codebase->interfaceExists($instanceof_type->value)
                             || !$codebase->classOrInterfaceOrEnumExists($instanceof_type->value)
+                            // `!$this instanceof Invoice` in a trait used by `Order` and by `Invoice` is false for
+                            // `Invoice`
+                            || ($var_name === '$this'
+                                && $trait_analyzer instanceof TraitAnalyzer
+                                && $trait_analyzer->isUsedByAClassRelatedTo($codebase, $instanceof_type->value))
                             // instanceof only checks the class: compared with the type arguments, the bare
                             // class would not fit an `Iterator<K, V>` whose K is a template
                             || UnionTypeComparator::canExpressionTypesBeIdentical(
