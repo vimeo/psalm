@@ -6113,7 +6113,7 @@ final class ArgumentsAnalyzer
                 null,
                 true,
                 false,
-                ($calling_class_storage ?? null)?->hasFlag(ClassLikeStorage::FINAL) === true,
+                $calling_class_storage?->hasFlag(ClassLikeStorage::FINAL) === true,
             );
 
             TemplateStandinTypeReplacer::fillTemplateResult(

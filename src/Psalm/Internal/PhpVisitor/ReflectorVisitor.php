@@ -504,6 +504,11 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         );
         $this->type_aliases = [...$this->type_aliases, ...$classlike_node_scanner->type_aliases];
 
+        if ($storage && ($classlike_node_scanner->type_aliases !== [] || $this->file_storage->details !== null)) {
+            $this->file_storage->ownDetails()->classlike_type_aliases[strtolower($storage->name)]
+                = $classlike_node_scanner->type_aliases;
+        }
+
         return true;
     }
 

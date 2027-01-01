@@ -592,7 +592,7 @@ final class ArgumentAnalyzer
             $parent_class,
             true,
             false,
-            (($static_classlike_storage ?? null)?->hasFlag(ClassLikeStorage::FINAL) === true) || $static_is_called_class,
+            ($static_classlike_storage?->hasFlag(ClassLikeStorage::FINAL) === true) || $static_is_called_class,
             true,
         );
 
@@ -658,7 +658,7 @@ final class ArgumentAnalyzer
                 $parent_class,
                 true,
                 false,
-                (($static_classlike_storage ?? null)?->hasFlag(ClassLikeStorage::FINAL) === true) || $static_is_called_class,
+                ($static_classlike_storage?->hasFlag(ClassLikeStorage::FINAL) === true) || $static_is_called_class,
                 true,
             );
         }

@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Psalm\Storage;
 
-
 /**
  * @api
  * @psalm-import-type CapabilitySet from Capabilities

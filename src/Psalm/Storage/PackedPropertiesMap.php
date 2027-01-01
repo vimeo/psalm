@@ -249,6 +249,7 @@ final class PackedPropertiesMap
         'docblock_issues' => ['details', FileDetails::class, 'setDetail'],
         'legacy_syntax_issues' => ['details', FileDetails::class, 'setDetail'],
         'type_aliases' => ['details', FileDetails::class, 'setDetail'],
+        'classlike_type_aliases' => ['details', FileDetails::class, 'setDetail'],
         'type_imports' => ['details', FileDetails::class, 'setDetail'],
         'classlike_aliases' => ['details', FileDetails::class, 'setDetail'],
         'never_declared_classlikes' => ['details', FileDetails::class, 'setDetail'],

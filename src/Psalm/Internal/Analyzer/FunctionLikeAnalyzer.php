@@ -3482,7 +3482,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
             // the property type a promoted parameter inherits is checked where it is written, the native type here
             $promoted_property = self::getPromotedProperty($codebase, $storage, $function_param);
-            $inherited_type = ($promoted_property ?? null)?->hasFlag(PropertyStorage::INHERITED_TYPE) === true;
+            $inherited_type = $promoted_property?->hasFlag(PropertyStorage::INHERITED_TYPE) === true;
 
             // what the docblock of a promoted property suppresses is suppressed for its type
             $type_suppressed_issues = ($storage->details?->suppressed_issues ?? []) + ($promoted_property->details?->suppressed_issues ?? []);

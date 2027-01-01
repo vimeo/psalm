@@ -1336,7 +1336,7 @@ final class ReturnTypeAnalyzer
             $class_storage?->parent_class,
             true,
             false,
-            ($class_storage ?? null)?->hasFlag(ClassLikeStorage::FINAL) === true,
+            $class_storage?->hasFlag(ClassLikeStorage::FINAL) === true,
         );
     }
 
