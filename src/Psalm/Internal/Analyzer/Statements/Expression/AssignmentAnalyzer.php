@@ -241,19 +241,15 @@ final class AssignmentAnalyzer
 
     /**
      * The capabilities writing a variable needs on top of a local write, for what the variable
-     * may be shared with: a superglobal, a `global` variable or a reference to a static property, a
-     * variable captured by reference from an enclosing scope, or a reference into another scope (a
-     * by-reference parameter).
+     * may be shared with: a superglobal or a `global` variable, a variable captured by reference
+     * from an enclosing scope, or a reference into another scope (a by-reference parameter).
      *
      * @return CapabilitySet
      * @psalm-mutation-free
      */
     public static function getExternalWriteCapabilities(Context $context, string $var_id): int
     {
-        if (VariableFetchAnalyzer::isSuperGlobal($var_id)
-            || isset($context->referenced_globals[$var_id])
-            || self::isBoundToStaticProperty($context, $var_id)
-        ) {
+        if (VariableFetchAnalyzer::isSuperGlobal($var_id) || isset($context->referenced_globals[$var_id])) {
             return Capabilities::WRITE_GLOBALS;
         }
 
@@ -487,54 +483,9 @@ final class AssignmentAnalyzer
 
         return !$container instanceof PhpParser\Node\Expr\Variable
             || !is_string($container->name)
-            || self::getExternalWriteCapabilities($context, '$' . $container->name) !== Capabilities::NONE;
-    }
-
-    /**
-     * Whether the variable is, or may be, a reference to a static property or to an item of one
-     * (`$a = &Foo::$items[0]`), directly or through other references
-     *
-     * @psalm-mutation-free
-     */
-    private static function isBoundToStaticProperty(Context $context, string $var_id): bool
-    {
-        $target_ids = [$var_id];
-        $seen = [];
-
-        while ($target_ids !== []) {
-            $target_id = array_pop($target_ids);
-
-            if (isset($seen[$target_id])) {
-                continue;
-            }
-
-            $seen[$target_id] = true;
-
-            if (!str_starts_with($target_id, '$')) {
-                if (str_contains($target_id, '::')) {
-                    return true;
-                }
-
-                continue;
-            }
-
-            if (isset($context->references_in_scope[$target_id])) {
-                $target_ids[] = $context->references_in_scope[$target_id];
-            }
-
-            foreach ($context->references_possibly_bound_to[$target_id] ?? [] as $possible_target_id => $_) {
-                $target_ids[] = $possible_target_id;
-            }
-
-            // an item of an array is written with it
-            $key_position = strpos($target_id, '[');
-
-            if ($key_position !== false) {
-                $target_ids[] = substr($target_id, 0, $key_position);
-            }
-        }
-
-        return false;
+            || self::getExternalWriteCapabilities($context, '$' . $container->name) !== Capabilities::NONE
+            // bound to a static property
+            || str_contains($context->references_in_scope['$' . $container->name] ?? '', '::');
     }
 
     /**

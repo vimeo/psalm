@@ -177,6 +177,7 @@ final class GlobalStateAnalyzer
             if ($arg_type !== null && $arg_type->from_global_state) {
                 $statements_analyzer->signalMutation(
                     self::mayBeMutated($arg_type, $statements_analyzer->codebase)
+                        || self::isReference($arg->value, $context)
                         ? Capabilities::WRITE_GLOBALS
                         : Capabilities::NONE,
                     $context,
@@ -212,5 +213,28 @@ final class GlobalStateAnalyzer
         }
 
         return false;
+    }
+
+    /**
+     * Whether the variable, or the one holding the item, is or may be a reference: a callee that takes it by reference
+     * writes what it is bound to
+     *
+     * @psalm-mutation-free
+     */
+    private static function isReference(Expr $expr, Context $context): bool
+    {
+        while ($expr instanceof Expr\ArrayDimFetch) {
+            $expr = $expr->var;
+        }
+
+        if (!$expr instanceof Expr\Variable || !is_string($expr->name)) {
+            return false;
+        }
+
+        $var_id = '$' . $expr->name;
+
+        return isset($context->references_in_scope[$var_id])
+            || isset($context->references_to_external_scope[$var_id])
+            || isset($context->references_possibly_bound_to[$var_id]);
     }
 }
