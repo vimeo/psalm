@@ -927,7 +927,7 @@ final class Functions
         ) use ($type_of): bool {
             $type = $type_of($offset, $name);
 
-            return $type->isNullable() || $type->hasMixed();
+            return $type->isNullable() || $type->hasMixed() || $type->isMixed(check_templates: true);
         };
 
         $default_if_null = /** @psalm-capabilities read-props */ static fn(int $offset, string $name): int

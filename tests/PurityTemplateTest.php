@@ -4709,6 +4709,20 @@ final class PurityTemplateTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'datefmtSetTimezoneOfAnUnboundedTemplateMayReadTheDefaultTimezone' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $timezone
+                     * @psalm-pure
+                     */
+                    function test(IntlDateFormatter $formatter, mixed $timezone): bool {
+                        return datefmt_set_timezone($formatter, $timezone);
+                    }',
+                'error_message' => 'The context is pure but function call on datefmt_set_timezone requires write-props|read-globals',
+                'error_levels' => ['MixedArgumentTypeCoercion'],
+                'php_version' => '8.1',
+            ],
             'intlcalFromADateReadsTheDefaultLocale' => [
                 'code' => '<?php
                     /** @psalm-pure */
