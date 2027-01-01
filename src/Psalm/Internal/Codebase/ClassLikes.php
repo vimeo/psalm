@@ -346,7 +346,7 @@ final class ClassLikes
             $stub = substr($stub, 1);
         } else {
             // for any not-fully-qualified class name the bit we care about comes after a dash
-            [, $stub] = explode('-', $stub) + [1 => ''];
+            [, $stub] = explode('-', $stub);
         }
 
         $stub = preg_quote(strtolower($stub));
@@ -1817,7 +1817,7 @@ final class ClassLikes
                 continue;
             }
 
-            [$destination_fq_class_name, $destination_name] = explode('::', $destination) + [1 => ''];
+            [$destination_fq_class_name, $destination_name] = explode('::', $destination);
 
             try {
                 $classlike_storage = $this->classlike_storage_provider->get($destination_fq_class_name);
@@ -1950,7 +1950,7 @@ final class ClassLikes
             }
 
             [$source_fq_class_name] = explode('::$', $source);
-            [$destination_fq_class_name, $destination_name] = explode('::$', $destination) + [1 => ''];
+            [$destination_fq_class_name, $destination_name] = explode('::$', $destination);
 
             $destination_classlike_storage = $this->classlike_storage_provider->get($destination_fq_class_name);
 
@@ -2009,8 +2009,8 @@ final class ClassLikes
         $code_migrations = [];
 
         foreach ($codebase->class_constants_to_move as $source => $destination) {
-            [$source_fq_class_name, $source_const_name] = explode('::', $source) + [1 => ''];
-            [$destination_fq_class_name, $destination_name] = explode('::', $destination) + [1 => ''];
+            [$source_fq_class_name, $source_const_name] = explode('::', $source);
+            [$destination_fq_class_name, $destination_name] = explode('::', $destination);
 
             $source_classlike_storage = $this->classlike_storage_provider->get($source_fq_class_name);
             $destination_classlike_storage = $this->classlike_storage_provider->get($destination_fq_class_name);

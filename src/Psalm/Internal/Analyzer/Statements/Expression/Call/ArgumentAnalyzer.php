@@ -2539,7 +2539,7 @@ final class ArgumentAnalyzer
                             $non_existent_method_ids = [];
 
                             foreach ($function_id_parts as $function_id_part) {
-                                [$callable_fq_class_name, $method_name] = explode('::', $function_id_part) + [1 => ''];
+                                [$callable_fq_class_name, $method_name] = explode('::', $function_id_part);
 
                                 $class_in_scope = CallableStringResolver::getClassInScope(
                                     $codebase,

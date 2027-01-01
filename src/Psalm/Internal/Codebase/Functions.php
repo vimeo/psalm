@@ -618,7 +618,7 @@ final class Functions
         } else {
             // functions can reference either the current namespace or root-namespaced
             // equivalents. We therefore want to make both candidates.
-            [$stub_namespace, $stub] = explode('-', $stub) + [1 => ''];
+            [$stub_namespace, $stub] = explode('-', $stub);
         }
 
         /** @var array<lowercase-string, FunctionStorage> */

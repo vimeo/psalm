@@ -62,7 +62,7 @@ final class MethodIdentifier implements Stringable
         }
         // remove leading backslash if it exists
         $method_id = ltrim($method_id, '\\');
-        $method_id_parts = explode('::', $method_id) + [1 => ''];
+        $method_id_parts = explode('::', $method_id);
         return new self($method_id_parts[0], strtolower($method_id_parts[1]));
     }
 

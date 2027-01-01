@@ -1394,7 +1394,7 @@ final class ArrayFunctionArgumentsAnalyzer
                 $function_id_parts = explode('&', $function_id);
 
                 foreach ($function_id_parts as $function_id_part) {
-                    [$callable_fq_class_name, $method_name] = explode('::', $function_id_part) + [1 => ''];
+                    [$callable_fq_class_name, $method_name] = explode('::', $function_id_part);
 
                     $callable_fq_class_name = CallableStringResolver::getClassInScope(
                         $codebase,

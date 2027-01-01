@@ -2531,7 +2531,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             }
 
             foreach ($uninitialized_properties as $property_id => $property_storage) {
-                [, $property_name] = explode('::$', $property_id) + [1 => ''];
+                [, $property_name] = explode('::$', $property_id);
 
                 if (!isset($method_context->vars_in_scope['$this->' . $property_name])) {
                     $end_type = new Union([new TVoid()], ['initialized' => false]);

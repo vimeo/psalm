@@ -78,7 +78,7 @@ final class Properties
         // remove leading backslash if it exists
         $property_id = ltrim($property_id, '\\');
 
-        [$fq_class_name, $property_name] = explode('::$', $property_id) + [1 => ''];
+        [$fq_class_name, $property_name] = explode('::$', $property_id);
         $fq_class_name_lc = strtolower($fq_class_name);
 
         if ($this->property_existence_provider->has($fq_class_name)) {
@@ -140,7 +140,7 @@ final class Properties
         bool $read_mode,
         ?StatementsSource $source = null,
     ): ?string {
-        [$fq_class_name, $property_name] = explode('::$', $property_id) + [1 => ''];
+        [$fq_class_name, $property_name] = explode('::$', $property_id);
 
         if ($this->property_existence_provider->has($fq_class_name)) {
             if ($this->property_existence_provider->doesPropertyExist(
@@ -168,7 +168,7 @@ final class Properties
      */
     public function getAppearingClassForProperty(string $property_id): ?string
     {
-        [$fq_class_name, $property_name] = explode('::$', $property_id) + [1 => ''];
+        [$fq_class_name, $property_name] = explode('::$', $property_id);
 
         if ($this->property_existence_provider->has($fq_class_name)) {
             if ($this->property_existence_provider->doesPropertyExist(
@@ -212,7 +212,7 @@ final class Properties
         // remove leading backslash if it exists
         $property_id = ltrim($property_id, '\\');
 
-        [$fq_class_name, $property_name] = explode('::$', $property_id) + [1 => ''];
+        [$fq_class_name, $property_name] = explode('::$', $property_id);
 
         $class_storage = $this->classlike_storage_provider->get($fq_class_name);
 
@@ -247,7 +247,7 @@ final class Properties
         // remove leading backslash if it exists
         $property_id = ltrim($property_id, '\\');
 
-        [$fq_class_name, $property_name] = explode('::$', $property_id) + [1 => ''];
+        [$fq_class_name, $property_name] = explode('::$', $property_id);
 
         if ($this->property_type_provider->has($fq_class_name)) {
             $property_type = $this->property_type_provider->getPropertyType(

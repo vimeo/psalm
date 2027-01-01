@@ -1135,7 +1135,7 @@ final class ClassConstAnalyzer
             return;
         }
 
-        [$new_fq_class_name, $new_const_name] = explode('::', $new_const_id) + [1 => ''];
+        [$new_fq_class_name, $new_const_name] = explode('::', $new_const_id);
 
         $file_manipulations = [];
 

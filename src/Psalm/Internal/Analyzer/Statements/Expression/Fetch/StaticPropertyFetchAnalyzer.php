@@ -583,7 +583,7 @@ final class StaticPropertyFetchAnalyzer
             return;
         }
 
-        [$new_fq_class_name, $new_property_name] = explode('::$', $transformation) + [1 => ''];
+        [$new_fq_class_name, $new_property_name] = explode('::$', $transformation);
 
         $file_manipulations = [];
 

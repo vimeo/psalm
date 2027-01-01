@@ -2606,7 +2606,7 @@ class Reconciler
         string $key,
         ?StatementsAnalyzer $statements_analyzer,
     ): ?Union {
-        [$fq_class_name, $const_name] = explode('::', $key) + [1 => ''];
+        [$fq_class_name, $const_name] = explode('::', $key);
 
         $is_static = strtolower($fq_class_name) === 'static';
 
