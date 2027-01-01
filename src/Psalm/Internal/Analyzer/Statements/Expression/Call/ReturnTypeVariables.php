@@ -19,12 +19,15 @@ use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\TemplateVariance;
+use Psalm\Type;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
+use function array_all;
+use function array_any;
 use function array_diff_key;
 use function array_filter;
 use function array_keys;
@@ -46,7 +49,8 @@ final class ReturnTypeVariables
      * invariant type argument of the object it returns (`Collection<R>`), it stays open to widening, as the templates
      * of a `new` do: as a type variable, or as an inferred argument (TypeArgumentProjection::Inferred) if nothing can
      * constrain it later. A template the call also gives out in another type (`Pair<R, list<R>>`, `@param-out R`,
-     * `@psalm-self-out self<R>`), which widening would not reach, is pinned.
+     * `@psalm-self-out self<R>`), which widening would not reach, is pinned. One the call gives nothing for
+     * (`collect()`, `collect([])`) stays open in the same way, until the first value the object takes.
      *
      * @param FunctionLikeStorage|MethodIdentifier $callee what declares the parameters
      * @param ?string $static_class the class `static` stands for in the signature of a method
@@ -94,13 +98,25 @@ final class ReturnTypeVariables
                     if ($template instanceof TTemplateParam
                         && !$template->extra_types
                         && str_starts_with($template->defining_class, 'fn-')
-                        && isset($template_result->lower_bounds[$template->param_name][$template->defining_class])
                         && isset($template_names[$offset])
-                        && self::isInvariantTemplate($storage, $offset, $template_names[$offset], $receiver_storage)
                         && $atomic_type->getProjection($offset) === null
                         && !self::isPartOfAnother($template, $types_of_the_object)
                         && self::isOnlyGivenValues($statements_analyzer, $stmt, $callee, $template, $template_result)
                     ) {
+                        $is_invariant = self::isInvariantTemplate(
+                            $storage,
+                            $offset,
+                            $template_names[$offset],
+                            $receiver_storage,
+                        );
+
+                        // a covariant type argument fits any wider type as it is, but takes no value if it is `never`
+                        if (!$is_invariant
+                            && !self::isGivenNothing($statements_analyzer, $callee, $template, $template_result)
+                        ) {
+                            continue;
+                        }
+
                         if (!self::isUnconstrainableTemplate(
                             $codebase,
                             $storage,
@@ -115,7 +131,7 @@ final class ReturnTypeVariables
                                 $template_result,
                             );
                             $opened = true;
-                        } elseif (!self::getUpperBound(
+                        } elseif ($is_invariant && !self::getUpperBound(
                             $statements_analyzer,
                             self::getArgs($stmt),
                             self::getParams($statements_analyzer, $callee),
@@ -256,6 +272,32 @@ final class ReturnTypeVariables
     }
 
     /**
+     * Whether the template is of a parameter that the call left out, or gave an empty array for. One that no parameter
+     * names is for the caller to pick: it is `never`.
+     */
+    private static function isGivenNothing(
+        StatementsAnalyzer $statements_analyzer,
+        FunctionLikeStorage|MethodIdentifier $callee,
+        TTemplateParam $template,
+        TemplateResult $template_result,
+    ): bool {
+        return array_all(
+            $template_result->lower_bounds[$template->param_name][$template->defining_class] ?? [],
+            static fn(TemplateBound $bound): bool => $bound->type->isNever()
+                && $bound->equality_bound_classlike === null
+                && !$bound->from_constraint_fallback,
+        ) && array_any(
+            self::getParams($statements_analyzer, $callee),
+            static fn(FunctionLikeParameter $param): bool => array_any(
+                $param->type?->getTemplateTypes() ?? [],
+                static fn(TTemplateParam $named_template): bool
+                    => $named_template->param_name === $template->param_name
+                        && $named_template->defining_class === $template->defining_class,
+            ),
+        );
+    }
+
+    /**
      * Whether the call leaves the template open to any wider type: its arguments only gave values for it, and the
      * object returned is all the call gives it out in
      */
@@ -270,19 +312,24 @@ final class ReturnTypeVariables
             return false;
         }
 
-        $bounds = $template_result->lower_bounds[$template->param_name][$template->defining_class];
+        $codebase = $statements_analyzer->codebase;
 
-        foreach ($bounds as $bound) {
-            if (!$bound->isFromValue()) {
+        $is_given_nothing = self::isGivenNothing($statements_analyzer, $callee, $template, $template_result);
+
+        if (!$is_given_nothing) {
+            $bounds = $template_result->lower_bounds[$template->param_name][$template->defining_class] ?? [];
+
+            foreach ($bounds as $bound) {
+                if (!$bound->isFromValue()) {
+                    return false;
+                }
+            }
+
+            if ($bounds === []
+                || TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds($bounds, $codebase)->hasMixed()
+            ) {
                 return false;
             }
-        }
-
-        $codebase = $statements_analyzer->codebase;
-        $inferred_type = TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds($bounds, $codebase);
-
-        if ($inferred_type->hasMixed() || $inferred_type->isNever()) {
-            return false;
         }
 
         $params = self::getParams($statements_analyzer, $callee);
@@ -301,8 +348,9 @@ final class ReturnTypeVariables
         // `class-string<R>` names the type exactly
         $templates = [[$template->defining_class, $template->param_name]];
 
-        if (NewAnalyzer::isTemplateBoundThroughClassString($params, $templates)
-            || NewAnalyzer::isTemplateBoundThroughKnownObject($statements_analyzer, $args, $params, $templates)
+        if (!$is_given_nothing
+            && (NewAnalyzer::isTemplateBoundThroughClassString($params, $templates)
+                || NewAnalyzer::isTemplateBoundThroughKnownObject($statements_analyzer, $args, $params, $templates))
         ) {
             return false;
         }
@@ -361,7 +409,8 @@ final class ReturnTypeVariables
         $codebase = $statements_analyzer->codebase;
         $args = self::getArgs($stmt);
         $params = self::getParams($statements_analyzer, $callee);
-        $bounds = $template_result->lower_bounds[$template->param_name][$template->defining_class];
+        $bounds = $template_result->lower_bounds[$template->param_name][$template->defining_class]
+            ?? [new TemplateBound(Type::getNever())];
         $template_result = MethodCallReturnTypeFetcher::withCallerStaticResolved($template_result);
         $arg_bounds = TemplateStandinTypeReplacer::getMostSpecificBounds(
             $template_result->lower_bounds[$template->param_name][$template->defining_class] ?? $bounds,
