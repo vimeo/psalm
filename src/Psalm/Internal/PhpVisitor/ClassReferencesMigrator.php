@@ -88,7 +88,7 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
         private readonly StatementsSource $source,
     ) {
         $file_storage = $codebase->file_storage_provider->get($source->getFilePath());
-        $this->type_names = [array_fill_keys(array_keys($file_storage->type_aliases), true)];
+        $this->type_names = [array_fill_keys(array_keys($file_storage->details?->type_aliases ?? []), true)];
     }
 
     /**

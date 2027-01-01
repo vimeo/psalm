@@ -102,9 +102,9 @@ final class ReturnTypeAnalyzer
                 // a return type declared in a trait also applies to the other classes using it, final or not
                 ($storage->return_type !== null
                     && $storage->defining_fqcln !== null
-                    && $codebase->classlike_storage_provider->get($storage->defining_fqcln)->is_trait)
-                || (!$codebase->classlike_storage_provider->get($fq_class_name)->final
-                    && !$codebase->classlike_storage_provider->get($fq_class_name)->anonymous)
+                    && ($codebase->classlike_storage_provider->get($storage->defining_fqcln)->flags & ClassLikeStorage::IS_TRAIT) !== 0)
+                || (($codebase->classlike_storage_provider->get($fq_class_name)->flags & ClassLikeStorage::FINAL) === 0
+                    && ($codebase->classlike_storage_provider->get($fq_class_name)->flags & ClassLikeStorage::ANONYMOUS) === 0)
             );
     }
 
@@ -627,7 +627,7 @@ final class ReturnTypeAnalyzer
         }
 
         $final = ($function_like_storage instanceof MethodStorage && ($function_like_storage->flags & FunctionLikeStorage::FINAL) !== 0)
-            || ($classlike_storage && $classlike_storage->final);
+            || ($classlike_storage && ($classlike_storage->flags & ClassLikeStorage::FINAL) !== 0);
 
         $expand_declared = static fn(Union $type): Union => TypeExpander::expandUnion(
             $codebase,
@@ -1336,7 +1336,7 @@ final class ReturnTypeAnalyzer
             $class_storage?->parent_class,
             true,
             false,
-            $class_storage->final ?? false,
+            (($class_storage->flags ?? 0) & ClassLikeStorage::FINAL) !== 0,
         );
     }
 
@@ -1520,7 +1520,7 @@ final class ReturnTypeAnalyzer
 
         if ($fqcln !== null && $function instanceof ClassMethod) {
             $class_storage = $codebase->classlike_storage_provider->get($fqcln);
-            $is_final = $function->isFinal() || $class_storage->final;
+            $is_final = $function->isFinal() || ($class_storage->flags & ClassLikeStorage::FINAL) !== 0;
         }
 
         $allow_native_type = !$docblock_only
@@ -1748,7 +1748,7 @@ final class ReturnTypeAnalyzer
 
         $class_storage = $codebase->classlike_storage_provider->get($method_storage->defining_fqcln);
 
-        return !$class_storage->is_trait
-            && ($function->isFinal() || ($class_storage->final && !$class_storage->final_from_docblock));
+        return ($class_storage->flags & ClassLikeStorage::IS_TRAIT) === 0
+            && ($function->isFinal() || (($class_storage->flags & ClassLikeStorage::FINAL) !== 0 && ($class_storage->flags & ClassLikeStorage::FINAL_FROM_DOCBLOCK) === 0));
     }
 }

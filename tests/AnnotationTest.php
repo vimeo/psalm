@@ -495,9 +495,9 @@ final class AnnotationTest extends TestCase
 
         $storage_provider = $this->project_analyzer->getCodebase()->classlike_storage_provider;
 
-        self::assertTrue($storage_provider->get('Sealed')->sealed_methods);
-        self::assertNull($storage_provider->get('Unreadable')->sealed_methods);
-        self::assertSame(['good'], array_keys($storage_provider->get('Unreadable')->pseudo_methods));
+        self::assertTrue($storage_provider->get('Sealed')->magic?->sealed_methods);
+        self::assertNull($storage_provider->get('Unreadable')->magic?->sealed_methods);
+        self::assertSame(['good'], array_keys($storage_provider->get('Unreadable')->magic?->pseudo_methods ?? []));
     }
 
     public function testVariadicListAnnotationWithWrongValuesIsReportedOnce(): void

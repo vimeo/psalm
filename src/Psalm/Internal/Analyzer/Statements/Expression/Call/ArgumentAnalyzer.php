@@ -58,6 +58,7 @@ use Psalm\Issue\PossiblyInvalidArgument;
 use Psalm\IssueBuffer;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualNode;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
@@ -591,7 +592,7 @@ final class ArgumentAnalyzer
             $parent_class,
             true,
             false,
-            ($static_classlike_storage->final ?? false) || $static_is_called_class,
+            ((($static_classlike_storage->flags ?? 0) & ClassLikeStorage::FINAL) !== 0) || $static_is_called_class,
             true,
         );
 
@@ -657,7 +658,7 @@ final class ArgumentAnalyzer
                 $parent_class,
                 true,
                 false,
-                ($static_classlike_storage->final ?? false) || $static_is_called_class,
+                ((($static_classlike_storage->flags ?? 0) & ClassLikeStorage::FINAL) !== 0) || $static_is_called_class,
                 true,
             );
         }
@@ -2625,7 +2626,7 @@ final class ArgumentAnalyzer
     {
         $class_storage = $codebase->classlikes->getStorageFor($method_id->fq_class_name);
 
-        return isset($class_storage?->pseudo_static_methods[$method_id->method_name])
+        return isset($class_storage?->magic?->pseudo_static_methods[$method_id->method_name])
             && $codebase->methodExists(new MethodIdentifier($method_id->fq_class_name, '__callstatic'));
     }
 
@@ -3177,7 +3178,7 @@ final class ArgumentAnalyzer
         $appearing_method_id = $codebase->methods->getAppearingMethodId($method_id);
         $adapted_visibility = $appearing_method_id
             ? $codebase->classlike_storage_provider->get($appearing_method_id->fq_class_name)
-                ->trait_visibility_map[$appearing_method_id->method_name] ?? null
+                ->details?->trait_visibility_map[$appearing_method_id->method_name] ?? null
             : null;
 
         return ($adapted_visibility ?? $method_storage->visibility) === ClassLikeAnalyzer::VISIBILITY_PRIVATE;

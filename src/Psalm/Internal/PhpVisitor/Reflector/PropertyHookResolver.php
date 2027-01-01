@@ -47,7 +47,7 @@ final class PropertyHookResolver
         );
 
         if ($message !== null) {
-            $class_storage->docblock_issues[] = new ParseError(
+            $class_storage->ownDetails()->docblock_issues[] = new ParseError(
                 $message . ', but ' . $property_id . ' uses it',
                 $property_location,
             );
@@ -57,7 +57,7 @@ final class PropertyHookResolver
             $hook_name = strtolower($hook->name->toString());
 
             if ($hook_name !== 'get' && $hook_name !== 'set') {
-                $class_storage->docblock_issues[] = new ParseError(
+                $class_storage->ownDetails()->docblock_issues[] = new ParseError(
                     'Property hooks must be either "get" or "set"',
                     $property_location,
                 );
@@ -89,10 +89,10 @@ final class PropertyHookResolver
                 $hook->body === null,
             );
 
-            if ($hook_storage->is_get) {
-                $property_storage->hook_get = $hook_storage;
+            if (($hook_storage->flags & PropertyHookStorage::IS_GET) !== 0) {
+                $property_storage->setDetail('hook_get', $hook_storage);
             } else {
-                $property_storage->hook_set = $hook_storage;
+                $property_storage->setDetail('hook_set', $hook_storage);
             }
         }
     }

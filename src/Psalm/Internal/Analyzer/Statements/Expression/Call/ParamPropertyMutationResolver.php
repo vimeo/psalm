@@ -12,6 +12,8 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\ImpureFunctionsList;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\FileStorage;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\FunctionStorage;
@@ -251,7 +253,7 @@ final class ParamPropertyMutationResolver
                 || ($storage->flags & FunctionLikeStorage::STUBBED) !== 0
                 || ($storage->defining_fqcln !== null
                     && $codebase->classlike_storage_provider->has($storage->defining_fqcln)
-                    && $codebase->classlike_storage_provider->get($storage->defining_fqcln)->is_interface))
+                    && ($codebase->classlike_storage_provider->get($storage->defining_fqcln)->flags & ClassLikeStorage::IS_INTERFACE) !== 0))
         ) {
             return true;
         }
@@ -260,7 +262,7 @@ final class ParamPropertyMutationResolver
 
         return $file_path !== null
             && $codebase->file_storage_provider->has($file_path)
-            && !$codebase->file_storage_provider->get($file_path)->deep_scan;
+            && ($codebase->file_storage_provider->get($file_path)->flags & FileStorage::DEEP_SCAN) === 0;
     }
 
     /**

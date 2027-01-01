@@ -125,10 +125,10 @@ final class ClassLikeStorageProvider
                 $location = $storage->location ?? $storage->stmt_location;
                 // a project polyfill of a native class stubbed with an `@since` newer than the analysed
                 // version replaces the stub, as in ClassLikeNodeScanner
-                $is_polyfill = $duplicate_storage->stubbed
-                    && $duplicate_storage->since_php_version_id !== null
-                    && $analysis_php_version_id < $duplicate_storage->since_php_version_id
-                    && $storage->user_defined;
+                $is_polyfill = ($duplicate_storage->flags & ClassLikeStorage::STUBBED) !== 0
+                    && $duplicate_storage->details?->since_php_version_id !== null
+                    && $analysis_php_version_id < $duplicate_storage->details?->since_php_version_id
+                    && ($storage->flags & ClassLikeStorage::USER_DEFINED) !== 0;
 
                 if (!$is_polyfill
                     && $duplicate_location !== null
@@ -136,7 +136,7 @@ final class ClassLikeStorageProvider
                     && $duplicate_location->getHash() !== $location->getHash()
                 ) {
                     // a stub is no dependency alternative: a duplicate of it stays a duplicate
-                    $has_stub = $duplicate_storage->stubbed || $storage->stubbed;
+                    $has_stub = ($duplicate_storage->flags & ClassLikeStorage::STUBBED) !== 0 || ($storage->flags & ClassLikeStorage::STUBBED) !== 0;
                     $is_own_code = $has_stub || $analyzer->isOwnCodeFile($location->file_path);
                     $duplicate_is_own_code = $has_stub || $analyzer->isOwnCodeFile($duplicate_location->file_path);
 
@@ -163,7 +163,7 @@ final class ClassLikeStorageProvider
                             ),
                         );
 
-                        $kept->has_visitor_issues = true;
+                        $kept->setFlag(ClassLikeStorage::HAS_VISITOR_ISSUES, true);
                     }
 
                     if (!$new_is_kept) {

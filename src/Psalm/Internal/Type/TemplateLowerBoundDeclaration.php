@@ -130,9 +130,7 @@ final class TemplateLowerBoundDeclaration
 
         $codebase = $source->getCodebase();
 
-        $holder = $storage instanceof FunctionLikeStorage ? $storage->details : $storage;
-
-        foreach ($holder?->type_template_lower_bounds ?? [] as $template_name => $lower_bound) {
+        foreach ($storage->details?->type_template_lower_bounds ?? [] as $template_name => $lower_bound) {
             $type_checker = new TypeChecker(
                 $source,
                 $storage->location,
@@ -151,7 +149,7 @@ final class TemplateLowerBoundDeclaration
                 'bound' => isset($storage->template_types[$template_name])
                     ? reset($storage->template_types[$template_name])
                     : null,
-                'default' => $holder?->template_defaults[$template_name] ?? null,
+                'default' => $storage->details?->template_defaults[$template_name] ?? null,
             ];
             $lower_bound = TypeExpander::expandUnion($codebase, $lower_bound, $self_class, $self_class, $parent_class);
 

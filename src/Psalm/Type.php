@@ -22,6 +22,7 @@ use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\Plugin\EventHandler\Event\StringInterpreterEvent;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TArrayKey;
@@ -1800,8 +1801,8 @@ abstract class Type
             try {
                 $first = $codebase->classlike_storage_provider->get($type_1_atomic->value);
                 $second = $codebase->classlike_storage_provider->get($type_2_atomic->value);
-                $first_is_class = !$first->is_interface && !$first->is_trait;
-                $second_is_class = !$second->is_interface && !$second->is_trait;
+                $first_is_class = ($first->flags & ClassLikeStorage::IS_INTERFACE) === 0 && ($first->flags & ClassLikeStorage::IS_TRAIT) === 0;
+                $second_is_class = ($second->flags & ClassLikeStorage::IS_INTERFACE) === 0 && ($second->flags & ClassLikeStorage::IS_TRAIT) === 0;
                 if ($first_is_class
                     && $second_is_class
                     && !self::areSameClassWithObjectShapes($type_1_atomic, $type_2_atomic)
@@ -1937,7 +1938,7 @@ abstract class Type
             // Ignore non-existing classes during initial scan
             return true;
         }
-        return !$storage->final;
+        return ($storage->flags & ClassLikeStorage::FINAL) === 0;
     }
 
     /**

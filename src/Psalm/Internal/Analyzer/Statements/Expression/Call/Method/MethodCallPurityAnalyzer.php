@@ -331,7 +331,7 @@ final class MethodCallPurityAnalyzer
             $provided_capabilities === null
                 && ($lhs_var_id === '$this'
                     || ($method_storage->flags & FunctionLikeStorage::FINAL) !== 0
-                    || $class_storage->final
+                    || ($class_storage->flags & ClassLikeStorage::FINAL) !== 0
                     || (!$is_implicit && $method_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE))
                 ? $method_storage
                 : null,
@@ -364,7 +364,7 @@ final class MethodCallPurityAnalyzer
         ClassLikeStorage $class_storage,
         array $intersection_types = [],
     ): int {
-        if (!$class_storage->has_mutations_annotation || $class_storage->is_marker_interface) {
+        if (($class_storage->flags & ClassLikeStorage::HAS_MUTATIONS_ANNOTATION) === 0 || ($class_storage->flags & ClassLikeStorage::IS_MARKER_INTERFACE) !== 0) {
             return Capabilities::ALL;
         }
 
@@ -409,7 +409,7 @@ final class MethodCallPurityAnalyzer
 
             $class_storage = $codebase->classlike_storage_provider->get($type->value);
 
-            if (!$class_storage->has_mutations_annotation || $class_storage->is_marker_interface) {
+            if (($class_storage->flags & ClassLikeStorage::HAS_MUTATIONS_ANNOTATION) === 0 || ($class_storage->flags & ClassLikeStorage::IS_MARKER_INTERFACE) !== 0) {
                 return Capabilities::ALL;
             }
 
@@ -995,7 +995,7 @@ final class MethodCallPurityAnalyzer
         // so add those of the class using the trait, and of the receiver's class, which may extend it
         if ($method_storage->defining_fqcln !== null
             && $codebase->classlike_storage_provider->has($method_storage->defining_fqcln)
-            && $codebase->classlike_storage_provider->get($method_storage->defining_fqcln)->is_trait
+            && ($codebase->classlike_storage_provider->get($method_storage->defining_fqcln)->flags & ClassLikeStorage::IS_TRAIT) !== 0
         ) {
             $containing_class_capabilities |= $class_storage->capabilities;
 
@@ -1190,7 +1190,7 @@ final class MethodCallPurityAnalyzer
                 $name,
             );
 
-            if ($is_hidden && !isset($class_storage->pseudo_property_get_types['$' . $name])) {
+            if ($is_hidden && !isset($class_storage->magic?->pseudo_property_get_types['$' . $name])) {
                 // a read here doesn't reach what the method writes: it is analysed as a read from here, which calls
                 // `__get()` or reports the property it can't access
                 $context->forgetAssignedProperty($mutation_var_id);
@@ -1453,7 +1453,7 @@ final class MethodCallPurityAnalyzer
                         $declaring_class_storage,
                         $property_id,
                         $receiver_type,
-                        $class_storage->final,
+                        ($class_storage->flags & ClassLikeStorage::FINAL) !== 0,
                     ),
                     $receiver_type,
                     $class_storage,
@@ -1494,13 +1494,13 @@ final class MethodCallPurityAnalyzer
 
         if ($declared_type === null
             && ($is_hidden || !isset($class_storage->declaring_property_ids[$name]))
-            && isset($class_storage->pseudo_property_get_types['$' . $name])
+            && isset($class_storage->magic?->pseudo_property_get_types['$' . $name])
         ) {
             // a property of `@property` or `@property-read`, written through `__set`, or one the code here reads
             // through `__get()` as it doesn't see the property: a read gives the type the docblock declares
             $declared_type = TypeExpander::expandUnion(
                 $codebase,
-                $class_storage->pseudo_property_get_types['$' . $name],
+                $class_storage->magic?->pseudo_property_get_types['$' . $name],
                 $class_storage->name,
                 $class_storage->name,
                 $class_storage->parent_class,
@@ -1876,11 +1876,11 @@ final class MethodCallPurityAnalyzer
             : null;
 
         if ($property === null
-            || $property->hook_get !== null
-            || $property->hook_set !== null
+            || $property->details?->hook_get !== null
+            || $property->details?->hook_set !== null
             // a subclass may redeclare the property with a hook
             || ($in_subclasses
-                && !$class_storage->final
+                && ($class_storage->flags & ClassLikeStorage::FINAL) === 0
                 && $property->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE
                 && $codebase->analysis_php_version_id >= 8_04_00)
         ) {

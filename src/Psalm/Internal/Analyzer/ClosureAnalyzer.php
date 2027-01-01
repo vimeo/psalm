@@ -36,6 +36,7 @@ use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\FunctionStorage;
+use Psalm\Storage\PropertyStorage;
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
 use Psalm\Type;
 use Psalm\Type\Atomic\DependentType;
@@ -1614,8 +1615,8 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
 
             // a private method of the class may still write it
             if ($property_storage === null
-                || !$property_storage->readonly
-                || $property_storage->allow_private_mutation
+                || ($property_storage->flags & PropertyStorage::READONLY) === 0
+                || ($property_storage->flags & PropertyStorage::ALLOW_PRIVATE_MUTATION) !== 0
             ) {
                 return false;
             }

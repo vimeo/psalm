@@ -237,7 +237,7 @@ abstract class CallAnalyzer
             $is_final = ($method_storage->flags & FunctionLikeStorage::FINAL) !== 0
                 || ($appearing_in_self !== null
                     && strtolower($appearing_in_self->fq_class_name) === strtolower($context->self)
-                    && $codebase->classlike_storage_provider->get($context->self)->final);
+                    && ($codebase->classlike_storage_provider->get($context->self)->flags & ClassLikeStorage::FINAL) !== 0);
 
             $visibility = $method_storage->visibility;
 
@@ -249,12 +249,12 @@ abstract class CallAnalyzer
                         $appearing_method_id->fq_class_name,
                     );
 
-                    if (isset($appearing_class_storage->trait_final_map[$method_name_lc])) {
+                    if (isset($appearing_class_storage->details?->trait_final_map[$method_name_lc])) {
                         $is_final = true;
                     }
 
                     // a trait method can be made private by the alias that is called
-                    $visibility = $appearing_class_storage->trait_visibility_map[$method_name_lc] ?? $visibility;
+                    $visibility = $appearing_class_storage->details?->trait_visibility_map[$method_name_lc] ?? $visibility;
                 }
             }
 
@@ -937,9 +937,9 @@ abstract class CallAnalyzer
                 ?? $declaring_method_id)->fq_class_name;
 
             // the class using a trait holds the docblock its method inherits
-            $documenting_class_storage = $declaring_class_storage->is_trait ? $class_storage : $declaring_class_storage;
+            $documenting_class_storage = ($declaring_class_storage->flags & ClassLikeStorage::IS_TRAIT) !== 0 ? $class_storage : $declaring_class_storage;
 
-            if ($declaring_class_storage->user_defined
+            if (($declaring_class_storage->flags & ClassLikeStorage::USER_DEFINED) !== 0
                 && ($method_storage->flags & FunctionLikeStorage::HAS_DOCBLOCK_PARAM_TYPES) === 0
                 && isset($documenting_class_storage->documenting_method_ids[$method_name])
             ) {
@@ -989,7 +989,7 @@ abstract class CallAnalyzer
             return false;
         }
 
-        if (!$class_storage->user_defined) {
+        if (($class_storage->flags & ClassLikeStorage::USER_DEFINED) === 0) {
             MethodCallProhibitionAnalyzer::checkDeprecatedArguments(
                 $statements_analyzer,
                 $class_storage->declaring_method_ids[$method_name] ?? $method_id,
@@ -1382,7 +1382,7 @@ abstract class CallAnalyzer
                     null,
                     true,
                     false,
-                    $calling_class_storage->final ?? false,
+                    (($calling_class_storage->flags ?? 0) & ClassLikeStorage::FINAL) !== 0,
                 );
             }
         }
@@ -2809,7 +2809,7 @@ abstract class CallAnalyzer
 
         return $declaring_class !== null
             ? $codebase->properties->getStorage($declaring_class . '::$' . $member)->type
-            : $class_storage->pseudo_property_get_types['$' . $member] ?? null;
+            : $class_storage->magic?->pseudo_property_get_types['$' . $member] ?? null;
     }
 
     /**

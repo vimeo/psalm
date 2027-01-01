@@ -504,7 +504,7 @@ final class GlobalAnalyzer
             $global_names = [];
 
             foreach (FileStorageProvider::getAll() as $file_storage) {
-                $global_names += $file_storage->global_variables;
+                $global_names += $file_storage->details?->global_variables ?? [];
             }
 
             foreach ($context->vars_in_scope as $var_id => $_) {

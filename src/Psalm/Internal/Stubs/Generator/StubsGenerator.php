@@ -92,11 +92,11 @@ final class StubsGenerator
             }
 
             // built-in classes, and classes of stub files
-            if ($storage->stubbed || !$storage->user_defined) {
+            if (($storage->flags & ClassLikeStorage::STUBBED) !== 0 || ($storage->flags & ClassLikeStorage::USER_DEFINED) === 0) {
                 continue;
             }
 
-            if ($storage->anonymous) {
+            if (($storage->flags & ClassLikeStorage::ANONYMOUS) !== 0) {
                 continue;
             }
 
@@ -130,7 +130,7 @@ final class StubsGenerator
 
         foreach ($file_provider->getAll() as $file_storage) {
             if (str_starts_with($file_storage->file_path, $psalm_base)) {
-                $psalm_constants += $file_storage->constants;
+                $psalm_constants += $file_storage->details?->constants ?? [];
             }
         }
 
@@ -147,7 +147,7 @@ final class StubsGenerator
                 }
             }
 
-            foreach ($file_storage->constants as $fq_name => $type) {
+            foreach ($file_storage->details?->constants ?? [] as $fq_name => $type) {
                 if (!$type->isMixed()) {
                     $constants[$fq_name] = $type;
                 }
@@ -245,9 +245,8 @@ final class StubsGenerator
         string $namespace_name,
     ): string {
         $declaration = $template_name . ' as ' . $bound->toNamespacedString($namespace_name, [], null, false);
-        $holder = $storage instanceof FunctionLikeStorage ? $storage->details : $storage;
-        $lower_bound = $holder?->type_template_lower_bounds[$template_name] ?? null;
-        $default = $holder?->template_defaults[$template_name] ?? null;
+        $lower_bound = $storage->details?->type_template_lower_bounds[$template_name] ?? null;
+        $default = $storage->details?->template_defaults[$template_name] ?? null;
 
         return $declaration
             . ($lower_bound ? ' super ' . $lower_bound->toNamespacedString($namespace_name, [], null, false) : '')

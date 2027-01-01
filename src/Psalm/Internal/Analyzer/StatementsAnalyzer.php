@@ -81,6 +81,7 @@ use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Plugin\EventHandler\Event\AfterStatementAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\BeforeStatementAnalysisEvent;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\FileStorage;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type;
@@ -1448,13 +1449,13 @@ final class StatementsAnalyzer extends SourceAnalyzer
                             $check_type_string,
                             $this->getAliases(),
                             $this->getTemplateTypeMap(),
-                            $file_storage->type_aliases,
+                            $file_storage->details?->type_aliases ?? [],
                         );
                         $check_type = TypeParser::parseTokens(
                             $check_tokens,
                             null,
                             $this->getTemplateTypeMap() ?? [],
-                            $file_storage->type_aliases,
+                            $file_storage->details?->type_aliases ?? [],
                             true,
                         );
 
@@ -2112,8 +2113,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
         $file_storage = $this->codebase->file_storage_provider->get($this->file_path);
 
-        return $file_storage->has_dynamic_global
-            || isset($file_storage->global_variables[substr($var_id, 1)]);
+        return ($file_storage->flags & FileStorage::HAS_DYNAMIC_GLOBAL) !== 0
+            || isset($file_storage->details?->global_variables[substr($var_id, 1)]);
     }
 
     /**

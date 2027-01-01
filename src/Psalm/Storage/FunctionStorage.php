@@ -30,13 +30,6 @@ final class FunctionStorage extends FunctionLikeStorage
     public ?string $defining_fqcln = null;
 
     /**
-     * How what the function returns starts, for the names of the keyed stores (see StringStartScanner)
-     *
-     * @internal
-     */
-    public ?string $return_string_start = null;
-
-    /**
      * Of a closure: the properties of `$this` its body assigns (see MethodStorage::$this_property_mutations)
      *
      * @internal
@@ -51,5 +44,4 @@ final class FunctionStorage extends FunctionLikeStorage
      * @var array<lowercase-string, true>
      */
     public array $this_method_calls = [];
-
 }

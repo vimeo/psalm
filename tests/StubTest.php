@@ -26,6 +26,7 @@ use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\MethodReturnTypeProviderEvent;
 use Psalm\PluginRegistrationSocket;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use Psalm\Type;
@@ -2287,7 +2288,7 @@ final class StubTest extends DeferredAnalyzerTestCase
         $codebase = $this->project_analyzer->getCodebase();
         self::assertSame(
             7_00_00,
-            $codebase->classlike_storage_provider->get('VersionDependentClass')->since_php_version_id,
+            $codebase->classlike_storage_provider->get('VersionDependentClass')->details?->since_php_version_id,
         );
         self::assertSame(
             7_00_00,
@@ -3574,14 +3575,14 @@ final class StubTest extends DeferredAnalyzerTestCase
             'taint_specialize' => true,
             'specialize_instance' => true,
         ], [
-            'api' => $storage->public_api,
-            'cli_only' => $storage->cli_only,
-            'has_mutations_annotation' => $storage->has_mutations_annotation,
-            'override_method_visibility' => $storage->override_method_visibility,
-            'override_property_visibility' => $storage->override_property_visibility,
-            'taint_property_bag' => $storage->taint_property_bag,
-            'taint_specialize' => $storage->taint_specialize,
-            'specialize_instance' => $storage->specialize_instance,
+            'api' => ($storage->flags & ClassLikeStorage::PUBLIC_API) !== 0,
+            'cli_only' => ($storage->flags & ClassLikeStorage::CLI_ONLY) !== 0,
+            'has_mutations_annotation' => ($storage->flags & ClassLikeStorage::HAS_MUTATIONS_ANNOTATION) !== 0,
+            'override_method_visibility' => ($storage->flags & ClassLikeStorage::OVERRIDE_METHOD_VISIBILITY) !== 0,
+            'override_property_visibility' => ($storage->flags & ClassLikeStorage::OVERRIDE_PROPERTY_VISIBILITY) !== 0,
+            'taint_property_bag' => $storage->details?->taint_property_bag,
+            'taint_specialize' => ($storage->flags & ClassLikeStorage::TAINT_SPECIALIZE) !== 0,
+            'specialize_instance' => ($storage->flags & ClassLikeStorage::SPECIALIZE_INSTANCE) !== 0,
         ]);
     }
 
@@ -3606,7 +3607,7 @@ final class StubTest extends DeferredAnalyzerTestCase
         $interfaces = $codebase->classlike_storage_provider->get('PharData')->class_implements;
         $this->assertArrayHasKey('countable', $interfaces);
         $this->assertArrayNotHasKey('arrayaccess', $interfaces);
-        $this->assertFalse($codebase->classlike_storage_provider->get('WeakReference')->final);
+        $this->assertFalse(($codebase->classlike_storage_provider->get('WeakReference')->flags & ClassLikeStorage::FINAL) !== 0);
     }
 
     public function testBundledStubWithASyntaxErrorIsNotReported(): void
@@ -3657,8 +3658,8 @@ final class StubTest extends DeferredAnalyzerTestCase
             ['countable' => 'Countable', 'lib\hascurrency' => 'Lib\HasCurrency'],
             $storage->class_implements,
         );
-        $this->assertTrue($storage->final);
-        $this->assertTrue($storage->sealed_methods);
+        $this->assertTrue(($storage->flags & ClassLikeStorage::FINAL) !== 0);
+        $this->assertTrue($storage->magic?->sealed_methods);
     }
 
     /**
@@ -6104,13 +6105,13 @@ final class StubTest extends DeferredAnalyzerTestCase
 
         foreach (['StubDependency\Lib', 'StubDependency\Lib2'] as $class_name) {
             $storage = $codebase->classlike_storage_provider->get($class_name);
-            $this->assertTrue($storage->user_defined, $class_name);
-            $this->assertFalse($storage->stubbed, $class_name);
+            $this->assertTrue(($storage->flags & ClassLikeStorage::USER_DEFINED) !== 0, $class_name);
+            $this->assertFalse(($storage->flags & ClassLikeStorage::STUBBED) !== 0, $class_name);
         }
 
         $stub_defined = $codebase->classlike_storage_provider->get('StubDependency\StubbedElsewhere');
-        $this->assertFalse($stub_defined->user_defined);
-        $this->assertTrue($stub_defined->stubbed);
+        $this->assertFalse(($stub_defined->flags & ClassLikeStorage::USER_DEFINED) !== 0);
+        $this->assertTrue(($stub_defined->flags & ClassLikeStorage::STUBBED) !== 0);
     }
 
     /**

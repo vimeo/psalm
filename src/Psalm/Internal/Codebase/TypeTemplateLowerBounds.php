@@ -65,16 +65,14 @@ final class TypeTemplateLowerBounds
 
     private function add(ClassLikeStorage|FunctionLikeStorage $storage, ?ClassLikeStorage $class_storage): void
     {
-        $holder = $storage instanceof FunctionLikeStorage ? $storage->details : $storage;
-
-        foreach ($holder?->type_template_lower_bounds ?? [] as $template_name => $lower_bound) {
+        foreach ($storage->details?->type_template_lower_bounds ?? [] as $template_name => $lower_bound) {
             $defining_id = array_key_first($storage->template_types[$template_name] ?? []);
 
             if ($defining_id !== null) {
                 $this->bounds[$defining_id][$template_name] = TypeExpander::expandUnion(
                     $this->codebase,
                     $lower_bound,
-                    $class_storage?->is_trait ? null : $class_storage?->name,
+                    (($class_storage?->flags ?? 0) & ClassLikeStorage::IS_TRAIT) !== 0 ? null : $class_storage?->name,
                     null,
                     $class_storage?->parent_class,
                 );
@@ -107,7 +105,7 @@ final class TypeTemplateLowerBounds
             $class_storage->parent_class,
             true,
             false,
-            $class_storage->final,
+            ($class_storage->flags & ClassLikeStorage::FINAL) !== 0,
         );
     }
 

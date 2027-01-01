@@ -184,12 +184,12 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
         $method_since_id = $method_storage->details?->since_php_version_id;
         if ($method_since_id === null && $codebase->classlike_storage_provider->has($defining_class)) {
             $defining_class_storage = $codebase->classlike_storage_provider->get($defining_class);
-            $method_since_id = $defining_class_storage->since_php_version_id;
+            $method_since_id = $defining_class_storage->details?->since_php_version_id;
 
             // A native method with no `@since` on it is dated by the versioned callmaps when they date it later than
             // its class (ReflectionClass::isEnum(), added in PHP 8.1 to a pre-existing class, or
             // ReflectionAttribute::inNamespace(), added in 8.6 to a class of 8.0).
-            if (!$defining_class_storage->user_defined) {
+            if (($defining_class_storage->flags & ClassLikeStorage::USER_DEFINED) === 0) {
                 $callmap_since_id = InternalCallMapHandler::getIntroducingPhpVersionId(
                     $defining_class . '::' . $method_id->method_name,
                 );
@@ -575,7 +575,7 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
             );
         }
 
-        if ($enum_storage->enum_type && ($method_name_lc === 'from' || $method_name_lc === 'tryfrom')) {
+        if ($enum_storage->details?->enum_type && ($method_name_lc === 'from' || $method_name_lc === 'tryfrom')) {
             IssueBuffer::maybeAdd(
                 new InvalidEnumMethod(
                     'Enums cannot define ' . $method_storage->cased_name,

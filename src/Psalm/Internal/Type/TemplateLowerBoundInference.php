@@ -169,7 +169,7 @@ final class TemplateLowerBoundInference
 
         $storage = $codebase->classlike_storage_provider->get($class_name);
 
-        foreach ($storage->type_template_lower_bounds as $template_name => $_) {
+        foreach ($storage->details?->type_template_lower_bounds ?? [] as $template_name => $_) {
             $lower_bound = $codebase->type_template_lower_bounds->getForClass(
                 $storage->name,
                 $template_name,

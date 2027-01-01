@@ -2325,8 +2325,8 @@ final class IncludeTest extends TestCase
         // that lacks the interface's methods (this is what happens when a
         // vendor class with the same FQCN is loaded via reflection).
         $overwritten = new ClassLikeStorage('Foo\\Bar');
-        $overwritten->is_interface = false;
-        $overwritten->populated = true;
+        $overwritten->setFlag(ClassLikeStorage::IS_INTERFACE, false);
+        $overwritten->setFlag(ClassLikeStorage::POPULATED, true);
 
         $ref = new ReflectionProperty(ClassLikeStorageProvider::class, 'storage');
         /** @var array<string, ClassLikeStorage> $all */

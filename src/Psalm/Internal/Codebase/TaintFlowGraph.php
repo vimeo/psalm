@@ -50,6 +50,7 @@ use Psalm\IssueBuffer;
 use Psalm\Progress\Phase;
 use Psalm\Progress\Progress;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type\Atomic\TArray;
@@ -676,7 +677,7 @@ final class TaintFlowGraph extends DataFlowGraph
             // an override could have side effects even if this implementation doesn't
             if ($storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE
                 && ($storage->flags & FunctionLikeStorage::FINAL) === 0
-                && !$codebase->classlike_storage_provider->get($storage->defining_fqcln)->final
+                && ($codebase->classlike_storage_provider->get($storage->defining_fqcln)->flags & ClassLikeStorage::FINAL) === 0
             ) {
                 return null;
             }
@@ -1774,7 +1775,7 @@ final class TaintFlowGraph extends DataFlowGraph
         }
 
         $class_storage = $codebase->classlike_storage_provider->get($class_name);
-        if ($class_storage->taint_property_bag === null
+        if ($class_storage->details?->taint_property_bag === null
             || ReceiverPropertyTaints::isHeldOutsideBag($codebase, $class_storage, $property_name)
         ) {
             return 0;
@@ -1783,7 +1784,7 @@ final class TaintFlowGraph extends DataFlowGraph
         $removed_taints = ReceiverPropertyTaints::getElementTaintsToRemove(
             $codebase,
             $class_storage,
-            $class_storage->taint_property_bag,
+            $class_storage->details?->taint_property_bag,
             $property_name,
             $input_taints,
         );
@@ -3144,7 +3145,7 @@ final class TaintFlowGraph extends DataFlowGraph
         // Without a class with a property bag, no node is of an element of one (see getTaintsPropertyTypeCantHold()):
         // most code bases have none, and the ids of the nodes of the whole graph needn't be read then
         foreach ($codebase->classlike_storage_provider->getAll() as $class_storage) {
-            if ($class_storage->taint_property_bag !== null) {
+            if ($class_storage->details?->taint_property_bag !== null) {
                 $this->removeTaintsPropertyTypesCantHold($codebase);
 
                 break;

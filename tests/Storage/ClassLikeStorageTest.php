@@ -16,8 +16,8 @@ final class ClassLikeStorageTest extends TestCase
     {
         $storage = new ClassLikeStorage('C');
         // as a plugin writes them: template_covariants stays where covariance is read from
-        $storage->template_covariants = [0 => false, 1 => true, 3 => true];
-        $storage->template_contravariants = [2 => true, 3 => true];
+        $storage->setDetail('template_covariants', [0 => false, 1 => true, 3 => true]);
+        $storage->setDetail('template_contravariants', [2 => true, 3 => true]);
 
         self::assertSame(
             [

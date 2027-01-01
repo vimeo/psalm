@@ -139,12 +139,12 @@ final class AttributesAnalyzer
             // through a special-case validator rather than via the attribute's declared targets.
             $is_deprecated_on_trait = $lc_attribute_name === 'deprecated'
                 && $storage instanceof ClassLikeStorage
-                && $storage->is_trait
+                && ($storage->flags & ClassLikeStorage::IS_TRAIT) !== 0
                 && $codebase->analysis_php_version_id >= 8_05_00;
 
             if (($attribute_class_flags & $target) === 0
                 && !$is_deprecated_on_trait
-                && !($has_delayed_target_validation && $attribute_class_storage?->user_defined === false)
+                && !($has_delayed_target_validation && (($attribute_class_storage?->flags ?? ClassLikeStorage::USER_DEFINED) & ClassLikeStorage::USER_DEFINED) === 0)
             ) {
                 $rejection = "Attribute {$attribute_name} cannot be used on a " . self::TARGET_DESCRIPTIONS[$target];
             } elseif ($attribute_class_storage !== null) {
@@ -239,12 +239,12 @@ final class AttributesAnalyzer
             if ($lc_attribute_name === 'attribute') {
                 $constructor = $storage->methods['__construct'] ?? null;
                 $kind = match (true) {
-                    $storage->is_trait => 'Traits',
-                    $storage->is_interface => 'Interfaces',
-                    $storage->abstract => 'Abstract classes',
+                    ($storage->flags & ClassLikeStorage::IS_TRAIT) !== 0 => 'Traits',
+                    ($storage->flags & ClassLikeStorage::IS_INTERFACE) !== 0 => 'Interfaces',
+                    ($storage->flags & ClassLikeStorage::ABSTRACT) !== 0 => 'Abstract classes',
                     $constructor !== null && $constructor->visibility !== ClassLikeAnalyzer::VISIBILITY_PUBLIC
                         => 'Classes with protected/private constructors',
-                    $storage->is_enum => 'Enums',
+                    ($storage->flags & ClassLikeStorage::IS_ENUM) !== 0 => 'Enums',
                     default => null,
                 };
 
@@ -257,9 +257,9 @@ final class AttributesAnalyzer
                 && !$has_delayed_target_validation
             ) {
                 $kind = match (true) {
-                    $storage->is_trait => 'a trait',
-                    $storage->is_interface => 'an interface',
-                    $storage->is_enum => 'an enum',
+                    ($storage->flags & ClassLikeStorage::IS_TRAIT) !== 0 => 'a trait',
+                    ($storage->flags & ClassLikeStorage::IS_INTERFACE) !== 0 => 'an interface',
+                    ($storage->flags & ClassLikeStorage::IS_ENUM) !== 0 => 'an enum',
                     default => null,
                 };
 
@@ -398,7 +398,7 @@ final class AttributesAnalyzer
                 $flags = $first_arg_type->getSingleIntLiteral()->value;
 
                 // The stub declares the targets of the latest PHP version.
-                if ($lc_attribute_name === 'override' && !$attribute_class_storage->user_defined) {
+                if ($lc_attribute_name === 'override' && ($attribute_class_storage->flags & ClassLikeStorage::USER_DEFINED) === 0) {
                     $php_version = StatementsProvider::getPhpVersionIdOfFile(
                         $source->getCodebase(),
                         $source->getFilePath(),

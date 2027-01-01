@@ -151,7 +151,7 @@ final class GetObjectVarsReturnTypeProvider implements FunctionReturnTypeProvide
      */
     public static function mayHaveUndeclaredProperties(Codebase $codebase, ClassLikeStorage $class_storage): bool
     {
-        return !$class_storage->final
+        return ($class_storage->flags & ClassLikeStorage::FINAL) === 0
             || $class_storage->hasAttributeIncludingParents('AllowDynamicProperties', $codebase);
     }
 
@@ -163,11 +163,11 @@ final class GetObjectVarsReturnTypeProvider implements FunctionReturnTypeProvide
         $properties = ['name' => new Union([Type::getAtomicStringFromLiteral($enum_case->case_name)])];
         $enum_classlike_storage = $codebase->classlike_storage_provider->get($enum_case->value);
 
-        if ($enum_classlike_storage->enum_type === null) {
+        if ($enum_classlike_storage->details?->enum_type === null) {
             return TKeyedArray::make($properties);
         }
 
-        $case_value = $enum_classlike_storage->enum_cases[$enum_case->case_name]->getValueType($codebase->classlikes);
+        $case_value = $enum_classlike_storage->details?->enum_cases[$enum_case->case_name]->getValueType($codebase->classlikes);
 
         if (!$case_value instanceof TMixed) {
             $properties['value'] = new Union([$case_value]);

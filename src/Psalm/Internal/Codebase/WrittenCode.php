@@ -968,7 +968,7 @@ final class WrittenCode
         $storage = $this->codebase->classlike_storage_provider->get($class);
         $location = $expr === $fetch->expr
             ? $storage->constants[$name]->stmt_location ?? null
-            : $storage->enum_cases[$name]->stmt_location ?? null;
+            : $storage->details?->enum_cases[$name]->stmt_location ?? null;
 
         if ($location === null) {
             return null;

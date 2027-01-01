@@ -176,7 +176,7 @@ class FileAnalyzer extends SourceAnalyzer
 
         $file_storage = $codebase->file_storage_provider->get($this->file_path);
 
-        if (!$file_storage->deep_scan && !$codebase->server_mode) {
+        if (($file_storage->flags & FileStorage::DEEP_SCAN) === 0 && !$codebase->server_mode) {
             throw new UnpreparedAnalysisException('File ' . $this->file_path . ' has not been properly scanned');
         }
 
@@ -184,7 +184,7 @@ class FileAnalyzer extends SourceAnalyzer
             IssueBuffer::maybeAdd($scan_issue);
         }
 
-        if ($file_storage->has_visitor_issues) {
+        if (($file_storage->flags & FileStorage::HAS_VISITOR_ISSUES) !== 0) {
             $this->analysis_stopped = true;
 
             return;
@@ -240,7 +240,7 @@ class FileAnalyzer extends SourceAnalyzer
         // statements outside a namespace (a shebang line) come before it, so its return or exit doesn't affect them
         $this->context->has_returned = false;
 
-        foreach ($file_storage->docblock_issues as $docblock_issue) {
+        foreach ($file_storage->details?->docblock_issues ?? [] as $docblock_issue) {
             IssueBuffer::maybeAdd($docblock_issue);
         }
 
@@ -291,7 +291,7 @@ class FileAnalyzer extends SourceAnalyzer
         $fix_legacy_syntax = $this->codebase->alter_code
             && isset($this->project_analyzer->getIssuesToFix()['LegacySyntax']);
 
-        foreach ($file_storage->legacy_syntax_issues as [$legacy_syntax, $suppressed_issues]) {
+        foreach ($file_storage->details?->legacy_syntax_issues ?? [] as [$legacy_syntax, $suppressed_issues]) {
             if (!$fix_legacy_syntax) {
                 IssueBuffer::maybeAdd($legacy_syntax, $suppressed_issues, true);
             } elseif (!IssueBuffer::isSuppressedInList($legacy_syntax, $suppressed_issues)) {
@@ -395,11 +395,11 @@ class FileAnalyzer extends SourceAnalyzer
     {
         $classlike_storage_provider = $this->codebase->classlike_storage_provider;
 
-        foreach ($file_storage->type_imports as $fq_classlike_name => $aliases) {
+        foreach ($file_storage->details?->type_imports ?? [] as $fq_classlike_name => $aliases) {
             $suppressed_issues = $this->suppressed_issues;
 
             if ($classlike_storage_provider->has($fq_classlike_name)) {
-                $suppressed_issues += $classlike_storage_provider->get($fq_classlike_name)->suppressed_issues;
+                $suppressed_issues += $classlike_storage_provider->get($fq_classlike_name)->details?->suppressed_issues ?? [];
             }
 
             foreach ($aliases as $alias) {

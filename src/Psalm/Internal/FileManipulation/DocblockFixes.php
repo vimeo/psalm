@@ -46,7 +46,7 @@ final class DocblockFixes
         if (isset($project_analyzer->getIssuesToFix()['LegacySyntax'])) {
             $file_storage = $project_analyzer->getCodebase()->file_storage_provider->get($file_path);
 
-            foreach ($file_storage->legacy_syntax_issues as [$legacy_syntax, $suppressed_issues]) {
+            foreach ($file_storage->details?->legacy_syntax_issues ?? [] as [$legacy_syntax, $suppressed_issues]) {
                 $location = $legacy_syntax->code_location;
 
                 if ($location->raw_file_start >= $docblock_start

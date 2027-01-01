@@ -184,4 +184,16 @@ final class FunctionLikeDetails
      * @var list<array{fqn: non-empty-string, params: array<int>, return: bool}>|null
      */
     public ?array $proxy_calls = [];
+
+    /**
+     * @var list<AttributeStorage>
+     */
+    public array $attributes = [];
+
+    /**
+     * How what the function returns starts, for the names of the keyed stores (see StringStartScanner)
+     *
+     * @internal
+     */
+    public ?string $return_string_start = null;
 }

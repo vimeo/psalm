@@ -688,7 +688,7 @@ abstract class Atomic implements TypeNode, Stringable
         foreach ([$this, ...$this->extra_types] as $part) {
             if ($part instanceof TNamedObject
                 && (!$codebase->classlike_storage_provider->has($part->value)
-                    || $codebase->classlike_storage_provider->get($part->value)->invalid_dependencies !== [])
+                    || ($codebase->classlike_storage_provider->get($part->value)->details?->invalid_dependencies ?? []) !== [])
             ) {
                 return true;
             }

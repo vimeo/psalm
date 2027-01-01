@@ -81,7 +81,7 @@ final class MethodCallReturnTypeFetcher
             [$static_type, ...$static_type->extra_types],
             static fn(Atomic $receiver_part): bool => $receiver_part instanceof TNamedObject
                 && $codebase->classlike_storage_provider->has($receiver_part->value)
-                && $codebase->classlike_storage_provider->get($receiver_part->value)->final,
+                && ($codebase->classlike_storage_provider->get($receiver_part->value)->flags & ClassLikeStorage::FINAL) !== 0,
         );
     }
 
@@ -270,14 +270,14 @@ final class MethodCallReturnTypeFetcher
             // Enum factories and cases() need value-dependent resolution, not the interface's generic static type.
             if (Methods::isInCallMap($codebase->classlike_storage_provider, $declaring_method_id ?? $method_id)
                 && !(in_array($method_name, ['cases', 'from', 'tryfrom'], true)
-                    && $codebase->classlike_storage_provider->get($method_id->fq_class_name)->is_enum)
+                    && ($codebase->classlike_storage_provider->get($method_id->fq_class_name)->flags & ClassLikeStorage::IS_ENUM) !== 0)
             ) {
                 $return_type = self::getReturnTypeOfBuiltin(
                     $statements_analyzer,
                     $stmt,
                     $method_id,
                     $call_map_id,
-                    $template_result->lower_bounds || $class_storage->stubbed ? $method_storage?->return_type : null,
+                    $template_result->lower_bounds || ($class_storage->flags & ClassLikeStorage::STUBBED) !== 0 ? $method_storage?->return_type : null,
                     $static_type,
                     $template_result,
                     $parent_class,

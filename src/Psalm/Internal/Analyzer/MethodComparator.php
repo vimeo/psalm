@@ -153,10 +153,10 @@ final class MethodComparator
             return;
         }
 
-        $suppressed_issues += $implementer_classlike_storage->suppressed_issues;
+        $suppressed_issues += $implementer_classlike_storage->details?->suppressed_issues ?? [];
 
         // the class that takes the method from a trait overrides the deprecated method too, and its bindings apply
-        $implementer_class_storage = $implementer_classlike_storage->is_trait
+        $implementer_class_storage = ($implementer_classlike_storage->flags & ClassLikeStorage::IS_TRAIT) !== 0
             && $codebase->classlike_storage_provider->has($implementer_called_class_name)
             ? $codebase->classlike_storage_provider->get($implementer_called_class_name)
             : $implementer_classlike_storage;
@@ -187,10 +187,10 @@ final class MethodComparator
         // a method that has to be implemented is not a choice of the class implementing it
         if ($this->guide_method_storage->deprecated
             && ($this->guide_method_storage->flags & FunctionLikeStorage::ABSTRACT) === 0
-            && !$this->guide_classlike_storage->is_interface
+            && ($this->guide_classlike_storage->flags & ClassLikeStorage::IS_INTERFACE) === 0
             && !$this->implementer_method_storage->deprecated
-            && !$this->implementer_classlike_storage->deprecated
-            && !$this->implementer_class_storage->deprecated
+            && ($this->implementer_classlike_storage->flags & ClassLikeStorage::DEPRECATED) === 0
+            && ($this->implementer_class_storage->flags & ClassLikeStorage::DEPRECATED) === 0
             && $this->guide_method_storage->cased_name !== '__construct'
             && $this->isClosestOverriddenMethod()
         ) {
@@ -201,7 +201,7 @@ final class MethodComparator
                     $this->code_location,
                     strtolower($this->cased_guide_method_id),
                 ),
-                $this->suppressed_issues + $this->implementer_class_storage->suppressed_issues,
+                $this->suppressed_issues + ($this->implementer_class_storage->details?->suppressed_issues ?? []),
             );
         }
 
@@ -226,15 +226,15 @@ final class MethodComparator
 
         if ($guide_signature_return_type && $this->prevent_method_signature_mismatch
             && !$ignore_tentative_return_type
-            && ($this->guide_classlike_storage->user_defined
+            && (($this->guide_classlike_storage->flags & ClassLikeStorage::USER_DEFINED) !== 0
                 || $this->implementer_method_storage->signature_return_type)
         ) {
             $this->compareMethodSignatureReturnTypes($guide_signature_return_type);
         }
 
         if ($this->prevent_method_signature_mismatch
-            && !$this->guide_classlike_storage->user_defined
-            && $this->implementer_classlike_storage->user_defined
+            && ($this->guide_classlike_storage->flags & ClassLikeStorage::USER_DEFINED) === 0
+            && ($this->implementer_classlike_storage->flags & ClassLikeStorage::USER_DEFINED) !== 0
             // PHP 8 supplies string for declared __toString methods, but not trait methods aliased to it.
             && ($this->codebase->analysis_php_version_id < 8_00_00
                 || strtolower($this->implementer_method_storage->cased_name ?? '') !== '__tostring')
@@ -254,13 +254,13 @@ final class MethodComparator
         // only the tentative return type of a native method can be silenced by the attribute
         if ($return_type_will_change !== null
             && $this->prevent_method_signature_mismatch
-            && $this->guide_classlike_storage->user_defined
+            && ($this->guide_classlike_storage->flags & ClassLikeStorage::USER_DEFINED) !== 0
             && $guide_signature_return_type
             && !array_any(
                 $this->implementer_classlike_storage->overridden_method_ids[$guide_method_name_lc] ?? [],
                 // the attribute is needed when the method breaks the tentative return type of a native method
                 function (MethodIdentifier $overridden_id): bool {
-                    if ($this->codebase->classlike_storage_provider->get($overridden_id->fq_class_name)->user_defined
+                    if (($this->codebase->classlike_storage_provider->get($overridden_id->fq_class_name)->flags & ClassLikeStorage::USER_DEFINED) !== 0
                         || InternalCallMapHandler::getReturnTypeKind((string) $overridden_id) !== 'tentative'
                     ) {
                         return false;
@@ -301,8 +301,8 @@ final class MethodComparator
             && ($this->guide_method_storage->signature_return_type !== $this->guide_method_storage->return_type
                 || $this->implementer_method_storage->signature_return_type
                     !== $this->implementer_method_storage->return_type)
-            && $this->implementer_classlike_storage->user_defined
-            && (!$this->guide_classlike_storage->stubbed || $this->guide_classlike_storage->template_types)
+            && ($this->implementer_classlike_storage->flags & ClassLikeStorage::USER_DEFINED) !== 0
+            && (($this->guide_classlike_storage->flags & ClassLikeStorage::STUBBED) === 0 || $this->guide_classlike_storage->template_types)
         ) {
             $this->compareMethodDocblockReturnTypes(
                 $this->guide_method_storage->return_type,
@@ -337,7 +337,7 @@ final class MethodComparator
 
                 if (!$this->prevent_abstract_override
                     && $i >= $this->guide_method_storage->required_param_count
-                    && !$this->guide_classlike_storage->user_defined
+                    && ($this->guide_classlike_storage->flags & ClassLikeStorage::USER_DEFINED) === 0
                 ) {
                     continue;
                 }
@@ -366,8 +366,8 @@ final class MethodComparator
             $this->compareWithVariadicGuideParam($guide_params, $implementer_params);
         }
 
-        if (($this->guide_classlike_storage->is_interface
-             || $this->guide_classlike_storage->preserve_constructor_signature
+        if ((($this->guide_classlike_storage->flags & ClassLikeStorage::IS_INTERFACE) !== 0
+             || ($this->guide_classlike_storage->flags & ClassLikeStorage::PRESERVE_CONSTRUCTOR_SIGNATURE) !== 0
              || ($this->guide_method_storage->flags & FunctionLikeStorage::ABSTRACT) !== 0
              || $this->guide_method_storage->cased_name !== '__construct'
              || $this->implementer_method_storage->cased_name !== '__construct')
@@ -398,8 +398,8 @@ final class MethodComparator
         // a stub may give a variadic parameter to a native method that has none
         if ($variadic_offset === null
             || ($guide_params[$variadic_offset]->flags & FunctionLikeParameter::IS_VARIADIC) === 0
-            || !$this->guide_classlike_storage->user_defined
-            || $this->guide_classlike_storage->stubbed
+            || ($this->guide_classlike_storage->flags & ClassLikeStorage::USER_DEFINED) === 0
+            || ($this->guide_classlike_storage->flags & ClassLikeStorage::STUBBED) !== 0
         ) {
             return;
         }
@@ -445,7 +445,7 @@ final class MethodComparator
         CodeLocation $location,
     ): MethodSignatureMismatch|ConstructorSignatureMismatch|TraitMethodSignatureMismatch {
         return $this->codebase->analysis_php_version_id < 8_00_00
-            && $this->guide_classlike_storage->is_trait !== $this->implementer_classlike_storage->is_trait
+            && (($this->guide_classlike_storage->flags & ClassLikeStorage::IS_TRAIT) !== 0) !== (($this->implementer_classlike_storage->flags & ClassLikeStorage::IS_TRAIT) !== 0)
             && in_array($this->guide_classlike_storage->name, $this->implementer_classlike_storage->used_traits, true)
             && $this->implementer_method_storage->defining_fqcln === $this->implementer_classlike_storage->name
             && (($this->implementer_method_storage->flags & FunctionLikeStorage::ABSTRACT) !== 0 || ($this->guide_method_storage->flags & FunctionLikeStorage::ABSTRACT) !== 0)
@@ -521,10 +521,10 @@ final class MethodComparator
                 $type,
                 $called_class_storage->name,
                 $called_class_storage->name,
-                $called_class_storage->final,
+                ($called_class_storage->flags & ClassLikeStorage::FINAL) !== 0,
             );
 
-            if ($class_storage->is_trait) {
+            if (($class_storage->flags & ClassLikeStorage::IS_TRAIT) !== 0) {
                 $class_storage = $codebase->classlike_storage_provider->get(
                     $codebase->methods->getAppearingMethodId($method_id)->fq_class_name
                         ?? $called_class_storage->name,
@@ -539,7 +539,7 @@ final class MethodComparator
                 $class_storage->parent_class,
                 true,
                 false,
-                $called_class_storage->final,
+                ($called_class_storage->flags & ClassLikeStorage::FINAL) !== 0,
             );
         };
         // the templates written in the docblocks, not those a conditional return type generates, by position
@@ -590,7 +590,7 @@ final class MethodComparator
                                 . ' of the corresponding template of parent method ' . $this->cased_guide_method_id),
                     $this->code_location,
                 ),
-                $this->suppressed_issues + $called_class_storage->suppressed_issues,
+                $this->suppressed_issues + ($called_class_storage->details?->suppressed_issues ?? []),
             );
         }
     }
@@ -601,14 +601,14 @@ final class MethodComparator
      */
     public static function comparePseudoMethods(Codebase $codebase, ClassLikeStorage $class_storage): void
     {
-        if (!$class_storage->pseudo_methods && !$class_storage->pseudo_static_methods) {
+        if (!($class_storage->magic?->pseudo_methods ?? []) && !($class_storage->magic?->pseudo_static_methods ?? [])) {
             return;
         }
 
         $parent_storages = [];
 
-        foreach ($class_storage->is_interface
-            ? $class_storage->direct_interface_parents
+        foreach (($class_storage->flags & ClassLikeStorage::IS_INTERFACE) !== 0
+            ? $class_storage->details?->direct_interface_parents ?? []
             : array_filter([$class_storage->parent_class]) as $parent_name) {
             // a parent that doesn't exist has no storage, and is reported as undefined elsewhere
             $parent_storage = $codebase->classlikes->getStorageFor($parent_name);
@@ -618,7 +618,7 @@ final class MethodComparator
             }
         }
 
-        foreach ($class_storage->pseudo_methods as $pseudo_method_name => $pseudo_method_storage) {
+        foreach ($class_storage->magic?->pseudo_methods ?? [] as $pseudo_method_name => $pseudo_method_storage) {
             self::comparePseudoMethod(
                 $codebase,
                 $class_storage,
@@ -629,7 +629,7 @@ final class MethodComparator
             );
         }
 
-        foreach ($class_storage->pseudo_static_methods as $pseudo_method_name => $pseudo_method_storage) {
+        foreach ($class_storage->magic?->pseudo_static_methods ?? [] as $pseudo_method_name => $pseudo_method_storage) {
             self::comparePseudoMethod(
                 $codebase,
                 $class_storage,
@@ -698,7 +698,7 @@ final class MethodComparator
                 // a call from outside reaches `__call` or `__callStatic` instead of a method that isn't public
                 $visibility_storage = $overridden_method_id === $own_method_id ? $class_storage : $parent_storage;
 
-                if (($visibility_storage->trait_visibility_map[$overridden_method_id->method_name]
+                if (($visibility_storage->details?->trait_visibility_map[$overridden_method_id->method_name]
                         ?? $parent_method_storage->visibility) !== ClassLikeAnalyzer::VISIBILITY_PUBLIC
                 ) {
                     continue;
@@ -714,7 +714,7 @@ final class MethodComparator
                     $fq_class_name,
                     $pseudo_method_storage->visibility,
                     $class_storage->location ?: $pseudo_method_storage->location,
-                    $class_storage->suppressed_issues,
+                    $class_storage->details?->suppressed_issues ?? [],
                     true,
                     false,
                 );
@@ -748,14 +748,14 @@ final class MethodComparator
         bool $is_static,
     ): ?string {
         return ($is_static
-            ? $storage->declaring_pseudo_static_method_ids
-            : $storage->declaring_pseudo_method_ids)[$method_name]->fq_class_name ?? null;
+            ? $storage->magic?->declaring_pseudo_static_method_ids ?? []
+            : $storage->magic?->declaring_pseudo_method_ids ?? [])[$method_name]->fq_class_name ?? null;
     }
 
     private function checkForObviousMethodMismatches(int $implementer_visibility): void
     {
         if ($implementer_visibility > $this->guide_method_storage->visibility
-            && (!$this->guide_classlike_storage->is_trait
+            && (($this->guide_classlike_storage->flags & ClassLikeStorage::IS_TRAIT) === 0
                 || self::isTraitMethodVisibilityChecked(
                     $this->codebase,
                     $this->codebase->classlike_storage_provider->get($this->implementer_called_class_name),
@@ -806,7 +806,7 @@ final class MethodComparator
         if ($this->prevent_abstract_override
             && ($this->guide_method_storage->flags & FunctionLikeStorage::ABSTRACT) === 0
             && ($this->implementer_method_storage->flags & FunctionLikeStorage::ABSTRACT) !== 0
-            && !$this->guide_classlike_storage->is_interface
+            && ($this->guide_classlike_storage->flags & ClassLikeStorage::IS_INTERFACE) === 0
         ) {
             IssueBuffer::maybeAdd(
                 new MethodSignatureMismatch(
@@ -882,7 +882,7 @@ final class MethodComparator
             return false;
         }
 
-        $excluded_traits = $class_storage->trait_excluded_methods[$trait_method_name] ?? [];
+        $excluded_traits = $class_storage->details?->trait_excluded_methods[$trait_method_name] ?? [];
         $is_trait_listed = false;
 
         foreach ($class_storage->used_traits as $used_trait_lc => $_) {
@@ -1262,7 +1262,7 @@ final class MethodComparator
                 ) {
                     $capabilities |= $this->codebase->classlike_storage_provider
                         ->get($bound_atomic->defining_class)
-                        ->template_lower_bounds[$bound_atomic->param_name] ?? Capabilities::NONE;
+                        ->details?->template_lower_bounds[$bound_atomic->param_name] ?? Capabilities::NONE;
                 } else {
                     $capabilities |= Capabilities::fromType(new Union([$bound_atomic]));
                 }
@@ -1280,7 +1280,7 @@ final class MethodComparator
     ): void {
         // ignore errors from stubbed/out of project files
         $config = $this->codebase->config;
-        if (!$this->implementer_classlike_storage->user_defined
+        if (($this->implementer_classlike_storage->flags & ClassLikeStorage::USER_DEFINED) === 0
             && (!$implementer_param->location
                 || !$config->isInProjectDirs(
                     $implementer_param->location->file_path,
@@ -1361,7 +1361,7 @@ final class MethodComparator
             // a variadic parameter takes the arguments that follow it by position, whatever their names
             if ($guide_param->name !== $implementer_param->name
                 && ($implementer_param->flags & FunctionLikeParameter::IS_VARIADIC) === 0
-                && $this->implementer_classlike_storage->user_defined
+                && ($this->implementer_classlike_storage->flags & ClassLikeStorage::USER_DEFINED) !== 0
                 && $implementer_param->location
                 && self::isParamNameBinding(
                     $config,
@@ -1427,8 +1427,8 @@ final class MethodComparator
         }
 
         if ($this->prevent_method_signature_mismatch
-            && $this->implementer_classlike_storage->user_defined
-            && !$this->guide_classlike_storage->user_defined
+            && ($this->implementer_classlike_storage->flags & ClassLikeStorage::USER_DEFINED) !== 0
+            && ($this->guide_classlike_storage->flags & ClassLikeStorage::USER_DEFINED) === 0
             && $implementer_param->signature_type
             && ($native_guide_param_type = self::getNativeParamType(
                 $this->codebase,
@@ -1469,8 +1469,8 @@ final class MethodComparator
         if ($this->prevent_method_signature_mismatch
             && $implementer_param->signature_type
             && !$guide_param->signature_type
-            && $this->guide_classlike_storage->user_defined
-            && !$this->guide_classlike_storage->stubbed
+            && ($this->guide_classlike_storage->flags & ClassLikeStorage::USER_DEFINED) !== 0
+            && ($this->guide_classlike_storage->flags & ClassLikeStorage::STUBBED) === 0
         ) {
             $this->compareMethodSignatureParams(
                 $i,
@@ -1553,8 +1553,8 @@ final class MethodComparator
      */
     private static function hasSignatureParamTypes(ClassLikeStorage $classlike_storage, string $cased_method_id): bool
     {
-        return $classlike_storage->user_defined
-            || ($classlike_storage->stubbed && !InternalCallMapHandler::inCallMap($cased_method_id));
+        return ($classlike_storage->flags & ClassLikeStorage::USER_DEFINED) !== 0
+            || (($classlike_storage->flags & ClassLikeStorage::STUBBED) !== 0 && !InternalCallMapHandler::inCallMap($cased_method_id));
     }
 
     /**
@@ -1809,7 +1809,7 @@ final class MethodComparator
         MethodStorage $method_storage,
         int $offset,
     ): ?Union {
-        if ($class_storage->user_defined) {
+        if (($class_storage->flags & ClassLikeStorage::USER_DEFINED) !== 0) {
             return $method_storage->params[$offset]->signature_type;
         }
 
@@ -1862,7 +1862,7 @@ final class MethodComparator
 
         $guide_class_name = $this->guide_classlike_storage->name;
 
-        if ($this->implementer_classlike_storage->is_trait) {
+        if (($this->implementer_classlike_storage->flags & ClassLikeStorage::IS_TRAIT) !== 0) {
             self::transformTemplates(
                 $this->codebase,
                 $this->implementer_class_storage,
@@ -1910,8 +1910,8 @@ final class MethodComparator
             $this->codebase,
             $guide_method_storage_param_type,
             $implementer_method_storage_param_type,
-            !$this->guide_classlike_storage->user_defined,
-            !$this->guide_classlike_storage->user_defined,
+            ($this->guide_classlike_storage->flags & ClassLikeStorage::USER_DEFINED) === 0,
+            ($this->guide_classlike_storage->flags & ClassLikeStorage::USER_DEFINED) === 0,
             $comparison_result,
         ) && !$comparison_result->to_string_cast) || self::mayFitThroughUnknownClasses(
             $this->codebase,
@@ -1924,7 +1924,7 @@ final class MethodComparator
         $is_coerced = $comparison_result->type_coerced && !$comparison_result->to_string_cast;
 
         if ($is_coerced
-            && !$this->guide_classlike_storage->user_defined
+            && ($this->guide_classlike_storage->flags & ClassLikeStorage::USER_DEFINED) === 0
             && !self::isBoolOrIntRangeNarrowed(
                 $this->codebase,
                 $guide_method_storage_param_type,
@@ -1943,8 +1943,8 @@ final class MethodComparator
             $this->codebase,
             $implementer_method_storage_param_type,
             $guide_method_storage_param_type,
-            !$this->guide_classlike_storage->user_defined,
-            !$this->guide_classlike_storage->user_defined,
+            ($this->guide_classlike_storage->flags & ClassLikeStorage::USER_DEFINED) === 0,
+            ($this->guide_classlike_storage->flags & ClassLikeStorage::USER_DEFINED) === 0,
         )) {
             $issue = new MoreSpecificImplementedParamType(
                 $argument . ' has the more specific type \'' . $implementer_type_id . '\', expecting \''
@@ -1994,7 +1994,7 @@ final class MethodComparator
         ClassLikeStorage $declaring,
         ClassLikeStorage $class,
     ): ClassLikeStorage {
-        if (!$declaring->is_trait) {
+        if (($declaring->flags & ClassLikeStorage::IS_TRAIT) === 0) {
             return $declaring;
         }
 
@@ -2019,11 +2019,11 @@ final class MethodComparator
         MethodStorage $implementer_method_storage,
     ): ClassLikeStorage {
         $parent_storage = $class->parent_class !== null
-            && $guide_classlike_storage->is_trait
+            && ($guide_classlike_storage->flags & ClassLikeStorage::IS_TRAIT) !== 0
             && ($guide_method_storage->flags & FunctionLikeStorage::ABSTRACT) === 0
             // a `@method` may also describe the method its own class takes from the trait
-            && !in_array($implementer_method_storage, $class->pseudo_methods, true)
-            && !in_array($implementer_method_storage, $class->pseudo_static_methods, true)
+            && !in_array($implementer_method_storage, $class->magic?->pseudo_methods ?? [], true)
+            && !in_array($implementer_method_storage, $class->magic?->pseudo_static_methods ?? [], true)
             ? $codebase->classlikes->getStorageFor($class->parent_class)
             : null;
 
@@ -2041,7 +2041,7 @@ final class MethodComparator
         ClassLikeStorage $implementer,
         ClassLikeStorage $guide,
     ): ?string {
-        if (!$guide->is_trait) {
+        if (($guide->flags & ClassLikeStorage::IS_TRAIT) === 0) {
             return null;
         }
 
@@ -2186,7 +2186,7 @@ final class MethodComparator
         ClassLikeStorage $class_storage,
         MethodStorage $method_storage,
     ): array {
-        if (!$class_storage->user_defined) {
+        if (($class_storage->flags & ClassLikeStorage::USER_DEFINED) === 0) {
             $cased_method_id = $class_storage->name . '::' . $method_storage->cased_name;
             $kind = InternalCallMapHandler::getReturnTypeKind($cased_method_id);
             // A known absence takes precedence over a stub; an unreflected API can still use its stub contract.
@@ -2204,7 +2204,7 @@ final class MethodComparator
     private static function getReturnTypeWillChange(MethodStorage $method_storage): ?AttributeStorage
     {
         return array_find(
-            $method_storage->attributes,
+            $method_storage->details?->attributes ?? [],
             static fn(AttributeStorage $s): bool => $s->fq_class_name === 'ReturnTypeWillChange',
         );
     }
@@ -2233,8 +2233,8 @@ final class MethodComparator
         // PHP 8.5 allows a final class to satisfy a `static` return type with `self`
         // or its own class name. Earlier versions reject that substitution.
         $resolve_static_to_final_class = $codebase->analysis_php_version_id >= 8_05_00
-            && $implementer_classlike_storage->final
-            && !$implementer_classlike_storage->final_from_docblock;
+            && ($implementer_classlike_storage->flags & ClassLikeStorage::FINAL) !== 0
+            && ($implementer_classlike_storage->flags & ClassLikeStorage::FINAL_FROM_DOCBLOCK) === 0;
 
         $guide_self_storage = self::getGuideSelfStorage(
             $codebase,
@@ -2253,8 +2253,8 @@ final class MethodComparator
             $codebase,
             $guide_signature_return_type,
             $guide_self_storage->name,
-            $guide_classlike_storage->is_trait
-                || $guide_classlike_storage->final
+            ($guide_classlike_storage->flags & ClassLikeStorage::IS_TRAIT) !== 0
+                || ($guide_classlike_storage->flags & ClassLikeStorage::FINAL) !== 0
                 || $resolve_static_to_final_class
                 ? $implementer_class_storage->name
                 : $guide_classlike_storage->name,
@@ -2370,26 +2370,26 @@ final class MethodComparator
             true,
             // a conditional is compared by its branches, as the guide's is
             true,
-            $this->implementer_classlike_storage->final,
+            ($this->implementer_classlike_storage->flags & ClassLikeStorage::FINAL) !== 0,
         );
 
         $guide_method_storage_return_type = TypeExpander::expandUnion(
             $this->codebase,
             $guide_return_type,
             $guide_self_storage->name,
-            $this->guide_classlike_storage->is_trait
+            ($this->guide_classlike_storage->flags & ClassLikeStorage::IS_TRAIT) !== 0
                 || ($this->implementer_method_storage->flags & FunctionLikeStorage::FINAL) !== 0
                 ? $this->implementer_called_class_name
                 : $this->guide_classlike_storage->name,
             $guide_self_storage->parent_class,
             true,
             true,
-            $this->implementer_classlike_storage->final,
+            ($this->implementer_classlike_storage->flags & ClassLikeStorage::FINAL) !== 0,
         );
 
         $guide_class_name = $this->guide_classlike_storage->name;
 
-        $self_class = $this->implementer_classlike_storage->is_trait
+        $self_class = ($this->implementer_classlike_storage->flags & ClassLikeStorage::IS_TRAIT) !== 0
             ? $this->implementer_called_class_name
             : $this->implementer_classlike_storage->name;
 
@@ -2400,7 +2400,7 @@ final class MethodComparator
             $guide_method_storage_return_type,
             $self_class,
             $this->implementer_called_class_name,
-            $this->implementer_classlike_storage->final,
+            ($this->implementer_classlike_storage->flags & ClassLikeStorage::FINAL) !== 0,
         );
 
         if ($this->implementer_method_storage->defining_fqcln !== null) {
@@ -2411,7 +2411,7 @@ final class MethodComparator
                 $implementer_method_storage_return_type,
                 $self_class,
                 $this->implementer_called_class_name,
-                $this->implementer_classlike_storage->final,
+                ($this->implementer_classlike_storage->flags & ClassLikeStorage::FINAL) !== 0,
             );
         }
 
@@ -2420,7 +2420,7 @@ final class MethodComparator
             $implementer_method_storage_return_type,
         );
 
-        if ($this->implementer_classlike_storage->is_trait) {
+        if (($this->implementer_classlike_storage->flags & ClassLikeStorage::IS_TRAIT) !== 0) {
             self::transformTemplates(
                 $this->codebase,
                 $this->implementer_class_storage,
@@ -2428,7 +2428,7 @@ final class MethodComparator
                 $implementer_method_storage_return_type,
                 $this->implementer_called_class_name,
                 $this->implementer_called_class_name,
-                $this->implementer_class_storage->final,
+                ($this->implementer_class_storage->flags & ClassLikeStorage::FINAL) !== 0,
             );
 
             self::transformTemplates(
@@ -2438,7 +2438,7 @@ final class MethodComparator
                 $guide_method_storage_return_type,
                 $this->implementer_called_class_name,
                 $this->implementer_called_class_name,
-                $this->implementer_class_storage->final,
+                ($this->implementer_class_storage->flags & ClassLikeStorage::FINAL) !== 0,
             );
         }
 
@@ -2599,7 +2599,7 @@ final class MethodComparator
         $child_storage = $codebase->classlikes->getStorageFor($child->value);
         $parent_storage = $codebase->classlikes->getStorageFor($parent_name);
 
-        $unknown_classes = $child_storage === null ? [$child_name_lc => true] : $child_storage->invalid_dependencies;
+        $unknown_classes = $child_storage === null ? [$child_name_lc => true] : $child_storage->details?->invalid_dependencies ?? [];
 
         if ($parent_storage === null) {
             return $unknown_classes !== [] && $child_name_lc !== $parent_name_lc;
@@ -2613,13 +2613,13 @@ final class MethodComparator
         }
 
         // an unknown interface doesn't bring a parent class
-        if ($child_storage !== null && !$parent_storage->is_interface) {
+        if ($child_storage !== null && ($parent_storage->flags & ClassLikeStorage::IS_INTERFACE) === 0) {
             $unknown_classes = array_intersect_key($unknown_classes, $child_storage->parent_classes);
         }
 
         // an unknown class that the parent extends too doesn't extend it
-        return !$parent_storage->final
-            && array_diff_key($unknown_classes, $parent_storage->invalid_dependencies) !== [];
+        return ($parent_storage->flags & ClassLikeStorage::FINAL) === 0
+            && array_diff_key($unknown_classes, $parent_storage->details?->invalid_dependencies ?? []) !== [];
     }
 
     /**
@@ -2677,7 +2677,7 @@ final class MethodComparator
      */
     private function mapTemplatesOfTheCalledClass(Union &$guide_type, Union &$implementer_type): void
     {
-        if ($this->implementer_classlike_storage->is_trait
+        if (($this->implementer_classlike_storage->flags & ClassLikeStorage::IS_TRAIT) !== 0
             || $this->implementer_method_storage->defining_fqcln === null
             || strtolower($this->implementer_called_class_name)
                 === strtolower($this->implementer_classlike_storage->name)
@@ -2702,7 +2702,7 @@ final class MethodComparator
             $guide_type,
             $this->implementer_called_class_name,
             $this->implementer_called_class_name,
-            $called_class_storage->final,
+            ($called_class_storage->flags & ClassLikeStorage::FINAL) !== 0,
         );
 
         // the guide's templates may be the ones of the class declaring the method by now
@@ -2713,7 +2713,7 @@ final class MethodComparator
             $guide_type,
             $this->implementer_called_class_name,
             $this->implementer_called_class_name,
-            $called_class_storage->final,
+            ($called_class_storage->flags & ClassLikeStorage::FINAL) !== 0,
         );
         self::transformTemplates(
             $this->codebase,
@@ -2722,7 +2722,7 @@ final class MethodComparator
             $implementer_type,
             $this->implementer_called_class_name,
             $this->implementer_called_class_name,
-            $called_class_storage->final,
+            ($called_class_storage->flags & ClassLikeStorage::FINAL) !== 0,
         );
     }
 
@@ -2853,7 +2853,7 @@ final class MethodComparator
             && $guide_method_storage->allowsNamedArguments()
             && $guide_method_storage->cased_name
             && (!str_starts_with($guide_method_storage->cased_name, '__')
-                || ($guide_classlike_storage->preserve_constructor_signature
+                || (($guide_classlike_storage->flags & ClassLikeStorage::PRESERVE_CONSTRUCTOR_SIGNATURE) !== 0
                     && $guide_method_storage->cased_name === '__construct'))
             && ($config->allow_named_arg_calls
                 || ($guide_classlike_storage->location

@@ -729,7 +729,7 @@ final class IssueSuppressionTest extends TestCase
                 }
             ',
             static function (ClassLikeStorage $storage): void {
-                $storage->suppressed_issues[] = 'MissingConstructor';
+                $storage->ownDetails()->suppressed_issues[] = 'MissingConstructor';
             },
         );
     }
@@ -747,7 +747,7 @@ final class IssueSuppressionTest extends TestCase
                 final class Foo {}
             ',
             static function (ClassLikeStorage $storage): void {
-                $storage->suppressed_issues[] = 'MissingConstructor';
+                $storage->ownDetails()->suppressed_issues[] = 'MissingConstructor';
             },
         );
     }
@@ -765,7 +765,7 @@ final class IssueSuppressionTest extends TestCase
                 final class Foo {}
             ',
             static function (ClassLikeStorage $storage): void {
-                $storage->suppressed_issues[] = 'MissingConstructor';
+                $storage->ownDetails()->suppressed_issues[] = 'MissingConstructor';
             },
         );
     }

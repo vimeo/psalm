@@ -83,9 +83,9 @@ final class Reflection
         }
 
         $storage = $this->storage_provider->create($class_name);
-        $storage->abstract = $reflected_class->isAbstract();
-        $storage->final = $reflected_class->isFinal();
-        $storage->is_interface = $reflected_class->isInterface();
+        $storage->setFlag(ClassLikeStorage::ABSTRACT, $reflected_class->isAbstract());
+        $storage->setFlag(ClassLikeStorage::FINAL, $reflected_class->isFinal());
+        $storage->setFlag(ClassLikeStorage::IS_INTERFACE, $reflected_class->isInterface());
 
         $reflected_parent_class = $reflected_class->getParentClass();
 
@@ -103,7 +103,7 @@ final class Reflection
         foreach ($reflected_class->getInterfaces() as $interface) {
             $this->registerClass($interface);
 
-            if ($storage->is_interface) {
+            if (($storage->flags & ClassLikeStorage::IS_INTERFACE) !== 0) {
                 $storage->parent_interfaces[strtolower($interface->name)] = $interface->name;
             } else {
                 $storage->class_implements[strtolower($interface->name)] = $interface->name;
@@ -125,7 +125,7 @@ final class Reflection
             );
         }
 
-        if ($storage->is_interface) {
+        if (($storage->flags & ClassLikeStorage::IS_INTERFACE) !== 0) {
             $this->codebase->classlikes->addFullyQualifiedInterfaceName($class_name);
         } elseif ($reflected_class->isTrait()) {
             $this->codebase->classlikes->addFullyQualifiedTraitName($class_name);
@@ -153,21 +153,21 @@ final class Reflection
                 if ($this->codebase->analysis_php_version_id >= PHP_MAJOR_VERSION * 10_000 + PHP_MINOR_VERSION * 100) {
                     $property->signature_type = $property_type;
                 } else {
-                    $property->has_unrecorded_signature_type = true;
+                    $property->setFlag(PropertyStorage::HAS_UNRECORDED_SIGNATURE_TYPE, true);
                 }
             }
 
-            $property->has_default = $reflected_property->hasDefaultValue();
+            $property->setFlag(PropertyStorage::HAS_DEFAULT, $reflected_property->hasDefaultValue());
             $property->is_static = $reflected_property->isStatic();
-            $property->native_readonly = $reflected_property->isReadOnly();
-            $property->readonly = $property->native_readonly;
+            $property->setFlag(PropertyStorage::NATIVE_READONLY, $reflected_property->isReadOnly());
+            $property->setFlag(PropertyStorage::READONLY, ($property->flags & PropertyStorage::NATIVE_READONLY) !== 0);
             $property->visibility = self::getVisibility($reflected_property);
             $property->set_visibility = $property->visibility;
 
             if (PHP_VERSION_ID >= 8_04_00) {
                 if ($reflected_property->isPrivateSet()) {
                     $property->set_visibility = ClassLikeAnalyzer::VISIBILITY_PRIVATE;
-                } elseif ($reflected_property->isProtectedSet() && !$property->native_readonly) {
+                } elseif ($reflected_property->isProtectedSet() && ($property->flags & PropertyStorage::NATIVE_READONLY) === 0) {
                     // PHP says so of every public readonly property too
                     $property->set_visibility = ClassLikeAnalyzer::VISIBILITY_PROTECTED;
                 }

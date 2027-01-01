@@ -81,6 +81,7 @@ use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualIdentifier;
 use Psalm\Plugin\EventHandler\Event\AfterEveryFunctionCallAnalysisEvent;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\FunctionStorage;
@@ -2229,9 +2230,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         // the first-class callable of an instance method expands generic types, that of a static method doesn't,
         // and `static` is the class itself when the method was called on an object that is no `static`
-        $variants = [[true, $class_storage->final], [false, $class_storage->final]];
+        $variants = [[true, ($class_storage->flags & ClassLikeStorage::FINAL) !== 0], [false, ($class_storage->flags & ClassLikeStorage::FINAL) !== 0]];
 
-        if (!$class_storage->final) {
+        if (($class_storage->flags & ClassLikeStorage::FINAL) === 0) {
             $variants = [...$variants, [true, true], [false, true]];
         }
 

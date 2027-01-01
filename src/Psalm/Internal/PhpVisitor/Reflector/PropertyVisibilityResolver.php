@@ -32,7 +32,7 @@ final class PropertyVisibilityResolver
     ): void {
         $property_storage->visibility = self::getVisibility($flags);
 
-        $property_storage->is_final = $property_storage->is_final || (bool) ($flags & Modifiers::FINAL);
+        $property_storage->setFlag(PropertyStorage::IS_FINAL, ($property_storage->flags & PropertyStorage::IS_FINAL) !== 0 || (bool) ($flags & Modifiers::FINAL));
 
         $set_visibility = null;
 
@@ -60,7 +60,7 @@ final class PropertyVisibilityResolver
         }
 
         if ($php_version_id < 8_04_00) {
-            $class_storage->docblock_issues[] = new ParseError(
+            $class_storage->ownDetails()->docblock_issues[] = new ParseError(
                 'Asymmetric property visibility is only available in PHP 8.4 and later, but '
                     . $property_id . ' uses it',
                 $location,
@@ -68,7 +68,7 @@ final class PropertyVisibilityResolver
         }
 
         if (($flags & Modifiers::STATIC) && $php_version_id < 8_05_00) {
-            $class_storage->docblock_issues[] = new ParseError(
+            $class_storage->ownDetails()->docblock_issues[] = new ParseError(
                 'Asymmetric visibility on static properties is only available in PHP 8.5 and later, but '
                     . $property_id . ' uses it',
                 $location,
@@ -76,14 +76,14 @@ final class PropertyVisibilityResolver
         }
 
         if ($property_storage->signature_type === null) {
-            $class_storage->docblock_issues[] = new ParseError(
+            $class_storage->ownDetails()->docblock_issues[] = new ParseError(
                 'Property ' . $property_id . ' with asymmetric visibility must have a type',
                 $location,
             );
         }
 
         if ($set_visibility < $property_storage->visibility) {
-            $class_storage->docblock_issues[] = new ParseError(
+            $class_storage->ownDetails()->docblock_issues[] = new ParseError(
                 'Visibility of property ' . $property_id . ' must not be weaker than its set visibility ('
                     . PropertyStorage::getVisibilityText($set_visibility) . '(set))',
                 $location,
@@ -93,12 +93,12 @@ final class PropertyVisibilityResolver
         }
 
         $property_storage->set_visibility = $set_visibility;
-        $property_storage->readonly_public_set = $set_visibility === ClassLikeAnalyzer::VISIBILITY_PUBLIC
-            && $property_storage->native_readonly;
+        $property_storage->setFlag(PropertyStorage::READONLY_PUBLIC_SET, $set_visibility === ClassLikeAnalyzer::VISIBILITY_PUBLIC
+            && ($property_storage->flags & PropertyStorage::NATIVE_READONLY) !== 0);
 
         if ($set_visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE) {
             // private(set) properties are implicitly final
-            $property_storage->is_final = true;
+            $property_storage->setFlag(PropertyStorage::IS_FINAL, true);
         }
     }
 

@@ -164,6 +164,6 @@ final class PropertyBagTaints
             return false;
         }
 
-        return $codebase->classlike_storage_provider->get($context->self)->taint_property_bag === $var->name->name;
+        return $codebase->classlike_storage_provider->get($context->self)->details?->taint_property_bag === $var->name->name;
     }
 }

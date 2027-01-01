@@ -65,6 +65,7 @@ use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
+use Psalm\Storage\PropertyStorage;
 use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -403,7 +404,7 @@ final class NewAnalyzer extends CallAnalyzer
                         // @todo maybe we can do better here
                         $fq_class_name = $class_storage->name;
 
-                        if (!$class_storage->final) {
+                        if (($class_storage->flags & ClassLikeStorage::FINAL) === 0) {
                             $can_extend = true;
                             $from_static = true;
                         }
@@ -657,7 +658,7 @@ final class NewAnalyzer extends CallAnalyzer
         $codebase = $statements_analyzer->codebase;
 
         // a final class has no children
-        if ($storage->preserve_constructor_signature || $storage->final) {
+        if (($storage->flags & ClassLikeStorage::PRESERVE_CONSTRUCTOR_SIGNATURE) !== 0 || ($storage->flags & ClassLikeStorage::FINAL) !== 0) {
             return true;
         }
 
@@ -698,7 +699,7 @@ final class NewAnalyzer extends CallAnalyzer
         bool $args_analyzed,
     ): void {
         // whether the arguments fit an interface's constructor is only known once they are analysed
-        if ($args_analyzed !== (!$storage->preserve_constructor_signature
+        if ($args_analyzed !== (($storage->flags & ClassLikeStorage::PRESERVE_CONSTRUCTOR_SIGNATURE) === 0
             && self::getInterfaceConstructors($codebase, $storage) !== [])
         ) {
             return;
@@ -714,7 +715,7 @@ final class NewAnalyzer extends CallAnalyzer
                 $statements_analyzer->getSuppressedIssues(),
             );
         } elseif (self::hasTemplatesInferredByConstructor($codebase, $storage)
-            && !$storage->enforce_template_inheritance
+            && ($storage->flags & ClassLikeStorage::ENFORCE_TEMPLATE_INHERITANCE) === 0
         ) {
             $source = $statements_analyzer->getSource();
 
@@ -864,7 +865,7 @@ final class NewAnalyzer extends CallAnalyzer
             $statements_analyzer,
             new TNamedObject(
                 $method_id->fq_class_name,
-                $is_new_static && !$codebase->classlike_storage_provider->get($method_id->fq_class_name)->final,
+                $is_new_static && ($codebase->classlike_storage_provider->get($method_id->fq_class_name)->flags & ClassLikeStorage::FINAL) === 0,
             ),
             $self_class,
         );
@@ -910,7 +911,7 @@ final class NewAnalyzer extends CallAnalyzer
         }
 
         // if we're not calling this constructor via new static()
-        if ($storage->abstract && !$can_extend) {
+        if (($storage->flags & ClassLikeStorage::ABSTRACT) !== 0 && !$can_extend) {
             if (IssueBuffer::acceptsOrRecords(
                 new AbstractInstantiation(
                     'Unable to instantiate an abstract class ' . $fq_class_name,
@@ -969,7 +970,7 @@ final class NewAnalyzer extends CallAnalyzer
 
             if (!self::isStaticOfTraitUser($statements_analyzer, $context, $fq_class_name)) {
                 $template_result->static_class_type = $fq_class_name;
-                $template_result->static_class_is_final = $storage->final;
+                $template_result->static_class_is_final = ($storage->flags & ClassLikeStorage::FINAL) !== 0;
             }
 
             $args_analyzed = self::checkMethodArgs(
@@ -1614,8 +1615,8 @@ final class NewAnalyzer extends CallAnalyzer
                 ->properties[$property_name] ?? null;
 
             if ($property_storage === null
-                || $property_storage->hook_get !== null
-                || $property_storage->hook_set !== null
+                || $property_storage->details?->hook_get !== null
+                || $property_storage->details?->hook_set !== null
             ) {
                 return true;
             }
@@ -1667,7 +1668,7 @@ final class NewAnalyzer extends CallAnalyzer
                     $codebase->methods->getStorage($declaring_method_id),
                     null,
                     $fq_class_name,
-                    $can_extend && !$codebase->classlike_storage_provider->get($fq_class_name)->final,
+                    $can_extend && ($codebase->classlike_storage_provider->get($fq_class_name)->flags & ClassLikeStorage::FINAL) === 0,
                 );
             }
 
@@ -1742,7 +1743,7 @@ final class NewAnalyzer extends CallAnalyzer
             : null;
 
         if ($class_string_class !== null) {
-            $can_extend = !$statements_analyzer->codebase->classlike_storage_provider->get($class_string_class)->final;
+            $can_extend = ($statements_analyzer->codebase->classlike_storage_provider->get($class_string_class)->flags & ClassLikeStorage::FINAL) === 0;
 
             return $class_string_class;
         }
@@ -1794,7 +1795,7 @@ final class NewAnalyzer extends CallAnalyzer
         $storage = $codebase->classlike_storage_provider->get($class_string->as_type->value);
 
         // the template arguments of the constructor call would replace the ones of the class-string
-        return ($storage->preserve_constructor_signature || $storage->final) && $storage->template_types === null
+        return (($storage->flags & ClassLikeStorage::PRESERVE_CONSTRUCTOR_SIGNATURE) !== 0 || ($storage->flags & ClassLikeStorage::FINAL) !== 0) && $storage->template_types === null
             ? $class_string->as_type->value
             : null;
     }
@@ -1853,7 +1854,7 @@ final class NewAnalyzer extends CallAnalyzer
         $is_object = $class_type instanceof TNamedObject;
 
         // the object of an internal class is mostly one just created (`$o = new stdClass; new $o`)
-        if ((!$storage->user_defined && ($is_object || $class_type instanceof TDependentGetClass))
+        if ((($storage->flags & ClassLikeStorage::USER_DEFINED) === 0 && ($is_object || $class_type instanceof TDependentGetClass))
             || self::childConstructorsAcceptArgs($statements_analyzer, $storage, $stmt->getArgs())
         ) {
             return;
@@ -2207,7 +2208,7 @@ final class NewAnalyzer extends CallAnalyzer
             }
         } elseif ($method_storage
             && $declaring_method_id
-            && (!$from_static || $storage->final)
+            && (!$from_static || ($storage->flags & ClassLikeStorage::FINAL) !== 0)
             && strtolower($declaring_method_id->fq_class_name) === strtolower($fq_class_name)
             && $method_storage->return_type
             && self::isConstructedType($method_storage->return_type)
@@ -2350,7 +2351,7 @@ final class NewAnalyzer extends CallAnalyzer
                 continue;
             }
 
-            if (($storage->trait_visibility_map[$method_name] ?? $method_storage->visibility)
+            if (($storage->details?->trait_visibility_map[$method_name] ?? $method_storage->visibility)
                 !== ClassLikeAnalyzer::VISIBILITY_PUBLIC
             ) {
                 continue;
@@ -2391,8 +2392,8 @@ final class NewAnalyzer extends CallAnalyzer
             // `public(set)` and not promoted, so it is not a channel through which the template can be constrained.
             if ($property_storage === null
                 || $property_storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PUBLIC
-                || ($property_storage->readonly
-                    && (!$property_storage->readonly_public_set || $property_storage->is_promoted))
+                || (($property_storage->flags & PropertyStorage::READONLY) !== 0
+                    && (($property_storage->flags & PropertyStorage::READONLY_PUBLIC_SET) === 0 || ($property_storage->flags & PropertyStorage::IS_PROMOTED) !== 0))
             ) {
                 continue;
             }
@@ -2420,7 +2421,7 @@ final class NewAnalyzer extends CallAnalyzer
         $template_offset = 0;
 
         foreach ($storage->template_types ?? [] as $template_name => $_) {
-            if (isset($storage->template_contravariants[$template_offset++])) {
+            if (isset($storage->details?->template_contravariants[$template_offset++])) {
                 $unconstrainable[$template_name] = true;
             }
         }
@@ -2511,7 +2512,7 @@ final class NewAnalyzer extends CallAnalyzer
     private static function hasTemplatesInferredByConstructor(Codebase $codebase, ClassLikeStorage $storage): bool
     {
         foreach ($storage->template_types ?? [] as $template_name => $_) {
-            if (!isset($storage->purity_templates[$template_name])) {
+            if (!isset($storage->details?->purity_templates[$template_name])) {
                 return true;
             }
         }
@@ -2601,7 +2602,7 @@ final class NewAnalyzer extends CallAnalyzer
         foreach ($storage->template_types ?? [] as $template_name => $base_type) {
             // a type template only takes bounds from arguments that said something about it, as an argument that
             // says nothing (`null` for `(callable(): T)|null`) leaves the template out
-            $lower_bounds = isset($storage->purity_templates[$template_name])
+            $lower_bounds = isset($storage->details?->purity_templates[$template_name])
                 ? $template_result->lower_bounds
                 : $inferred_lower_bounds;
 
@@ -2626,18 +2627,18 @@ final class NewAnalyzer extends CallAnalyzer
                     $type_lower_bound,
                     self::getArgumentBounds($templates, $lower_bounds, $method_storage),
                     self::getTemplateBounds($templates, $template_result->upper_bounds),
-                    isset($storage->template_defaults[$template_name], $unconstrainable_templates[$template_name]),
+                    isset($storage->details?->template_defaults[$template_name], $unconstrainable_templates[$template_name]),
                     $template_name,
                     new CodeLocation($statements_analyzer, $stmt),
                     $fq_class_name . '::__construct',
                 );
 
-                if ($type !== null && !isset($storage->template_contravariants[count($generic_param_types)])) {
+                if ($type !== null && !isset($storage->details?->template_contravariants[count($generic_param_types)])) {
                     $lower_bounds[$template_name][$fq_class_name] = [new TemplateBound($type)];
                 }
             }
 
-            if (isset($storage->template_contravariants[count($generic_param_types)])) {
+            if (isset($storage->details?->template_contravariants[count($generic_param_types)])) {
                 // a contravariant template is the most general type the arguments allow: what all of them let it
                 // take, the type an invariant argument pins it to (`Box<T>`) and the parameter of each callback, or
                 // else what it stands for unbound. A value it takes doesn't narrow it
@@ -2679,7 +2680,7 @@ final class NewAnalyzer extends CallAnalyzer
 
                 if ($arg_bounds !== []) {
                     // the arguments were only checked against the templates of the parents one by one
-                    if (!isset($storage->purity_templates[$template_name])
+                    if (!isset($storage->details?->purity_templates[$template_name])
                         && count(self::getTemplateBounds($templates, $lower_bounds)) > 1
                         && self::getTemplateBounds($templates, $template_result->conflicting_templates) === []
                     ) {
@@ -2813,7 +2814,7 @@ final class NewAnalyzer extends CallAnalyzer
 
             if ($lower_bounds !== []
                 && isset($unconstrainable_templates[$template_name])
-                && !isset($storage->purity_templates[$template_name])
+                && !isset($storage->details?->purity_templates[$template_name])
                 && $storage->getTemplateVariance($offset) === TemplateVariance::Invariant
                 && array_all($lower_bounds, static fn(TemplateBound $bound): bool => $bound->isFromValue())
                 && self::getTemplateBounds($templates, $template_result->upper_bounds) === []
@@ -2913,10 +2914,10 @@ final class NewAnalyzer extends CallAnalyzer
         array $unconstrainable_templates,
     ): Union {
         $constraint = reset($type_map);
-        $default = $storage->template_defaults[$template_name] ?? null;
+        $default = $storage->details?->template_defaults[$template_name] ?? null;
 
         if ($default !== null
-            && !isset($storage->purity_templates[$template_name])
+            && !isset($storage->details?->purity_templates[$template_name])
             && isset($unconstrainable_templates[$template_name])
         ) {
             $bound = [];
@@ -2967,7 +2968,7 @@ final class NewAnalyzer extends CallAnalyzer
         if (isset($unconstrainable_templates[$template_name])) {
             $variance = $storage->getTemplateVariance(count($generic_param_types));
 
-            if (isset($storage->purity_templates[$template_name]) || $variance === TemplateVariance::Contravariant) {
+            if (isset($storage->details?->purity_templates[$template_name]) || $variance === TemplateVariance::Contravariant) {
                 return $constraint;
             }
 
@@ -3043,7 +3044,7 @@ final class NewAnalyzer extends CallAnalyzer
                 $class_template_params[$template_name] = [
                     $defining_class => $fq_class_name === $context->self
                         ? new Union([new TTemplateParam($template_name, $bound, $defining_class)])
-                        : $defining_storage->template_defaults[$template_name] ?? $bound,
+                        : $defining_storage->details?->template_defaults[$template_name] ?? $bound,
                 ];
             }
         }

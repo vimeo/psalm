@@ -21,6 +21,7 @@ use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Internal\TypeVisitor\TypeLocalizer;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -3246,7 +3247,7 @@ final class TemplateStandinTypeReplacer
 
         return $class_type instanceof TNamedObject
             && $codebase->classlike_storage_provider->has($class_type->value)
-            && $codebase->classlike_storage_provider->get($class_type->value)->final;
+            && ($codebase->classlike_storage_provider->get($class_type->value)->flags & ClassLikeStorage::FINAL) !== 0;
     }
 
     /**
@@ -4277,10 +4278,10 @@ final class TemplateStandinTypeReplacer
 
                 foreach (array_keys($input_class_storage->template_types ?? []) as $i => $template_name) {
                     if ($i >= count($input_type_params)
-                        && isset($input_class_storage->purity_templates[$template_name])
-                        && isset($input_class_storage->template_defaults[$template_name])
+                        && isset($input_class_storage->details?->purity_templates[$template_name])
+                        && isset($input_class_storage->details?->template_defaults[$template_name])
                     ) {
-                        $input_type_params[] = $input_class_storage->template_defaults[$template_name];
+                        $input_type_params[] = $input_class_storage->details?->template_defaults[$template_name];
                     }
                 }
             }
@@ -4319,8 +4320,8 @@ final class TemplateStandinTypeReplacer
             ? $codebase->classlike_storage_provider->get($container_type_part->value)
             : null;
 
-        $container_type_params_covariant = $container_class_storage?->template_covariants;
-        $container_type_params_contravariant = $container_class_storage?->template_contravariants;
+        $container_type_params_covariant = $container_class_storage?->details?->template_covariants;
+        $container_type_params_contravariant = $container_class_storage?->details?->template_contravariants;
 
         // a `covariant` or `contravariant` argument of the container is compared as that of a template declared so
         if ($container_type_part instanceof TGenericObject) {

@@ -34,8 +34,8 @@ final class StorageCopierTest extends TestCase
         [$file_storage, $class_storages] = $copier->copy();
         self::assertSame($serialized_storages, serialize([$file_storage, $class_storages]));
 
-        $file_storage->has_visitor_issues = true;
-        $class_storages['foo']->populated = true;
+        $file_storage->setFlag(FileStorage::HAS_VISITOR_ISSUES, true);
+        $class_storages['foo']->setFlag(ClassLikeStorage::POPULATED, true);
         $class_storages['foo']->methods['bar']->return_type = Type::getString();
         $class_storages['foo']->methods['baz'] = new MethodStorage();
 

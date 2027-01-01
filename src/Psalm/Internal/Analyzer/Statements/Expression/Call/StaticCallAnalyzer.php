@@ -41,6 +41,7 @@ use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\FunctionStorage;
 use Psalm\Storage\MethodStorage;
+use Psalm\Storage\PropertyStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TClassString;
@@ -658,7 +659,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
         $construct_fq_class_name = $construct_class_storage->name;
 
         foreach ($construct_class_storage->properties as $property_name => $property_storage) {
-            if ($property_storage->is_promoted
+            if (($property_storage->flags & PropertyStorage::IS_PROMOTED) !== 0
                 && isset($context->vars_in_scope['$this->' . $property_name])
                 && self::isPropertyOf($self_storage, $property_name, $construct_class_storage)
             ) {
@@ -676,7 +677,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
         // another file): the properties of its class, and of the stubbed classes it extends, the traits they use
         // included, are taken as initialized by it. A stubbed userland constructor may also initialize properties of
         // non-stubbed ancestors.
-        if (!$construct_class_storage->stubbed) {
+        if (($construct_class_storage->flags & ClassLikeStorage::STUBBED) === 0) {
             return;
         }
 
@@ -687,7 +688,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
         foreach ([$construct_class_storage->name, ...$construct_class_storage->parent_classes] as $class_name) {
             $ancestor_class_storage = $codebase->classlike_storage_provider->get($class_name);
 
-            if (!$userland_constructor && !$ancestor_class_storage->stubbed) {
+            if (!$userland_constructor && ($ancestor_class_storage->flags & ClassLikeStorage::STUBBED) === 0) {
                 break;
             }
 

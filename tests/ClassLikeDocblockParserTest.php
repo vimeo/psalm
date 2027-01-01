@@ -432,8 +432,8 @@ final class ClassLikeDocblockParserTest extends TestCase
 
         $class_storage = $codebase->classlike_storage_provider->get('MyClass');
         $methods = $expected['is_static']
-            ? $class_storage->pseudo_static_methods
-            : $class_storage->pseudo_methods;
+            ? $class_storage->magic?->pseudo_static_methods ?? []
+            : $class_storage->magic?->pseudo_methods ?? [];
         $method = array_values($methods)[0];
 
         $actual = [

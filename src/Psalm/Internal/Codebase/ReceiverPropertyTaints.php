@@ -290,7 +290,7 @@ final class ReceiverPropertyTaints
                 $call_location,
             );
 
-            if ($class_storage->specialize_instance) {
+            if (($class_storage->flags & ClassLikeStorage::SPECIALIZE_INSTANCE) !== 0) {
                 foreach ($receiver_parent_nodes as $parent_node) {
                     $graph->addPath($parent_node, $fetch_node, 'property-fetch-' . $read['property']);
                 }
@@ -329,7 +329,7 @@ final class ReceiverPropertyTaints
 
             $names = self::getNames($statements_analyzer, $read['name'], $args_by_param);
 
-            if ($class_storage->specialize_instance) {
+            if (($class_storage->flags & ClassLikeStorage::SPECIALIZE_INSTANCE) !== 0) {
                 // what the object holds: the property of a name known exactly, any of them else
                 foreach ($receiver_parent_nodes as $parent_node) {
                     self::addPaths(
@@ -351,7 +351,7 @@ final class ReceiverPropertyTaints
             $read_node = DataFlowNode::getForAssignment('$this->properties read', $call_location);
             $graph->addNode($read_node);
 
-            if ($class_storage->specialize_instance) {
+            if (($class_storage->flags & ClassLikeStorage::SPECIALIZE_INSTANCE) !== 0) {
                 $fetch_node = DataFlowNode::getForAssignment('$this->properties fetch', $call_location);
                 $graph->addNode($fetch_node);
                 $graph->addPath($fetch_node, $read_node, 'arrayvalue-assignment');
@@ -594,7 +594,7 @@ final class ReceiverPropertyTaints
             $object_node,
             null,
             $call_location,
-        ) && $class_storage->specialize_instance) {
+        ) && ($class_storage->flags & ClassLikeStorage::SPECIALIZE_INSTANCE) !== 0) {
             $graph->addNode($object_node);
             $object_type = $object_type->addParentNodes([$object_node->id => $object_node]);
         }
@@ -645,7 +645,7 @@ final class ReceiverPropertyTaints
 
             // `foreach ($values as $name => $value) $object->set($name, $value)`: each element of $values is set to
             // the property of its key, as `($values) -> $this->{key}` sets them
-            $copied_array_nodes = $class_storage->specialize_instance
+            $copied_array_nodes = ($class_storage->flags & ClassLikeStorage::SPECIALIZE_INSTANCE) !== 0
                 ? null
                 : self::getElementCopySource($statements_analyzer, $context, $args_by_param, $write);
             if ($copied_array_nodes !== null) {
@@ -671,7 +671,7 @@ final class ReceiverPropertyTaints
             $sets_any = true;
             $names = self::getNames($statements_analyzer, $write['name'], $args_by_param);
 
-            if ($class_storage->specialize_instance) {
+            if (($class_storage->flags & ClassLikeStorage::SPECIALIZE_INSTANCE) !== 0) {
                 self::addInstanceWrite(
                     $graph,
                     $context,
@@ -698,14 +698,14 @@ final class ReceiverPropertyTaints
                 $params,
                 $write_node,
                 $call_location,
-                [$class_storage->specialize_instance ? 'arrayvalue-fetch' : 'arg'],
+                [($class_storage->flags & ClassLikeStorage::SPECIALIZE_INSTANCE) !== 0 ? 'arrayvalue-fetch' : 'arg'],
             )) {
                 continue;
             }
 
             $sets_any = true;
 
-            if ($class_storage->specialize_instance) {
+            if (($class_storage->flags & ClassLikeStorage::SPECIALIZE_INSTANCE) !== 0) {
                 self::addInstanceWrite(
                     $graph,
                     $context,
@@ -754,7 +754,7 @@ final class ReceiverPropertyTaints
         $is_bag = self::isPropertyBag($codebase, $class_storage, $write['property']);
 
         // `foreach ($values as $name => $value) $object->set($name, $value)` (see taintWrites())
-        $copied_array_nodes = $is_bag && is_int($write['element']) && !$class_storage->specialize_instance
+        $copied_array_nodes = $is_bag && is_int($write['element']) && ($class_storage->flags & ClassLikeStorage::SPECIALIZE_INSTANCE) === 0
             ? self::getElementCopySource(
                 $statements_analyzer,
                 $context,
@@ -791,7 +791,7 @@ final class ReceiverPropertyTaints
 
         $instance_node = null;
 
-        if ($class_storage->specialize_instance) {
+        if (($class_storage->flags & ClassLikeStorage::SPECIALIZE_INSTANCE) !== 0) {
             $instance_node = self::addInstanceWrite(
                 $graph,
                 $context,
@@ -847,7 +847,7 @@ final class ReceiverPropertyTaints
         $codebase = $statements_analyzer->codebase;
 
         if ($write['element'] === null) {
-            if (!$class_storage->specialize_instance) {
+            if (($class_storage->flags & ClassLikeStorage::SPECIALIZE_INSTANCE) === 0) {
                 self::addKeyedBagWrite($codebase, $graph, $class_storage, $write_node, $index, $call_location);
             } elseif ($instance_node !== null) {
                 foreach (self::getInstanceBagNames($codebase, $class_storage, [[false, '']]) as [, $name]) {
@@ -877,7 +877,7 @@ final class ReceiverPropertyTaints
 
         $bag_names = self::getNames($statements_analyzer, $write['element'], $args_by_param);
 
-        if (!$class_storage->specialize_instance) {
+        if (($class_storage->flags & ClassLikeStorage::SPECIALIZE_INSTANCE) === 0) {
             self::addWrite($codebase, $graph, $class_storage, $bag_names, $element_node, $call_location, true);
         } elseif ($instance_node !== null) {
             self::addPaths(
@@ -921,7 +921,7 @@ final class ReceiverPropertyTaints
             $graph->addNode($element_node);
             $graph->addPath($element_node, $read_node, $read['path_type']);
 
-            if (!$class_storage->specialize_instance) {
+            if (($class_storage->flags & ClassLikeStorage::SPECIALIZE_INSTANCE) === 0) {
                 self::addRead($codebase, $graph, $class_storage, $names, $element_node, true);
 
                 return;
@@ -938,7 +938,7 @@ final class ReceiverPropertyTaints
             return;
         }
 
-        if (!$class_storage->specialize_instance) {
+        if (($class_storage->flags & ClassLikeStorage::SPECIALIZE_INSTANCE) === 0) {
             // a node of its own, as there is only one path from a node to another: those of the array property and of
             // its elements may come from the same one
             $array_node = DataFlowNode::getForAssignment('bag properties fetch ' . $index, $call_location);
@@ -1022,7 +1022,7 @@ final class ReceiverPropertyTaints
                 ...self::getAncestors($codebase, $class_storage),
                 ...self::getSubclasses($codebase, $class_storage),
             ],
-            static fn(ClassLikeStorage $storage): bool => $storage->taint_property_bag === $property,
+            static fn(ClassLikeStorage $storage): bool => $storage->details?->taint_property_bag === $property,
         );
     }
 
@@ -1121,8 +1121,8 @@ final class ReceiverPropertyTaints
      */
     private static function hasPropertyTag(ClassLikeStorage $storage, string $prop_name): bool
     {
-        return isset($storage->pseudo_property_get_types['$' . $prop_name])
-            || isset($storage->pseudo_property_set_types['$' . $prop_name]);
+        return isset($storage->magic?->pseudo_property_get_types['$' . $prop_name])
+            || isset($storage->magic?->pseudo_property_set_types['$' . $prop_name]);
     }
 
     /**
@@ -1283,7 +1283,7 @@ final class ReceiverPropertyTaints
         $class_storage = $codebase->classlike_storage_provider->get($class);
         $graph->addNode($write_node);
 
-        if ($class_storage->specialize_instance) {
+        if (($class_storage->flags & ClassLikeStorage::SPECIALIZE_INSTANCE) !== 0) {
             self::addInstanceWrite(
                 $graph,
                 $context,
@@ -1320,7 +1320,7 @@ final class ReceiverPropertyTaints
         $class_storage = $codebase->classlike_storage_provider->get($class);
         $graph->addNode($fetch_node);
 
-        if ($class_storage->specialize_instance) {
+        if (($class_storage->flags & ClassLikeStorage::SPECIALIZE_INSTANCE) !== 0) {
             foreach ($context->vars_in_scope['$this']->parent_nodes ?? [] as $parent_node) {
                 $graph->addPath($parent_node, $fetch_node, 'property-fetch-' . $name);
             }
@@ -1629,7 +1629,7 @@ final class ReceiverPropertyTaints
         $has_bag = false;
         $is_declared = false;
         foreach ([$class_storage, ...$ancestors, ...$subclasses] as $storage) {
-            $has_bag = $has_bag || $storage->taint_property_bag !== null;
+            $has_bag = $has_bag || $storage->details?->taint_property_bag !== null;
             $is_declared = $is_declared || self::isHeldOutsideBag($codebase, $storage, $prop_name);
         }
 
@@ -1704,7 +1704,7 @@ final class ReceiverPropertyTaints
             }
 
             // what the subclasses read of a property they inherit (see InstancePropertyAssignmentAnalyzer)
-            if (!$class_storage->final && !($of_bag && self::isHeldOutsideBag($codebase, $class_storage, $prop_name))) {
+            if (($class_storage->flags & ClassLikeStorage::FINAL) === 0 && !($of_bag && self::isHeldOutsideBag($codebase, $class_storage, $prop_name))) {
                 $inherited_property_node = DataFlowNode::getForInheritedProperty(
                     $class_storage->name . '::$' . $prop_name,
                 );
@@ -1767,7 +1767,7 @@ final class ReceiverPropertyTaints
 
             $class_storage = $codebase->classlike_storage_provider->get($atomic->value);
 
-            if ($class_storage->is_enum) {
+            if (($class_storage->flags & ClassLikeStorage::IS_ENUM) !== 0) {
                 continue;
             }
 
@@ -1945,7 +1945,7 @@ final class ReceiverPropertyTaints
         }
 
         foreach ([$class_storage, ...$subclasses, ...$ancestors] as $storage) {
-            foreach ([...$storage->pseudo_property_get_types, ...$storage->pseudo_property_set_types] as $name => $_) {
+            foreach ([...($storage->magic?->pseudo_property_get_types ?? []), ...($storage->magic?->pseudo_property_set_types ?? [])] as $name => $_) {
                 $names[substr($name, 1)] = true;
             }
         }
@@ -1974,7 +1974,7 @@ final class ReceiverPropertyTaints
         foreach ($subclasses as $storage) {
             $held = array_intersect_key($undeclared, $storage->declaring_property_ids);
 
-            if ($storage->pseudo_property_get_types !== [] || $storage->pseudo_property_set_types !== []) {
+            if (($storage->magic?->pseudo_property_get_types ?? []) !== [] || ($storage->magic?->pseudo_property_set_types ?? []) !== []) {
                 foreach ($prop_names as $prop_name) {
                     if (self::hasPropertyTag($storage, $prop_name)) {
                         $held[$prop_name] = true;

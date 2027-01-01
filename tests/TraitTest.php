@@ -9,6 +9,8 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
+use Psalm\Storage\ClassConstantStorage;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
@@ -221,12 +223,12 @@ final class TraitTest extends TestCase
         $storage = $codebase->classlike_storage_provider->get('Quota');
         $storage->constants['LIMIT'] = $codebase->classlike_storage_provider->get('HasDeprecatedLimit')
             ->constants['LIMIT'];
-        $storage->populated = false;
+        $storage->setFlag(ClassLikeStorage::POPULATED, false);
         $codebase->classlike_storage_provider->makeNew('quota');
 
         $codebase->populator->populateCodebase();
 
-        self::assertFalse($storage->constants['LIMIT']->deprecated);
+        self::assertFalse(($storage->constants['LIMIT']->flags & ClassConstantStorage::DEPRECATED) !== 0);
     }
 
     /**

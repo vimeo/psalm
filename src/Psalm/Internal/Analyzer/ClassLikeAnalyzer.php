@@ -169,7 +169,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         string $file_path,
         Codebase $codebase,
     ): void {
-        $suppressed_issues = $storage->docblock_suppressed_issues;
+        $suppressed_issues = $storage->details?->docblock_suppressed_issues ?? [];
 
         if ($storage->stmt_location !== null) {
             $codebase->taint_flow_graph?->addSuppressions(
@@ -458,7 +458,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             return false;
         }
 
-        $deprecated = $storage->deprecated;
+        $deprecated = ($storage->flags & ClassLikeStorage::DEPRECATED) !== 0;
 
         if (!$deprecated && $class_node instanceof PhpParser\Node\Name) {
             $written_name = self::getFQCLNFromNameObject($class_node, $statements_analyzer->getAliases());
@@ -471,7 +471,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
 
         if ($deprecated) {
             IssueBuffer::maybeAdd(
-                $storage->is_interface
+                ($storage->flags & ClassLikeStorage::IS_INTERFACE) !== 0
                     ? new DeprecatedInterface(
                         'Interface ' . $fq_class_name . ' is marked as deprecated',
                         $code_location,
@@ -728,8 +728,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         $method_name_lc = strtolower($method_name);
 
         return isset($storage->declaring_method_ids[$method_name_lc])
-            || isset($storage->pseudo_methods[$method_name_lc])
-            || isset($storage->pseudo_static_methods[$method_name_lc]);
+            || isset($storage->magic?->pseudo_methods[$method_name_lc])
+            || isset($storage->magic?->pseudo_static_methods[$method_name_lc]);
     }
 
     /**
@@ -874,10 +874,10 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         // references no class, so attribute-class availability is not reported there.
         if ($check_classes
             && !$options->of_a_value
-            && !$class_storage->user_defined
-            && $class_storage->since_php_version_id !== null
+            && ($class_storage->flags & ClassLikeStorage::USER_DEFINED) === 0
+            && $class_storage->details?->since_php_version_id !== null
             && ($codebase->getGuardedPhpVersionId($branch_context) ?? $codebase->analysis_php_version_id)
-                < $class_storage->since_php_version_id
+                < $class_storage->details?->since_php_version_id
             && !($options->from_attribute && $codebase->analysis_php_version_id < 8_00_00)
             && !$codebase->isClassLikePolyfilled($class_storage->name)
         ) {
@@ -885,7 +885,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                 self::getUndefinedClassIssue(
                     $options,
                     $class_storage->name . ' '
-                        . $codebase->getUnavailableSymbolMessageSuffix($class_storage->since_php_version_id),
+                        . $codebase->getUnavailableSymbolMessageSuffix($class_storage->details?->since_php_version_id),
                     $code_location,
                     $class_storage->name,
                 ),
@@ -893,7 +893,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             );
         }
 
-        if ($check_classes && $options->required_at_runtime && !$class_storage->user_defined) {
+        if ($check_classes && $options->required_at_runtime && ($class_storage->flags & ClassLikeStorage::USER_DEFINED) === 0) {
             ExtensionRequirementAnalyzer::check(
                 $codebase,
                 $class_storage->name,
@@ -904,7 +904,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             );
         }
 
-        foreach ($class_storage->invalid_dependencies as $dependency_class_name => $_) {
+        foreach ($class_storage->details?->invalid_dependencies ?? [] as $dependency_class_name => $_) {
             // if the implemented/extended class is stubbed, it may not yet have
             // been hydrated
             if ($codebase->classlike_storage_provider->has($dependency_class_name)) {
@@ -1150,7 +1150,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         $class_storage = $statements_analyzer->codebase->classlike_storage_provider->get($context->self);
 
         // `@final` classes and enums are final too
-        if ($class_storage->final || $class_storage->anonymous) {
+        if (($class_storage->flags & ClassLikeStorage::FINAL) !== 0 || ($class_storage->flags & ClassLikeStorage::ANONYMOUS) !== 0) {
             return;
         }
 
@@ -1318,7 +1318,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                 = self::getSuppressedIssuesOfTraitUse($trait_use);
         }
 
-        foreach ($storage->docblock_issues as $docblock_issue) {
+        foreach ($storage->details?->docblock_issues ?? [] as $docblock_issue) {
             IssueBuffer::maybeAdd(
                 $docblock_issue,
                 ($trait_use_suppressed_issues[$docblock_issue->code_location->raw_file_start] ?? [])
@@ -1328,7 +1328,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
 
         $location = $storage->location;
 
-        foreach ($storage->type_aliases as $alias_name => $type_alias) {
+        foreach ($storage->details?->type_aliases ?? [] as $alias_name => $type_alias) {
             // reported on the import
             if ($type_alias->import !== null) {
                 continue;
@@ -1353,8 +1353,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         TemplateDefaults::checkBounds(
             $source,
             $storage->template_types ?? [],
-            $storage->template_defaults,
-            $storage->template_default_locations,
+            $storage->details?->template_defaults ?? [],
+            $storage->details?->template_default_locations ?? [],
             $storage->name,
             $storage->parent_class,
             $storage->name,
@@ -1416,12 +1416,12 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         $mixins = [];
 
         foreach ($storage->getMixins() as $mixin) {
-            if (!$storage->is_trait || !self::refersToTheClassUsingTheTrait($mixin, $storage)) {
+            if (($storage->flags & ClassLikeStorage::IS_TRAIT) === 0 || !self::refersToTheClassUsingTheTrait($mixin, $storage)) {
                 $mixins[] = $mixin;
             }
         }
 
-        if (!$storage->is_trait && !$storage->is_interface) {
+        if (($storage->flags & ClassLikeStorage::IS_TRAIT) === 0 && ($storage->flags & ClassLikeStorage::IS_INTERFACE) === 0) {
             $scopes = MixinLookup::getScopes($codebase->classlikes, $storage);
 
             foreach ($scopes as $scope) {
@@ -1430,7 +1430,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                 }
 
                 // the traits of the class come first, then its parent class
-                if (!$scope->is_trait) {
+                if (($scope->flags & ClassLikeStorage::IS_TRAIT) === 0) {
                     break;
                 }
 
@@ -1487,7 +1487,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         $type = new Union([new TNamedObject($this->fq_class_name)]);
 
         foreach ($parents as $parent) {
-            $inheritors = $codebase->classlikes->getStorageFor($parent)?->inheritors;
+            $inheritors = $codebase->classlikes->getStorageFor($parent)?->details?->inheritors;
 
             if ($inheritors && !UnionTypeComparator::isContainedBy($codebase, $type, $inheritors)) {
                 IssueBuffer::maybeAdd(
@@ -1510,7 +1510,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     ): void {
         $statements_analyzer = new StatementsAnalyzer($this, new NodeDataProvider(), true);
         $added_suppressions = array_diff_key(
-            $this->storage->suppressed_issues,
+            $this->storage->details?->suppressed_issues ?? [],
             $statements_analyzer->getSuppressedIssues(),
         );
         $statements_analyzer->addSuppressedIssues($added_suppressions);
@@ -1676,9 +1676,9 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     ): void {
         $codebase = $this->getCodebase();
         $storage = $this->storage;
-        $suppressed_issues = $statement_suppressed_issues + $storage->suppressed_issues + $this->getSuppressedIssues();
+        $suppressed_issues = $statement_suppressed_issues + ($storage->details?->suppressed_issues ?? []) + $this->getSuppressedIssues();
 
-        $written_type_args = $storage->template_extended_offsets[strtolower($parent_storage->name)] ?? null;
+        $written_type_args = $storage->details?->template_extended_offsets[strtolower($parent_storage->name)] ?? null;
         [$type_args, $purity_args] = PurityArguments::split($written_type_args ?? []);
 
         self::checkTemplateParamCount(
@@ -1729,10 +1729,10 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                 $storage->name,
                 $storage->name,
                 $storage->parent_class,
-                final: $storage->final,
+                final: ($storage->flags & ClassLikeStorage::FINAL) !== 0,
             );
 
-            if (isset($parent_storage->template_covariants[$i])) {
+            if (isset($parent_storage->details?->template_covariants[$i])) {
                 self::checkTemplateVariance(
                     $storage,
                     $parent_storage->getTemplateVariance($i),
@@ -1743,7 +1743,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                 );
             }
 
-            if ($parent_storage->enforce_template_inheritance) {
+            if (($parent_storage->flags & ClassLikeStorage::ENFORCE_TEMPLATE_INHERITANCE) !== 0) {
                 self::checkEnforcedTemplate(
                     $storage,
                     $template_name,
@@ -1757,12 +1757,12 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             // a parent template left to its default is checked where the default is declared: any of them
             // when no arguments are written, else a type template past the written type arguments (type
             // templates come first, so $i is its position among them)
-            if ((!$template_type->isMixed() || isset($parent_storage->type_template_lower_bounds[$template_name]))
+            if ((!$template_type->isMixed() || isset($parent_storage->details?->type_template_lower_bounds[$template_name]))
                 && !TemplateDefaults::isLeftToBound($extended_type, $template_type)
-                && !(isset($parent_storage->template_defaults[$template_name])
+                && !(isset($parent_storage->details?->template_defaults[$template_name])
                     && ($given_param_count === 0
                         || ($i >= $written_type_arg_count
-                            && !isset($parent_storage->purity_templates[$template_name]))))
+                            && !isset($parent_storage->details?->purity_templates[$template_name]))))
             ) {
                 self::checkTemplateBound(
                     $codebase,
@@ -1828,7 +1828,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
 
         $storage_param_count = count($storage->template_types ?? []);
 
-        if ($parent_storage->enforce_template_inheritance && $expected_param_count !== $storage_param_count) {
+        if (($parent_storage->flags & ClassLikeStorage::ENFORCE_TEMPLATE_INHERITANCE) !== 0 && $expected_param_count !== $storage_param_count) {
             $message = $storage->name . ' requires the same number of template params as ' . $parent_storage->name
                 . ' but saw ' . $storage_param_count;
 
@@ -1966,7 +1966,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             $parent_storage->parent_class,
             true,
             false,
-            $storage->final,
+            ($storage->flags & ClassLikeStorage::FINAL) !== 0,
         );
 
         $problem = self::getTemplateBoundProblem(
@@ -2012,7 +2012,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             return ' expects type ' . $bound->getId() . ', type ';
         }
 
-        $required_capabilities = $class_storage->template_lower_bounds[$template_name] ?? null;
+        $required_capabilities = $class_storage->details?->template_lower_bounds[$template_name] ?? null;
 
         // a purity template with a lower bound: the value must require at least that
         if ($required_capabilities !== null

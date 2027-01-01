@@ -43,6 +43,7 @@ use Psalm\Issue\MagicReturnTypeMismatch;
 use Psalm\Issue\MixedReturnStatement;
 use Psalm\Issue\NonVariableReferenceReturn;
 use Psalm\IssueBuffer;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type;
@@ -447,7 +448,7 @@ final class ReturnAnalyzer
 
         $property_name = $name_type->getSingleStringLiteral()->value;
         $property_type = $codebase->classlike_storage_provider->get($context->self)
-            ->pseudo_property_get_types['$' . $property_name] ?? null;
+            ->magic?->pseudo_property_get_types['$' . $property_name] ?? null;
 
         if ($property_type === null) {
             return;
@@ -557,7 +558,7 @@ final class ReturnAnalyzer
 
         return $context->self !== null
             && $codebase->classlike_storage_provider->has($context->self)
-            && $codebase->classlike_storage_provider->get($context->self)->final;
+            && ($codebase->classlike_storage_provider->get($context->self)->flags & ClassLikeStorage::FINAL) !== 0;
     }
 
     /**
@@ -1432,7 +1433,7 @@ final class ReturnAnalyzer
             $class,
             $class,
             $class_storage->parent_class,
-            final: $class_storage->final,
+            final: ($class_storage->flags & ClassLikeStorage::FINAL) !== 0,
             expand_templates: true,
         );
     }
@@ -1802,7 +1803,7 @@ final class ReturnAnalyzer
                 && ($offset_get_id = $codebase->methods->getDeclaringMethodId(
                     new MethodIdentifier($atomic_type->value, 'offsetget'),
                 ))
-                && $codebase->classlike_storage_provider->get($offset_get_id->fq_class_name)->user_defined
+                && ($codebase->classlike_storage_provider->get($offset_get_id->fq_class_name)->flags & ClassLikeStorage::USER_DEFINED) !== 0
                 && !$codebase->methods->getMethodReturnsByRef($offset_get_id)
             ) {
                 return false;

@@ -199,7 +199,7 @@ final class CallableTemplates
             $source = $parent;
         }
 
-        foreach ($codebase->file_storage_provider->get($file_path)->type_aliases as $name => $_) {
+        foreach ($codebase->file_storage_provider->get($file_path)->details?->type_aliases ?? [] as $name => $_) {
             $names[$name] = true;
         }
 
@@ -208,7 +208,7 @@ final class CallableTemplates
         }
 
         if ($fq_class_name !== null && $codebase->classlike_storage_provider->has($fq_class_name)) {
-            foreach ($codebase->classlike_storage_provider->get($fq_class_name)->type_aliases as $name => $_) {
+            foreach ($codebase->classlike_storage_provider->get($fq_class_name)->details?->type_aliases ?? [] as $name => $_) {
                 $names[$name] = true;
             }
         }

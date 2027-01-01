@@ -30,6 +30,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\PhpVisitor\Reflector\StringStartScanner;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type;
@@ -1022,7 +1023,7 @@ final class TaintStore
 
         $storage = $codebase->classlike_storage_provider->get($class);
         $names = [$storage->name];
-        if ($is_exact || $storage->final) {
+        if ($is_exact || ($storage->flags & ClassLikeStorage::FINAL) !== 0) {
             return $names;
         }
 

@@ -53,8 +53,8 @@ final class TraitMethodClassDependence
 
         // the types of the method may be those of a template, or those a method it overrides documents
         if (($trait_storage->template_types ?? []) !== []
-            || array_any($trait_storage->type_aliases, static fn(ClassTypeAlias $type): bool => $type->import === null)
-            || $class_storage->suppressed_issues !== []
+            || array_any($trait_storage->details?->type_aliases ?? [], static fn(ClassTypeAlias $type): bool => $type->import === null)
+            || ($class_storage->details?->suppressed_issues ?? []) !== []
             || ($class_storage->overridden_method_ids[$method_name] ?? []) !== []
         ) {
             return true;

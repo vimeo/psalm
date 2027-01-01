@@ -4000,7 +4000,7 @@ final class Config
     {
         $extensions = [];
         foreach (FileStorageProvider::getAll() as $file_storage) {
-            $extensions += $file_storage->referenced_extensions;
+            $extensions += $file_storage->details?->referenced_extensions ?? [];
 
             foreach ([
                 $file_storage->referenced_classlikes,
@@ -4357,7 +4357,7 @@ final class Config
             }
 
             $file_storage = $codebase->file_storage_provider->get($file_path);
-            $issues = $file_storage->docblock_issues;
+            $issues = $file_storage->details?->docblock_issues ?? [];
 
             foreach ($file_storage->functions as $function_storage) {
                 $issues = [...$issues, ...($function_storage->details?->docblock_issues ?? [])];
@@ -4369,7 +4369,7 @@ final class Config
                 }
 
                 $classlike_storage = $codebase->classlike_storage_provider->get($fq_classlike_name);
-                $issues = [...$issues, ...$classlike_storage->docblock_issues];
+                $issues = [...$issues, ...($classlike_storage->details?->docblock_issues ?? [])];
 
                 foreach ($classlike_storage->methods as $method_storage) {
                     $issues = [...$issues, ...($method_storage->details?->docblock_issues ?? [])];

@@ -490,7 +490,7 @@ final class MissingMethodCallHandler
                         $pseudo_method_class_storage,
                     ),
                     $mixin_type,
-                    $pseudo_method_class_storage->final,
+                    ($pseudo_method_class_storage->flags & ClassLikeStorage::FINAL) !== 0,
                     false,
                 );
             }
@@ -693,14 +693,14 @@ final class MissingMethodCallHandler
             $codebase,
             $stmt->getArgs(),
             $context,
-            $defining_class_storage->pseudo_method_overloads[$method_name_lc] ?? null,
+            $defining_class_storage->magic?->pseudo_method_overloads[$method_name_lc] ?? null,
             $pseudo_method_storage,
             static fn(MethodStorage $storage): MethodStorage => self::resolveStaticInParams(
                 $codebase,
                 $storage,
                 $self_class_storage,
                 $static_type,
-                $pseudo_method_class_storage->final,
+                ($pseudo_method_class_storage->flags & ClassLikeStorage::FINAL) !== 0,
                 // expanded once its templates are replaced
                 false,
             ),
@@ -785,7 +785,7 @@ final class MissingMethodCallHandler
             $self_class_storage->parent_class,
             true,
             false,
-            $class_storage->final || MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $static_type),
+            ($class_storage->flags & ClassLikeStorage::FINAL) !== 0 || MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $static_type),
         );
     }
 
@@ -1063,7 +1063,7 @@ final class MissingMethodCallHandler
             $self_class_storage->name,
             $static_type,
             $self_class_storage->parent_class,
-            $class_storage->final || MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $static_type),
+            ($class_storage->flags & ClassLikeStorage::FINAL) !== 0 || MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $static_type),
         );
     }
 
@@ -1148,15 +1148,15 @@ final class MissingMethodCallHandler
         ClassLikeStorage $class_storage,
         string $method_name_lc,
     ): ?array {
-        $declaring_method_id = $class_storage->declaring_pseudo_method_ids[$method_name_lc] ?? null;
+        $declaring_method_id = $class_storage->magic?->declaring_pseudo_method_ids[$method_name_lc] ?? null;
         $declaring_class_storage = $declaring_method_id !== null
             ? $codebase->classlikes->getStorageFor($declaring_method_id->fq_class_name)
             : null;
 
         // a plugin can add a `@method` without its declaring id
         foreach ([$declaring_class_storage, $class_storage] as $storage) {
-            if (isset($storage->pseudo_methods[$method_name_lc])) {
-                return [$storage->pseudo_methods[$method_name_lc], $storage];
+            if (isset($storage->magic?->pseudo_methods[$method_name_lc])) {
+                return [$storage->magic?->pseudo_methods[$method_name_lc], $storage];
             }
         }
 

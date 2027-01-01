@@ -43,6 +43,7 @@ use Psalm\Issue\UnrecognizedExpression;
 use Psalm\IssueBuffer;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeStorage;
+use Psalm\Storage\PropertyStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\Scalar;
@@ -1504,7 +1505,7 @@ final class CastAnalyzer
                 return null;
             }
 
-            if (!$storage->user_defined) {
+            if (($storage->flags & ClassLikeStorage::USER_DEFINED) === 0) {
                 // other classes built into PHP may give what they hold instead (an ArrayObject its array)
                 if (!self::isBuiltInThrowableClass($storage)) {
                     return null;
@@ -1518,7 +1519,7 @@ final class CastAnalyzer
                 $property_storage = $codebase->properties->getStorage($property_id);
 
                 // a virtual property has no value to list, unlike to give to get_object_vars()
-                if ($property_storage->is_static || $property_storage->is_virtual) {
+                if ($property_storage->is_static || ($property_storage->flags & PropertyStorage::IS_VIRTUAL) !== 0) {
                     continue;
                 }
 

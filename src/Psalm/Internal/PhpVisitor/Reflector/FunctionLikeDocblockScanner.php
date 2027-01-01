@@ -156,7 +156,7 @@ final class FunctionLikeDocblockScanner
             : null;
 
         // which class they are in a trait depends on the class using it
-        $relative_classes = $classlike_storage !== null && !$classlike_storage->is_trait
+        $relative_classes = $classlike_storage !== null && ($classlike_storage->flags & ClassLikeStorage::IS_TRAIT) === 0
             ? [
                 'self' => $classlike_storage->name,
                 'static' => $classlike_storage->name,
@@ -676,10 +676,10 @@ final class FunctionLikeDocblockScanner
         FunctionLikeStorage $storage,
     ): void {
         foreach ($storage->details?->purity_from_templates ?? [] as $purity_template) {
-            if (isset($classlike_storage->template_lower_bounds[$purity_template])
+            if (isset($classlike_storage->details?->template_lower_bounds[$purity_template])
                 && !isset($storage->template_types[$purity_template])
             ) {
-                $storage->capabilities |= $classlike_storage->template_lower_bounds[$purity_template];
+                $storage->capabilities |= $classlike_storage->details?->template_lower_bounds[$purity_template];
             }
         }
     }
@@ -1092,7 +1092,7 @@ final class FunctionLikeDocblockScanner
         bool $allow_assertions = false,
     ): array {
         // which class `self` and `parent` are in a trait depends on the class using it
-        if ($classlike_storage?->is_trait) {
+        if ((($classlike_storage?->flags ?? 0) & ClassLikeStorage::IS_TRAIT) !== 0) {
             $classlike_storage = null;
         }
 
@@ -1682,7 +1682,7 @@ final class FunctionLikeDocblockScanner
             // name the class itself (with its template and purity arguments)
             if ($storage instanceof MethodStorage
                 && $classlike_storage
-                && !$classlike_storage->is_trait
+                && ($classlike_storage->flags & ClassLikeStorage::IS_TRAIT) === 0
                 && strtolower((string) $storage->cased_name) === '__construct'
             ) {
                 foreach (NewAnalyzer::getConstructedAtomics($storage->return_type) as $atomic) {
@@ -2638,7 +2638,7 @@ final class FunctionLikeDocblockScanner
                 array_fill_keys($docblock_info->purity_templates, true),
                 $aliases,
                 $type_aliases,
-                $classlike_storage && !$classlike_storage->is_trait ? $classlike_storage->name : null,
+                $classlike_storage && ($classlike_storage->flags & ClassLikeStorage::IS_TRAIT) === 0 ? $classlike_storage->name : null,
                 $classlike_storage?->parent_class,
                 $location,
                 $cased_function_id,
@@ -2655,7 +2655,7 @@ final class FunctionLikeDocblockScanner
             $storage->template_types + $template_types,
             $aliases,
             $type_aliases,
-            $classlike_storage && !$classlike_storage->is_trait ? $classlike_storage->name : null,
+            $classlike_storage && ($classlike_storage->flags & ClassLikeStorage::IS_TRAIT) === 0 ? $classlike_storage->name : null,
             $classlike_storage?->parent_class,
             $location,
             $cased_function_id,

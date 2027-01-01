@@ -54,7 +54,9 @@ use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Internal\Type\IntMask;
+use Psalm\Storage\ClassConstantStorage;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\FileStorage;
 use Psalm\Type\Union;
 use ReflectionClass;
 
@@ -316,7 +318,7 @@ final readonly class ConstantFlags
     private static function getGlobalAssignedValues(StatementsAnalyzer $statements_analyzer, string $name): ?array
     {
         foreach (FileStorageProvider::getAll() as $file_storage) {
-            if ($file_storage->has_dynamic_global || isset($file_storage->global_variables[$name])) {
+            if (($file_storage->flags & FileStorage::HAS_DYNAMIC_GLOBAL) !== 0 || isset($file_storage->details?->global_variables[$name])) {
                 return null;
             }
         }
@@ -518,11 +520,11 @@ final readonly class ConstantFlags
         $count = 0;
 
         foreach (FileStorageProvider::getAll() as $file_storage) {
-            if ($count_dynamic && $file_storage->has_dynamic_define) {
+            if ($count_dynamic && ($file_storage->flags & FileStorage::HAS_DYNAMIC_DEFINE) !== 0) {
                 return null;
             }
 
-            $count += $file_storage->declared_constants[$const_id] ?? 0;
+            $count += $file_storage->details?->declared_constants[$const_id] ?? 0;
         }
 
         return $count;
@@ -537,7 +539,7 @@ final readonly class ConstantFlags
         $const_id = CodeUseGraph::constantMemberId($name);
 
         foreach (FileStorageProvider::getAll() as $file_storage) {
-            if (!isset($file_storage->declared_constants[$const_id])) {
+            if (!isset($file_storage->details?->declared_constants[$const_id])) {
                 continue;
             }
 
@@ -650,7 +652,7 @@ final readonly class ConstantFlags
             || isset($visited[$id])
             // static:: is the class of the call only where no class extending it can redeclare the constant: a
             // natively final class or constant (a class with a docblock @final can have one)
-            || ($scope === 'static' && !($class->final && !$class->final_from_docblock) && !$constant->final)
+            || ($scope === 'static' && !(($class->flags & ClassLikeStorage::FINAL) !== 0 && ($class->flags & ClassLikeStorage::FINAL_FROM_DOCBLOCK) === 0) && ($constant->flags & ClassConstantStorage::FINAL) === 0)
         ) {
             return self::UNKNOWN;
         }
@@ -680,7 +682,7 @@ final readonly class ConstantFlags
     private static function hasDynamicClassAlias(): bool
     {
         foreach (FileStorageProvider::getAll() as $file_storage) {
-            if ($file_storage->has_dynamic_class_alias) {
+            if (($file_storage->flags & FileStorage::HAS_DYNAMIC_CLASS_ALIAS) !== 0) {
                 return true;
             }
         }
@@ -699,7 +701,7 @@ final readonly class ConstantFlags
         $name_lc = strtolower($name);
 
         foreach (FileStorageProvider::getAll() as $file_storage) {
-            if (isset($file_storage->possible_class_aliases[$name_lc])) {
+            if (isset($file_storage->details?->possible_class_aliases[$name_lc])) {
                 return true;
             }
         }
@@ -741,7 +743,7 @@ final readonly class ConstantFlags
 
         $class = $provider->get($name);
 
-        if ($class->is_trait || $this->getKnownDeclaration($class) === null) {
+        if (($class->flags & ClassLikeStorage::IS_TRAIT) !== 0 || $this->getKnownDeclaration($class) === null) {
             return null;
         }
 
@@ -768,10 +770,10 @@ final readonly class ConstantFlags
     {
         $location = $class->stmt_location;
 
-        if (!$class->user_defined
-            || $class->stubbed
+        if (($class->flags & ClassLikeStorage::USER_DEFINED) === 0
+            || ($class->flags & ClassLikeStorage::STUBBED) !== 0
             // a duplicate declaration is a visitor issue
-            || $class->has_visitor_issues
+            || ($class->flags & ClassLikeStorage::HAS_VISITOR_ISSUES) !== 0
             || $location === null
         ) {
             return null;

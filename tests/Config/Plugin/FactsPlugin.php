@@ -11,6 +11,7 @@ use Psalm\Plugin\PluginEntryPointInterface;
 use Psalm\Plugin\PluginFileReads;
 use Psalm\Plugin\PluginFileReadsInterface;
 use Psalm\PluginRegistrationSocket;
+use Psalm\Storage\ClassLikeStorage;
 use SimpleXMLElement;
 
 use function file_get_contents;
@@ -49,7 +50,7 @@ final class FactsPlugin implements PluginEntryPointInterface, PluginFileReadsInt
         $files = glob('facts/*.txt');
         foreach ($files === false ? [] : $files as $file) {
             if (str_contains((string) file_get_contents($file), $storage->name)) {
-                $storage->deprecated = true;
+                $storage->setFlag(ClassLikeStorage::DEPRECATED, true);
             }
         }
     }

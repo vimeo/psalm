@@ -18,6 +18,7 @@ use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Provider\ParserCacheProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\IssueBuffer;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Tests\Internal\Provider\ProjectCacheProvider;
@@ -729,7 +730,7 @@ final class CachedStorageTest extends TestCase
                 $codebase->register_stub_files = false;
 
                 $storage = $codebase->classlike_storage_provider->get('Money');
-                $headers[] = [$storage->class_implements, $storage->final];
+                $headers[] = [$storage->class_implements, ($storage->flags & ClassLikeStorage::FINAL) !== 0];
             }
         } finally {
             self::removeDirectory($cache_directory);

@@ -6,6 +6,7 @@ namespace Psalm\Type\Atomic;
 
 use Override;
 use Psalm\Codebase;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\EnumCaseStorage;
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
 use Psalm\Type\Atomic;
@@ -148,9 +149,9 @@ final class TValueOf extends Atomic
                 && $codebase->classlike_storage_provider->has($atomic_type->value)
             ) {
                 $class_storage = $codebase->classlike_storage_provider->get($atomic_type->value);
-                $cases = $class_storage->enum_cases;
-                if (!$class_storage->is_enum
-                    || $class_storage->enum_type === null
+                $cases = $class_storage->details?->enum_cases ?? [];
+                if (($class_storage->flags & ClassLikeStorage::IS_ENUM) === 0
+                    || $class_storage->details?->enum_type === null
                     || $cases === []
                     || ($atomic_type instanceof TEnumCase && !isset($cases[$atomic_type->case_name]))
                 ) {

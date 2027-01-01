@@ -13,6 +13,7 @@ use Psalm\Internal\Codebase\Properties;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\IssueBuffer;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
@@ -84,15 +85,15 @@ final class InheritedMethodTaints
 
         // the taints of an object of a class specialized per instance already travel with the object
         if (($method_storage->flags & FunctionLikeStorage::IS_STATIC) !== 0
-            || $declaring_class_storage->specialize_instance
-            || $class_storage->specialize_instance
+            || ($declaring_class_storage->flags & ClassLikeStorage::SPECIALIZE_INSTANCE) !== 0
+            || ($class_storage->flags & ClassLikeStorage::SPECIALIZE_INSTANCE) !== 0
             || ($method_storage->flags & FunctionLikeStorage::ABSTRACT) !== 0
             || $method_storage->location === null
-            || !$declaring_class_storage->user_defined
-            || $declaring_class_storage->is_trait
-            || $declaring_class_storage->is_interface
-            || $class_storage->is_trait
-            || $class_storage->is_interface
+            || ($declaring_class_storage->flags & ClassLikeStorage::USER_DEFINED) === 0
+            || ($declaring_class_storage->flags & ClassLikeStorage::IS_TRAIT) !== 0
+            || ($declaring_class_storage->flags & ClassLikeStorage::IS_INTERFACE) !== 0
+            || ($class_storage->flags & ClassLikeStorage::IS_TRAIT) !== 0
+            || ($class_storage->flags & ClassLikeStorage::IS_INTERFACE) !== 0
             || !$codebase->config->isInProjectDirs($method_storage->location->file_path)
             // only a deep scan queues the classes a body names: a full run deep-scans every project file, and a
             // partial one the files declaring the methods the classes it names inherit (see

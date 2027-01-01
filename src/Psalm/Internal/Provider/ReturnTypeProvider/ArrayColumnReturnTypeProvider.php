@@ -22,6 +22,7 @@ use Psalm\Issue\PossiblyInvalidArgument;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
@@ -533,7 +534,7 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
         $storage = $codebase->classlikes->getStorageFor($row->value);
 
         return $storage === null
-            || $storage->is_interface
+            || ($storage->flags & ClassLikeStorage::IS_INTERFACE) !== 0
             || isset($storage->parent_classes['stdclass'])
             || $storage->hasAttributeIncludingParents('AllowDynamicProperties', $codebase)
             || $codebase->methodExists(new MethodIdentifier($row->value, '__isset'));

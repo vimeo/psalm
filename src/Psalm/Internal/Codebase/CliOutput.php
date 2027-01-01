@@ -150,7 +150,7 @@ final class CliOutput
         $class = $context->self; // For a trait method, this is the class that uses the trait.
         return $class !== null
             && $codebase->classlike_storage_provider->has($class)
-            && ($codebase->classlike_storage_provider->get($class)->cli_only
+            && (($codebase->classlike_storage_provider->get($class)->flags & ClassLikeStorage::CLI_ONLY) !== 0
                 || self::runsOnCliOnlyInstance($codebase, $storage, $class));
     }
 
@@ -194,11 +194,11 @@ final class CliOutput
     public static function declaresCliOnlyMethods(Codebase $codebase): bool
     {
         foreach ($codebase->classlike_storage_provider->getAll() as $class_storage) {
-            if (!$class_storage->user_defined) {
+            if (($class_storage->flags & ClassLikeStorage::USER_DEFINED) === 0) {
                 continue;
             }
 
-            if ($class_storage->cli_only || $class_storage->cli_only_instances) {
+            if (($class_storage->flags & ClassLikeStorage::CLI_ONLY) !== 0 || ($class_storage->flags & ClassLikeStorage::CLI_ONLY_INSTANCES) !== 0) {
                 return true;
             }
 
@@ -275,7 +275,7 @@ final class CliOutput
         $cli_only = [];
         $private = [];
         foreach ($codebase->classlike_storage_provider->getAll() as $class_storage) {
-            if (!$class_storage->user_defined) {
+            if (($class_storage->flags & ClassLikeStorage::USER_DEFINED) === 0) {
                 continue;
             }
 
@@ -295,13 +295,13 @@ final class CliOutput
                 }
 
                 $method_id = strtolower($class_storage->name . '::' . $method_name);
-                if ($class_storage->cli_only
+                if (($class_storage->flags & ClassLikeStorage::CLI_ONLY) !== 0
                     || ($method_storage->flags & FunctionLikeStorage::CLI_ONLY) !== 0
                     || self::requiresCliOnlyInstance($codebase, $method_storage)
                     || self::runsOnCliOnlyInstance($codebase, $method_storage, $class_storage->name)
                 ) {
                     $cli_only[CodeUseGraph::functionLikeNode($method_id)] = true;
-                } elseif (($class_storage->trait_visibility_map[$method_name] ?? $method_storage->visibility)
+                } elseif (($class_storage->details?->trait_visibility_map[$method_name] ?? $method_storage->visibility)
                     === ClassLikeAnalyzer::VISIBILITY_PRIVATE
                 ) {
                     $private[CodeUseGraph::functionLikeNode($method_id)] = $method_id;
@@ -350,12 +350,12 @@ final class CliOutput
         }
 
         $storage = $provider->get($fq_class_name);
-        if ($storage->cli_only_instances) {
+        if (($storage->flags & ClassLikeStorage::CLI_ONLY_INSTANCES) !== 0) {
             return true;
         }
 
         foreach ($storage->parent_classes as $parent_class) {
-            if ($provider->has($parent_class) && $provider->get($parent_class)->cli_only_instances) {
+            if ($provider->has($parent_class) && ($provider->get($parent_class)->flags & ClassLikeStorage::CLI_ONLY_INSTANCES) !== 0) {
                 return true;
             }
         }
@@ -378,13 +378,13 @@ final class CliOutput
         }
 
         $storage = $provider->get($fq_class_name);
-        if ($storage->cli_only_loaded) {
+        if (($storage->flags & ClassLikeStorage::CLI_ONLY_LOADED) !== 0) {
             return true;
         }
 
         foreach ([$storage->parent_classes, $storage->class_implements, $storage->parent_interfaces] as $ancestors) {
             foreach ($ancestors as $ancestor) {
-                if ($provider->has($ancestor) && $provider->get($ancestor)->cli_only_loaded) {
+                if ($provider->has($ancestor) && ($provider->get($ancestor)->flags & ClassLikeStorage::CLI_ONLY_LOADED) !== 0) {
                     return true;
                 }
             }
@@ -515,7 +515,7 @@ final class CliOutput
 
         return $appearing_method_id !== null
             && $codebase->classlike_storage_provider->has($appearing_method_id->fq_class_name)
-            && $codebase->classlike_storage_provider->get($appearing_method_id->fq_class_name)->cli_only;
+            && ($codebase->classlike_storage_provider->get($appearing_method_id->fq_class_name)->flags & ClassLikeStorage::CLI_ONLY) !== 0;
     }
 
     /**
@@ -575,7 +575,7 @@ final class CliOutput
             return;
         }
 
-        if ($storage->cli_only) {
+        if (($storage->flags & ClassLikeStorage::CLI_ONLY) !== 0) {
             $callee = 'class ' . $storage->name;
         } elseif (self::isCliOnlyMethod($codebase, $constructor_id)) {
             $callee = 'method ' . $codebase->methods->getCasedMethodId($constructor_id) . '()';
@@ -648,7 +648,7 @@ final class CliOutput
         $overrides = [];
         foreach ($class_storage->overridden_method_ids[$method_name] as $overridden_method_id) {
             $overridden_storage = $codebase->methods->getStorage($overridden_method_id);
-            if (!$codebase->classlike_storage_provider->get($overridden_method_id->fq_class_name)->is_trait
+            if (($codebase->classlike_storage_provider->get($overridden_method_id->fq_class_name)->flags & ClassLikeStorage::IS_TRAIT) === 0
                 && !self::isCliOnlyMethod($codebase, $overridden_method_id)
                 && !self::requiresCliOnlyInstance($codebase, $overridden_storage)
                 && !self::runsOnCliOnlyInstance($codebase, $overridden_storage, $overridden_method_id->fq_class_name)
@@ -709,13 +709,13 @@ final class CliOutput
         ClassLikeStorage $storage,
         array $suppressed_issues,
     ): void {
-        if (!$storage->cli_only_instances) {
+        if (($storage->flags & ClassLikeStorage::CLI_ONLY_INSTANCES) === 0) {
             return;
         }
 
         $problems = [];
 
-        if (!$storage->final) {
+        if (($storage->flags & ClassLikeStorage::FINAL) === 0) {
             $problems[] = 'it isn\'t final, so a subclass could add a constructor or an __unserialize() without'
                 . ' a guard';
         }
@@ -773,7 +773,7 @@ final class CliOutput
         $class_storage = $codebase->classlike_storage_provider->get($context->self);
         $method_name = strtolower($storage->cased_name);
 
-        return $class_storage->cli_only_instances
+        return ($class_storage->flags & ClassLikeStorage::CLI_ONLY_INSTANCES) !== 0
             && in_array($method_name, self::INSTANCE_GUARDS, true)
             && ($method_name !== '__wakeup' || !isset($class_storage->declaring_method_ids['__unserialize']));
     }

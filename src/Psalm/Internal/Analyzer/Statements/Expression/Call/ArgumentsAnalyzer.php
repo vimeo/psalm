@@ -3770,7 +3770,7 @@ final class ArgumentsAnalyzer
 
             if ($codebase->classlike_storage_provider->has($called_class)) {
                 $called_class_storage = $codebase->classlike_storage_provider->get($called_class);
-                $static_class_is_final = $called_class_storage->final;
+                $static_class_is_final = ($called_class_storage->flags & ClassLikeStorage::FINAL) !== 0;
 
                 // `self` is the class where the method appears. For a trait, that is
                 // its consuming class; for normal inheritance, it is the declaring class.
@@ -5662,7 +5662,7 @@ final class ArgumentsAnalyzer
 
         if ($is_final
             || $expr->getAttribute(ArgumentAnalyzer::NON_VIRTUAL_CALL_ATTRIBUTE) === true
-            || $codebase->classlike_storage_provider->get($method_id->fq_class_name)->final
+            || ($codebase->classlike_storage_provider->get($method_id->fq_class_name)->flags & ClassLikeStorage::FINAL) !== 0
         ) {
             return [$body_out_node->id => $body_out_node];
         }
@@ -6113,7 +6113,7 @@ final class ArgumentsAnalyzer
                 null,
                 true,
                 false,
-                $calling_class_storage->final ?? false,
+                (($calling_class_storage->flags ?? 0) & ClassLikeStorage::FINAL) !== 0,
             );
 
             TemplateStandinTypeReplacer::fillTemplateResult(

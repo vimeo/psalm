@@ -12,6 +12,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Issue\UnrecognizedStatement;
 use Psalm\IssueBuffer;
+use Psalm\Storage\FileStorage;
 
 use function in_array;
 
@@ -27,7 +28,7 @@ final class DeclareAnalyzer
     {
         return $codebase->config->useStrictTypesForFile($file_path)
             || ($codebase->file_storage_provider->has($file_path)
-                && $codebase->file_storage_provider->get($file_path)->strict_types);
+                && ($codebase->file_storage_provider->get($file_path)->flags & FileStorage::STRICT_TYPES) !== 0);
     }
 
     public static function analyze(

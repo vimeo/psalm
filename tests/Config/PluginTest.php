@@ -74,6 +74,7 @@ use Psalm\PluginRegistrationSocket;
 use Psalm\Report;
 use Psalm\Report\ReportOptions;
 use Psalm\StatementsSource;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Tests\Config\Plugin\AfterAnalysisPlugin;
@@ -752,7 +753,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                 $codebase = $event->getCodebase();
                 foreach ($codebase->classlike_storage_provider->getAll() as $storage) {
                     if (basename($storage->location->file_path ?? '') === 'tests.php') {
-                        $storage->cli_only_loaded = true;
+                        $storage->setFlag(ClassLikeStorage::CLI_ONLY_LOADED, true);
                     }
                 }
                 foreach ($codebase->file_storage_provider->getAll() as $file_storage) {

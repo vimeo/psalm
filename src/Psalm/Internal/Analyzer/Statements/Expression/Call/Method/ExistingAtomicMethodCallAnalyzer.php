@@ -281,7 +281,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             && (strtolower($static_type->value) === strtolower($method_id->fq_class_name)
                 || $codebase->classExtendsOrImplements($static_type->value, $method_id->fq_class_name))
         ) {
-            $static_class_is_final = $codebase->classlike_storage_provider->get($static_type->value)->final;
+            $static_class_is_final = ($codebase->classlike_storage_provider->get($static_type->value)->flags & ClassLikeStorage::FINAL) !== 0;
 
             // a static method has no instance: its `static` is the class of the receiver, as for the return type
             if ($method_storage !== null && ($method_storage->flags & FunctionLikeStorage::IS_STATIC) !== 0) {
@@ -304,7 +304,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             // what a closure argument is given is an object of the mixin, whether __call() forwards the call to one or
             // the object runs the method as the mixin
             $template_result->static_class_type = $lhs_type_part;
-            $template_result->static_class_is_final = $class_storage->final;
+            $template_result->static_class_is_final = ($class_storage->flags & ClassLikeStorage::FINAL) !== 0;
         }
 
         // what is read from a `*` receiver is as unknown as the receiver, and what is written to it is never
@@ -335,7 +335,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                 $template_result->static_class_type ?? $method_id->fq_class_name,
                 $template_result->static_class_type !== null
                     ? $template_result->static_class_is_final
-                    : $class_storage->final,
+                    : ($class_storage->flags & ClassLikeStorage::FINAL) !== 0,
             );
         }
 
@@ -780,7 +780,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         $assertion_static_class = $lhs_var_id === '$this'
             || ($lhs_type_part->is_static && $lhs_type_part->value === $context->self)
             ? 'static'
-            : ($class_storage->final ? $fq_class_name : null);
+            : (($class_storage->flags & ClassLikeStorage::FINAL) !== 0 ? $fq_class_name : null);
 
         // what `static` is in the types of the assertions: the type of the object, late static when the object may
         // be of a subclass
@@ -887,7 +887,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
 
         $codebase->propertyExists($property_id, $is_get, $statements_analyzer, $context, $location);
 
-        $pseudo_types = $is_get ? $class_storage->pseudo_property_get_types : $class_storage->pseudo_property_set_types;
+        $pseudo_types = $is_get ? $class_storage->magic?->pseudo_property_get_types ?? [] : $class_storage->magic?->pseudo_property_set_types ?? [];
         $pseudo_type = $pseudo_types['$' . $prop_name] ?? null;
 
         if ($pseudo_type === null) {

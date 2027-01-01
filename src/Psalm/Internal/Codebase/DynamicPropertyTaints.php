@@ -97,11 +97,11 @@ final class DynamicPropertyTaints
                 continue;
             }
 
-            if ($class_storage->is_enum) {
+            if (($class_storage->flags & ClassLikeStorage::IS_ENUM) !== 0) {
                 continue;
             }
 
-            if ($class_storage->specialize_instance) {
+            if (($class_storage->flags & ClassLikeStorage::SPECIALIZE_INSTANCE) !== 0) {
                 $object_path_types = [
                     ...$object_path_types,
                     ...ReceiverPropertyTaints::getNamePathTypes('fetch', $names),
@@ -234,7 +234,7 @@ final class DynamicPropertyTaints
                 continue;
             }
 
-            if ($class_storage->is_enum) {
+            if (($class_storage->flags & ClassLikeStorage::IS_ENUM) !== 0) {
                 continue;
             }
 
@@ -246,7 +246,7 @@ final class DynamicPropertyTaints
                 self::callMagicMethod($statements_analyzer, $stmt, $atomic, '__set', $set_args, $context);
             }
 
-            if ($class_storage->specialize_instance) {
+            if (($class_storage->flags & ClassLikeStorage::SPECIALIZE_INSTANCE) !== 0) {
                 $object_path_types = [
                     ...$object_path_types,
                     ...ReceiverPropertyTaints::getNamePathTypes('assignment', $names),

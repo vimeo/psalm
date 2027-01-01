@@ -113,7 +113,7 @@ final class ExpressionResolver
             }
 
             $fq_class_name = ClassLikeAnalyzer::getFQCLNFromNameObject($fetch->class, $aliases);
-            $file_storage->classlikes_used_in_declarations[strtolower($fq_class_name)] = $fq_class_name;
+            $file_storage->ownDetails()->classlikes_used_in_declarations[strtolower($fq_class_name)] = $fq_class_name;
         }
     }
 
@@ -781,13 +781,13 @@ final class ExpressionResolver
             return null;
         }
 
-        if (isset($storage->constants[$constant_name]) || isset($storage->enum_cases[$constant_name])) {
+        if (isset($storage->constants[$constant_name]) || isset($storage->details?->enum_cases[$constant_name])) {
             return true;
         }
 
         return $storage->parent_class !== null
             || $storage->direct_class_interfaces
-            || $storage->direct_interface_parents
+            || ($storage->details?->direct_interface_parents ?? [])
             || $storage->used_traits
             ? null
             : false;

@@ -512,7 +512,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
         $this->suppressed_issues = $this->getSource()->getSuppressedIssues() + ($storage->details?->suppressed_issues ?? []);
         if ($this instanceof MethodAnalyzer && $context->self !== null) {
-            $this->suppressed_issues += $codebase->classlike_storage_provider->get($context->self)->suppressed_issues;
+            $this->suppressed_issues += $codebase->classlike_storage_provider->get($context->self)->details?->suppressed_issues ?? [];
         }
 
         foreach ($storage->details?->docblock_issues ?? [] as $docblock_issue) {
@@ -1157,7 +1157,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $this->getFilePath(),
                 $this->getFileName(),
                 $this->function->getLine(),
-                $appearing_class_storage?->anonymous === true
+                ((($appearing_class_storage?->flags ?? 0) & ClassLikeStorage::ANONYMOUS) !== 0) === true
                     ? '{anonymous-class}::' . ($storage->cased_name ?? '')
                     : $cased_method_id ?? '{closure}',
                 $context->collect_initializations,
@@ -1457,8 +1457,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 // the contract of its class already says what every implementation may do
                 && !($storage instanceof MethodStorage
                     && $storage->defining_fqcln !== null
-                    && $codebase->classlike_storage_provider->get($storage->defining_fqcln)
-                        ->has_mutations_annotation)
+                    && ($codebase->classlike_storage_provider->get($storage->defining_fqcln)
+                        ->flags & ClassLikeStorage::HAS_MUTATIONS_ANNOTATION) !== 0)
             ) {
                 IssueBuffer::maybeAdd(
                     new MissingAbstractPureAnnotation(
@@ -2247,7 +2247,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 continue;
             }
 
-            foreach ($class_storage->trait_alias_map_cased as $alias => $_) {
+            foreach ($class_storage->details?->trait_alias_map_cased ?? [] as $alias => $_) {
                 if (strtolower($alias) === $method_name_lc) {
                     return $alias;
                 }
@@ -2353,9 +2353,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $overridden_methods[$interface] = array_keys($interface_storage->methods ?? []);
         }
 
-        if ($class_storage->trait_alias_map !== []) {
+        if (($class_storage->details?->trait_alias_map ?? []) !== []) {
             foreach ($class_storage->parent_classes as $parent_class) {
-                $overridden_methods[$parent_class] = array_keys($class_storage->trait_alias_map);
+                $overridden_methods[$parent_class] = array_keys($class_storage->details?->trait_alias_map ?? []);
             }
         }
 
@@ -2921,7 +2921,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             || $storage->defining_fqcln === null
             || !$this->function instanceof ClassMethod
             || strtolower($this->function->name->name) === '__construct'
-            || $this->codebase->classlike_storage_provider->get($storage->defining_fqcln)->template_contravariants
+            || $this->codebase->classlike_storage_provider->get($storage->defining_fqcln)->details?->template_contravariants
                 === null
         ) {
             return;
@@ -3055,7 +3055,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
         $declaring_storage = $codebase->classlike_storage_provider->get($storage->defining_fqcln);
 
-        if (!$declaring_storage->is_trait || $declaring_storage->template_types === null) {
+        if (($declaring_storage->flags & ClassLikeStorage::IS_TRAIT) === 0 || $declaring_storage->template_types === null) {
             return null;
         }
 
@@ -3333,7 +3333,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 '$' . $param->name . ' of ' . $name,
                 $param->type_location,
                 $this->getSuppressedIssues()
-                    + (self::getPromotedProperty($codebase, $storage, $param)->suppressed_issues ?? []),
+                    + (self::getPromotedProperty($codebase, $storage, $param)->details?->suppressed_issues ?? []),
             );
         }
 
@@ -3482,10 +3482,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
             // the property type a promoted parameter inherits is checked where it is written, the native type here
             $promoted_property = self::getPromotedProperty($codebase, $storage, $function_param);
-            $inherited_type = $promoted_property->inherited_type ?? false;
+            $inherited_type = (($promoted_property->flags ?? 0) & PropertyStorage::INHERITED_TYPE) !== 0;
 
             // what the docblock of a promoted property suppresses is suppressed for its type
-            $type_suppressed_issues = ($storage->details?->suppressed_issues ?? []) + ($promoted_property->suppressed_issues ?? []);
+            $type_suppressed_issues = ($storage->details?->suppressed_issues ?? []) + ($promoted_property->details?->suppressed_issues ?? []);
 
             // a docblock type inherited from an overridden method keeps the native types the override adds, which
             // are checked where the override declares them
@@ -3568,7 +3568,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         ($this_object instanceof TNamedObject && !$this_object->is_static)
                             || ($context->self !== null
                                 && $codebase->classlike_storage_provider->has($context->self)
-                                && $codebase->classlike_storage_provider->get($context->self)->final),
+                                && ($codebase->classlike_storage_provider->get($context->self)->flags & ClassLikeStorage::FINAL) !== 0),
                         true,
                         false,
                         true,
@@ -4007,7 +4007,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
         if ($fqcln !== null && $this instanceof MethodAnalyzer) {
             $class_storage = $codebase->classlike_storage_provider->get($fqcln);
-            $is_final = $this->function->isFinal() || $class_storage->final;
+            $is_final = $this->function->isFinal() || ($class_storage->flags & ClassLikeStorage::FINAL) !== 0;
         }
 
         $allow_native_type = !$docblock_only
@@ -4189,7 +4189,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         $this->getParentFQCLN(),
                         final: $context->self !== null
                             && $codebase->classlike_storage_provider->has($context->self)
-                            && $codebase->classlike_storage_provider->get($context->self)->final,
+                            && ($codebase->classlike_storage_provider->get($context->self)->flags & ClassLikeStorage::FINAL) !== 0,
                     );
 
                     if (!UnionTypeComparator::isContainedBy(
@@ -4728,7 +4728,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             return Capabilities::NONE;
         }
 
-        $lower_bounds = $codebase->classlike_storage_provider->get($storage->defining_fqcln)->template_lower_bounds;
+        $lower_bounds = $codebase->classlike_storage_provider->get($storage->defining_fqcln)->details?->template_lower_bounds ?? [];
         $capabilities = Capabilities::NONE;
 
         foreach ($storage->details?->purity_from_templates ?? [] as $purity_template) {
@@ -4933,7 +4933,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $context->vars_possibly_in_scope['$this'] = true;
             }
 
-            if ($appearing_class_storage->has_visitor_issues) {
+            if (($appearing_class_storage->flags & ClassLikeStorage::HAS_VISITOR_ISSUES) !== 0) {
                 return null;
             }
 
@@ -4949,7 +4949,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             );
 
             $has_override_attribute = array_any(
-                $storage->attributes,
+                $storage->details?->attributes ?? [],
                 static fn(AttributeStorage $attribute): bool => $attribute->fq_class_name === 'Override',
             );
 
@@ -4969,7 +4969,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 && $codebase->config->ensure_override_attribute
                 && $overridden_method_ids
                 && ($storage->defining_fqcln === null
-                    || !$codebase->classlike_storage_provider->get($storage->defining_fqcln)->is_trait
+                    || ($codebase->classlike_storage_provider->get($storage->defining_fqcln)->flags & ClassLikeStorage::IS_TRAIT) === 0
                 ) && $storage->cased_name !== '__construct'
                 && ($storage->cased_name !== '__toString'
                     || isset($appearing_class_storage->direct_class_interfaces['stringable']))
@@ -5034,7 +5034,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $this->getSuppressedIssues(),
             );
 
-            if ($appearing_class_storage->is_enum) {
+            if (($appearing_class_storage->flags & ClassLikeStorage::IS_ENUM) !== 0) {
                 MethodAnalyzer::checkForbiddenEnumMethod(
                     $storage,
                     $appearing_class_storage,
@@ -5079,7 +5079,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $static_class = $context->self !== null && CallAnalyzer::isInTrait($this) ? $context->self : null;
             $static_is_final = $static_class !== null
                 && $codebase->classlike_storage_provider->has($static_class)
-                && $codebase->classlike_storage_provider->get($static_class)->final;
+                && ($codebase->classlike_storage_provider->get($static_class)->flags & ClassLikeStorage::FINAL) !== 0;
 
             foreach ($storage->params as $param) {
                 // the next analysis of the closure, e.g. in the next pass of a loop, infers the types of the
@@ -5245,7 +5245,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $parent_storage = $classlike_storage_provider->get($overridden_method_id->fq_class_name);
 
             if ($method_id->method_name === '__construct'
-                && !$parent_storage->preserve_constructor_signature
+                && ($parent_storage->flags & ClassLikeStorage::PRESERVE_CONSTRUCTOR_SIGNATURE) === 0
                 && ($parent_method_storage->flags & FunctionLikeStorage::ABSTRACT) === 0
                 && ($parent_method_storage->flags & FunctionLikeStorage::FINAL) === 0
             ) {
@@ -5268,7 +5268,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $storage,
                 $parent_method_storage,
                 $method_id->fq_class_name,
-                $appearing_class_storage->trait_visibility_map[$appearing_method_id->method_name]
+                $appearing_class_storage->details?->trait_visibility_map[$appearing_method_id->method_name]
                     ?? $storage->visibility,
                 $code_location,
                 $storage->details?->suppressed_issues ?? [],
@@ -5288,7 +5288,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         MethodIdentifier $method_id,
         MethodIdentifier $trait_method_id,
     ): array {
-        if (!$codebase->classlike_storage_provider->get($trait_method_id->fq_class_name)->is_trait) {
+        if (($codebase->classlike_storage_provider->get($trait_method_id->fq_class_name)->flags & ClassLikeStorage::IS_TRAIT) === 0) {
             return [];
         }
 
@@ -5340,15 +5340,15 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             : null;
 
         if ($parent_storage === null
-            || ($class_storage->trait_visibility_map[$method_name] ?? $storage->visibility)
+            || ($class_storage->details?->trait_visibility_map[$method_name] ?? $storage->visibility)
                 !== ClassLikeAnalyzer::VISIBILITY_PUBLIC
         ) {
             return;
         }
 
         [$pseudo_methods, $declaring_pseudo_method_ids] = ($storage->flags & FunctionLikeStorage::IS_STATIC) !== 0
-            ? [$parent_storage->pseudo_static_methods, $parent_storage->declaring_pseudo_static_method_ids]
-            : [$parent_storage->pseudo_methods, $parent_storage->declaring_pseudo_method_ids];
+            ? [$parent_storage->magic?->pseudo_static_methods ?? [], $parent_storage->magic?->declaring_pseudo_static_method_ids ?? []]
+            : [$parent_storage->magic?->pseudo_methods ?? [], $parent_storage->magic?->declaring_pseudo_method_ids ?? []];
 
         // without the magic method, the `@method` describes no call the parent takes
         if (!isset($pseudo_methods[$method_name])

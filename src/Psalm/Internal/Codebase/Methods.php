@@ -144,7 +144,7 @@ final class Methods
 
         $declaring_method_id = $class_storage->declaring_method_ids[$method_name] ?? null;
         if ($declaring_method_id === null && $with_pseudo) {
-            $declaring_method_id = $class_storage->declaring_pseudo_method_ids[$method_name] ?? null;
+            $declaring_method_id = $class_storage->magic?->declaring_pseudo_method_ids[$method_name] ?? null;
         }
 
         // the references below are edges of the code use graph
@@ -189,7 +189,7 @@ final class Methods
             $referenced_method_ids = [];
 
             if ((string) $method_id !== (string) $declaring_method_id
-                && $class_storage->user_defined
+                && ($class_storage->flags & ClassLikeStorage::USER_DEFINED) !== 0
                 && isset($class_storage->inherited_method_sources[$method_name])
             ) {
                 $inheriting_storage = $class_storage;
@@ -270,7 +270,7 @@ final class Methods
             $codebase->addReferenceToClass($fq_class_name, $code_location, $calling_context, $source_file_path);
         }
 
-        if ($class_storage->abstract && isset($class_storage->overridden_method_ids[$method_name])) {
+        if (($class_storage->flags & ClassLikeStorage::ABSTRACT) !== 0 && isset($class_storage->overridden_method_ids[$method_name])) {
             return true;
         }
 
@@ -318,7 +318,7 @@ final class Methods
             $this->classlikes->getUnAliasedName($method_id->fq_class_name),
         );
 
-        $pseudo_method = $class_storage->pseudo_methods[$method_id->method_name] ?? null;
+        $pseudo_method = $class_storage->magic?->pseudo_methods[$method_id->method_name] ?? null;
 
         if (!$pseudo_method || !$this->pseudoMethodWinsOverMethod($method_id, false)) {
             return $params;
@@ -396,7 +396,7 @@ final class Methods
 
             $declaring_method_name = $declaring_method_id->method_name ?? $method_name;
 
-            if (!$class_storage->stubbed || (($class_storage->methods[$declaring_method_name]->flags ?? 0) & FunctionLikeStorage::STUBBED) === 0) {
+            if (($class_storage->flags & ClassLikeStorage::STUBBED) === 0 || (($class_storage->methods[$declaring_method_name]->flags ?? 0) & FunctionLikeStorage::STUBBED) === 0) {
                 $function_callables = InternalCallMapHandler::getCallablesFromCallMap((string) $callmap_id);
 
                 if ($function_callables === null) {
@@ -595,7 +595,7 @@ final class Methods
         $appearing_class_storage = $this->classlike_storage_provider->get($appearing_method_id->fq_class_name);
 
         // the visibility a `use` adaptation gives to a trait method
-        $visibility = $appearing_class_storage->trait_visibility_map[$appearing_method_id->method_name]
+        $visibility = $appearing_class_storage->details?->trait_visibility_map[$appearing_method_id->method_name]
             ?? $this->getStorage($declaring_method_id)->visibility;
 
         if ($visibility === ClassLikeAnalyzer::VISIBILITY_PUBLIC) {
@@ -620,15 +620,15 @@ final class Methods
         bool $is_static,
     ): ?string {
         if ($is_static
-            ? !isset($class_storage->pseudo_static_methods[$method_name])
-            : !isset($class_storage->pseudo_methods[$method_name])
+            ? !isset($class_storage->magic?->pseudo_static_methods[$method_name])
+            : !isset($class_storage->magic?->pseudo_methods[$method_name])
         ) {
             return null;
         }
 
         $declaring_method_id = $is_static
-            ? $class_storage->declaring_pseudo_static_method_ids[$method_name] ?? null
-            : $class_storage->declaring_pseudo_method_ids[$method_name] ?? null;
+            ? $class_storage->magic?->declaring_pseudo_static_method_ids[$method_name] ?? null
+            : $class_storage->magic?->declaring_pseudo_method_ids[$method_name] ?? null;
 
         return strtolower($declaring_method_id->fq_class_name ?? $class_storage->name);
     }
@@ -657,10 +657,10 @@ final class Methods
 
         $declaring_method_id = $this->getDeclaringMethodId($method_id);
 
-        if (isset($original_class_storage->pseudo_methods[$original_method_name])
+        if (isset($original_class_storage->magic?->pseudo_methods[$original_method_name])
             && $this->pseudoMethodWinsOverMethod($method_id, false)
         ) {
-            return $original_class_storage->pseudo_methods[$original_method_name]->return_type;
+            return $original_class_storage->magic?->pseudo_methods[$original_method_name]->return_type;
         }
 
         if (!$declaring_method_id) {
@@ -670,7 +670,7 @@ final class Methods
         $appearing_method_id = $this->getAppearingMethodId($method_id);
 
         if (!$appearing_method_id) {
-            if ($original_class_storage->abstract
+            if (($original_class_storage->flags & ClassLikeStorage::ABSTRACT) !== 0
                 && isset($original_class_storage->overridden_method_ids[$original_method_name])
             ) {
                 $appearing_method_id = reset($original_class_storage->overridden_method_ids[$original_method_name]);
@@ -686,15 +686,15 @@ final class Methods
         $appearing_fq_class_storage = $this->classlike_storage_provider->get($appearing_fq_class_name);
 
         if ($appearing_fq_class_name === 'UnitEnum'
-            && $original_class_storage->is_enum
+            && ($original_class_storage->flags & ClassLikeStorage::IS_ENUM) !== 0
             && $original_method_name === 'cases'
         ) {
             return self::getTypeOfEnumCases($codebase, $original_class_storage);
         }
 
         if ($appearing_fq_class_name === 'BackedEnum'
-            && $original_class_storage->is_enum
-            && $original_class_storage->enum_type
+            && ($original_class_storage->flags & ClassLikeStorage::IS_ENUM) !== 0
+            && $original_class_storage->details?->enum_type
             && ($original_method_name === 'from' || $original_method_name === 'tryfrom')
             && $source_analyzer
             && isset($args[0])
@@ -715,8 +715,8 @@ final class Methods
             return $types !== [] ? new Union($types) : Type::getNever();
         }
 
-        if (!$appearing_fq_class_storage->user_defined
-            && !$appearing_fq_class_storage->stubbed
+        if (($appearing_fq_class_storage->flags & ClassLikeStorage::USER_DEFINED) === 0
+            && ($appearing_fq_class_storage->flags & ClassLikeStorage::STUBBED) === 0
             && InternalCallMapHandler::inCallMap((string) $appearing_method_id)
         ) {
             $callmap_callables = InternalCallMapHandler::getCallablesFromCallMap((string) $appearing_method_id);
@@ -1014,12 +1014,12 @@ final class Methods
      */
     private static function getTypeOfEnumCases(Codebase $codebase, ClassLikeStorage $enum_storage): Union
     {
-        if ($enum_storage->enum_cases === []) {
+        if (($enum_storage->details?->enum_cases ?? []) === []) {
             return Type::getEmptyArray();
         }
 
         // like an array literal, a list instead of a shape past maxShapedArraySize
-        if (count($enum_storage->enum_cases) > $codebase->config->max_shaped_array_size) {
+        if (count($enum_storage->details?->enum_cases ?? []) > $codebase->config->max_shaped_array_size) {
             Perf\Collector::cap('shaped_array.size');
 
             return Type::getNonEmptyList(new Union([new TNamedObject($enum_storage->name)]));
@@ -1027,7 +1027,7 @@ final class Methods
 
         $types = [];
 
-        foreach ($enum_storage->enum_cases as $case_name => $_) {
+        foreach ($enum_storage->details?->enum_cases ?? [] as $case_name => $_) {
             $types[] = new Union([new TEnumCase($enum_storage->name, $case_name)]);
         }
 
@@ -1055,7 +1055,7 @@ final class Methods
 
         if (!$strict_types) {
             $value_type = new Union(array_map(
-                static fn(Atomic $type): Atomic => self::coerceToEnumValue($type, $enum_storage->enum_type === 'int'),
+                static fn(Atomic $type): Atomic => self::coerceToEnumValue($type, $enum_storage->details?->enum_type === 'int'),
                 array_values($value_type->getAtomicTypes()),
             ));
         }
@@ -1064,7 +1064,7 @@ final class Methods
         // that another case has
         $case_values = [];
         $literal_case_values = [];
-        foreach ($enum_storage->enum_cases as $case_name => $case_storage) {
+        foreach ($enum_storage->details?->enum_cases ?? [] as $case_name => $case_storage) {
             $case_value = $case_storage->getValueType($this->classlikes);
             $case_values[$case_name] = $case_value;
 
@@ -1104,7 +1104,7 @@ final class Methods
 
         // several cases that are every case are the enum itself, which each use of the result then analyses
         // once, not once per case
-        return count($types) > 1 && count($types) === count($enum_storage->enum_cases)
+        return count($types) > 1 && count($types) === count($enum_storage->details?->enum_cases ?? [])
             ? [new TNamedObject($enum_storage->name)]
             : $types;
     }
@@ -1183,7 +1183,7 @@ final class Methods
     ): bool {
         return InternalCallMapHandler::inCallMap((string) $method_id)
             && !($classlike_storage_provider->has($method_id->fq_class_name)
-                && $classlike_storage_provider->get($method_id->fq_class_name)->user_defined);
+                && ($classlike_storage_provider->get($method_id->fq_class_name)->flags & ClassLikeStorage::USER_DEFINED) !== 0);
     }
 
     /**
@@ -1341,14 +1341,14 @@ final class Methods
             return $class_storage->declaring_method_ids[$method_name];
         }
 
-        if ($class_storage->abstract && isset($class_storage->overridden_method_ids[$method_name])) {
+        if (($class_storage->flags & ClassLikeStorage::ABSTRACT) !== 0 && isset($class_storage->overridden_method_ids[$method_name])) {
             assert(!empty($class_storage->overridden_method_ids[$method_name]));
 
             return reset($class_storage->overridden_method_ids[$method_name]);
         }
 
-        if ($with_pseudo && isset($class_storage->declaring_pseudo_method_ids[$method_name])) {
-            return $class_storage->declaring_pseudo_method_ids[$method_name];
+        if ($with_pseudo && isset($class_storage->magic?->declaring_pseudo_method_ids[$method_name])) {
+            return $class_storage->magic?->declaring_pseudo_method_ids[$method_name];
         }
 
         return null;
@@ -1382,7 +1382,7 @@ final class Methods
             return false;
         }
 
-        $visibility = $scope_storage->trait_visibility_map[$method_name_lc]
+        $visibility = $scope_storage->details?->trait_visibility_map[$method_name_lc]
             ?? $this->classlike_storage_provider->get($declaring_method_id->fq_class_name)
                 ->methods[$declaring_method_id->method_name]->visibility
             ?? null;
@@ -1446,7 +1446,7 @@ final class Methods
             $this->classlikes->getUnAliasedName($declaring_method_id->fq_class_name),
         );
 
-        if ($class_storage->is_trait) {
+        if (($class_storage->flags & ClassLikeStorage::IS_TRAIT) !== 0) {
             $appearing_method_id = $this->getAppearingMethodId($method_id);
 
             if ($appearing_method_id !== null) {
@@ -1491,7 +1491,7 @@ final class Methods
         if ($appearing_method_id !== null) {
             $appearing_class_storage = $this->classlike_storage_provider->get($appearing_method_id->fq_class_name);
 
-            foreach ($appearing_class_storage->trait_alias_map_cased as $alias => $_) {
+            foreach ($appearing_class_storage->details?->trait_alias_map_cased ?? [] as $alias => $_) {
                 if (strtolower($alias) === $method_id->method_name) {
                     return $alias;
                 }
@@ -1594,8 +1594,8 @@ final class Methods
         $method_name = $method_id->method_name;
         $method_storage = $class_storage->methods[$method_name] ?? null;
         if ($method_storage === null && $with_pseudo) {
-            $method_storage = $class_storage->pseudo_methods[$method_name]
-                ?? $class_storage->pseudo_static_methods[$method_name]
+            $method_storage = $class_storage->magic?->pseudo_methods[$method_name]
+                ?? $class_storage->magic?->pseudo_static_methods[$method_name]
                 ?? null;
         }
 
@@ -1623,7 +1623,7 @@ final class Methods
         }
 
         return $this->classlike_storage_provider->get($appearing_method_id->fq_class_name)
-            ->inheriting_trait_methods[$appearing_method_id->method_name] ?? null;
+            ->details?->inheriting_trait_methods[$appearing_method_id->method_name] ?? null;
     }
 
     /**

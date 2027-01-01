@@ -68,7 +68,7 @@ final class MethodSignatureInheritor
      */
     public static function reset(ClassLikeStorage $class_storage): void
     {
-        $class_storage->inheriting_trait_methods = [];
+        $class_storage->setDetail('inheriting_trait_methods', []);
 
         foreach ($class_storage->methods as $storage) {
             self::resetMethod($storage);
@@ -134,14 +134,14 @@ final class MethodSignatureInheritor
             if ($declaring_method_id !== null
                 && $appearing_method_id !== null
                 && strtolower($appearing_method_id->fq_class_name) === $class_name_lc
-                && $storage_provider->get($declaring_method_id->fq_class_name)->is_trait
+                && ($storage_provider->get($declaring_method_id->fq_class_name)->flags & ClassLikeStorage::IS_TRAIT) !== 0
                 && $this->codebase->methods->hasStorage($declaring_method_id)
             ) {
                 $storage = clone $this->codebase->methods->getStorage($declaring_method_id);
                 $this->inheritSignature($class_storage, $method_name, $storage);
 
                 if ($storage->method_details?->own_signature !== null) {
-                    $class_storage->inheriting_trait_methods[$method_name] = $storage;
+                    $class_storage->ownDetails()->inheriting_trait_methods[$method_name] = $storage;
                 }
             }
         }
@@ -205,9 +205,9 @@ final class MethodSignatureInheritor
             return;
         }
 
-        if (!$class_storage->user_defined
+        if (($class_storage->flags & ClassLikeStorage::USER_DEFINED) === 0
             && InternalCallMapHandler::inCallMap((string) new MethodIdentifier($class_storage->name, $method_name))
-            && (!$class_storage->stubbed || ($storage->flags & FunctionLikeStorage::STUBBED) === 0)
+            && (($class_storage->flags & ClassLikeStorage::STUBBED) === 0 || ($storage->flags & FunctionLikeStorage::STUBBED) === 0)
         ) {
             return;
         }

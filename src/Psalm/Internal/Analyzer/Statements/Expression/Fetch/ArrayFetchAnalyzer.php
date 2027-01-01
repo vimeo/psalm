@@ -72,6 +72,7 @@ use Psalm\Node\Expr\VirtualMethodCall;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualIdentifier;
 use Psalm\Node\VirtualName;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
@@ -3566,7 +3567,7 @@ final class ArrayFetchAnalyzer
             $codebase->classlike_storage_provider->get($self_class ?? $type->value)->parent_class,
             evaluate_class_constants: true,
             evaluate_conditional_types: false,
-            final: $receiver_storage->final,
+            final: ($receiver_storage->flags & ClassLikeStorage::FINAL) !== 0,
             expand_generic: true,
         );
     }
@@ -3586,7 +3587,7 @@ final class ArrayFetchAnalyzer
                 || $codebase->classExtendsOrImplements($part->value, 'ArrayAccess')
                 || $codebase->classExtendsOrImplements($part->value, 'SimpleXMLElement')
                 || $codebase->interfaceExtends($part->value, 'ArrayAccess')
-                || ($codebase->classlikes->getStorageFor($part->value)->invalid_dependencies ?? []) !== [],
+                || ($codebase->classlikes->getStorageFor($part->value)->details?->invalid_dependencies ?? []) !== [],
         );
     }
 
@@ -3801,8 +3802,8 @@ final class ArrayFetchAnalyzer
             [$type, ...$type->extra_types],
             static fn(Atomic $part): bool => $part instanceof TNamedObject
                 && $codebase->classlike_storage_provider->has($part->value)
-                && ($storage = $codebase->classlike_storage_provider->get($part->value))->is_interface
-                && !$storage->user_defined,
+                && (($storage = $codebase->classlike_storage_provider->get($part->value))->flags & ClassLikeStorage::IS_INTERFACE) !== 0
+                && ($storage->flags & ClassLikeStorage::USER_DEFINED) === 0,
         );
         $non_virtual_args = $of_any_class
             ? array_values(array_filter(

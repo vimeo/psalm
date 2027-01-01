@@ -20,6 +20,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\FileManipulation\PropertyWrites;
 use Psalm\Issue\ImpureStaticProperty;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
@@ -209,9 +210,9 @@ final class StaticPropertyAssignmentAnalyzer
                 $class_storage,
                 $property_id,
                 $fq_class_name,
-                $codebase->classlike_storage_provider->get(
+                ($codebase->classlike_storage_provider->get(
                     $codebase->classlikes->getUnAliasedName($fq_class_name),
-                )->final,
+                )->flags & ClassLikeStorage::FINAL) !== 0,
             );
         }
 

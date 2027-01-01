@@ -34,6 +34,7 @@ use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\TypeVisitor\KeyOfListFinder;
 use Psalm\Internal\TypeVisitor\KeyOfListReleaser;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type\Atomic\DependentType;
 use Psalm\Type\Atomic\TClassString;
@@ -3059,7 +3060,7 @@ final class Context
 
         // every class using a trait has a property of its own, which its subclasses share
         if ($declaring_class !== null
-            && $codebase->classlike_storage_provider->get($declaring_class)->is_trait
+            && ($codebase->classlike_storage_provider->get($declaring_class)->flags & ClassLikeStorage::IS_TRAIT) !== 0
         ) {
             $class_storage = $codebase->classlike_storage_provider->get($class_name);
 

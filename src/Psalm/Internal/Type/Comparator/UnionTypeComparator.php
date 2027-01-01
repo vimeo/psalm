@@ -14,6 +14,7 @@ use Psalm\Internal\Type\TemplateKeyOrValueOf;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Storage\Assertion\Falsy;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -1166,8 +1167,8 @@ final class UnionTypeComparator
             ) {
                 $storage = $codebase->classlike_storage_provider->get($input_part->value);
 
-                if ($storage->is_enum && !array_diff_key($storage->enum_cases, $container_cases[$input_part->value])) {
-                    foreach ($storage->enum_cases as $case_name => $_) {
+                if (($storage->flags & ClassLikeStorage::IS_ENUM) !== 0 && !array_diff_key($storage->details?->enum_cases ?? [], $container_cases[$input_part->value])) {
+                    foreach ($storage->details?->enum_cases ?? [] as $case_name => $_) {
                         $parts[] = new TEnumCase($input_part->value, $case_name);
                     }
 

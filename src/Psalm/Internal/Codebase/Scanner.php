@@ -436,7 +436,7 @@ final class Scanner
         }
 
         if ($this->file_visited_by_plugins !== null) {
-            $this->file_visited_by_plugins->classlikes_queued_by_plugins[$fq_classlike_name] = [
+            $this->file_visited_by_plugins->ownDetails()->classlikes_queued_by_plugins[$fq_classlike_name] = [
                 'analyze_too' => $analyze_too,
                 'store_failure' => $store_failure,
             ];
@@ -554,7 +554,7 @@ final class Scanner
 
                 $class_storage = $classlike_storage_provider->get($class_lc);
 
-                if ($class_storage->is_trait || $class_storage->is_interface) {
+                if (($class_storage->flags & ClassLikeStorage::IS_TRAIT) !== 0 || ($class_storage->flags & ClassLikeStorage::IS_INTERFACE) !== 0) {
                     continue;
                 }
 
@@ -574,7 +574,7 @@ final class Scanner
                     $parent_file = $class_storage->location?->file_path;
 
                     if ($parent_file !== null
-                        && $class_storage->user_defined
+                        && ($class_storage->flags & ClassLikeStorage::USER_DEFINED) !== 0
                         && !($this->scanned_files[$parent_file] ?? false)
                         && !isset($this->files_to_deep_scan[$parent_file])
                         && $this->config->isInProjectDirs($parent_file)
@@ -701,7 +701,7 @@ final class Scanner
             if ($this->file_storage_provider->has($file_path)) {
                 $classlike_aliases[$file_path] = [];
 
-                foreach ($this->file_storage_provider->get($file_path)->classlike_aliases as $alias => $target) {
+                foreach ($this->file_storage_provider->get($file_path)->details?->classlike_aliases ?? [] as $alias => $target) {
                     $classlike_aliases[$file_path][strtolower($alias)] = strtolower($target);
                 }
             }
@@ -952,7 +952,7 @@ final class Scanner
 
         if ($from_cache
             && $will_analyze
-            && !$file_storage->deep_scan
+            && ($file_storage->flags & FileStorage::DEEP_SCAN) === 0
             && !$this->codebase->register_stub_files
         ) {
             // the file was scanned shallowly, as the class-likes the autoload files name are: scan it into new
@@ -971,7 +971,7 @@ final class Scanner
             }
 
             $file_storage = $this->file_storage_provider->create($file_path);
-        } elseif ($from_cache && !$will_analyze && $file_storage->has_function_like_constants) {
+        } elseif ($from_cache && !$will_analyze && ($file_storage->flags & FileStorage::HAS_FUNCTION_LIKE_CONSTANTS) !== 0) {
             // the constants of the file are those of a scan that visited its functions and methods, which a shallow
             // one doesn't: scan it shallowly, for every reader of the storage to see what a fresh scan gives, and
             // keep the storages of the deep scan in the cache
@@ -1018,7 +1018,7 @@ final class Scanner
         if ($from_cache) {
             $this->codebase->statements_provider->setUnchangedFile($file_path);
             $this->replayCachedScan($file_storage, $will_analyze);
-        } elseif (!$file_storage->has_visitor_issues
+        } elseif (($file_storage->flags & FileStorage::HAS_VISITOR_ISSUES) === 0
             && $this->file_storage_provider->cache
             && $this->isCurrentFileCacheable()
         ) {
@@ -1061,7 +1061,7 @@ final class Scanner
      */
     private function replayCachedScan(FileStorage $file_storage, bool $will_analyze): void
     {
-        foreach ($file_storage->required_file_paths as $required_file_path) {
+        foreach ($file_storage->details?->required_file_paths ?? [] as $required_file_path) {
             if ($will_analyze) {
                 $this->addFileToDeepScan($required_file_path);
             } else {
@@ -1081,7 +1081,7 @@ final class Scanner
             $this->queueClassLikeForScanning($fq_classlike_name, false, false);
         }
 
-        foreach ($file_storage->classlikes_queued_by_plugins as $fq_classlike_name => $options) {
+        foreach ($file_storage->details?->classlikes_queued_by_plugins ?? [] as $fq_classlike_name => $options) {
             $this->queueClassLikeForScanning(
                 $fq_classlike_name,
                 $options['analyze_too'],
@@ -1110,8 +1110,8 @@ final class Scanner
 
         // a shallow scan does not visit the functions
         $constants = $all_constants_global && $will_analyze
-            ? $file_storage->registered_constants
-            : $file_storage->constants;
+            ? $file_storage->details?->registered_constants ?? []
+            : $file_storage->details?->constants ?? [];
         foreach ($constants as $name => $type) {
             // like on a fresh scan (see ReflectorVisitor, ExpressionScanner): the constants of a namespace are
             // known in every file, and a declaration that doesn't tell its type doesn't replace the constant
@@ -1124,20 +1124,20 @@ final class Scanner
 
             $this->codebase->addGlobalConstantType($name, $type);
 
-            if (isset($file_storage->deprecated_constants[$name])) {
+            if (isset($file_storage->details?->deprecated_constants[$name])) {
                 $this->codebase->addDeprecatedGlobalConstant($name);
             }
 
-            if (isset($file_storage->unresolved_constants[$name])) {
-                $this->codebase->addUnresolvedGlobalConstant($name, $file_storage->unresolved_constants[$name]);
+            if (isset($file_storage->details?->unresolved_constants[$name])) {
+                $this->codebase->addUnresolvedGlobalConstant($name, $file_storage->details?->unresolved_constants[$name]);
             }
         }
 
-        foreach ($file_storage->classlike_aliases as $aliased_name => $unaliased_name) {
+        foreach ($file_storage->details?->classlike_aliases ?? [] as $aliased_name => $unaliased_name) {
             $this->codebase->classlikes->addClassAlias($unaliased_name, $aliased_name);
         }
 
-        foreach ($file_storage->never_declared_classlikes as $fq_classlike_name_lc => $_) {
+        foreach ($file_storage->details?->never_declared_classlikes ?? [] as $fq_classlike_name_lc => $_) {
             $this->codebase->classlikes->addNeverDeclaredClassLike($fq_classlike_name_lc);
             $this->addRuntimeAliasOfNeverDeclaredClassLike(
                 $file_storage->file_path,
@@ -1213,7 +1213,7 @@ final class Scanner
         }
 
         $this->own_constants[$name] = $registered_type;
-        $file_storage->registered_constants[$name] = $registered_type;
+        $file_storage->ownDetails()->registered_constants[$name] = $registered_type;
     }
 
     private function getScannerForPath(string $file_path, bool $will_analyze): FileScanner

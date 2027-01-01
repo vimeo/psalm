@@ -8,6 +8,8 @@ use Override;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
+use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\PropertyStorage;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
@@ -1134,7 +1136,7 @@ final class PropertyTypeInvarianceTest extends TestCase
         $child_storage = $codebase->classlike_storage_provider->get('childclass');
 
         $populate_child_again = static function () use ($codebase, $child_storage): array {
-            $child_storage->populated = false;
+            $child_storage->setFlag(ClassLikeStorage::POPULATED, false);
             $codebase->classlike_storage_provider->makeNew('childclass');
             $codebase->populator->populateCodebase();
 
@@ -1150,7 +1152,7 @@ final class PropertyTypeInvarianceTest extends TestCase
         // the parent's docblock types are gone: the child has its own types back
         foreach ($parent_storage->properties as $property_storage) {
             $property_storage->type = $property_storage->signature_type;
-            $property_storage->has_docblock_type = false;
+            $property_storage->setFlag(PropertyStorage::HAS_DOCBLOCK_TYPE, false);
         }
 
         self::assertSame(['string', 'string', 'string'], $populate_child_again());

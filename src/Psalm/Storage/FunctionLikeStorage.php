@@ -156,7 +156,7 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
     public const RETURNS_THIS = 1 << 34;
 
     /**
-     * Whether only command-line processes load the function (see ClassLikeStorage::$cli_only_loaded)
+     * Whether only command-line processes load the function (see ClassLikeStorage::CLI_ONLY_LOADED)
      */
     public const CLI_ONLY_LOADED = 1 << 35;
 
@@ -283,11 +283,6 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
      * @var CapabilitySet
      */
     public int $capabilities = Capabilities::ALL;
-
-    /**
-     * @var list<AttributeStorage>
-     */
-    public array $attributes = [];
 
     public ?string $description = null;
 
@@ -502,7 +497,7 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
     #[Override]
     public function getAttributeStorages(): array
     {
-        return $this->attributes;
+        return $this->details?->attributes ?? [];
     }
 
     /**

@@ -197,7 +197,7 @@ final class ExistingAtomicStaticCallAnalyzer
                 $method_storage->details?->overloads ?? [],
                 $method_storage,
                 $class_storage->name,
-                $static_is_called_class || $class_storage->final,
+                $static_is_called_class || ($class_storage->flags & ClassLikeStorage::FINAL) !== 0,
             );
         }
 
@@ -480,7 +480,7 @@ final class ExistingAtomicStaticCallAnalyzer
         CodeLocation $code_location,
     ): void {
         // a static method has no `$this` to initialise
-        if (!$class_storage->user_defined || (($method_storage?->flags ?? 0) & FunctionLikeStorage::IS_STATIC) !== 0) {
+        if (($class_storage->flags & ClassLikeStorage::USER_DEFINED) === 0 || (($method_storage?->flags ?? 0) & FunctionLikeStorage::IS_STATIC) !== 0) {
             return;
         }
 
@@ -817,11 +817,11 @@ final class ExistingAtomicStaticCallAnalyzer
         } elseif ($assertion_static_class === 'static' && $context->self !== null) {
             $self_storage = $codebase->classlike_storage_provider->get($context->self);
             $assertion_static_type = ClassAnalyzer::getThisObjectType($self_storage, $context->self)
-                ->setIsStatic(!$self_storage->final);
+                ->setIsStatic(($self_storage->flags & ClassLikeStorage::FINAL) === 0);
         } else {
             $assertion_static_type = new TNamedObject(
                 $fq_class_name,
-                !$static_is_called_class && !$class_storage->final,
+                !$static_is_called_class && ($class_storage->flags & ClassLikeStorage::FINAL) === 0,
             );
         }
 
@@ -945,7 +945,7 @@ final class ExistingAtomicStaticCallAnalyzer
 
             // a template may stand for the `static` of the caller, which stays late static when the called class is
             // the caller's: the `static` of the signature is bound first
-            if ($final && $static_type === $context->self && !$class_storage->final) {
+            if ($final && $static_type === $context->self && ($class_storage->flags & ClassLikeStorage::FINAL) === 0) {
                 $return_type_candidate = TypeExpander::expandUnion(
                     $codebase,
                     $return_type_candidate,
@@ -1045,7 +1045,7 @@ final class ExistingAtomicStaticCallAnalyzer
         ClassLikeStorage $class_storage,
         CodeLocation $code_location,
     ): void {
-        if (!self::namesTheClass($stmt) || ($method_storage->flags & FunctionLikeStorage::INSTANTIATES_STATIC) === 0 || !$class_storage->abstract) {
+        if (!self::namesTheClass($stmt) || ($method_storage->flags & FunctionLikeStorage::INSTANTIATES_STATIC) === 0 || ($class_storage->flags & ClassLikeStorage::ABSTRACT) === 0) {
             return;
         }
 
@@ -1088,7 +1088,7 @@ final class ExistingAtomicStaticCallAnalyzer
         ) {
             $self_storage = $codebase->classlike_storage_provider->get($context->self);
             $static_type = ClassAnalyzer::getThisObjectType($self_storage, $context->self);
-            $context_final = $self_storage->final;
+            $context_final = ($self_storage->flags & ClassLikeStorage::FINAL) !== 0;
         } elseif ($stmt->class instanceof PhpParser\Node\Expr
             && ($receiver = self::getReceiverObject($codebase, $lhs_type_part, $fq_class_name)) !== null
         ) {
@@ -1124,10 +1124,10 @@ final class ExistingAtomicStaticCallAnalyzer
         return [
             $static_type,
             $static_type instanceof TNamedObject
-                ? $class_storage->final || $context_final
+                ? ($class_storage->flags & ClassLikeStorage::FINAL) !== 0 || $context_final
                 : is_string($static_type)
                     && ($static_type !== $context->self
-                        || $class_storage->final
+                        || ($class_storage->flags & ClassLikeStorage::FINAL) !== 0
                         || $context_final),
         ];
     }

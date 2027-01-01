@@ -17,6 +17,8 @@ use Psalm\Issue\DeprecatedInterface;
 use Psalm\Issue\ParseError;
 use Psalm\Issue\UndefinedInterface;
 use Psalm\IssueBuffer;
+use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\PropertyStorage;
 use UnexpectedValueException;
 
 use function strtolower;
@@ -59,7 +61,7 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
         }
 
         $class_storage = $codebase->classlike_storage_provider->get($fq_interface_name);
-        $suppressed_issues = $class_storage->suppressed_issues + $this->getSuppressedIssues();
+        $suppressed_issues = ($class_storage->details?->suppressed_issues ?? []) + $this->getSuppressedIssues();
 
         if ($this->class->name
             && !self::checkClassLikeName(
@@ -128,7 +130,7 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
                 $extended_interface,
             );
 
-            if (!$extended_interface_storage->is_interface) {
+            if (($extended_interface_storage->flags & ClassLikeStorage::IS_INTERFACE) === 0) {
                 IssueBuffer::maybeAdd(
                     new UndefinedInterface(
                         $extended_interface_name . ' is not an interface',
@@ -139,7 +141,7 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
                 );
             }
 
-            if ($extended_interface_storage->deprecated
+            if (($extended_interface_storage->flags & ClassLikeStorage::DEPRECATED) !== 0
                 || $codebase->classlikes->isDeprecatedAlias($extended_interface_name)
             ) {
                 IssueBuffer::maybeAdd(
@@ -174,13 +176,13 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
             $this->checkTemplateParams(
                 $extended_interface_storage,
                 $code_location,
-                $class_storage->template_type_extends_count[strtolower($extended_interface_storage->name)] ?? 0,
+                $class_storage->details?->template_type_extends_count[strtolower($extended_interface_storage->name)] ?? 0,
             );
         }
 
         $this->checkInheritors(
             'Interface ' . $fq_interface_name . ' is not an allowed inheritor of parent interface ',
-            $class_storage->direct_interface_parents,
+            $class_storage->details?->direct_interface_parents ?? [],
             $suppressed_issues,
         );
 
@@ -261,12 +263,12 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
 
                         $storage = $class_storage->properties[$prop->name->name] ?? null;
 
-                        if ($storage?->type && $storage->type_location && !$storage->inherited_type) {
+                        if ($storage?->type && $storage->type_location && ($storage->flags & PropertyStorage::INHERITED_TYPE) === 0) {
                             TypeChecker::checkIntMasks(
                                 $storage->type,
                                 $this,
                                 $storage->type_location,
-                                $storage->suppressed_issues + $suppressed_issues,
+                                ($storage->details?->suppressed_issues ?? []) + $suppressed_issues,
                             );
                         }
                     }

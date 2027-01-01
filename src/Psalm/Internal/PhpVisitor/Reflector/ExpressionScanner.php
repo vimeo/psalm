@@ -513,7 +513,7 @@ final class ExpressionScanner
     private static function addReferencedExtensions(FileStorage $file_storage, array $extensions): void
     {
         foreach ($extensions as $extension) {
-            $file_storage->referenced_extensions[$extension] = true;
+            $file_storage->ownDetails()->referenced_extensions[$extension] = true;
         }
     }
 
@@ -1009,7 +1009,7 @@ final class ExpressionScanner
 
             if ($class_name !== null && $alias_name !== null && !$skip_if_descendants) {
                 $codebase->classlikes->addClassAlias($class_name, $alias_name);
-                $file_storage->classlike_aliases[$alias_name] = $class_name;
+                $file_storage->ownDetails()->classlike_aliases[$alias_name] = $class_name;
             }
         } elseif ($functionlike_storage && in_array($function_id, FuncGetArgsVisitor::FUNCTIONS, true)) {
             $functionlike_storage->setFlag(FunctionLikeStorage::VARIADIC, true);
@@ -1076,7 +1076,7 @@ final class ExpressionScanner
         // defined in several branches, the constant has the value of one of the definitions
         $stored_const_type = Type::combineUnionTypes(
             $defined_in_file
-                ? $file_storage->constants[$const_name] ?? null
+                ? $file_storage->details?->constants[$const_name] ?? null
                 : $functionlike_storage->details?->defined_constants[$const_name] ?? null,
             $const_type,
         );
@@ -1087,14 +1087,14 @@ final class ExpressionScanner
 
         if ($defined_in_file) {
             if ($functionlike_storage !== null) {
-                $file_storage->has_function_like_constants = true;
+                $file_storage->setFlag(FileStorage::HAS_FUNCTION_LIKE_CONSTANTS, true);
             }
 
-            $file_storage->constants[$const_name] = $stored_const_type;
+            $file_storage->ownDetails()->constants[$const_name] = $stored_const_type;
             $file_storage->declaring_constants[$const_name] = $file_storage->file_path;
 
             if ($deprecated) {
-                $file_storage->deprecated_constants[$const_name] = true;
+                $file_storage->ownDetails()->deprecated_constants[$const_name] = true;
             }
         } else {
             $functionlike_storage->ownDetails()->defined_constants[$const_name] = $stored_const_type;
@@ -1195,7 +1195,7 @@ final class ExpressionScanner
                 $codebase->scanner->addFileToShallowScan($path_to_file);
             }
 
-            $file_storage->required_file_paths[strtolower($path_to_file)] = $path_to_file;
+            $file_storage->ownDetails()->required_file_paths[strtolower($path_to_file)] = $path_to_file;
         }
     }
 

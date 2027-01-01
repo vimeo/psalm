@@ -353,11 +353,11 @@ final class NativeClassTaintAnalyzer
                 $declaring_storage = $codebase->classlike_storage_provider->get($declaring_class);
                 $property_storage = $declaring_storage->properties[$property_name] ?? null;
 
-                return $declaring_storage->user_defined
-                    && !$declaring_storage->stubbed
+                return ($declaring_storage->flags & ClassLikeStorage::USER_DEFINED) !== 0
+                    && ($declaring_storage->flags & ClassLikeStorage::STUBBED) === 0
                     && $property_storage !== null
-                    && $property_storage->hook_get === null
-                    && $property_storage->hook_set === null;
+                    && $property_storage->details?->hook_get === null
+                    && $property_storage->details?->hook_set === null;
             },
         );
     }
@@ -560,7 +560,7 @@ final class NativeClassTaintAnalyzer
             $class_storage = $codebase->classlike_storage_provider->get($class_name);
 
             // the objects held by a specialized instance are tracked through the variables holding it
-            if (!$class_storage->specialize_instance) {
+            if (($class_storage->flags & ClassLikeStorage::SPECIALIZE_INSTANCE) === 0) {
                 $property_ids[$class_storage->name . '::$' . $object_expr->name->name] = $class_storage;
             }
         }

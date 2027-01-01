@@ -27,6 +27,7 @@ use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Storage\Assertion\IsNotIsset;
 use Psalm\Storage\Assertion\IsNotLooselyEqual;
 use Psalm\Storage\Assertion\NotNonEmptyCountable;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\Scalar;
@@ -1067,7 +1068,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
 
         return $declaring_method_id !== null
-            && $codebase->classlike_storage_provider->get($declaring_method_id->fq_class_name)->user_defined;
+            && ($codebase->classlike_storage_provider->get($declaring_method_id->fq_class_name)->flags & ClassLikeStorage::USER_DEFINED) !== 0;
     }
 
     /**
