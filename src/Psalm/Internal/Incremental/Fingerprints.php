@@ -19,6 +19,8 @@ use function ksort;
 use function str_contains;
 use function substr;
 
+use const DIRECTORY_SEPARATOR;
+
 /**
  * The hash of each thing the analysis of a file can read (see ReadRecorder), in this run. A file whose contents and
  * reads have the same hashes as in an earlier run has the same result.
@@ -42,6 +44,7 @@ final class Fingerprints
     public const ALL_GLOBAL_CONSTANTS = 'G';
     public const CONSTANT_NAME = 'N';
     public const TEMPLATE_LOWER_BOUND = 't';
+    public const COMPOSER_PACKAGE = 'm';
     public const ALL_FILES = 'F';
     public const ALL_CLASSLIKES = 'C';
 
@@ -148,6 +151,14 @@ final class Fingerprints
                 [$defining_id, $template_name] = explode(' ', $name, 2);
 
                 return $this->hasher->hash($codebase->type_template_lower_bounds->get($defining_id, $template_name));
+
+            case self::COMPOSER_PACKAGE:
+                $file_path = $name . DIRECTORY_SEPARATOR . 'composer.json';
+
+                return $this->hasher->hash([
+                    $codebase->config->getDeclaredExtensionsOf($file_path),
+                    $codebase->config->getLowestComposerPhpVersionIdOf($file_path),
+                ]);
 
             case self::CONSTANT_NAME:
                 return isset(ConstFetchAnalyzer::getGlobalConstNames($codebase)[$name]) ? '1' : '';

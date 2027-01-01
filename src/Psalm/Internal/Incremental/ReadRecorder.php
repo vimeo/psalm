@@ -10,6 +10,7 @@ use Psalm\Type\MutableUnion;
 use Psalm\Type\Union;
 
 use function array_keys;
+use function dirname;
 use function strtolower;
 
 /**
@@ -216,6 +217,16 @@ final class ReadRecorder
     public static function templateLowerBound(string $defining_id, string $template_name): void
     {
         self::note(Fingerprints::TEMPLATE_LOWER_BOUND . $defining_id . ' ' . $template_name);
+    }
+
+    /**
+     * What the composer.json of the package the file belongs to declares
+     *
+     * @psalm-capabilities read-globals|write-globals
+     */
+    public static function composerPackage(string $file_path): void
+    {
+        self::note(Fingerprints::COMPOSER_PACKAGE . dirname($file_path));
     }
 
     /**

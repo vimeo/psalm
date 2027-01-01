@@ -26,8 +26,10 @@ use Psalm\Tests\TestConfig;
 
 use function array_map;
 use function basename;
+use function file_put_contents;
 use function gc_collect_cycles;
 use function microtime;
+use function mkdir;
 use function sort;
 use function sys_get_temp_dir;
 use function uniqid;
@@ -40,6 +42,8 @@ use const DIRECTORY_SEPARATOR;
 final class ResultCacheTest extends TestCase
 {
     private string $cache_directory;
+
+    private string $base_dir = __DIR__ . DIRECTORY_SEPARATOR . 'test_base_dir';
 
     #[Override]
     public static function setUpBeforeClass(): void
@@ -305,20 +309,52 @@ final class ResultCacheTest extends TestCase
         ];
     }
 
-    public function testWhatAFilterWasAskedDoesNotChangeTheHashOfTheConfig(): void
+    public function testWhatTheConfigMemoizesDoesNotChangeItsHash(): void
     {
         $config = $this->loadConfig('');
         $hash = (new StorageHasher())->hashGraph($config);
-        $config->isInProjectDirs($config->base_dir . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php');
+        $file_path = $config->base_dir . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php';
+        $config->isInProjectDirs($file_path);
+        $config->getLowestComposerPhpVersionIdOf($file_path);
 
         self::assertSame($hash, (new StorageHasher())->hashGraph($config));
         self::assertNotSame($hash, (new StorageHasher())->hashGraph($this->loadConfig('errorLevel="8"')));
     }
 
+    public function testChangeOfTheComposerJsonOfAPackage(): void
+    {
+        $this->base_dir = $this->cache_directory . '-project';
+        $package_dir = $this->base_dir . DIRECTORY_SEPARATOR . 'src';
+        mkdir($package_dir, 0777, true);
+        file_put_contents($this->base_dir . DIRECTORY_SEPARATOR . 'composer.json', '{"require": {"php": "^8.3"}}');
+        $composer_json = $package_dir . DIRECTORY_SEPARATOR . 'composer.json';
+        $files = [
+            'A.php' => '<?php function a(string $s): int { return mb_strlen($s); }',
+            'B.php' => '<?php function b(): int { return "a"; }',
+        ];
+
+        try {
+            file_put_contents($composer_json, '{"require": {"ext-mbstring": "*"}}');
+            [$analyzed_files, $first] = $this->runPsalm($files, '', true);
+            self::assertSame(['A.php', 'B.php'], $analyzed_files);
+            [$analyzed_files] = $this->runPsalm($files, '', true);
+            self::assertSame([], $analyzed_files);
+
+            file_put_contents($composer_json, '{"require": {}}');
+            [, $expected] = $this->runPsalm($files, '', false);
+            [$analyzed_files, $issues] = $this->runPsalm($files, '', true);
+            self::assertSame($expected, $issues);
+            self::assertSame(['A.php'], $analyzed_files);
+            self::assertNotSame($first, $issues);
+        } finally {
+            Config::removeCacheDirectory($this->base_dir);
+        }
+    }
+
     private function loadConfig(string $attributes): Config
     {
         return Config::loadFromXML(
-            __DIR__ . DIRECTORY_SEPARATOR . 'test_base_dir',
+            $this->base_dir,
             '<?xml version="1.0"?>
                 <psalm ' . $attributes . '>
                     <projectFiles>

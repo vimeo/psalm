@@ -5331,6 +5331,8 @@ final class Config
      */
     public function getDeclaredExtensionsOf(string $file_path): ?array
     {
+        ReadRecorder::composerPackage($file_path);
+
         if ($this->declared_extensions === null) {
             return null;
         }
@@ -5346,6 +5348,8 @@ final class Config
      */
     public function getLowestComposerPhpVersionIdOf(string $file_path): ?int
     {
+        ReadRecorder::composerPackage($file_path);
+
         return $this->getComposerPackageOf($file_path)['lowest_php_version_id']
             ?? $this->lowest_composer_php_version_id;
     }
