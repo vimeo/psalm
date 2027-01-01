@@ -25,9 +25,9 @@ use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Provider\FunctionExistenceProvider;
 use Psalm\Internal\Provider\FunctionParamsProvider;
 use Psalm\Internal\Provider\FunctionReturnTypeProvider;
+use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
-use Psalm\NodeTypeProvider;
 use Psalm\StatementsSource;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FileStorage;
@@ -891,7 +891,7 @@ final class Functions
         Codebase $codebase,
         string $function_id,
         ?array $args,
-        ?NodeTypeProvider $type_provider,
+        ?NodeDataProvider $type_provider,
     ): int {
         $type_of = /** @psalm-capabilities read-props */ static function (
             int $offset,
