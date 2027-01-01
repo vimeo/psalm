@@ -4332,6 +4332,51 @@ final class BinaryOperationTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['InvalidOperand', 'PossiblyFalseOperand', 'PossiblyNullOperand'],
             ],
+            'ignoredFalseOrNullOfAReturnTypeAddsNoZero' => [
+                'code' => '<?php
+                    /**
+                     * @return positive-int|false
+                     * @psalm-ignore-falsable-return
+                     */
+                    function size() { return rand(0, 1) ? 5 : false; }
+
+                    /**
+                     * @return positive-int|null
+                     * @psalm-ignore-nullable-return
+                     */
+                    function sizeOrNull() { return rand(0, 1) ? 5 : null; }
+
+                    $double = size() * 2;
+                    /** @psalm-check-type-exact $double = int<2, max> */;
+                    $double_or_null = sizeOrNull() * 2;
+                    /** @psalm-check-type-exact $double_or_null = int<2, max> */;',
+            ],
+            'nullAddedInALoopKeepsTheBoundOfTheAccumulator' => [
+                'code' => '<?php
+                    /** @return int<0, max>|null */
+                    function size(string $s): ?int { return $s === "" ? null : strlen($s); }
+
+                    /**
+                     * @param list<string> $names
+                     * @return int<0, max>
+                     */
+                    function total(array $names): int {
+                        $total = 0;
+                        foreach ($names as $name) {
+                            /** @psalm-suppress PossiblyNullOperand */
+                            $total += size($name);
+                        }
+                        return $total;
+                    }',
+            ],
+            'nullPlusNullIsTheIntZero' => [
+                'code' => '<?php
+                    function f(?float $a, ?float $b): void {
+                        /** @psalm-suppress PossiblyNullOperand */
+                        $sum = $a + $b;
+                        /** @psalm-check-type-exact $sum = 0|float */;
+                    }',
+            ],
             'falseAndNullWithAFloatAreAFloat' => [
                 'code' => '<?php
                     /** @param int|false $int_or_false */
@@ -6671,6 +6716,14 @@ final class BinaryOperationTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'nonNumericStringOrNullWithAnIntIsPossiblyInvalid' => [
+                'code' => '<?php
+                    function f(?string $s, int $i): void {
+                        /** @psalm-suppress PossiblyNullOperand */
+                        echo $s + $i;
+                    }',
+                'error_message' => 'PossiblyInvalidOperand',
+            ],
             'moduloOfAPossibleOverflowIsAnInt' => [
                 'code' => '<?php
                     /** @return positive-int */

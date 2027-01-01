@@ -227,6 +227,8 @@ final class ArithmeticOpAnalyzer
                         $left,
                         $right,
                         $parent,
+                        $left_type,
+                        $right_type,
                         $left_type_part,
                         $right_type_part,
                         $is_left_key,
@@ -339,19 +341,23 @@ final class ArithmeticOpAnalyzer
     }
 
     /**
-     * The 0 PHP converts null or false to next to an int or a float, of the same type so that no int and float are
-     * mixed
+     * The 0 PHP converts null or false to next to an int, a float, null or false, of the same type as a number next to
+     * it so that no int and float are mixed. Not for a null or a false the type of the operand says to ignore
+     * (`@psalm-ignore-nullable-return`, `@psalm-ignore-falsable-return`)
      *
      * @psalm-pure
      */
-    private static function getZeroNextTo(Atomic $part, Atomic $other_part): ?Atomic
+    private static function getZeroNextTo(Atomic $part, Atomic $other_part, Union $type): ?Atomic
     {
-        if (!$part instanceof TNull && !$part instanceof TFalse) {
+        if (!($part instanceof TNull && !$type->ignore_nullable_issues)
+            && !($part instanceof TFalse && !$type->ignore_falsable_issues)
+        ) {
             return null;
         }
 
         return match (true) {
-            $other_part instanceof TInt => new TLiteralInt(0),
+            $other_part instanceof TInt, $other_part instanceof TNull, $other_part instanceof TFalse
+                => new TLiteralInt(0),
             $other_part instanceof TFloat => new TLiteralFloat(0.0),
             default => null,
         };
@@ -788,6 +794,8 @@ final class ArithmeticOpAnalyzer
         PhpParser\Node\Expr $left,
         PhpParser\Node\Expr $right,
         PhpParser\Node $parent,
+        Union $left_type,
+        Union $right_type,
         Atomic $left_type_part,
         Atomic $right_type_part,
         bool $is_left_key,
@@ -811,10 +819,29 @@ final class ArithmeticOpAnalyzer
 
         // null and false are 0 next to a number (their operands are reported), and `++` and `--` leave them as they are
         if (!self::isIncrementOrDecrement($parent)) {
-            [$left_type_part, $right_type_part] = [
-                self::getZeroNextTo($left_type_part, $right_type_part) ?? $left_type_part,
-                self::getZeroNextTo($right_type_part, $left_type_part) ?? $right_type_part,
-            ];
+            $left_zero = self::getZeroNextTo($left_type_part, $right_type_part, $left_type);
+            $right_zero = self::getZeroNextTo($right_type_part, $left_type_part, $right_type);
+
+            // adding or subtracting that 0 leaves the other operand as it is, whatever a loop does to it
+            $kept_type_part = match (true) {
+                $right_zero !== null && $left_zero === null
+                    && ($parent instanceof PhpParser\Node\Expr\BinaryOp\Plus
+                        || $parent instanceof PhpParser\Node\Expr\BinaryOp\Minus) => $left_type_part,
+                $left_zero !== null && $right_zero === null
+                    && $parent instanceof PhpParser\Node\Expr\BinaryOp\Plus => $right_type_part,
+                default => null,
+            };
+
+            if ($kept_type_part !== null) {
+                $result_type = Type::combineUnionTypes(new Union([$kept_type_part]), $result_type);
+                $has_valid_left_operand = true;
+                $has_valid_right_operand = true;
+
+                return false;
+            }
+
+            $left_type_part = $left_zero ?? $left_type_part;
+            $right_type_part = $right_zero ?? $right_type_part;
         }
 
         $are_bitwise_strings = $left_type_part instanceof TString
