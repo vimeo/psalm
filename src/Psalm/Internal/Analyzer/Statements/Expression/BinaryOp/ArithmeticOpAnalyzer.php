@@ -339,6 +339,25 @@ final class ArithmeticOpAnalyzer
     }
 
     /**
+     * The 0 PHP converts null or false to next to an int or a float, of the same type so that no int and float are
+     * mixed
+     *
+     * @psalm-pure
+     */
+    private static function getZeroNextTo(Atomic $part, Atomic $other_part): ?Atomic
+    {
+        if (!$part instanceof TNull && !$part instanceof TFalse) {
+            return null;
+        }
+
+        return match (true) {
+            $other_part instanceof TInt => new TLiteralInt(0),
+            $other_part instanceof TFloat => new TLiteralFloat(0.0),
+            default => null,
+        };
+    }
+
+    /**
      * @psalm-pure
      */
     private static function isIncrementOrDecrement(PhpParser\Node $operation): bool
@@ -788,6 +807,14 @@ final class ArithmeticOpAnalyzer
             && !self::isIntegerOperator($parent)
         ) {
             $left_type_part = new TLiteralFloat(0.0);
+        }
+
+        // null and false are 0 next to a number (their operands are reported), and `++` and `--` leave them as they are
+        if (!self::isIncrementOrDecrement($parent)) {
+            [$left_type_part, $right_type_part] = [
+                self::getZeroNextTo($left_type_part, $right_type_part) ?? $left_type_part,
+                self::getZeroNextTo($right_type_part, $left_type_part) ?? $right_type_part,
+            ];
         }
 
         $are_bitwise_strings = $left_type_part instanceof TString

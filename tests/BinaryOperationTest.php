@@ -331,6 +331,23 @@ final class BinaryOperationTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testNullOrFalseWithAFloatMixesNoIntAndFloatInStrictMode(): void
+    {
+        Config::getInstance()->strict_binary_operands = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param float|false $float_or_false */
+                function f(?float $nullable, $float_or_false): float {
+                    /** @psalm-suppress PossiblyNullOperand, PossiblyFalseOperand */
+                    return $nullable * 2.5 + ($float_or_false - 1.5);
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testAppendOfAFloatWithACompoundAssignmentInStrictMode(): void
     {
         Config::getInstance()->strict_binary_operands = true;
@@ -4300,6 +4317,34 @@ final class BinaryOperationTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['InvalidOperand', 'PossiblyInvalidOperand', 'PossiblyFalseOperand', 'PossiblyNullOperand'],
+            ],
+            'falseAndNullWithAnIntGiveAnInt' => [
+                'code' => '<?php
+                    /** @param float|false $float_or_false */
+                    function f($float_or_false, ?float $nullable, int $i, bool $flag): void {
+                        $sum = $float_or_false + $i;
+                        /** @psalm-check-type-exact $sum = float|int */;
+                        $difference = $nullable - $i;
+                        /** @psalm-check-type-exact $difference = float|int */;
+                        $one_or_six = ($flag ? null : 5) + 1;
+                        /** @psalm-check-type-exact $one_or_six = 1|6 */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidOperand', 'PossiblyFalseOperand', 'PossiblyNullOperand'],
+            ],
+            'falseAndNullWithAFloatAreAFloat' => [
+                'code' => '<?php
+                    /** @param int|false $int_or_false */
+                    function f($int_or_false, ?float $nullable, ?int $nullable_int, int $i): void {
+                        $product = $nullable * 2.5;
+                        /** @psalm-check-type-exact $product = float */;
+                        $sum = $int_or_false + $i;
+                        /** @psalm-check-type-exact $sum = int */;
+                        $nullable_int++;
+                        /** @psalm-check-type-exact $nullable_int = int */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyFalseOperand', 'PossiblyNullOperand'],
             ],
             'incrementOfABoolGivesNoInt' => [
                 'code' => '<?php
