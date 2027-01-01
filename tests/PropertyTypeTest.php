@@ -11254,6 +11254,45 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'uninitializedPropertyComparedToNullAndTakenByReference' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var string */
+                        private $a;
+                        /** @var string */
+                        private $b;
+                        /** @var string */
+                        private $c;
+                        /** @var string */
+                        private $d;
+                        /** @var array<array-key, string> */
+                        private $e;
+
+                        public function __construct() {
+                            $a = &$this->a;
+                            if ($this->a === null) {
+                                $a = "a";
+                            }
+                            $b = &$this->b;
+                            if ($this->b === null) {
+                                $this->b = "b";
+                            }
+                            if ($this->c === null) {
+                                $c = &$this->c;
+                                $c = "c";
+                            }
+                            if (is_null($this->d)) {
+                                echo 1;
+                            }
+                            $d = &$this->d;
+                            $d = "d";
+                            if ($this->e === null) {
+                                preg_match("/e/", "e", $this->e);
+                            }
+                            echo strlen($this->a . $b . $this->b . $this->c . $this->d) + count($this->e);
+                        }
+                    }',
+            ],
             'referenceToAnUninitializedPropertyWithANullableNativeType' => [
                 'code' => '<?php
                     final class A {
@@ -12514,6 +12553,242 @@ final class PropertyTypeTest extends TestCase
 
                             return fn(): ?int => $this->p;
                         }
+                    }',
+            ],
+            'propertyWithoutNativeTypeIsComparedToNullInTheConstructor' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var string */
+                        protected $a;
+
+                        /** @var string */
+                        protected $b;
+
+                        /** @var string */
+                        protected $c;
+
+                        /** @var string */
+                        protected $d;
+
+                        public function __construct() {
+                            if (null === $this->a) {
+                                $this->a = "a";
+                            }
+                            if ($this->b !== null) {
+                                echo strlen($this->b);
+                            } else {
+                                $this->b = "b";
+                            }
+                            $this->c = $this->c === null ? "c" : $this->c;
+                            if (is_null($this->d)) {
+                                $this->d = "d";
+                            }
+                            echo $this->a . $this->b . $this->c . $this->d;
+                        }
+                    }',
+            ],
+            'propertyWithoutTypeIsComparedToNullInTheConstructor' => [
+                'code' => '<?php
+                    abstract class A {
+                        protected $a;
+
+                        protected $b;
+
+                        public function __construct() {
+                            if ($this->a !== null) {
+                                var_dump($this->a);
+                            }
+                            $this->a = 1;
+
+                            if (!is_null($this->b)) {
+                                var_dump($this->b);
+                            }
+                            $this->b = 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ForbiddenCode', 'MissingPropertyType'],
+            ],
+            'propertyWithANonAsciiNameIsComparedToNullInTheConstructor' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var string */
+                        protected $été;
+
+                        public function __construct() {
+                            if ($this->été === null) {
+                                $this->été = "a";
+                            }
+                            echo $this->été;
+                        }
+                    }',
+            ],
+            'propertyADynamicNameMayHaveSetIsComparedToNullInTheConstructor' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var string */
+                        protected $a;
+
+                        /** @param "a"|"b" $name */
+                        public function __construct(string $name) {
+                            $this->$name = "x";
+                            if ($this->a === null) {
+                                $this->a = "a";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedThisPropertyAssignment'],
+            ],
+            'propertyWithoutNativeTypeGetsAnItemInTheConstructorWhereItIsNull' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var array<string, int> */
+                        protected $foo;
+
+                        public function __construct() {
+                            if ($this->foo === null) {
+                                $this->foo["a"] = 1;
+                            }
+                            echo count($this->foo);
+                        }
+                    }',
+            ],
+            'iterableAndUntypedPropertiesGetAnItemInTheConstructorWhereTheyAreNull' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var iterable<string, int> */
+                        protected $foo;
+
+                        /** @var mixed */
+                        protected $bar;
+
+                        protected $baz;
+
+                        public function __construct() {
+                            if ($this->foo === null) {
+                                $this->foo["a"] = 1;
+                            }
+                            if ($this->bar === null) {
+                                $this->bar["a"] = 1;
+                            }
+                            if ($this->baz === null) {
+                                $this->baz["a"] = 1;
+                            }
+                            echo json_encode([$this->foo, $this->bar, $this->baz]);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingPropertyType'],
+            ],
+            'propertyWithoutNativeTypeGetsANestedItemInTheConstructorWhereItIsNull' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var array<string, array<string, int>> */
+                        protected $foo;
+
+                        public function __construct() {
+                            if ($this->foo === null) {
+                                $this->foo["a"]["b"] = 1;
+                            }
+                            echo count($this->foo);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullArrayAssignment'],
+            ],
+            'propertyWithoutNativeTypeIsComparedToNullInAMethodTheConstructorCalls' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var string */
+                        protected $foo;
+
+                        public function __construct() {
+                            $this->init();
+                        }
+
+                        private function init(): void {
+                            if ($this->foo === null) {
+                                $this->foo = "foo";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DocblockTypeContradiction'],
+            ],
+            'propertyWithoutNativeTypeIsComparedToNullInATraitTheClassUses' => [
+                'code' => '<?php
+                    trait T {
+                        private function init(): void {
+                            if ($this->foo === null) {
+                                $this->foo = "foo";
+                            }
+                        }
+                    }
+
+                    abstract class A {
+                        use T;
+
+                        /** @var string */
+                        protected $foo;
+
+                        public function __construct() {
+                            $this->init();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DocblockTypeContradiction'],
+            ],
+            'propertyWithoutNativeTypeIsNotNullAfterTheConstructorThrowsWhereItIs' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var string */
+                        protected $foo;
+
+                        public function __construct() {
+                            $this->init();
+                            if ($this->foo === null) {
+                                throw new Exception();
+                            }
+                            echo $this->foo;
+                        }
+
+                        abstract protected function init(): void;
+                    }',
+            ],
+            'propertyWhoseTemplateAChildClassMakesNullableIsCopiedInTheConstructor' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class A {
+                        /** @var T */
+                        protected $foo;
+
+                        /** @param T $foo */
+                        public function __construct($foo) {
+                            $this->foo = $foo;
+                        }
+                    }
+
+                    /** @extends A<?ArrayObject<int, int>> */
+                    abstract class B extends A {
+                        public function __construct() {
+                            $copy = $this->foo;
+                            echo $copy === null ? 0 : $copy->count();
+                        }
+                    }',
+            ],
+            'propertyWithANativeTypeThatAMethodAssertsToBeNullIsSet' => [
+                'code' => '<?php
+                    abstract class A {
+                        protected ?string $foo;
+
+                        public function __construct() {
+                            $this->init();
+                            echo (string) $this->foo;
+                        }
+
+                        /** @psalm-assert null $this->foo */
+                        abstract protected function init(): void;
                     }',
             ],
             'uninitializedPropertyWithANativeTypeIsNotNull' => [
@@ -18496,6 +18771,487 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'UninitializedProperty',
             ],
+            'uninitializedPropertyWithANativeTypeComparedToNull' => [
+                'code' => '<?php
+                    class A {
+                        public ?string $foo;
+
+                        public function __construct() {
+                            if ($this->foo === null) {
+                                $this->foo = "foo";
+                            }
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
+            ],
+            'uninitializedPropertyReadAfterAComparisonToNullThatDoesNotSetIt' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var string */
+                        protected $foo;
+
+                        public function __construct() {
+                            if ($this->foo === null) {
+                                echo 1;
+                            }
+                            echo $this->foo;
+                            $this->foo = "foo";
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:34',
+                'error_levels' => ['NoValueGivenDocblockType'],
+            ],
+            'uninitializedPropertyReadWhereItIsNull' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var string */
+                        protected $foo;
+
+                        public function __construct() {
+                            if (is_null($this->foo)) {
+                                echo $this->foo;
+                            }
+                            $this->foo = "foo";
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:38',
+                'error_levels' => ['NoValueGivenDocblockType'],
+            ],
+            'propertyThatAMethodSetIsComparedToNullInTheConstructor' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var string */
+                        protected $foo;
+
+                        public function __construct() {
+                            $this->init();
+                            if ($this->foo === null) {
+                                echo 1;
+                            }
+                        }
+
+                        private function init(): void {
+                            $this->foo = "foo";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'propertyIsComparedToNullInAClosure' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var string */
+                        protected $foo;
+
+                        public function __construct() {
+                            $this->foo = "foo";
+                        }
+
+                        public function getClosure(): Closure {
+                            return function (): void {
+                                if ($this->foo === null) {
+                                    echo 1;
+                                }
+                            };
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'propertyIsComparedNotToBeNullInAClosure' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var string */
+                        protected $foo;
+
+                        public function __construct() {
+                            $this->foo = "foo";
+                        }
+
+                        public function getClosure(): Closure {
+                            return function (): void {
+                                if ($this->foo !== null) {
+                                    echo 1;
+                                }
+                            };
+                        }
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType',
+            ],
+            'propertyIsGivenToIsNullInAClosure' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var string */
+                        protected $foo;
+
+                        public function __construct() {
+                            $this->foo = "foo";
+                        }
+
+                        public function getClosure(): Closure {
+                            return function (): void {
+                                if (is_null($this->foo)) {
+                                    echo 1;
+                                }
+                            };
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'propertyAGetHookGivesIsComparedToNullInTheConstructor' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var string */
+                        public $foo {
+                            get => "foo";
+                        }
+
+                        public function __construct() {
+                            if ($this->foo === null) {
+                                echo 1;
+                            }
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'propertyIsComparedToNullAgainInTheConstructorAfterItIsSet' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var string */
+                        protected $foo;
+
+                        public function __construct(string $foo) {
+                            if ($this->foo === null) {
+                                $this->foo = $foo;
+                            }
+                            if ($this->foo !== null) {
+                                echo 1;
+                            }
+                        }
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:10:33',
+            ],
+            'propertyOnlyComparedToNullIsNotSetInTheConstructor' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var string */
+                        protected $foo;
+
+                        public function __construct() {
+                            if ($this->foo === null) {
+                                echo 1;
+                            }
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+                'error_levels' => ['NoValueGivenDocblockType'],
+            ],
+            'propertyOnlyComparedToNullInAMethodIsNotSetInTheConstructor' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var string */
+                        protected $foo;
+
+                        public function __construct() {
+                            $this->init();
+                        }
+
+                        private function init(): void {
+                            if ($this->foo !== null) {
+                                echo $this->foo;
+                            }
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+                'error_levels' => ['RedundantConditionGivenDocblockType'],
+            ],
+            'propertyWithANativeTypeOnlyComparedToNullInAMethodIsNotSetInTheConstructor' => [
+                'code' => '<?php
+                    abstract class A {
+                        protected string $foo;
+
+                        public function __construct() {
+                            $this->init();
+                        }
+
+                        private function init(): void {
+                            if ($this->foo !== null) {
+                                echo $this->foo;
+                            }
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+                'error_levels' => ['RedundantCondition'],
+            ],
+            'propertyWithANativeTypeOnlyComparedToNullInATraitIsNotSetInTheConstructor' => [
+                'code' => '<?php
+                    trait T {
+                        private function init(): void {
+                            if ($this->foo === null) {
+                                $this->foo = "foo";
+                            }
+                        }
+                    }
+
+                    abstract class A {
+                        use T;
+
+                        protected ?string $foo;
+
+                        public function __construct() {
+                            $this->init();
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'propertyOnlyComparedToANullVariableInAMethodIsNotSetInTheConstructor' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var ArrayObject<int, int> */
+                        protected $foo;
+
+                        public function __construct() {
+                            $this->init();
+                        }
+
+                        private function init(): void {
+                            $null = null;
+                            if ($this->foo !== $null) {
+                                echo 1;
+                            }
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+                'error_levels' => ['RedundantConditionGivenDocblockType'],
+            ],
+            'propertyOnlyAssertedNotToBeNullInAMethodIsNotSetInTheConstructor' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $x
+                     * @psalm-assert-if-true !null $x
+                     */
+                    function isGiven($x): bool {
+                        return $x !== null;
+                    }
+
+                    abstract class A {
+                        /** @var ArrayObject<int, int> */
+                        protected $foo;
+
+                        public function __construct() {
+                            $this->init();
+                        }
+
+                        private function init(): void {
+                            if (isGiven($this->foo)) {
+                                echo 1;
+                            }
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+                'error_levels' => ['RedundantConditionGivenDocblockType'],
+            ],
+            'propertyOnlyComparedToNullInALoopOfAMethodIsNotSetInTheConstructor' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var ArrayObject<int, int> */
+                        protected $foo;
+
+                        public function __construct() {
+                            $this->init();
+                        }
+
+                        private function init(): void {
+                            foreach ([1, 2] as $_) {
+                                if ($this->foo !== null) {
+                                    continue;
+                                }
+                            }
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+                'error_levels' => ['RedundantConditionGivenDocblockType'],
+            ],
+            'propertySetByAnAbstractMethodIsOnlyReportedAsNotSetAfterAComparisonToNull' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var string */
+                        protected $foo;
+
+                        public function __construct() {
+                            $this->init();
+                        }
+
+                        private function init(): void {
+                            if ($this->foo === null) {
+                                $this->load();
+                            }
+                            echo strlen($this->foo);
+                        }
+
+                        abstract protected function load(): void;
+                    }',
+                // a null of the property would be reported first
+                'error_message' => 'PropertyNotSetInConstructor',
+                'error_levels' => ['DocblockTypeContradiction'],
+            ],
+            'uninitializedPropertyMayBeNullAfterAnIssetInAMethodTheConstructorCalls' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var ArrayObject<int, int> */
+                        protected $foo;
+
+                        public function __construct() {
+                            $this->init();
+                        }
+
+                        private function init(): void {
+                            if (!isset($this->foo)) {
+                                echo 1;
+                            }
+                            echo $this->foo->count();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => ['RedundantPropertyInitializationCheck'],
+            ],
+            'uninitializedPropertyMayBeNullAfterAMethodThatComparesItToNull' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var ArrayObject<int, int> */
+                        protected $foo;
+
+                        public function __construct() {
+                            $this->init();
+                            echo $this->foo->count();
+                            $this->foo = new ArrayObject([1]);
+                        }
+
+                        private function init(): void {
+                            if ($this->foo === null) {
+                                echo 1;
+                            }
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => ['UninitializedProperty', 'DocblockTypeContradiction'],
+            ],
+            'uninitializedPropertyCopiedAfterAMethodThatComparesItToNull' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var ArrayObject<int, int> */
+                        protected $foo;
+
+                        public function __construct() {
+                            $this->init();
+                            $copy = $this->foo;
+                            echo $copy->count();
+                        }
+
+                        private function init(): void {
+                            if ($this->foo === null) {
+                                echo 1;
+                            }
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:37',
+                'error_levels' => ['DocblockTypeContradiction'],
+            ],
+            'uninitializedPropertyCopiedAfterAComparisonToNull' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var ArrayObject<int, int> */
+                        protected $foo;
+
+                        public function __construct() {
+                            if ($this->foo === null) {
+                                echo 1;
+                            }
+                            $copy = $this->foo;
+                            echo $copy->count();
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:37',
+            ],
+            'uninitializedPropertyMayBeNullAfterAComparisonToNullAndAnIsset' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var ArrayObject<int, int> */
+                        protected $foo;
+
+                        public function __construct() {
+                            $this->init();
+                            $this->foo = new ArrayObject([1]);
+                        }
+
+                        private function init(): void {
+                            if ($this->foo === null) {
+                                echo 1;
+                            }
+                            if (!isset($this->foo)) {
+                                echo 2;
+                            }
+                            echo $this->foo->count();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [
+                    'UninitializedProperty',
+                    'DocblockTypeContradiction',
+                    'RedundantPropertyInitializationCheck',
+                ],
+            ],
+            'propertyWithANativeTypeOnlyComparedToNullIsNotSetInTheConstructor' => [
+                'code' => '<?php
+                    abstract class A {
+                        protected ?string $foo;
+
+                        public function __construct() {
+                            if ($this->foo !== null) {
+                                echo $this->foo;
+                            }
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+                'error_levels' => ['UninitializedProperty'],
+            ],
+            'uninitializedPropertyGivenToAnotherFunctionNamedIsNull' => [
+                'code' => '<?php
+                    namespace N;
+
+                    function is_null(string $value): bool {
+                        return $value === "null";
+                    }
+
+                    abstract class A {
+                        /** @var string */
+                        protected $foo;
+
+                        public function __construct() {
+                            if (is_null($this->foo)) {
+                                echo 1;
+                            }
+                            $this->foo = "foo";
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
+            ],
+            'uninitializedPropertyComparedToNullWithAnOrder' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var string */
+                        protected $foo;
+
+                        public function __construct() {
+                            if ($this->foo > null) {
+                                echo 1;
+                            }
+                            $this->foo = "foo";
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
+            ],
             'uninitializedPropertyInAConstructorWrittenInAnotherCase' => [
                 'code' => '<?php
                     final class A {
@@ -18847,6 +19603,60 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'PossiblyNullPropertyAssignmentValue',
+            ],
+            'uninitializedPropertyTakenByReferenceIsStillNullAfterAComparisonToNull' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var string */
+                        private $name;
+
+                        public function __construct() {
+                            $name = &$this->name;
+                            if ($this->name === null) {
+                                echo 1;
+                            }
+                            echo strlen($this->name);
+                            $name = "a";
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:41',
+                'error_levels' => ['PossiblyNullArgument'],
+            ],
+            'uninitializedPropertyWithANullableNativeTypeComparedToNullBeforeItsReference' => [
+                'code' => '<?php
+                    final class A {
+                        private ?string $name;
+
+                        public function __construct() {
+                            if ($this->name === null) {
+                                $name = &$this->name;
+                                $name = "a";
+                            }
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:33',
+            ],
+            'referenceToAnUninitializedPropertyIsNullAfterAMethodThatComparesItToNull' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var list<string> */
+                        private $names;
+
+                        public function __construct() {
+                            $this->init();
+                            $names = &$this->names;
+                            echo count($names);
+                            $names = [];
+                        }
+
+                        private function init(): void {
+                            if ($this->names === null) {
+                                echo 1;
+                            }
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => ['DocblockTypeContradiction'],
             ],
             'uninitializedPropertyUnpackedIntoAByReferenceParameter' => [
                 'code' => '<?php

@@ -4104,13 +4104,104 @@ final class BinaryOperationTest extends TestCase
                     PHP,
                 'assertions' => [
                     '$string===' => 'int<-96, 96>',
-                    '$bool===' => 'int',
+                    '$bool===' => 'int<-1, 1>',
                     '$divisor===' => 'int',
                     '$union===' => 'int<-2, 2>',
                     '$concatenated===' => 'int<-96, 96>',
                 ],
                 'ignored_issues' => ['InvalidOperand', 'PossiblyInvalidOperand'],
                 'php_version' => '8.3',
+            ],
+            'arithmeticOnABoolIsAsOnAnInt' => [
+                'code' => '<?php
+                    function compare(bool $a, bool $b): int {
+                        return $a - $b;
+                    }
+
+                    /** @param list<bool> $flags */
+                    function countSet(array $flags): int {
+                        $count = 0;
+                        foreach ($flags as $flag) {
+                            $count += $flag;
+                        }
+                        return $count;
+                    }
+
+                    function f(bool $flag, int $i, float $f, string $s, ?bool $nullable): void {
+                        $product = $i * $flag;
+                        /** @psalm-check-type-exact $product = int */;
+                        $true = true + 1;
+                        /** @psalm-check-type-exact $true = int */;
+                        $with_nullable = $nullable + $i;
+                        /** @psalm-check-type-exact $with_nullable = int */;
+                        $float = $flag + $f;
+                        /** @psalm-check-type-exact $float = float */;
+                        $quotient = $i / $flag;
+                        /** @psalm-check-type-exact $quotient = float|int */;
+                        $power = $flag ** $i;
+                        /** @psalm-check-type-exact $power = float|int */;
+                        $with_string = $flag + $s;
+                        /** @psalm-check-type-exact $with_string = float|int */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidOperand', 'PossiblyNullOperand'],
+            ],
+            'arithmeticOnAUnionCountsItsBool' => [
+                'code' => '<?php
+                    /**
+                     * @param bool|float $bool_or_float
+                     * @param bool|int $bool_or_int
+                     * @param int|numeric-string $number
+                     */
+                    function f($bool_or_float, $bool_or_int, $number, bool $flag, int $i): void {
+                        $sum = $bool_or_float + $i;
+                        /** @psalm-check-type-exact $sum = float|int */;
+                        $product = $bool_or_int * $bool_or_int;
+                        /** @psalm-check-type-exact $product = int */;
+                        $with_number = $flag + $number;
+                        /** @psalm-check-type-exact $with_number = float|int */;
+                    }
+
+                    /** @param 2|true $literal */
+                    function literal($literal): int {
+                        $sum = $literal + 3;
+                        /** @psalm-check-type-exact $sum = int */;
+                        return $sum;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidOperand', 'PossiblyInvalidOperand'],
+            ],
+            'falseAndNullWithABoolGiveAnInt' => [
+                'code' => '<?php
+                    /** @param float|false $float_or_false */
+                    function f($float_or_false, ?float $nullable, bool $flag): void {
+                        $sum = $float_or_false + $flag;
+                        /** @psalm-check-type-exact $sum = float|int */;
+                        $difference = $flag - $nullable;
+                        /** @psalm-check-type-exact $difference = float|int */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidOperand', 'PossiblyInvalidOperand', 'PossiblyFalseOperand', 'PossiblyNullOperand'],
+            ],
+            'incrementOfABoolGivesNoInt' => [
+                'code' => '<?php
+                    /** @param "a"|bool $letter_or_bool */
+                    function increment($letter_or_bool): string|bool {
+                        $letter_or_bool++;
+                        return $letter_or_bool;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidOperand', 'PossiblyInvalidOperand', 'StringIncrement'],
+                'php_version' => '8.0',
+            ],
+            'constantOfABoolAndAnIntIsAnInt' => [
+                'code' => '<?php
+                    class A {
+                        const SUM = true + 1;
+                    }
+                    $sum = A::SUM;',
+                'assertions' => ['$sum===' => 'int'],
+                'ignored_issues' => ['InvalidOperand'],
             ],
             'literalNumericStringsAreComputedAsNumbers' => [
                 'code' => <<<'PHP'
@@ -7333,6 +7424,15 @@ final class BinaryOperationTest extends TestCase
                     $a = false;
                     $a++;',
                 'error_message' => 'FalseOperand',
+            ],
+            'incrementOfABoolIsNotAnInt' => [
+                'code' => '<?php
+                    /** @psalm-suppress InvalidOperand */
+                    function increment(bool $flag): int {
+                        $flag++;
+                        return $flag;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
             ],
             'trueIncrement' => [
                 'code' => '<?php
