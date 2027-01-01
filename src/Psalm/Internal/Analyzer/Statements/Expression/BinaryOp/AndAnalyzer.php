@@ -84,22 +84,33 @@ final class AndAnalyzer
         $context->calculateClauseNegations();
         $pre_left_clauses = $context->clauses;
 
-        $left_context = clone $context;
-        $left_context->inside_logical_operand = true;
-        $left_context->is_and_operand_of_and = self::isAnd($stmt->left);
+        $analysed_first_operand = $context->analysed_first_operand;
+        $context->analysed_first_operand = null;
+        $is_left_analysed = $analysed_first_operand !== null && $analysed_first_operand[0] === $stmt->left;
 
-        $left_context->cond_referenced_var_ids = [];
-        $left_context->assigned_var_ids = [];
+        if ($is_left_analysed) {
+            $left_context = $analysed_first_operand[1];
+        } else {
+            $left_context = clone $context;
+            $left_context->analysed_first_operand = $analysed_first_operand;
+            $left_context->inside_logical_operand = true;
+            $left_context->is_and_operand_of_and = self::isAnd($stmt->left);
 
-        /** @var list<string> $left_context->reconciled_expression_clauses */
-        $left_context->reconciled_expression_clauses = [];
+            $left_context->cond_referenced_var_ids = [];
+            $left_context->assigned_var_ids = [];
+
+            /** @var list<string> $left_context->reconciled_expression_clauses */
+            $left_context->reconciled_expression_clauses = [];
+        }
 
         // the right side of `!($a || $b) && ...` is analysed from where the left one started: both operands ran
         $pre_left_context = IfConditionalAnalyzer::isWorthAnalyzingAgain($statements_analyzer, $stmt->left)
             ? clone $context
             : null;
 
-        if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->left, $left_context) === false) {
+        if (!$is_left_analysed
+            && ExpressionAnalyzer::analyze($statements_analyzer, $stmt->left, $left_context) === false
+        ) {
             return false;
         }
 
@@ -245,6 +256,9 @@ final class AndAnalyzer
         if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->right, $right_context) === false) {
             return false;
         }
+
+        $context->mergeExceptions($left_context);
+        $context->mergeExceptions($right_context);
 
         IfConditionalAnalyzer::handleParadoxicalCondition($statements_analyzer, $stmt->right, $right_context);
 
@@ -639,6 +653,20 @@ final class AndAnalyzer
         }
 
         return $negated ? $operand_context->vars_assigned_always_in_and : $operand_context->vars_assigned_in_and;
+    }
+
+    /**
+     * The operand of a chain of `&&` that is always evaluated, or the expression itself if it is not an `&&`
+     *
+     * @psalm-mutation-free
+     */
+    public static function getFirstOperand(PhpParser\Node\Expr $expr): PhpParser\Node\Expr
+    {
+        while (self::isAnd($expr)) {
+            $expr = $expr->left;
+        }
+
+        return $expr;
     }
 
     /**

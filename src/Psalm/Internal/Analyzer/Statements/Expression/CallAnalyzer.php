@@ -3043,6 +3043,11 @@ abstract class CallAnalyzer
                 $is_static_final,
             );
 
+            // what is not of an unknown type is not known either
+            if (TypeExpander::isOfUnknownAlias($codebase, [$written_type], $assertion_type)) {
+                return [];
+            }
+
             if ($rule instanceof IsType
                 && ($is_unknown_value || !$assertion_type->isSingleAtomic())
                 && $asserted_type !== null

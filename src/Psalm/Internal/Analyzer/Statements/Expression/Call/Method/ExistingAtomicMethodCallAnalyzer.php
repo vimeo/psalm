@@ -16,9 +16,11 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\BuiltinCallArguments;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\NewAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\OverloadSelector;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\MismatchReasonPrinter;
@@ -348,6 +350,15 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             $intersection_method_ids,
             $class_storage,
         );
+
+        // `$this->__construct()` of a final class runs the constructor the class declares or inherits
+        if ($declaring_method_id !== null
+            && !$is_first_class_callable
+            && $class_storage->final
+            && strtolower($stmt_name->name) === '__construct'
+        ) {
+            NewAnalyzer::checkLiteralDateArgument($statements_analyzer, $codebase, $args, $declaring_method_id);
+        }
 
         // the arguments are evaluated before the body runs: `$this->init($this->p)` reads the property before `init()`
         // sets it
@@ -1092,6 +1103,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         $fake_function_call = new VirtualFuncCall($stmt->var, $args, $stmt->getAttributes());
 
         FunctionCallAnalyzer::analyze($statements_analyzer, $fake_function_call, $context);
+        GlobalStateAnalyzer::forwardCall($fake_function_call, $stmt);
 
         return $statements_analyzer->node_data->getType($fake_function_call) ?? Type::getMixed();
     }

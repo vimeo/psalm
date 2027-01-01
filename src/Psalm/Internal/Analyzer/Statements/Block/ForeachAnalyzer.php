@@ -2945,7 +2945,13 @@ final class ForeachAnalyzer
         // the call is made on the whole iterated expression: its other parts (null, false, arrays…) are
         // reported by checkIteratorType()
         $added_suppressions = array_values(array_diff(
-            ['PossiblyInvalidMethodCall', 'PossiblyUndefinedMethod', 'PossiblyNullReference', 'PossiblyFalseReference'],
+            [
+                'PossiblyInvalidMethodCall',
+                'PossiblyUndefinedMethod',
+                'PossiblyNullReference',
+                'PossiblyFalseReference',
+                'UndefinedMagicMethod',
+            ],
             array_keys($statements_analyzer->getSuppressedIssues()),
         ));
 

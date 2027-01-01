@@ -47,6 +47,7 @@ final class EmptyAnalyzer
                 && !$expr_type->hasFlag(Union::FROM_DOCBLOCK)
                 // empty() is how a possibly undefined variable or offset is tested
                 && !$expr_type->hasFlag(Union::POSSIBLY_UNDEFINED)
+                && !$expr_type->hasFlag(Union::POSSIBLY_UNDEFINED_FROM_TRY)
             ) {
                 IssueBuffer::maybeAdd(
                     new InvalidArgument(

@@ -7,6 +7,7 @@ namespace Psalm\Internal\Provider\ReturnTypeProvider;
 use Override;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\ArrayType;
 use Psalm\Internal\Type\TypeCombiner;
@@ -60,19 +61,32 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
         $codebase = $statements_source->getCodebase();
 
         $args = [];
+        $never_type = null;
         foreach ($call_args as $call_arg) {
-            if (!($call_arg_type = $statements_source->node_data->getType($call_arg->value))) {
-                return $function_id === 'array_merge_recursive' ? null : Type::getArray();
+            $call_arg_type = $statements_source->node_data->getType($call_arg->value);
+            if (CastAnalyzer::cantExist($call_arg_type)) {
+                $never_type = CastAnalyzer::getNeverFrom($call_arg_type);
+                if (!$never_type->hasFlag(Union::KIND_FROM_DOCBLOCK)) {
+                    return $never_type;
+                }
             }
 
-            // a template is merged, or unpacked, as its bound
-            $args[] = [ArrayAnalyzer::getUnpackedType($codebase, $call_arg_type), $call_arg->unpack];
+            $args[] = [$call_arg_type, $call_arg->unpack];
+        }
+
+        if ($never_type !== null) {
+            return $never_type;
         }
 
         // the shapes kept apart in an argument are merged one at a time, with each shape of the other arguments
         $arg_lists = [[]];
         foreach ($args as [$arg_type, $unpack]) {
-            $arg_lists = self::addArg($arg_lists, $arg_type, $unpack);
+            if ($arg_type === null) {
+                return $function_id === 'array_merge_recursive' ? null : Type::getArray();
+            }
+
+            // a template is merged, or unpacked, as its bound
+            $arg_lists = self::addArg($arg_lists, ArrayAnalyzer::getUnpackedType($codebase, $arg_type), $unpack);
         }
 
         if (count($arg_lists) === 1) {

@@ -23,6 +23,7 @@ use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TClassConstant;
+use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TGenericObject;
@@ -3153,6 +3154,15 @@ final class TypeParseTest extends TestCase
             'class-string-map<T as Foo, T>',
             Type::parseString('class-string-map<T of Foo, T>')->getId(false),
         );
+    }
+
+    public function testClassStringMapWithObjectBound(): void
+    {
+        $map = Type::parseString('class-string-map<V as object, V>')->getSingleAtomic();
+
+        $this->assertInstanceOf(TClassStringMap::class, $map);
+        $this->assertNull($map->as_type);
+        $this->assertSame('class-string-map<V as object, V>', $map->getId(false));
     }
 
     /**

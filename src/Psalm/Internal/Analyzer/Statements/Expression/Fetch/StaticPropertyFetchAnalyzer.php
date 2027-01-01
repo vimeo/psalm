@@ -432,7 +432,12 @@ final class StaticPropertyFetchAnalyzer
             $context,
         );
 
-        $statements_analyzer->node_data->setType($stmt, $stmt_type);
+        // the value read is set: a static property with a native type throws while it isn't initialised, one with
+        // only `@var` starts as `null`; the property itself keeps its mark in scope
+        $statements_analyzer->node_data->setType(
+            $stmt,
+            $stmt_type->hasFlag(Union::INITIALIZED) ? $stmt_type : $stmt_type->setProperties(['initialized' => true]),
+        );
 
         if ($var_id !== null) {
             $context->vars_in_scope[$var_id] = $stmt_type;

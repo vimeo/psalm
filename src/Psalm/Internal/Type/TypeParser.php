@@ -576,9 +576,13 @@ final class TypeParser
         }
 
         if ($parse_tree instanceof TemplateAsTree) {
+            $bound_type = $parse_tree->as === 'object'
+                ? new TObject($this->from_docblock)
+                : new TNamedObject($parse_tree->as);
+
             return new TTemplateParam(
                 $parse_tree->param_name,
-                new Union([new TNamedObject($parse_tree->as)]),
+                new Union([$bound_type]),
                 'class-string-map',
                 [],
                 $this->from_docblock,
@@ -1315,7 +1319,9 @@ final class TypeParser
                 $template_param_name = $template_marker->param_name;
                 $template_as_type = $template_marker->as->getSingleAtomic();
 
-                if (!$template_as_type instanceof TNamedObject) {
+                if ($template_as_type instanceof TObject) {
+                    $template_as_type = null;
+                } elseif (!$template_as_type instanceof TNamedObject) {
                     throw new TypeParseTreeException(
                         'Unrecognised as type',
                     );

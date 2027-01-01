@@ -456,27 +456,44 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
     ): Union {
         $predicate_assertions = [null];
         $location = new CodeLocation($statements_source, $function_call_arg->value);
+        // Derived from the call's position (see ArrayMapReturnTypeProvider), as the ids of taint graph nodes are
+        // built from it
+        $fake_var_discriminator = $function_call_arg->getStartFilePos();
+
+        if ($array_arg) {
+            ArrayMapReturnTypeProvider::recordArray(
+                $statements_source->getFilePath(),
+                $fake_var_discriminator,
+                $array_arg->value,
+            );
+        }
 
         $mapping_function_ids = $allow_function_ids
             ? self::getPredicateFunctionIds($statements_source, $function_call_arg)
             : [];
 
         if ($mapping_function_ids !== []) {
-            // Derived from the call's position (see ArrayMapReturnTypeProvider), as the ids of taint graph nodes are
-            // built from it
-            $fake_var_discriminator = $function_call_arg->getStartFilePos();
             $called_array_arg = $array_arg;
             $array_var_id = $array_arg
                 ? ExpressionIdentifier::getExtendedVarId($array_arg->value, null, $statements_source)
                 : null;
+            $array_type = $array_arg ? $statements_source->node_data->getType($array_arg->value) : null;
+            $arrays = $array_type ? ArrayMapReturnTypeProvider::getArrays($statements_source, $array_type) : null;
 
-            // the values, or an array that is not a variable (a call), are stood in for by a variable holding them,
-            // whose offsets the callback is asserted on
-            if ($called_array_arg === null || $array_var_id === null) {
+            // the callback is not called on a value that is never an array, nor without elements
+            if ($array_type
+                && (!$arrays || ($arrays->isEmptyArray() && !$arrays->hasFlag(Union::POSSIBLY_FILLED_BY_INCLUDE)))
+            ) {
+                return $type;
+            }
+
+            // the values, or an array that is not a variable (a call) or that may be something other than an array, are
+            // stood in for by a variable holding them, whose offsets the callback is asserted on
+            if ($called_array_arg === null || $array_var_id === null || $arrays !== $array_type) {
                 $fake_array_var_name = "__fake_{$fake_var_discriminator}_array_var__";
                 $array_var_id = '$' . $fake_array_var_name;
                 $context->vars_in_scope[$array_var_id] = $array_arg
-                    ? $statements_source->node_data->getType($array_arg->value) ?? Type::getArray()
+                    ? $arrays ?? Type::getArray()
                     : new Union([new TArray([Type::getArrayKey(), $type])]);
 
                 $replaced_arg = $array_arg ?? $function_call_arg;
@@ -559,7 +576,7 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
         return self::narrowByAssertions(
             $statements_source,
             $predicate_assertions,
-            '$filtered',
+            "\$__fake_{$fake_var_discriminator}_item_var__",
             $type,
             $array_arg ? $location : null,
         );

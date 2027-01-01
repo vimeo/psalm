@@ -551,6 +551,7 @@ final class TypeChecker extends TypeVisitor
     private function checkTypeAliasParams(TTypeAlias $atomic): void
     {
         $codebase = $this->source->getCodebase();
+        $atomic = TypeExpander::getDeclaredAlias($codebase, $atomic);
         $declaring_class = $codebase->classlikes->getUnAliasedName($atomic->declaring_fq_classlike_name);
 
         if (!$codebase->classlike_storage_provider->has($declaring_class)) {
@@ -560,7 +561,8 @@ final class TypeChecker extends TypeVisitor
         $declaring_storage = $codebase->classlike_storage_provider->get($declaring_class);
         $type_alias = $declaring_storage->type_aliases[$atomic->alias_name] ?? null;
 
-        if ($type_alias === null) {
+        // still an import: classes import it from each other, which is reported on the import
+        if ($type_alias === null || $type_alias->import !== null) {
             return;
         }
 
@@ -899,7 +901,12 @@ final class TypeChecker extends TypeVisitor
             return;
         }
 
-        $expanded_type = TypeExpander::expandUnion($this->source->getCodebase(), $atomic->type, null, null, null);
+        $codebase = $this->source->getCodebase();
+        $expanded_type = TypeExpander::expandUnion($codebase, $atomic->type, null, null, null);
+
+        if (TypeExpander::isOfUnknownAlias($codebase, $atomic->type->getAtomicTypes(), $expanded_type)) {
+            return;
+        }
 
         if ($atomic instanceof TKeyOf
             ? TKeyOf::isViableTemplateType($expanded_type)
@@ -1112,6 +1119,44 @@ final class TypeChecker extends TypeVisitor
         foreach ($collector->getIntersections() as $intersection) {
             (new self($source, $code_location, $suppressed_issues, [], false, false, null, $context))
                 ->check($intersection);
+        }
+    }
+
+    /**
+     * Checks the constants of the `int-mask<...>`s of a type that is not checked otherwise
+     *
+     * @param array<string> $suppressed_issues
+     */
+    public static function checkIntMasks(
+        Union $type,
+        StatementsSource $source,
+        CodeLocation $code_location,
+        array $suppressed_issues,
+    ): void {
+        $self = $source->getFQCLN();
+        $type = TypeExpander::expandUnion($source->getCodebase(), $type, $self, $self, $source->getParentFQCLN());
+
+        $collector = new class extends TypeVisitor {
+            /** @var list<TIntMask> */
+            public array $int_masks = [];
+
+            /**
+             * @psalm-external-mutation-free
+             */
+            #[Override]
+            protected function enterNode(TypeNode $type): ?int
+            {
+                if ($type instanceof TIntMask) {
+                    $this->int_masks[] = $type;
+                }
+
+                return null;
+            }
+        };
+        $collector->traverse($type);
+
+        foreach ($collector->int_masks as $int_mask) {
+            (new self($source, $code_location, $suppressed_issues, [], false))->check($int_mask);
         }
     }
 

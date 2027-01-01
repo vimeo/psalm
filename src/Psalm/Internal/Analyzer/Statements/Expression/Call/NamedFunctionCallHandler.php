@@ -917,7 +917,7 @@ final class NamedFunctionCallHandler
                         $context->possibly_assigned_var_ids[$var_id] = true;
                     }
                 } elseif ($flag_value === EXTR_SKIP) {
-                    if (!$existing_type->hasFlag(Union::POSSIBLY_UNDEFINED)) {
+                    if (!$existing_type->hasFlag(Union::POSSIBLY_UNDEFINED) && !$existing_type->hasFlag(Union::POSSIBLY_UNDEFINED_FROM_TRY)) {
                         continue;
                     }
 

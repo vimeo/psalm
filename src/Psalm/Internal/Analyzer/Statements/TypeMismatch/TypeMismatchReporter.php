@@ -155,6 +155,18 @@ abstract class TypeMismatchReporter
     }
 
     /**
+     * The id of the expected type in a message, with every type variable in it resolved, nested ones too
+     */
+    final protected function getExpectedTypeId(): string
+    {
+        return TypeVariableResolver::resolveForMessage(
+            $this->expected_type,
+            $this->statements_analyzer->getCodebase(),
+            from_call: null,
+        )->getId();
+    }
+
+    /**
      * The lines that name the parts of the value that do not fit the expected type, to append to the message of an
      * issue once the issue is built: it compares the types once more
      */
