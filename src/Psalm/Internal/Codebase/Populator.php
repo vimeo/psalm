@@ -3372,7 +3372,8 @@ final class Populator
             }
 
             if (!$parent_storage->is_trait) {
-                $storage->overridden_property_ids[$property_name][] = $inheritable_property_id;
+                // by id: the class may be populated again (see repopulateStaleClassLikes())
+                $storage->overridden_property_ids[$property_name][$inheritable_property_id] = $inheritable_property_id;
             }
 
             $storage->inheritable_property_ids[$property_name] = $inheritable_property_id;
