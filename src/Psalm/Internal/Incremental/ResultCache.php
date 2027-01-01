@@ -20,6 +20,7 @@ use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Fork\Pool;
 use Psalm\Internal\Fork\ShutdownAnalyzerTask;
 use Psalm\Internal\Provider\FileStorageCacheProvider;
+use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\IssueBuffer;
 use Psalm\Progress\Progress;
@@ -27,14 +28,21 @@ use Psalm\Progress\Progress;
 use function array_diff_key;
 use function array_fill_keys;
 use function array_keys;
+use function array_map;
 use function array_unique;
 use function array_values;
 use function count;
-use function file_exists;
+use function dirname;
+use function implode;
 use function ksort;
 use function preg_match_all;
 use function preg_quote;
+use function str_starts_with;
+use function strlen;
+use function strtolower;
+use function substr;
 
+use const DIRECTORY_SEPARATOR;
 use const PHP_VERSION_ID;
 use const PSALM_VERSION;
 
@@ -76,6 +84,9 @@ final class ResultCache
     private ?TaintFlowGraph $taint_flow_graph = null;
 
     private string $global_key = '';
+
+    /** @var array{non-empty-string, list<int>}|null see getPathSearch() */
+    private ?array $path_search = null;
 
     /** @var array<string, FileResult> */
     private array $results = [];
@@ -318,6 +329,8 @@ final class ResultCache
             $codebase->collect_locations,
             array_diff_key($this->options, array_fill_keys(self::DISPLAY_OPTIONS, true)),
             $this->config,
+            // the types they give are in closures
+            array_map($codebase->file_provider->getContentsHash(...), $this->config->getPhpStormMetaFiles()),
         ]);
     }
 
@@ -369,24 +382,61 @@ final class ResultCache
     }
 
     /**
+     * The scanned files whose path is in the data, whatever follows it there
+     *
      * @return list<string>
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private function getFilesNamedIn(string $data): array
     {
-        preg_match_all(
-            '~' . preg_quote($this->config->base_dir, '~') . '[^\x00-\x1f"]+\.\w+~',
-            $data,
-            $matches,
-        );
-
+        [$pattern, $lengths] = $this->path_search ??= self::getPathSearch();
+        preg_match_all($pattern, $data, $matches);
+        $file_storages = FileStorageProvider::getAll();
         $file_paths = [];
 
-        foreach (array_unique($matches[0] ?? []) as $file_path) {
-            if ($this->codebase->file_storage_provider->has($file_path) || file_exists($file_path)) {
-                $file_paths[] = $file_path;
+        foreach (array_unique($matches[1] ?? []) as $match) {
+            foreach ($lengths as $length) {
+                if ($length > strlen($match)) {
+                    break;
+                }
+
+                $file_path = substr($match, 0, $length);
+
+                if (isset($file_storages[strtolower($file_path)])) {
+                    $file_paths[$file_path] = true;
+                }
             }
         }
 
-        return $file_paths;
+        return array_keys($file_paths);
+    }
+
+    /**
+     * @return array{non-empty-string, list<int>} what the paths of the scanned files start with, and their lengths
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function getPathSearch(): array
+    {
+        $directories = [];
+        $lengths = [];
+
+        foreach (FileStorageProvider::getAll() as $file_path => $_) {
+            $directories[dirname($file_path) . DIRECTORY_SEPARATOR] = true;
+            $lengths[strlen($file_path)] = true;
+        }
+
+        ksort($directories);
+        ksort($lengths);
+        $roots = [];
+        $root = null;
+
+        foreach ($directories as $directory => $_) {
+            if ($root === null || !str_starts_with($directory, $root)) {
+                $root = $directory;
+                $roots[] = preg_quote($root, '~');
+            }
+        }
+
+        return ['~(?=((?:' . implode('|', $roots) . ')[^\x00-\x1f"]+))~i', array_keys($lengths)];
     }
 }

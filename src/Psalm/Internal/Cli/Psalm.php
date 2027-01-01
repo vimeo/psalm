@@ -1049,6 +1049,8 @@ final class Psalm
             || isset($options['no-reference-cache'])
             || isset($options['i'])
             || isset($options['dump-taint-graph'])
+            // shows where each issue is found
+            || isset($options['debug-emitted-issues'])
             || $config->cache_directory === null
         ) {
             return false;

@@ -66,6 +66,7 @@ final class StorageHasher
         "\0Psalm\\Config\0project_vendor_dir" => true,
         // in the key of the cache, with the time the files were read at here
         "\0Psalm\\Config\0plugin_file_reads" => true,
+        'config_warnings' => true,
         // how often a filter of the config was used
         'suppressions' => true,
         // what the last file a filter of the config was asked about gave
@@ -100,9 +101,13 @@ final class StorageHasher
 
     /** What the resolution of the constant, which each file reading it makes, gives it */
     private const IGNORED_OF_UNRESOLVED_CONSTANTS = [
-        'type' => true,
         'inferred_type' => true,
     ] + self::IGNORED;
+
+    /** The resolution leaves the type of a docblock */
+    private const IGNORED_OF_UNTYPED_UNRESOLVED_CONSTANTS = [
+        'type' => true,
+    ] + self::IGNORED_OF_UNRESOLVED_CONSTANTS;
 
     /** Keyed by an offset in the file */
     private const KEYED_BY_OFFSET = [
@@ -260,8 +265,9 @@ final class StorageHasher
             $value instanceof Union, $value instanceof Atomic, $value instanceof FunctionLikeStorage => self::IGNORED,
             $value instanceof ClassLikeStorage => self::IGNORED_OF_CLASSLIKES,
             $value instanceof FileStorage => self::IGNORED_OF_FILES,
-            $value instanceof ClassConstantStorage && $value->unresolved_node !== null
-                => self::IGNORED_OF_UNRESOLVED_CONSTANTS,
+            $value instanceof ClassConstantStorage && $value->unresolved_node !== null => $value->type?->from_docblock
+                ? self::IGNORED_OF_UNRESOLVED_CONSTANTS
+                : self::IGNORED_OF_UNTYPED_UNRESOLVED_CONSTANTS,
             default => self::IGNORED,
         };
 

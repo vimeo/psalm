@@ -27,15 +27,20 @@ use Psalm\Tests\TestConfig;
 
 use function array_map;
 use function basename;
+use function dirname;
 use function file_put_contents;
 use function gc_collect_cycles;
+use function is_dir;
+use function json_encode;
 use function microtime;
 use function mkdir;
 use function sort;
+use function str_replace;
 use function sys_get_temp_dir;
 use function uniqid;
 
 use const DIRECTORY_SEPARATOR;
+use const JSON_THROW_ON_ERROR;
 
 /**
  * With `--diff`, a run has the issues of a run without a cache, and analyses only the files that a change reaches
@@ -47,6 +52,11 @@ final class ResultCacheTest extends TestCase
     private string $cache_directory;
 
     private string $base_dir = __DIR__ . DIRECTORY_SEPARATOR . 'test_base_dir';
+
+    /** The directory of the analysed files, `src` of the base directory if null */
+    private ?string $source_dir = null;
+
+    private string $config_elements = '';
 
     #[Override]
     public static function setUpBeforeClass(): void
@@ -312,6 +322,29 @@ final class ResultCacheTest extends TestCase
             ['findUnusedCode="true"', 'findUnusedCode="true"'],
         ];
 
+        yield 'docblockTypeOfAConstantNamingAnother' => [
+            [
+                'A.php' => '<?php class A { /** @var int */ const X = Z::V; }',
+                'B.php' => '<?php function b(A $a): int { return $a::X; }',
+                'C.php' => $unrelated,
+                'Z.php' => '<?php class Z { const V = 1; }',
+            ],
+            ['A.php' => '<?php class A { /** @var int|string */ const X = Z::V; }'],
+            ['A.php', 'B.php'],
+        ];
+
+        yield 'valueOfAConstantNamedByAnOverride' => [
+            [
+                'A.php' => '<?php class A { /** @var int */ const X = 1; }',
+                'B.php' => '<?php echo C::X;',
+                'C.php' => '<?php class C extends A { const X = Z::V; }',
+                'D.php' => $unrelated,
+                'Z.php' => '<?php class Z { const V = 1; }',
+            ],
+            ['Z.php' => '<?php class Z { const V = "v"; }'],
+            ['B.php', 'C.php', 'Z.php'],
+        ];
+
         yield 'config' => [
             ['A.php' => '<?php function a($a): void {}', 'B.php' => $unrelated],
             [],
@@ -327,6 +360,7 @@ final class ResultCacheTest extends TestCase
         $hash = (new StorageHasher())->hashGraph($config);
         $file_path = $config->base_dir . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php';
         self::assertTrue($config->isInProjectDirs($file_path));
+        $config->config_warnings[] = 'Using 4 threads';
         $config->getLowestComposerPhpVersionIdOf($file_path);
         $plugin_file_reads->getCacheDependencies();
 
@@ -354,6 +388,95 @@ final class ResultCacheTest extends TestCase
         $hasher = new StorageHasher();
         self::assertSame($hasher->hash($method), $hasher->hash($reordered));
         self::assertNotSame($hasher->hash($method), $hasher->hash($other));
+    }
+
+    /**
+     * @param string $name of the file the config reads
+     * @param string $config the elements of the config
+     */
+    #[DataProvider('provideChangesOfFilesOfTheConfig')]
+    public function testChangeOfAFileOfTheConfig(
+        string $name,
+        string $before,
+        string $after,
+        string $file,
+        string $config = '',
+    ): void {
+        $this->base_dir = self::$temporary_directory . DIRECTORY_SEPARATOR . uniqid('project', true);
+        $this->config_elements = $config;
+        mkdir($this->base_dir . DIRECTORY_SEPARATOR . 'src', 0777, true);
+        $path = $this->base_dir . DIRECTORY_SEPARATOR . $name;
+
+        if (!is_dir(dirname($path))) {
+            mkdir(dirname($path));
+        }
+
+        $files = ['A.php' => $file];
+
+        file_put_contents($path, $before);
+        [, $first] = $this->runPsalm($files, '', true);
+
+        file_put_contents($path, $after);
+        // another process does not have the contents read before
+        (new FakeFileProvider())->forgetContents($path);
+        [, $expected] = $this->runPsalm($files, '', false);
+        [$analyzed_files, $issues] = $this->runPsalm($files, '', true);
+        self::assertSame($expected, $issues);
+        self::assertSame(['A.php'], $analyzed_files);
+        self::assertNotSame($first, $issues);
+    }
+
+    /**
+     * @return iterable<string, array{0: string, 1: string, 2: string, 3: string, 4?: string}>
+     * @psalm-pure
+     */
+    public static function provideChangesOfFilesOfTheConfig(): iterable
+    {
+        yield 'typeOfAMethodInTheMetadataOfPhpStorm' => [
+            '.phpstorm.meta.php',
+            '<?php namespace PHPSTORM_META { override(\A::get(0), map(["" => \A::class])); }',
+            '<?php namespace PHPSTORM_META { override(\A::get(0), map(["" => \B::class])); }',
+            '<?php class B {} class A { /** @return mixed */ public static function get(string $s) { return $s; } }
+                function a(): A { return A::get("a"); }',
+        ];
+
+        yield 'typeOfAFunctionInADirectoryOfMetadataOfPhpStorm' => [
+            '.phpstorm.meta.php' . DIRECTORY_SEPARATOR . 'a.meta.php',
+            '<?php namespace PHPSTORM_META { override(\get(0), map(["" => \A::class])); }',
+            '<?php namespace PHPSTORM_META { override(\get(0), map(["" => \B::class])); }',
+            '<?php class A {} class B {} /** @return mixed */ function get(string $s) { return $s; }
+                function a(): A { return get("a"); }',
+        ];
+
+        yield 'constantOfANamespaceOfAStub' => [
+            'stub.phpstub',
+            '<?php namespace Lib; const X = 1;',
+            '<?php namespace Lib; const X = "x";',
+            '<?php function a(): int { return \Lib\X; }',
+            '<stubs><file name="stub.phpstub" /></stubs>',
+        ];
+    }
+
+    public function testMovedCodeOfADirectoryOutsideOfThatOfTheConfig(): void
+    {
+        $project_dir = self::$temporary_directory . DIRECTORY_SEPARATOR . 'moved';
+        $this->base_dir = $project_dir . DIRECTORY_SEPARATOR . 'config';
+        $this->source_dir = $project_dir . DIRECTORY_SEPARATOR . 'src';
+        mkdir($this->base_dir, 0777, true);
+        mkdir($this->source_dir);
+        $taint = 'runTaintAnalysis="true"';
+        $files = [
+            'A.php' => '<?php class A { public static function a(string $s): void { echo $s; } }',
+            'B.php' => '<?php A::a((string) $_GET["a"]);',
+        ];
+
+        $this->runPsalm($files, $taint, true);
+        $files['A.php'] = str_replace('<?php ', "<?php\n\n\n", $files['A.php']);
+
+        [, $expected] = $this->runPsalm($files, $taint, false);
+        [, $issues] = $this->runPsalm($files, $taint, true);
+        self::assertNotSame([], $expected);
+        self::assertSame($expected, $issues);
     }
 
     public function testChangeOfTheComposerJsonOfAPackage(): void
@@ -389,8 +512,9 @@ final class ResultCacheTest extends TestCase
             '<?xml version="1.0"?>
                 <psalm ' . $attributes . '>
                     <projectFiles>
-                        <directory name="src" />
+                        <directory name="' . ($this->source_dir ?? 'src') . '" />
                     </projectFiles>
+                    ' . $this->config_elements . '
                 </psalm>',
         );
     }
@@ -412,7 +536,7 @@ final class ResultCacheTest extends TestCase
         $file_provider = new FakeFileProvider();
         foreach ($files as $name => $contents) {
             $file_provider->registerFile(
-                $config->base_dir . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . $name,
+                ($this->source_dir ?? $config->base_dir . DIRECTORY_SEPARATOR . 'src') . DIRECTORY_SEPARATOR . $name,
                 $contents,
             );
         }
@@ -451,7 +575,8 @@ final class ResultCacheTest extends TestCase
         foreach (IssueBuffer::getIssuesData() as $file_issues) {
             foreach ($file_issues as $issue) {
                 $issues[] = $issue->type . ' ' . basename($issue->file_name) . ':' . $issue->line_from . ':'
-                    . $issue->column_from . ' ' . $issue->severity . ' ' . $issue->message;
+                    . $issue->column_from . ' ' . $issue->severity . ' ' . $issue->message
+                    . ' ' . json_encode($issue->taint_trace, JSON_THROW_ON_ERROR);
             }
         }
         sort($issues);

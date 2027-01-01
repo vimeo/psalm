@@ -4,12 +4,13 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Incremental;
 
-use Psalm\Internal\Codebase\CodeUseGraph;
+use Psalm\Storage\ClassConstantStorage;
 use Psalm\Type\Atomic;
 use Psalm\Type\MutableUnion;
 use Psalm\Type\Union;
 
 use function array_keys;
+use function array_reverse;
 use function dirname;
 use function strtolower;
 
@@ -57,6 +58,13 @@ final class ReadRecorder
      */
     private static array $checked_types = [];
 
+    /**
+     * The constants whose value the analysis of the file resolved, with the types they had before
+     *
+     * @var list<array{ClassConstantStorage, ?Union, ?Union}>
+     */
+    private static array $resolved_constants = [];
+
     /** @var array<string, true> */
     private static array $others = [];
 
@@ -73,7 +81,7 @@ final class ReadRecorder
     /**
      * @return list<string> the keys of what was read (see Fingerprints)
      * @psalm-capabilities write-props|read-globals|write-globals
-     * @psalm-suppress InaccessibleProperty `checked` only memoises the check
+     * @psalm-suppress InaccessibleProperty only what the analysis of the file memoised is undone
      */
     public static function stop(): array
     {
@@ -84,6 +92,14 @@ final class ReadRecorder
         }
 
         self::$checked_types = [];
+
+        // the last first, as one may have been resolved twice
+        foreach (array_reverse(self::$resolved_constants) as [$storage, $type, $inferred_type]) {
+            $storage->type = $type;
+            $storage->inferred_type = $inferred_type;
+        }
+
+        self::$resolved_constants = [];
 
         $keys = array_keys(self::$others);
 
@@ -155,6 +171,19 @@ final class ReadRecorder
     {
         if (self::$enabled) {
             self::$contents[$file_path] = true;
+        }
+    }
+
+    /**
+     * The value of the constant is about to be resolved: the next file reading it has to read what it names too
+     *
+     * @psalm-capabilities write-refs
+     * @psalm-suppress ImpureStaticProperty see note()
+     */
+    public static function resolvedConstant(ClassConstantStorage $storage): void
+    {
+        if (self::$enabled) {
+            self::$resolved_constants[] = [$storage, $storage->type, $storage->inferred_type];
         }
     }
 
@@ -238,7 +267,7 @@ final class ReadRecorder
      */
     public static function globalConstant(string $const_name): void
     {
-        self::note(Fingerprints::GLOBAL_CONSTANT . CodeUseGraph::constantMemberId($const_name));
+        self::note(Fingerprints::GLOBAL_CONSTANT . $const_name);
     }
 
     /** @psalm-capabilities write-refs */

@@ -1313,13 +1313,22 @@ final class ClassConstAnalyzer
         $const_id = "{$class_storage->name}::{$const_name}";
         $parent_const_id = "{$parent_classlike_storage->name}::{$const_name}";
 
+        $codebase->classlikes->resolveConstant($const_storage);
+        $codebase->classlikes->resolveConstant($parent_const_storage);
+
         // without a docblock type, the type the parent constant declares natively is what overrides must keep
         $parent_signature_type = $parent_const_storage->signature_type;
         $parent_type = $parent_const_storage->type_location === null && $parent_signature_type !== null
             ? $parent_signature_type
             : $parent_const_storage->type;
 
-        if ($const_storage->type !== null && $parent_type !== null) {
+        if ($const_storage->type !== null
+            && $parent_type !== null
+            // nothing is known of the value
+            && ($const_storage->unresolved_node === null
+                || $const_storage->type->from_docblock
+                || !$const_storage->type->isMixed())
+        ) {
             // the same `self::A_*` names the constants of another class in the parent
             $expanded_type = self::expandDeclaredType(
                 $codebase,

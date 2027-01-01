@@ -8849,6 +8849,25 @@ final class ConstantTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'overrideWhoseValueNamesAConstantOfAnotherType' => [
+                'code' => '<?php
+                    final class Values {
+                        public const NAME = "name";
+                    }
+
+                    class Base {
+                        /** @var int */
+                        public const LIMIT = 10;
+                    }
+
+                    final class Child extends Base {
+                        public const LIMIT = Values::NAME;
+                    }
+                ',
+                'error_message' => 'InvalidClassConstantType - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:38',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'overrideViolatingTheNativeTypeOfTheParentConstant' => [
                 'code' => '<?php
                     class Base {
