@@ -41,7 +41,6 @@ use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintStore;
-use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\FileManipulation\FunctionDocblockManipulator;
@@ -4083,11 +4082,6 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             true,
             array_fill_keys(array_keys($params_by_var), []),
         );
-        // taints and uses are those of the analysis with the inferred types
-        $calls_analyzer->taint_flow_graph = null;
-        $calls_analyzer->variable_use_graph = $this->codebase->find_unused_variables ? new VariableUseGraph() : null;
-        $calls_analyzer->data_flow_graph = $calls_analyzer->variable_use_graph;
-
         $bounds_before = $statements_analyzer->type_variable_tracker->snapshotBounds();
         // an issue that is dropped doesn't make a suppression used
         $used_suppressions = IssueBuffer::getUsedSuppressions();

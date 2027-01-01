@@ -339,10 +339,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
         public NodeDataProvider $node_data,
         private readonly bool $root_scope,
         /**
-         * The argument types of the calls of each variable holding a closure, in a pass that only collects them, or
-         * false for one called with an unpacked or a named argument (see ClosureVariableCalls)
+         * The argument types of the calls of each variable holding a closure, in a pass that only collects them (see
+         * ClosureVariableCalls)
          *
-         * @var array<string, list<list<?Union>>|false>|null
+         * @var array<string, list<list<?Union>>>|null
          */
         public ?array $closure_variable_calls = null,
     ) {

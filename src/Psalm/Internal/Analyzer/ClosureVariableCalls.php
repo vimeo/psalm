@@ -10,11 +10,13 @@ use PhpParser\NodeTraverser;
 use PhpParser\NodeVisitor;
 use PhpParser\NodeVisitorAbstract;
 use Psalm\Codebase;
+use Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_all;
 use function count;
 use function in_array;
 use function is_string;
@@ -30,9 +32,6 @@ final class ClosureVariableCalls extends NodeVisitorAbstract
 {
     /** functions that read or write the variables of the scope by name */
     public const SCOPE_FUNCTIONS = ['compact', 'extract', 'get_defined_vars', 'parse_str'];
-
-    /** @var array<string, int> */
-    private array $assignments = [];
 
     /** @var array<string, PhpParser\Node\Expr\Closure|PhpParser\Node\Expr\ArrowFunction> */
     private array $closures = [];
@@ -67,7 +66,13 @@ final class ClosureVariableCalls extends NodeVisitorAbstract
     public static function find(array $stmts, Codebase $codebase, string $file_path, array $vars_in_scope): array
     {
         $finder = new self();
-        $finder->traverser->traverse($stmts);
+
+        try {
+            $finder->traverser->traverse($stmts);
+        } finally {
+            // Psalm runs without the cycle collector
+            $finder->traverser->removeVisitor($finder);
+        }
 
         if ($finder->scope_is_dynamic) {
             return [];
@@ -76,8 +81,7 @@ final class ClosureVariableCalls extends NodeVisitorAbstract
         $params_by_var = [];
 
         foreach ($finder->closures as $var_id => $closure) {
-            if ($finder->assignments[$var_id] !== 1
-                || isset($finder->other_uses[$var_id])
+            if (isset($finder->other_uses[$var_id])
                 || isset($vars_in_scope[$var_id])
             ) {
                 continue;
@@ -118,17 +122,18 @@ final class ClosureVariableCalls extends NodeVisitorAbstract
 
     /**
      * Gives each parameter the union of the arguments the calls pass for it, if every call passes one of a known
-     * type or leaves out a parameter with a default
+     * type or leaves out a parameter with a default. A type variable of the collecting pass may stand for another
+     * one in the analysis that uses the type, so an argument holding one leaves the parameter untyped.
      *
      * @param array<string, non-empty-array<int, FunctionLikeParameter>> $params_by_var
-     * @param array<string, list<list<?Union>>|false> $calls_by_var
+     * @param array<string, list<list<?Union>>> $calls_by_var
      */
     public static function inferParamTypes(array $params_by_var, array $calls_by_var, Codebase $codebase): void
     {
         foreach ($params_by_var as $var_id => $params) {
-            $calls = $calls_by_var[$var_id] ?? false;
+            $calls = $calls_by_var[$var_id] ?? [];
 
-            if ($calls === false || $calls === []) {
+            if ($calls === []) {
                 continue;
             }
 
@@ -142,7 +147,10 @@ final class ClosureVariableCalls extends NodeVisitorAbstract
                         $arg_type = $param->default_type instanceof Union ? $param->default_type : null;
                     }
 
-                    if ($arg_type === null || $arg_type->hasMixed()) {
+                    if ($arg_type === null
+                        || $arg_type->hasMixed()
+                        || (new ContainsTypeVariableVisitor())->isIn($arg_type)
+                    ) {
                         $param_type = null;
                         break;
                     }
@@ -208,7 +216,11 @@ final class ClosureVariableCalls extends NodeVisitorAbstract
                 || $assign->expr instanceof PhpParser\Node\Expr\ArrowFunction)
         ) {
             $var_id = '$' . $assign->var->name;
-            $this->assignments[$var_id] = ($this->assignments[$var_id] ?? 0) + 1;
+
+            if (isset($this->closures[$var_id])) {
+                $this->other_uses[$var_id] = true;
+            }
+
             $this->closures[$var_id] = $assign->expr;
             $this->traverser->traverse([$assign->expr]);
 
@@ -219,8 +231,14 @@ final class ClosureVariableCalls extends NodeVisitorAbstract
             && $node->name instanceof PhpParser\Node\Expr\Variable
             && is_string($node->name->name)
             && $this->arrow_function_depth === 0
+            && array_all(
+                $node->getRawArgs(),
+                static fn(PhpParser\Node $arg): bool => $arg instanceof PhpParser\Node\Arg
+                    && !$arg->unpack
+                    && $arg->name === null,
+            )
         ) {
-            // a call of the closure
+            // a call of the closure with positional arguments
             $this->traverser->traverse($node->args);
 
             return NodeVisitor::DONT_TRAVERSE_CHILDREN;

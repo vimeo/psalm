@@ -191,20 +191,17 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         PhpParser\Node\Expr\FuncCall $stmt,
         string $var_id,
     ): void {
-        if (($statements_analyzer->closure_variable_calls[$var_id] ?? false) === false) {
+        if (!isset($statements_analyzer->closure_variable_calls[$var_id])) {
             return;
         }
 
         $arg_types = [];
 
+        // ClosureVariableCalls leaves out a variable called with an argument that is not a positional one
         foreach ($stmt->getRawArgs() as $arg) {
-            if (!$arg instanceof PhpParser\Node\Arg || $arg->unpack || $arg->name !== null) {
-                $statements_analyzer->closure_variable_calls[$var_id] = false;
-
-                return;
+            if ($arg instanceof PhpParser\Node\Arg) {
+                $arg_types[] = $statements_analyzer->node_data->getType($arg->value);
             }
-
-            $arg_types[] = $statements_analyzer->node_data->getType($arg->value);
         }
 
         $statements_analyzer->closure_variable_calls[$var_id][] = $arg_types;

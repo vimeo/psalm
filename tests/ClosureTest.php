@@ -473,6 +473,47 @@ final class ClosureTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MissingClosureParamType', 'MissingClosureReturnType'],
             ],
+            'untypedParamOfAClosureCalledWithAnArgumentHoldingATypeVariableStaysUntyped' => [
+                'code' => '<?php
+                    final class Maker
+                    {
+                        /**
+                         * @template T
+                         * @param T $v
+                         * @return ArrayObject<int, T>
+                         */
+                        public function wrap(mixed $v): ArrayObject {
+                            return new ArrayObject([$v]);
+                        }
+                    }
+
+                    /** @param ArrayObject<int, string> $o */
+                    function strings(ArrayObject $o): void {
+                        echo count($o);
+                    }
+
+                    /** @param ArrayObject<int, int> $o */
+                    function ints(ArrayObject $o): void {
+                        echo count($o);
+                    }
+
+                    function run(Maker $m): void {
+                        $first = function ($m): void {
+                            ints($m->wrap(1));
+                        };
+                        $first($m);
+
+                        $b = new ArrayObject();
+                        $add = function ($target): void {
+                            strings($target);
+                        };
+                        $add($b);
+                        $b->append("x");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureParamType', 'MixedArgument'],
+                'php_version' => '8.0',
+            ],
             'closureOnlyReadingAByRefCaptureKeepsTheClausesOnIt' => [
                 'code' => '<?php
                     final class Bag {
