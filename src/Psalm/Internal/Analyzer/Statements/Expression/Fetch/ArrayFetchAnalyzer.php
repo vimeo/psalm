@@ -1198,7 +1198,8 @@ final class ArrayFetchAnalyzer
             }
         }
 
-        if ($array_type->isArray()) {
+        // the offset of a null is that of the array a write makes of it
+        if ($array_type->isArray() || ($array_type->isNullable() && self::isArrayOrNull($array_type))) {
             $has_valid_absolute_offset = self::canBeAnArrayKey($offset_type->getAtomicTypes(), $codebase);
 
             if (!$has_valid_absolute_offset) {
@@ -4098,9 +4099,9 @@ final class ArrayFetchAnalyzer
     }
 
     /**
-     * Whether some part of the offset type can't be an array key
+     * Whether some part of the offset type, or of the bound of a template in it, can't be an array key
      */
-    private static function hasOffsetTypeThatIsNotAKey(Union $offset_type, Codebase $codebase): bool
+    public static function hasOffsetTypeThatIsNotAKey(Union $offset_type, Codebase $codebase): bool
     {
         foreach ($offset_type->getAtomicTypes() as $atomic_offset_type) {
             // a bool is cast to an int, as when the offset is read, and null is reported on its own
@@ -4108,12 +4109,29 @@ final class ArrayFetchAnalyzer
                 continue;
             }
 
-            if (!self::canBeAnArrayKey([$atomic_offset_type], $codebase)) {
+            if ($atomic_offset_type instanceof TTemplateParam
+                ? self::hasOffsetTypeThatIsNotAKey($atomic_offset_type->as, $codebase)
+                : !self::canBeAnArrayKey([$atomic_offset_type], $codebase)
+            ) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isArrayOrNull(Union $type): bool
+    {
+        return array_all(
+            $type->getAtomicTypes(),
+            static fn(Atomic $atomic): bool => $atomic instanceof TNull
+                || $atomic instanceof TArray
+                || $atomic instanceof TKeyedArray
+                || $atomic instanceof TClassStringMap,
+        );
     }
 
     /**

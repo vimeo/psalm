@@ -313,7 +313,10 @@ final class ArrayAnalyzer
             foreach ($written_key_type->getAtomicTypes() as $atomic_key_type) {
                 if ($atomic_key_type instanceof TMixed
                     || $atomic_key_type instanceof TTypeVariable
-                    || self::isArrayKey($atomic_key_type, $codebase)
+                    || (self::isArrayKey($atomic_key_type, $codebase)
+                        // a template whose bound can be a key is still reported for the values of the bound that can't
+                        && !($atomic_key_type instanceof TTemplateParam
+                            && ArrayFetchAnalyzer::hasOffsetTypeThatIsNotAKey($atomic_key_type->as, $codebase)))
                 ) {
                     continue;
                 }

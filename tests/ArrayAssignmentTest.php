@@ -11460,6 +11460,56 @@ final class ArrayAssignmentTest extends TestCase
                     }',
                 'error_message' => 'PossiblyInvalidArrayOffset',
             ],
+            'assignWithATemplateKeyBoundedByAnObjectOrInt' => [
+                'code' => '<?php
+                    /**
+                     * @template K of int|stdClass
+                     * @param K $k
+                     * @param array<int, string> $s
+                     */
+                    function f($k, array $s): array {
+                        $s[$k] = "x";
+                        return $s;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:25',
+            ],
+            'assignWithATemplateKeyBoundedByATemplateBoundedByAnObjectOrInt' => [
+                'code' => '<?php
+                    /**
+                     * @template K of int|stdClass
+                     * @template L of K
+                     * @param L $l
+                     * @param array<int, string> $s
+                     */
+                    function f($l, array $s): array {
+                        $s[$l] = "x";
+                        return $s;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:25',
+            ],
+            'assignWithAFloatOrIntKeyToANullableArray' => [
+                'code' => '<?php
+                    /**
+                     * @param int|float $k
+                     * @param ?array<int, string> $s
+                     */
+                    function f($k, ?array $s): array {
+                        $s[$k] = "x";
+                        return $s;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25',
+            ],
+            'literalWithATemplateKeyBoundedByAnObjectOrInt' => [
+                'code' => '<?php
+                    /**
+                     * @template K of int|stdClass
+                     * @param K $k
+                     */
+                    function f($k): array {
+                        return [$k => 1];
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+            ],
             'assignWithFloatOrStringKey' => [
                 'code' => '<?php
                     /**
