@@ -218,6 +218,41 @@ final class TypeIssueLocationTest extends TestCase
             ['3 UndefinedDocblockClass: Missing<int>'],
         ];
 
+        yield 'bound of a function template, reported once' => [
+            '<?php
+                /**
+                 * @template T of int-mask<MISSING>
+                 * @param list<T> $a
+                 */
+                function inParam(array $a): void {}
+                /**
+                 * @template T of int-mask<MISSING>
+                 * @return list<T>
+                 */
+                function inReturn(): array { return []; }
+                /**
+                 * @template T of int-mask<MISSING>
+                 * @param-out T $a
+                 */
+                function inParamOut(int &$a): void {}
+                /**
+                 * @template T of int-mask<MISSING>
+                 * @template U of list<T>
+                 * @param U $a
+                 */
+                function inAnotherBound(array $a): void {}
+                /** @template T of int-mask<MISSING> */
+                function unused(): void {}',
+            [
+                '4 UndefinedConstant: list<T>',
+                '9 UndefinedConstant: list<T>',
+                '16 UndefinedConstant: int',
+                '16 ReferenceConstraintViolation: $a',
+                '20 UndefinedConstant: U',
+                '24 UndefinedConstant: unused',
+            ],
+        ];
+
         $method_tags = '<?php
                 class A {
                     public function first(int $a): int { return $a; }
