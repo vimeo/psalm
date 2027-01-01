@@ -857,6 +857,16 @@ class User {
 }
 ```
 
+You can also import a type from a class that imports it, under the name that class gives it:
+
+```php
+<?php
+/**
+ * @psalm-import-type MyPhoneTypeAlias from User
+ */
+class Company {}
+```
+
 ### `@psalm-require-extends`
 
 The `@psalm-require-extends` annotation allows you to define the requirements that a trait imposes on the using class.
