@@ -58,6 +58,7 @@ use Psalm\Internal\Provider\TypeVariableResolvingNodeTypeProvider;
 use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Scanner\ParsedDocblock;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\Type\TypeAlias;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\Type\TypeTokenizer;
@@ -124,6 +125,7 @@ use const STDERR;
 
 /**
  * @internal
+ * @psalm-import-type Edits from FileManipulationBuffer
  */
 final class StatementsAnalyzer extends SourceAnalyzer
 {
@@ -133,6 +135,9 @@ final class StatementsAnalyzer extends SourceAnalyzer
     ];
 
     private readonly FileAnalyzer $file_analyzer;
+
+    /** @var Edits|null the edits made before the issues of code for another class using the trait were dropped */
+    private ?array $edits_before_another_user_of_the_trait = null;
 
     public readonly Codebase $codebase;
 
@@ -567,6 +572,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
                     $this->markJumpsBack($stmt, array_slice($stmts, $offset + 1));
                 }
 
+                $discards_issues = $this->startDiscardingIssuesOfAnotherUserOfTheTrait($context);
+
                 try {
                     if (Perf\Collector::$enabled) {
                         $perf_start = Perf\Collector::statementStart();
@@ -593,6 +600,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 } catch (Throwable $e) {
                     CrashContext::recordStatement($e, $this, $stmt);
                     throw $e;
+                } finally {
+                    if ($discards_issues) {
+                        $this->stopDiscardingIssuesOfAnotherUserOfTheTrait();
+                    }
                 }
 
                 if ($this->outer_mixed_assignments) {
@@ -1145,7 +1156,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
     /**
      * @return array<int, string> the issues the docblocks of a statement suppress, by offset
      */
-    private static function getDocblockSuppressions(PhpParser\Node\Stmt $stmt): array
+    public static function getDocblockSuppressions(PhpParser\Node\Stmt $stmt): array
     {
         $suppressed_issues = [];
 
@@ -1188,6 +1199,56 @@ final class StatementsAnalyzer extends SourceAnalyzer
         }
 
         return $functions;
+    }
+
+    /**
+     * Starts dropping the issues raised from here when `$this` is, in code of a trait, of another class using the
+     * trait, e.g. after `$this instanceof Invoice` in a trait used by `Order` and by `Invoice`: the code is checked
+     * when the trait is analysed for that class. False when they were dropped already or aren't dropped.
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
+     */
+    public function startDiscardingIssuesOfAnotherUserOfTheTrait(Context $context): bool
+    {
+        $this_type = $context->vars_in_scope['$this'] ?? null;
+
+        if ($this_type === null
+            || $context->self === null
+            || $this->edits_before_another_user_of_the_trait !== null
+        ) {
+            return false;
+        }
+
+        foreach ($this_type->getAtomicTypes() as $this_atomic) {
+            if (!$this_atomic instanceof TNamedObject
+                || ($this_atomic->extra_types === [] && strtolower($this_atomic->value) === strtolower($context->self))
+            ) {
+                return false;
+            }
+        }
+
+        $trait_analyzer = $this->source->getSource();
+
+        if (!$trait_analyzer instanceof TraitAnalyzer
+            || !$trait_analyzer->isOfAnotherUser($this->codebase, $this_type, $context->self)
+        ) {
+            return false;
+        }
+
+        $this->edits_before_another_user_of_the_trait = IssueBuffer::startDiscardedRecording();
+
+        return true;
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
+     */
+    public function stopDiscardingIssuesOfAnotherUserOfTheTrait(): void
+    {
+        if ($this->edits_before_another_user_of_the_trait !== null) {
+            IssueBuffer::stopDiscardedRecording($this->edits_before_another_user_of_the_trait);
+            $this->edits_before_another_user_of_the_trait = null;
+        }
     }
 
     /**
@@ -1379,20 +1440,19 @@ final class StatementsAnalyzer extends SourceAnalyzer
                         );
                         $type_variable_resolver->traverse($checked_type);
 
-                        $path = $this->getFilePath();
-                        $file_storage = $this->codebase->file_storage_provider->get($path);
+                        $type_aliases = $this->getTypeAliases();
 
                         $check_tokens = TypeTokenizer::getFullyQualifiedTokens(
                             $check_type_string,
                             $this->getAliases(),
                             $this->getTemplateTypeMap(),
-                            $file_storage->type_aliases,
+                            $type_aliases,
                         );
                         $check_type = TypeParser::parseTokens(
                             $check_tokens,
                             null,
                             $this->getTemplateTypeMap() ?? [],
-                            $file_storage->type_aliases,
+                            $type_aliases,
                             true,
                         );
 
@@ -2551,6 +2611,27 @@ final class StatementsAnalyzer extends SourceAnalyzer
             && $this->parsed_doc_comment->getText() === $doc_comment->getText()
             ? $this->parsed_docblock
             : null;
+    }
+
+    /**
+     * The type aliases the docblocks of the statements see: those of the class-like the statements are written in (not
+     * the class a closure is bound to), over those of the file, which hold the aliases of all its class-likes
+     *
+     * @return array<string, TypeAlias>
+     */
+    public function getTypeAliases(): array
+    {
+        $file_storage = $this->codebase->file_storage_provider->get($this->getFilePath());
+        $fq_class_name = $this->getClassLikeAnalyzer()?->getFQCLN();
+        $classlike_type_aliases = $fq_class_name !== null
+            ? $file_storage->classlike_type_aliases[strtolower($fq_class_name)] ?? []
+            : [];
+
+        if ($classlike_type_aliases === []) {
+            return $file_storage->type_aliases;
+        }
+
+        return [...$file_storage->type_aliases, ...$classlike_type_aliases];
     }
 
     /** @psalm-mutation-free */

@@ -64,6 +64,7 @@ use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\TypeVisitor\GeneratedParamNamer;
+use Psalm\Internal\TypeVisitor\KeyOfListReleaser;
 use Psalm\Internal\TypeVisitor\MissingTypeArgumentsChecker;
 use Psalm\Internal\TypeVisitor\TypeChecker;
 use Psalm\Issue\DeprecatedSyntax;
@@ -1630,6 +1631,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 default => Type::getVoid(),
             };
         }
+
+        // the keys and counts of lists the closure returns are bound to its own variables
+        (new KeyOfListReleaser(null))->traverse($closure_return_type);
 
         if ($function_type = $statements_analyzer->node_data->getType($function)) {
             /**
@@ -4018,6 +4022,13 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $codebase->analysis_php_version_id,
             )
             : null;
+
+        if ($php_type !== null && ReturnTypeAnalyzer::namesMissingClass(
+            $codebase,
+            ReturnTypeAnalyzer::getNativeType($codebase, $inferred_return_type, $fqcln),
+        )) {
+            $php_type = null;
+        }
 
         // `static` is not written as the type of a param
         if ($this instanceof MethodAnalyzer

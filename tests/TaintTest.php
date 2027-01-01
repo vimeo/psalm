@@ -10903,6 +10903,40 @@ final class TaintTest extends TestCase
                         echo $proxy->name;
                     }',
             ],
+            'escapedValueReturnedByTheGetterOfAnAnnotatedProperty' => [
+                'code' => '<?php
+                    /** @property string $name */
+                    final class Proxy {
+                        public function __get(string $name): string {
+                            return htmlspecialchars((string) $_GET[$name], ENT_QUOTES);
+                        }
+                    }
+
+                    function show(Proxy $proxy): void {
+                        echo $proxy->name;
+                        echo $proxy->name;
+                    }',
+            ],
+            'propertyItsMixinDocumentsIsReadThroughTheGetterOfTheClassNotTheOneOfTheMixin' => [
+                'code' => '<?php
+                    /** @property string $id */
+                    class M {
+                        public function __get(string $n): string {
+                            return (string) $_GET[$n];
+                        }
+                    }
+
+                    /** @mixin M */
+                    final class Proxy {
+                        public function __get(string $n): string {
+                            return "safe";
+                        }
+                    }
+
+                    function show(Proxy $p): void {
+                        echo $p->id;
+                    }',
+            ],
             'propertyOfTheClassIsReadDirectlyNotThroughTheGetterItsMixinDocuments' => [
                 'code' => '<?php
                     final class Data {
@@ -13118,6 +13152,31 @@ final class TaintTest extends TestCase
                     $run = Shell::run(...);
                     $run("ls");',
                 'php_version' => '8.1',
+            ],
+            'noTaintReturnedByACopyOfACallableParameterReplacedBeforeTheCall' => [
+                'code' => '<?php
+                    /** @param callable(string): string $e */
+                    function show(callable $e): void {
+                        $h = $e;
+                        $h = strrev(...);
+                        echo $h("x");
+                    }
+
+                    show(fn(string $s): string => $s . (string) $_GET["a"]);',
+                'php_version' => '8.1',
+            ],
+            'noTaintPassedToTheFactoryParameterByCallingWhatItReturns' => [
+                'code' => '<?php
+                    /** @param Closure(string): Closure(string): void $make */
+                    function show(Closure $make): void {
+                        $run = $make("safe");
+                        $run((string) $_GET["x"]);
+                    }
+
+                    show(function (string $s): Closure {
+                        echo $s;
+                        return function (string $_): void {};
+                    });',
             ],
             'noTaintPassedToTheListenerOfAnotherSpecializedCall' => [
                 'code' => '<?php
@@ -24566,6 +24625,52 @@ final class TaintTest extends TestCase
                     echo (new Request())->__get("name");',
                 'error_message' => 'TaintedHtml',
             ],
+            'magicGetterOfAnAnnotatedPropertyReturnsItsTaintToTheRead' => [
+                'code' => '<?php
+                    /** @property string $id */
+                    final class Own {
+                        public function __get(string $name): string {
+                            return (string) $_GET[$name];
+                        }
+                    }
+
+                    function show(Own $p): void {
+                        echo $p->id;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'magicGetterOfAnAnnotatedPropertyReturnsItsTaintToAnotherReadOfIt' => [
+                'code' => '<?php
+                    /** @property string $id */
+                    final class Own {
+                        public function __get(string $name): string {
+                            return (string) $_GET[$name];
+                        }
+                    }
+
+                    function show(Own $p): void {
+                        if (strlen($p->id) > 3) {
+                            echo $p->id;
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'magicGetterOfAParentReturnsItsTaintToAPropertyTheChildAnnotates' => [
+                'code' => '<?php
+                    class Base {
+                        public function __get(string $name): string {
+                            return (string) $_GET[$name];
+                        }
+                    }
+
+                    /** @property-read string $id */
+                    final class Child extends Base {}
+
+                    function show(Child $p): void {
+                        echo $p->id;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintSourceOnMagicGetterReadBehindIsset' => [
                 'code' => '<?php
                     /**
@@ -29977,6 +30082,43 @@ final class TaintTest extends TestCase
 
                     show(fn(): string => (string) $_GET["a"]);
                     show("a");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheReturnOfACopyOfACallableParameter' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param callable(string): string $e */
+                    function show(callable $e): void {
+                        $h = $e;
+                        echo $h("x");
+                    }
+
+                    show(fn(string $s): string => $s . (string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheReturnOfACallableParameterGivenADefaultWithCoalesceAssign' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param ?callable(string): string $e */
+                    function show(?callable $e = null): void {
+                        $e ??= strrev(...);
+                        echo $e("x");
+                    }
+
+                    show(fn(string $s): string => $s . (string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'taintTheReturnOfACallableParameterOnTheRightOfACoalesce' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @param callable(string): string $e
+                     * @param ?callable(string): string $override
+                     */
+                    function show(callable $e, ?callable $override = null): void {
+                        $h = $override ?? $e;
+                        echo $h("x");
+                    }
+
+                    show(fn(string $s): string => $s . (string) $_GET["a"]);',
                 'error_message' => 'TaintedHtml',
             ],
             'taintThroughTheThisOfAFirstClassCallableOfATaintSpecializedObject' => [
@@ -40031,6 +40173,64 @@ final class TaintTest extends TestCase
 
                         die((string) $_GET["file"]);
                     }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'traitMethodOfACliOnlyClassAndOfAnotherOne' => [
+                'code' => '<?php
+                    trait Output {
+                        public function show(): void {
+                            print_r($_GET);
+                        }
+                    }
+
+                    final class Page {
+                        use Output;
+                    }
+
+                    /** @psalm-cli-only */
+                    final class Command {
+                        use Output;
+                    }
+
+                    (new Page())->show();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'traitMethodOfAClassWithCliOnlyInstancesAndOfAnotherOne' => [
+                'code' => '<?php
+                    trait Output {
+                        public function show(): void {
+                            print_r($_GET);
+                        }
+                    }
+
+                    final class Page {
+                        use Output;
+                    }
+
+                    /** @psalm-cli-only-instances */
+                    final class Command {
+                        use Output;
+
+                        public function __construct() {
+                            if (PHP_SAPI !== "cli") {
+                                throw new LogicException("Run it from the command line");
+                            }
+                        }
+
+                        public function __wakeup(): void {
+                            if (PHP_SAPI !== "cli") {
+                                throw new LogicException("Run it from the command line");
+                            }
+                        }
+
+                        public function __unserialize(array $data): void {
+                            if (PHP_SAPI !== "cli") {
+                                throw new LogicException("Run it from the command line");
+                            }
+                        }
+                    }
+
+                    (new Page())->show();',
                 'error_message' => 'TaintedHtml',
             ],
             'creatingAFirstClassCallableDoesNotProveCliOnlyInvocation' => [
