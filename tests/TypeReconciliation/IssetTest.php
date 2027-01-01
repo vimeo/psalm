@@ -8057,7 +8057,7 @@ final class IssetTest extends TestCase
                             $a["x"][$p][] = 1;
                         }
                     }',
-                'error_message' => 'PossiblyInvalidArrayOffset',
+                'error_message' => 'PossiblyInvalidArrayAssignment',
                 'error_levels' => ['MixedArrayAssignment'],
                 'php_version' => '8.0',
             ],

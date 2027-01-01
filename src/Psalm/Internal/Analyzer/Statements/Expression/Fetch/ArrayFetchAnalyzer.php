@@ -1455,6 +1455,11 @@ final class ArrayFetchAnalyzer
             }
 
             if ($type instanceof TString) {
+                if ($in_assignment && $stmt->dim === null) {
+                    $non_array_types[] = (string)$type;
+                    continue;
+                }
+
                 $has_array_access = true;
                 $string_offset_type = self::getOffsetOfStringAsInt($offset_type);
 

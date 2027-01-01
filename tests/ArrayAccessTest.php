@@ -1176,6 +1176,58 @@ final class ArrayAccessTest extends TestCase
         );
     }
 
+    public function testAppendingToStringsIsReportedAndKeepsTheirTypes(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function direct(string $s): string {
+                    $s[] = "x";
+                    return $s;
+                }
+
+                /**
+                 * @param array<string, string> $m
+                 * @return array<string, string>
+                 */
+                function item(array $m, string $k): array {
+                    $m[$k][] = "x";
+                    return $m;
+                }
+
+                /**
+                 * @param array{a: string} $m
+                 * @return array{a: string}
+                 */
+                function shape(array $m): array {
+                    $m["a"][] = "x";
+                    return $m;
+                }
+
+                /** @param string|array<string, string> $s */
+                function union($s): void {
+                    $s[] = "x";
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->type;
+        }
+
+        self::assertSame([
+            'InvalidArrayAssignment',
+            'InvalidArrayAssignment',
+            'InvalidArrayAssignment',
+            'PossiblyInvalidArrayAssignment',
+        ], $issues);
+    }
+
     public function testStringOffsetsAreNotCheckedByDefault(): void
     {
         $code = '<?php function f(string $s): string { return $s[0]; }';
