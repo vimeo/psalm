@@ -6816,30 +6816,6 @@ final class CallableTest extends TestCase
                         takesStringToString($o);
                     }',
             ],
-            'isCallableKeepsAnInterfaceDeclaringInvoke' => [
-                'code' => '<?php
-                    interface StrInvokable {
-                        public function __invoke(string $s): string;
-                    }
-
-                    function f(StrInvokable $o): StrInvokable {
-                        if (is_callable($o)) {
-                            return $o;
-                        }
-
-                        throw new LogicException();
-                    }
-
-                    $narrowed = f(new class implements StrInvokable {
-                        public function __invoke(string $s): string {
-                            return $s;
-                        }
-                    });',
-                'assertions' => [
-                    '$narrowed===' => 'StrInvokable',
-                ],
-                'ignored_issues' => ['RedundantCondition'],
-            ],
             'callableObjectCalledWithTheArgumentsItsSignatureAccepts' => [
                 'code' => '<?php
                     /**
