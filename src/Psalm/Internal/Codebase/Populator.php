@@ -752,13 +752,15 @@ final class Populator
                 }
 
                 foreach ($method_storage->called_function_like_ids as $function_like_id => $_) {
-                    [$callee_storage, $callee_class_storage] = $this->getCalledMethod($class_storage, $function_like_id)
-                        ?? [null, null];
+                    $called_method = $this->getCalledMethod($class_storage, $function_like_id);
 
-                    if ($callee_storage !== null
-                        && $callee_storage !== $method_storage
-                        && !$callee_storage->is_static
-                    ) {
+                    if ($called_method === null) {
+                        continue;
+                    }
+
+                    [$callee_storage, $callee_class_storage] = $called_method;
+
+                    if ($callee_storage !== $method_storage && !$callee_storage->is_static) {
                         $callee_id = spl_object_id($callee_storage);
                         $callees[$callee_id] = $callee_storage;
                         $callee_classes[$callee_id] = $callee_class_storage;
@@ -1043,15 +1045,12 @@ final class Populator
 
     /**
      * The method of `$this` a call of FunctionLikeStorage::$called_function_like_ids of a method of the class runs:
-     * one of the class (`$this->m()`, `self::m()`, `static::m()`) or of a parent class (`parent::m()`)
+     * one of the class (`$this->m()`, `self::m()`, `static::m()`) or of a parent class (`parent::m()`), with the class
+     * it appears in
      *
      * @param lowercase-string $function_like_id
-     * @psalm-capabilities read-props
-     */
-    /**
-     * The storage of a method of the class or of a parent class it calls, and that of the class it appears in
-     *
      * @return ?array{MethodStorage, ClassLikeStorage}
+     * @psalm-capabilities read-props
      */
     private function getCalledMethod(ClassLikeStorage $storage, string $function_like_id): ?array
     {
