@@ -6,23 +6,29 @@ namespace Psalm\Tests\EndToEnd;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RequiresPhp;
+use Psalm\Internal\CliUtils;
 use Psalm\Tests\TemporaryDirectory;
 use Symfony\Component\Process\Process;
 
 use function array_column;
+use function array_combine;
 use function array_diff_key;
 use function array_map;
+use function array_sum;
 use function assert;
 use function basename;
 use function dirname;
+use function escapeshellarg;
 use function fclose;
 use function file_exists;
 use function file_get_contents;
 use function file_put_contents;
+use function function_exists;
 use function fwrite;
 use function getenv;
 use function getmypid;
 use function glob;
+use function intval;
 use function is_link;
 use function json_decode;
 use function json_encode;
@@ -31,6 +37,8 @@ use function ltrim;
 use function microtime;
 use function mkdir;
 use function preg_match;
+use function preg_match_all;
+use function preg_quote;
 use function preg_replace;
 use function proc_close;
 use function proc_get_status;
@@ -570,6 +578,83 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
     }
 
     /**
+     * @param list<string> $options
+     */
+    #[DataProvider('provideOptionsOfTheNextRun')]
+    public function testInitReportsWhatTheNextRunFinds(array $options, string $options_of_alter): void
+    {
+        $project_dir = self::createNestedProject('return $loader;');
+        file_put_contents($project_dir . '/src/a.php', <<<'PHP'
+            <?php
+            interface Greeter { public function greet(): void; }
+            class English implements Greeter { public function greet(): void { $unused = 1; } }
+            new MissingClass();
+            new OtherMissingClass();
+            function returnsTheWrongType(): int { return 'a'; }
+            function assignsAFloat(): void { $float = 1.5; echo $float; }
+            echo $_GET['a'];
+            PHP);
+
+        $init = self::newProcess(
+            [PHP_BINARY, $this->psalm, '--init', '--no-cache', ...$options],
+            $project_dir,
+            self::agentEnvVarsToUnset(),
+        );
+        $init->mustRun();
+        $command = CliUtils::getCommand($this->psalm, $project_dir);
+        $this->assertSame(
+            1,
+            preg_match('/^Next:\R    ' . preg_quote($command, '/') . '(.*?)\R/m', $init->getOutput(), $next),
+            $init->getOutput(),
+        );
+        // Windows can't start the script without PHP
+        $run = Process::fromShellCommandline(
+            (new Process([PHP_BINARY, $this->psalm]))->getCommandLine() . $next[1] . ' --no-cache --output-format=json',
+            $project_dir,
+            self::agentEnvVarsToUnset(),
+        );
+        $run->run();
+
+        $errors = [];
+        /** @var array{severity: string, type: string} $issue */
+        foreach ((array) json_decode($run->getOutput(), true, 512, JSON_THROW_ON_ERROR) as $issue) {
+            if ($issue['severity'] === 'error') {
+                $errors[$issue['type']] = ($errors[$issue['type']] ?? 0) + 1;
+            }
+        }
+        preg_match_all('/^    (\d+) (\w+)\R/m', $init->getOutput(), $matches);
+
+        // the checks that find most in a new project stay on
+        $this->assertSame(1, $errors['UnusedVariable'] ?? 0, $init->getOutput());
+        $this->assertSame(1, $errors['MissingOverrideAttribute'] ?? 0);
+        $this->assertEquals($errors, array_combine($matches[2], array_map(intval(...), $matches[1])));
+        $this->assertMatchesRegularExpression(
+            '/^The next run.* reports ' . array_sum($errors) . ' errors?:/m',
+            $init->getOutput(),
+        );
+        $this->assertStringContainsString(
+            $command . $options_of_alter . ' --alter --issues=MissingOverrideAttribute    (adds',
+            $init->getOutput(),
+        );
+        $this->assertStringContainsString($command . ' --init-ci    (checks pull requests)', $init->getOutput());
+    }
+
+    /**
+     * @return iterable<string, array{list<string>, string}>
+     * @psalm-pure
+     */
+    public static function provideOptionsOfTheNextRun(): iterable
+    {
+        $plugin = dirname(__DIR__, 2) . '/examples/plugins/PreventFloatAssignmentChecker.php';
+
+        yield 'none' => [[], ''];
+        yield 'options the config does not hold' => [
+            ['--no-taint-analysis', '--php-version=8.3', '--plugin=' . $plugin],
+            ' --php-version=8.3 --plugin=' . CliUtils::escapeArgument($plugin),
+        ];
+    }
+
+    /**
      * @param list<string> $args
      */
     #[DataProvider('provideInitArguments')]
@@ -639,6 +724,38 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
     /**
      * @param list<string> $args
      */
+    #[DataProvider('provideInitSourceDirectories')]
+    public function testInitAnalyzesTheProjectFilesOfTheConfigItWrites(string $cwd, array $args): void
+    {
+        $project_dir = self::createNestedProject('return $loader;');
+        file_put_contents($project_dir . '/vendor/dependency.php', "<?php\n");
+        file_put_contents($project_dir . '/src/a.php', "<?php\n");
+
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalm, ...$args, '--debug', '--no-cache'],
+            self::$tmpDir . $cwd,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertSame(0, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertStringContainsString(DIRECTORY_SEPARATOR . 'a.php', $process->getErrorOutput());
+        $this->assertDoesNotMatchRegularExpression('/^Analyzing .*dependency\.php$/m', $process->getErrorOutput());
+    }
+
+    /**
+     * @return iterable<string, array{string, list<string>}>
+     * @psalm-pure
+     */
+    public static function provideInitSourceDirectories(): iterable
+    {
+        yield 'the project itself' => ['/src/project', ['--init', '.']];
+        yield 'relative to --root' => ['/src', ['--root=project', '--init', 'src']];
+    }
+
+    /**
+     * @param list<string> $args
+     */
     #[DataProvider('provideInvalidInitArguments')]
     public function testInitRejectsInvalidArguments(array $args, string $message): void
     {
@@ -677,6 +794,10 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
             '--init takes no value: use psalm --init [source_dir] [--error-level=LEVEL]',
         ];
         yield 'force without init' => [['--force'], '--force needs --init'];
+        yield 'a file to check' => [
+            ['--init', '-f', 'src/FileWithErrors.php'],
+            '-f cannot be combined with --init, which analyzes the whole project',
+        ];
         yield 'two roots' => [
             ['--init', '--error-level=3', '--root=src', '--root=src'],
             'Only one --root can be given',
@@ -790,6 +911,141 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertSame(1, $process->getExitCode());
         $this->assertSame('new', file_get_contents($project_dir . '/psalm.xml.dist'));
         $this->assertFileDoesNotExist($project_dir . '/psalm.xml');
+    }
+
+    /**
+     * @param list<string> $args
+     */
+    #[DataProvider('provideAnalysesOfInitThatDie')]
+    public function testInitWhoseAnalysisDiesSaysHowToWriteAConfig(
+        string $code,
+        array $args,
+        int $exit_code,
+        string $cause,
+    ): void {
+        if ($args[0] !== '--threads=1' && !function_exists('pcntl_fork')) {
+            $this->markTestSkipped('Needs pcntl');
+        }
+
+        // the class loader is asked for the class while Psalm scans the file that uses it
+        $project_dir = self::createNestedProject(<<<'PHP'
+            spl_autoload_register(static function (string $class): void {
+                if ($class === 'ExitingClass') {
+                    die();
+                }
+            });
+            return new class extends Composer\Autoload\ClassLoader {
+                public function findFile($class)
+                {
+                    if ($class === 'ThrowingClass') {
+                        throw new LogicException('boom');
+                    }
+                    return parent::findFile($class);
+                }
+            };
+            PHP);
+        file_put_contents($project_dir . '/src/a.php', '<?php ' . $code);
+        // Scanner::MAX_FILES_WITHOUT_FORKING is 512
+        for ($i = 0; $i < 513; $i++) {
+            file_put_contents($project_dir . '/src/b' . $i . '.php', '<?php');
+        }
+
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalm, '--init', '--no-cache', '--no-progress', ...$args],
+            $project_dir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+        $error_output = $process->getErrorOutput();
+
+        $this->assertSame($exit_code, $process->getExitCode(), $error_output);
+        $this->assertStringContainsString($cause, $error_output);
+        $this->assertSame(1, substr_count($error_output, 'No config was written'), $error_output);
+        $command = CliUtils::getCommand($this->psalm, $project_dir);
+        $this->assertStringEndsWith('run: ' . $command . ' --init --error-level=4' . PHP_EOL, $error_output);
+        $this->assertFileDoesNotExist($project_dir . '/psalm.xml');
+    }
+
+    /**
+     * @return iterable<string, array{string, list<string>, int, string}>
+     * @psalm-pure
+     */
+    public static function provideAnalysesOfInitThatDie(): iterable
+    {
+        $large_file = '$a = [' . str_repeat('1, ', 400_000) . '];';
+        $exhausted = 'Allowed memory size of ';
+
+        yield 'an exception' => ['new ThrowingClass();', ['--threads=1'], 1, 'boom'];
+        yield 'an exit' => ['new ExitingClass();', ['--threads=1'], 1, 'called exit() or die()'];
+        yield 'no memory left' => [$large_file, ['--threads=1', '--memory-limit=200M'], 255, $exhausted];
+        yield 'no memory left in a worker' => [$large_file, ['--threads=2', '--memory-limit=200M'], 1, $exhausted];
+    }
+
+    /**
+     * @param list<string> $args
+     */
+    #[DataProvider('provideSourceDirectoriesOfInit')]
+    public function testInitWhoseAnalysisDiesSuggestsItsOwnArguments(
+        string $source_dir,
+        array $args,
+        string $suggested_arguments,
+    ): void {
+        $project_dir = self::createNestedProject(<<<'PHP'
+            spl_autoload_register(static function (string $class): void {
+                if ($class === 'ExitingClass') {
+                    die();
+                }
+            });
+            return $loader;
+            PHP);
+        mkdir($project_dir . '/' . $source_dir);
+        file_put_contents($project_dir . '/' . $source_dir . '/a.php', '<?php new ExitingClass();');
+        file_put_contents($project_dir . '/psalm.xml', 'old');
+
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalm, '--threads=1', '--init', ...$args],
+            $project_dir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertSame(1, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertSame('old', file_get_contents($project_dir . '/psalm.xml'));
+        $command = CliUtils::getCommand($this->psalm, $project_dir);
+        $this->assertStringEndsWith(
+            'run: ' . $command . ' ' . $suggested_arguments . PHP_EOL,
+            $process->getErrorOutput(),
+        );
+
+        $init = Process::fromShellCommandline(
+            escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($this->psalm) . ' ' . $suggested_arguments,
+            $project_dir,
+            self::agentEnvVarsToUnset(),
+        );
+        $init->mustRun();
+
+        $contents = (string) file_get_contents($project_dir . '/psalm.xml');
+        $this->assertStringContainsString('errorLevel="4"', $contents);
+        $this->assertStringContainsString('<directory name="' . $source_dir . '" />', $contents);
+        $this->assertStringNotContainsString('<directory name="src" />', $contents);
+    }
+
+    /**
+     * @return iterable<string, array{string, list<string>, string}>
+     * @psalm-pure
+     */
+    public static function provideSourceDirectoriesOfInit(): iterable
+    {
+        yield 'a name with a space' => [
+            'old code',
+            ['old code', '--force', '-r', '.'],
+            '--init ' . escapeshellarg('old code') . ' --error-level=4 --force --root=.',
+        ];
+        yield 'a name like an option' => [
+            '-legacy',
+            ['--force', '--', '-legacy'],
+            '--init --error-level=4 --force -- -legacy',
+        ];
     }
 
     public function testInitReplacesAConfigAtOnce(): void

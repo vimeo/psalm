@@ -3325,6 +3325,22 @@ final class TryCatchTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'throwOfAPossiblyUndefinedVariableIsOnlyPossiblyUndefined' => [
+                'code' => '<?php
+                    /** @param array<string> $hosts */
+                    function connect(array $hosts): PDO {
+                        foreach ($hosts as $host) {
+                            try {
+                                return new PDO($host);
+                            } catch (PDOException $e) {
+                            }
+                        }
+
+                        throw $e;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyUndefinedVariable'],
+            ],
             'rethrowInterfaceExceptionWithoutInvalidThrow' => [
                 'code' => '<?php
                     interface CustomThrowable {}
@@ -3336,6 +3352,144 @@ final class TryCatchTest extends TestCase
                     } catch (CustomThrowable $e) {
                         throw $e;
                     }',
+            ],
+            'exceptionWithAnUnknownParentIsThrownAndCaught' => [
+                'code' => '<?php
+                    class EngineException extends Vendor\BuildException {}
+                    final class ParserException extends EngineException {}
+                    interface Failure extends Vendor\Failure {}
+
+                    function f(bool $b): void {
+                        try {
+                            if ($b) {
+                                throw new ParserException();
+                            }
+
+                            throw new EngineException();
+                        } catch (ParserException $e) {
+                            throw $e;
+                        } catch (Failure $e) {
+                            throw $e;
+                        } catch (EngineException) {
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedClass', 'MissingDependency'],
+                'php_version' => '8.0',
+            ],
+            'intersectionOrTemplateOfAnExceptionWithAnUnknownParentIsThrown' => [
+                'code' => '<?php
+                    class EngineException extends Vendor\BuildException {}
+                    interface Marker {}
+
+                    function checked(Marker $marker): void {
+                        if ($marker instanceof EngineException) {
+                            throw $marker;
+                        }
+                    }
+
+                    /**
+                     * @template T of EngineException
+                     * @param T $e
+                     */
+                    function template(EngineException $e): void {
+                        throw $e;
+                    }
+
+                    /**
+                     * @template T of EngineException
+                     * @param T&Marker $e
+                     */
+                    function markedTemplate(object $e): void {
+                        throw $e;
+                    }
+
+                    function unknown(Marker $marker): void {
+                        if ($marker instanceof Vendor\BuildException) {
+                            throw $marker;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedClass', 'MissingDependency'],
+            ],
+            'exceptionWhoseUnknownParentIsNamedByALaterAliasIsThrownAndCaught' => [
+                'code' => '<?php
+                    class EngineException extends BuildAlias {}
+                    class ParserException extends EngineException {}
+
+                    function f(): void {
+                        try {
+                            throw new ParserException();
+                        } catch (EngineException $e) {
+                            throw $e;
+                        }
+                    }
+
+                    class_alias("Vendor\BuildException", "BuildAlias");',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedClass', 'MissingDependency'],
+            ],
+            'catchThatMayTakeAnExceptionWithAnUnknownParentSeesWhatWasAssignedBeforeTheThrow' => [
+                'code' => '<?php
+                    class EngineException extends Vendor\BuildException {}
+
+                    $thrown = 0;
+                    $thrown_step = 0;
+                    try {
+                        if (rand(0, 1)) {
+                            $thrown_step = 1;
+                            throw new EngineException();
+                        }
+                    } catch (RuntimeException $e) {
+                        $thrown = $thrown_step;
+                    }
+
+                    $caught = 0;
+                    $caught_step = 0;
+                    try {
+                        if (rand(0, 1)) {
+                            $caught_step = 1;
+                            throw new RuntimeException();
+                        }
+                    } catch (EngineException $e) {
+                        $caught = $caught_step;
+                    }
+
+                    final class ParserException extends EngineException {}
+                    final class RendererException extends EngineException {}
+
+                    $sibling = 0;
+                    $sibling_step = 0;
+                    try {
+                        if (rand(0, 1)) {
+                            $sibling_step = 1;
+                            throw new ParserException();
+                        }
+                    } catch (RendererException $e) {
+                        $sibling = $sibling_step;
+                    } catch (ParserException $e) {
+                    }
+
+                    interface Failure extends Vendor\Failure {}
+
+                    $interface = 0;
+                    $interface_step = 0;
+                    try {
+                        if (rand(0, 1)) {
+                            $interface_step = 1;
+                            throw new RuntimeException();
+                        }
+                    } catch (Failure $e) {
+                        $interface = $interface_step;
+                    } catch (RuntimeException $e) {
+                    }',
+                'assertions' => [
+                    '$thrown===' => '0|1',
+                    '$caught===' => '0|1',
+                    '$sibling===' => '0',
+                    '$interface===' => '0',
+                ],
+                'ignored_issues' => ['UndefinedClass', 'MissingDependency'],
             ],
             'tryCatchVar' => [
                 'code' => '<?php
@@ -5164,11 +5318,82 @@ final class TryCatchTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.3',
             ],
+            'throwOfAPossiblyUndefinedVariableThatMayBeNull' => [
+                'code' => '<?php
+                    /** @param array<string> $hosts */
+                    function connect(array $hosts): PDO {
+                        foreach ($hosts as $host) {
+                            $e = null;
+
+                            try {
+                                return new PDO($host);
+                            } catch (PDOException $e) {
+                            }
+
+                            if ($host === "a") {
+                                $e = null;
+                            }
+                        }
+
+                        throw $e;
+                    }',
+                'error_message' => 'InvalidThrow',
+                'error_levels' => ['PossiblyUndefinedVariable'],
+            ],
             'invalidThrowClass' => [
                 'code' => '<?php
                     class A {}
                     throw new A();',
                 'error_message' => 'InvalidThrow',
+            ],
+            'classThatExtendsNothingIsNoThrowableEvenIfItImplementsAnUnknownInterface' => [
+                'code' => '<?php
+                    class A implements Vendor\Failure {}
+                    throw new A();',
+                'error_message' => 'InvalidThrow',
+                'error_levels' => ['UndefinedClass', 'MissingDependency'],
+            ],
+            'intersectionWithAClassWhoseParentsAreKnownIsNoThrowable' => [
+                'code' => '<?php
+                    class A {}
+                    interface Failure extends Vendor\Failure {}
+
+                    /** @param A&Failure $e */
+                    function f(A $e): void {
+                        throw $e;
+                    }',
+                'error_message' => 'InvalidThrow',
+                'error_levels' => ['UndefinedClass', 'MissingDependency'],
+            ],
+            'intersectionWithATemplateOfAClassWhoseParentsAreKnownIsNoThrowable' => [
+                'code' => '<?php
+                    class EngineException extends Vendor\BuildException {}
+                    class A {}
+
+                    /**
+                     * @template T of A
+                     * @param EngineException&T $e
+                     */
+                    function f(object $e): void {
+                        throw $e;
+                    }',
+                'error_message' => 'InvalidThrow',
+                'error_levels' => ['UndefinedClass', 'MissingDependency'],
+            ],
+            'templateThatMayBeAClassThatIsNoThrowable' => [
+                'code' => '<?php
+                    class EngineException extends Vendor\BuildException {}
+                    class A {}
+
+                    /**
+                     * @template T of EngineException|A
+                     * @param T $e
+                     */
+                    function f(object $e): void {
+                        throw $e;
+                    }',
+                'error_message' => 'InvalidThrow',
+                'error_levels' => ['UndefinedClass', 'MissingDependency'],
             ],
             'theresNoCatch' => [
                 'code' => '<?php

@@ -26,6 +26,7 @@ use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\TypeVisitor\MixedToTypeVariableReplacer;
 use Psalm\Issue\AmbiguousConstantInheritance;
 use Psalm\Issue\CircularReference;
 use Psalm\Issue\DeprecatedConstant;
@@ -905,6 +906,16 @@ final class ClassConstAnalyzer
             $const_name,
         );
 
+        if ($const_storage?->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE) {
+            ClassLikeAnalyzer::checkPrivateMemberThroughStatic(
+                $statements_analyzer,
+                $context,
+                $stmt->class,
+                'constant',
+                $const_name,
+            );
+        }
+
         $codebase->addReferenceToClassConstant(
             $fq_class_name_lc,
             $const_name,
@@ -1197,7 +1208,8 @@ final class ClassConstAnalyzer
                     && ($const_storage_type->from_docblock || $const_storage_type->from_property)
                     && !UnionTypeComparator::isContainedBy(
                         $statements_analyzer->codebase,
-                        $assigned_type,
+                        // a value of unknown type may have the declared type
+                        MixedToTypeVariableReplacer::replace($assigned_type),
                         self::expandDeclaredType(
                             $statements_analyzer->codebase,
                             $const_storage_type,

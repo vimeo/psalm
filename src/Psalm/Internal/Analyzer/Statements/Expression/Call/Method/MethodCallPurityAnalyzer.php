@@ -23,6 +23,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ObjectHandOffAnalyzer;
+use Psalm\Internal\Analyzer\Statements\UnusedAssignmentRemover;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\AssertionsFromInheritanceResolver;
 use Psalm\Internal\MethodIdentifier;
@@ -91,8 +92,7 @@ final class MethodCallPurityAnalyzer
             return false;
         }
 
-        return $statements_analyzer->node_data->isPureCompatible($var)
-            || $var->getAttribute('external_mutation_free', false);
+        return $statements_analyzer->node_data->isPureCompatible($var);
     }
 
     /**
@@ -634,8 +634,6 @@ final class MethodCallPurityAnalyzer
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
-                } elseif (!$method_storage->mutation_free_assumed) {
-                    $stmt->setAttribute('pure', true);
                 }
             }
         }
@@ -970,6 +968,19 @@ final class MethodCallPurityAnalyzer
             return;
         }
 
+        if ($codebase->alter_code
+            // a subclass may override the getter, or redeclare its property with a hook
+            && !$method_storage->mutation_free_assumed
+            && !UnusedAssignmentRemover::isCalledForAnEffect(
+                $codebase,
+                $method_storage,
+                $class_storage,
+                $stmt->getArgs(),
+            )
+        ) {
+            $result->target_may_have_effect = false;
+        }
+
         $containing_class_capabilities = $method_storage->containing_class_capabilities;
 
         // the storage of a trait's method is shared by the classes using it, and holds the trait's capabilities only,
@@ -1008,10 +1019,6 @@ final class MethodCallPurityAnalyzer
                 && ExpressionIdentifier::getRememberedMethodCallArgumentsId($stmt, $context, $codebase) !== null
             ) {
                 $stmt->setAttribute('memoizable', true);
-
-                if ($class_is_mutation_free) {
-                    $stmt->setAttribute('pure', true);
-                }
             }
 
             $result->can_memoize = true;

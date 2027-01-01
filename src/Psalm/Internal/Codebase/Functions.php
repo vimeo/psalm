@@ -160,18 +160,15 @@ final class Functions
                 }
 
                 // the root file may not know what a file it includes through a path only analysis tells declares
-                $declaring_file_path = $root_file_storage->declaring_function_ids[$function_id]
-                    ?? $checked_file_storage->declaring_function_ids[$function_id]
-                    ?? null;
+                $declared_function = $this->getDeclaredFunction($root_file_storage, $function_id)
+                    ?? $this->getDeclaredFunction($checked_file_storage, $function_id);
 
                 // PHP skips a polyfill in an included file, but only when the analysed version has the function
-                $may_be_native = $declaring_file_path === null || InternalCallMapHandler::inCallMap($function_id);
+                $may_be_native = $declared_function === null || InternalCallMapHandler::inCallMap($function_id);
                 $is_native = $may_be_native && $this->reflection->hasFunction($function_id);
 
                 return [
-                    $is_native || $declaring_file_path === null
-                        ? null
-                        : $this->file_storage_provider->get($declaring_file_path)->functions[$function_id] ?? null,
+                    $is_native ? null : $declared_function,
                     $may_be_native,
                     // only to compare: the body itself may register the function
                     $is_native,
@@ -220,7 +217,7 @@ final class Functions
 
         return $file_path !== null
             && $this->file_storage_provider->has($file_path)
-            && isset($this->file_storage_provider->get($file_path)->declaring_function_ids[$function_id]);
+            && $this->getDeclaredFunction($this->file_storage_provider->get($file_path), $function_id) !== null;
     }
 
     /**
@@ -358,9 +355,17 @@ final class Functions
     /**
      * @psalm-capabilities read-globals
      */
-    public function hasStubbedFunction(string $function_id): bool
+    public static function isGlobalFunction(string $function_id): bool
     {
         return isset(self::$stubbed_functions[strtolower($function_id)]);
+    }
+
+    /**
+     * @psalm-capabilities read-globals
+     */
+    public function hasStubbedFunction(string $function_id): bool
+    {
+        return self::isGlobalFunction($function_id);
     }
 
     /**
@@ -424,15 +429,30 @@ final class Functions
     {
         $file_path = $statements_analyzer->getFilePath();
 
-        return isset($this->file_storage_provider->get($file_path)->declaring_function_ids[$function_id])
+        return $this->getDeclaredFunction($this->file_storage_provider->get($file_path), $function_id) !== null
             || IncludedBodies::ask(
                 'has function ' . $function_id,
                 $statements_analyzer->getFileAnalyzer(),
-                fn(FileAnalyzer $includer): bool => isset(
-                    $this->file_storage_provider->get($includer->getRootFilePath())
-                        ->declaring_function_ids[$function_id],
-                ),
+                fn(FileAnalyzer $includer): bool => $this->getDeclaredFunction(
+                    $this->file_storage_provider->get($includer->getRootFilePath()),
+                    $function_id,
+                ) !== null,
             );
+    }
+
+    /**
+     * The function a file declares or reaches: null too if the file declaring it was scanned again without it, or
+     * deleted, since this one was populated
+     *
+     * @psalm-capabilities read-props|read-globals
+     */
+    private function getDeclaredFunction(FileStorage $file_storage, string $function_id): ?FunctionStorage
+    {
+        $declaring_file_path = $file_storage->declaring_function_ids[$function_id] ?? null;
+
+        return $declaring_file_path === null
+            ? null
+            : $this->file_storage_provider->find($declaring_file_path)->functions[$function_id] ?? null;
     }
 
     /**

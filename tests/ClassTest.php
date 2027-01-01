@@ -3789,6 +3789,87 @@ final class ClassTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'staticOnlyUsesPrivateMembersWhereNoSubclassCanReplaceTheClass' => [
+                'code' => '<?php
+                    final class FinalClass {
+                        private const X = 1;
+                        private static int $n = 0;
+
+                        public function f(): int {
+                            static::$n = static::X;
+                            return static::make(static::$n);
+                        }
+
+                        private static function make(int $i): int {
+                            return $i;
+                        }
+                    }
+
+                    /** @final */
+                    class DocblockFinal {
+                        /** @var int */
+                        private const X = 1;
+
+                        public function f(): int {
+                            return static::X;
+                        }
+                    }
+
+                    enum Suit {
+                        case Hearts;
+
+                        private const X = 1;
+
+                        public function f(): int {
+                            return static::X;
+                        }
+                    }
+
+                    class Base {
+                        private const X = 1;
+                        /** @var int */
+                        protected const Y = 2;
+                        private static int $n = 0;
+
+                        public function f(): int {
+                            return self::X + static::Y + self::$n + self::make() + static::shared();
+                        }
+
+                        private static function make(): int {
+                            return 1;
+                        }
+
+                        protected static function shared(): int {
+                            return 1;
+                        }
+                    }
+
+                    trait MakesOne {
+                        private static function one(): int {
+                            return 1;
+                        }
+
+                        public function f(): int {
+                            return static::one();
+                        }
+                    }
+
+                    final class UsesMakesOne {
+                        use MakesOne;
+                    }
+
+                    $o = new class {
+                        /** @var int */
+                        private const X = 1;
+
+                        public function f(): int {
+                            return static::X;
+                        }
+                    };',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'staticMethodUsingNewStaticOnlyForSubclassesCalledOnTheAbstractClass' => [
                 'code' => '<?php
                     abstract class Foo {
@@ -4032,6 +4113,52 @@ final class ClassTest extends TestCase
                 'assertions' => [
                     '$o2===' => 'stdClass',
                 ],
+            ],
+            'newOnClassIntersectedWithObjectShapeKeepsMethods' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    class A {
+                        public ?int $a = null;
+                    }
+
+                    /** @param A&object{a: int} $o */
+                    function f(object $o): void {
+                        if (method_exists($o, "extra")) {
+                            $n = new $o();
+                            $a = $n->a;
+                            /** @psalm-check-type-exact $a = int|null */
+                            $n->extra();
+                        }
+                    }',
+            ],
+            'newOnObjectShapeIntersectedWithTemplate' => [
+                'code' => '<?php
+                    final class A {}
+
+                    /**
+                     * @template T of A
+                     * @param object{a: int}&T $o
+                     */
+                    function f(object $o): void {
+                        $n = new $o();
+                        /** @psalm-check-type-exact $n = T */;
+                    }',
+            ],
+            'newOnObjectShapeIntersectedWithGenericClassAndInterface' => [
+                'code' => '<?php
+                    interface I {}
+
+                    /**
+                     * @template T
+                     * @psalm-consistent-constructor
+                     */
+                    class Box {}
+
+                    /** @param object{a: int}&Box<int>&I $o */
+                    function f(object $o): void {
+                        $n = new $o();
+                        /** @psalm-check-type-exact $n = Box<int>&I */;
+                    }',
             ],
             'newOnObjectOfAnonymousClass' => [
                 'code' => '<?php
@@ -5011,6 +5138,97 @@ final class ClassTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'privateConstantThroughStaticInAClassThatCanBeExtendedIsUnsafe' => [
+                'code' => '<?php
+                    class A {
+                        private const X = 1;
+
+                        public function f(): int {
+                            return static::X;
+                        }
+                    }',
+                'error_message' => 'Private constant A::X is used through static',
+            ],
+            'privatePropertyReadThroughStaticInAClassThatCanBeExtendedIsUnsafe' => [
+                'code' => '<?php
+                    class A {
+                        private static int $count = 0;
+
+                        public function f(): int {
+                            return self::$count + static::$count;
+                        }
+                    }',
+                'error_message' => 'Private property A::$count is used through static',
+            ],
+            'privatePropertyWrittenThroughStaticInAClassThatCanBeExtendedIsUnsafe' => [
+                'code' => '<?php
+                    class A {
+                        private static int $count = 0;
+
+                        public function f(): void {
+                            static::$count = 1;
+                        }
+                    }',
+                'error_message' => 'Private property A::$count is used through static',
+            ],
+            'privateMethodCalledThroughStaticInAClassThatCanBeExtendedIsUnsafe' => [
+                'code' => '<?php
+                    class A {
+                        public function f(): int {
+                            return static::make();
+                        }
+
+                        private static function make(): int {
+                            return 1;
+                        }
+                    }',
+                'error_message' => 'Private method A::make() is used through static',
+            ],
+            'privateInstanceMethodCalledThroughStaticInAClassThatCanBeExtendedIsUnsafe' => [
+                'code' => '<?php
+                    class A {
+                        public function f(): int {
+                            return static::make();
+                        }
+
+                        private function make(): int {
+                            return 1;
+                        }
+                    }',
+                'error_message' => 'Private method A::make() is used through static',
+            ],
+            'closureOfAPrivateMethodThroughStaticInAClassThatCanBeExtendedIsUnsafe' => [
+                'code' => '<?php
+                    class A {
+                        public function f(): Closure {
+                            return static::make(...);
+                        }
+
+                        private static function make(): int {
+                            return 1;
+                        }
+                    }',
+                'error_message' => 'Private method A::make() is used through static',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'privateMethodOfATraitThroughStaticInAClassThatCanBeExtendedIsUnsafe' => [
+                'code' => '<?php
+                    trait MakesOne {
+                        private static function one(): int {
+                            return 1;
+                        }
+
+                        public function f(): int {
+                            return static::one();
+                        }
+                    }
+
+                    class UsesMakesOne {
+                        use MakesOne;
+                    }',
+                'error_message' => 'Private method UsesMakesOne::one() is used through static',
+            ],
             'newParentInAClosureChecksTheConstructorArguments' => [
                 'code' => '<?php
                     class A {
@@ -5915,6 +6133,31 @@ final class ClassTest extends TestCase
                 ',
                 'error_message' => 'MixedMethodCall',
             ],
+            'newOnObjectShapeIntersectedWithClassIsUnsafe' => [
+                'code' => '<?php
+                    class A {
+                        public function __construct(int $value) {}
+                    }
+
+                    /** @param object{a: int}&A $o */
+                    function f(object $o): void {
+                        new $o(1);
+                    }',
+                'error_message' => 'Cannot safely instantiate class A with "new $object" as',
+            ],
+            'newOnObjectShapeIntersectedWithClass' => [
+                'code' => '<?php
+                    final class A {
+                        public ?int $a = null;
+                    }
+
+                    /** @param object{a: int}&A $o */
+                    function f(object $o): int {
+                        $n = new $o();
+                        return $n->a;
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
             'forbiddenThrowableImplementation' => [
                 'code' => '<?php
                     class C implements Throwable {}
@@ -6136,6 +6379,43 @@ final class ClassTest extends TestCase
                     PHP,
                 'error_message' => 'InheritorViolation',
                 'error_levels' => [],
+            ],
+            'classCannotExtendIfNotInInheritorsUsingUnprefixedInheritors' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @inheritors FooClass|BarClass
+                     */
+                    class BaseClass {}
+                    class BazClass extends BaseClass {} // this is an error
+                    PHP,
+                'error_message' => 'InheritorViolation',
+            ],
+            'psalmInheritorsWinOverUnprefixedInheritors' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @inheritors FooClass|BazClass
+                     * @psalm-inheritors FooClass
+                     */
+                    class BaseClass {}
+                    class FooClass extends BaseClass {}
+                    class BazClass extends BaseClass {}
+                    PHP,
+                'error_message' => 'InheritorViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:1',
+            ],
+            'phpstanSealedWinsOverUnprefixedInheritors' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @inheritors FooClass|BazClass
+                     * @phpstan-sealed FooClass
+                     */
+                    class BaseClass {}
+                    class FooClass extends BaseClass {}
+                    class BazClass extends BaseClass {}
+                    PHP,
+                'error_message' => 'InheritorViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:1',
             ],
             'classCannotImplementIfNotInInheritors' => [
                 'code' => <<<'PHP'

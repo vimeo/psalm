@@ -36,6 +36,7 @@ use function array_map;
 use function basename;
 use function define;
 use function dirname;
+use function file_get_contents;
 use function file_put_contents;
 use function getcwd;
 use function implode;
@@ -329,6 +330,43 @@ final class IncludeTest extends TestCase
                 ],
                 'files_to_check' => [
                     (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php',
+                ],
+            ],
+            'relativePathFromTheDirectoryOfTheEntryScript' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'examples' . DIRECTORY_SEPARATOR . 'entry.php' => '<?php
+                        define("ROOT_DIR", "../");
+                        require __DIR__ . "/../lib/sub/inner.php";',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'lib' . DIRECTORY_SEPARATOR . 'sub' . DIRECTORY_SEPARATOR . 'inner.php' => '<?php
+                        require_once ROOT_DIR . "examples/TemplateChecker.php";
+                        require_once "./TemplateChecker.php";
+                        require_once "TemplateChecker.php";',
+                    // found on the disk, analysed with this code
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'examples' . DIRECTORY_SEPARATOR . 'TemplateChecker.php' => '<?php
+                        $checker = 1;',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'examples' . DIRECTORY_SEPARATOR . 'entry.php',
+                ],
+            ],
+            'relativePathInTheProjectDirectoryAndInTheOneOfTheEntryScript' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'examples' . DIRECTORY_SEPARATOR . 'plugins' . DIRECTORY_SEPARATOR
+                        . 'composer-based' . DIRECTORY_SEPARATOR . 'echo-checker' . DIRECTORY_SEPARATOR . 'entry.php' => '<?php
+                        require __DIR__ . "/../../../../lib/inner.php";',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'lib' . DIRECTORY_SEPARATOR . 'inner.php' => '<?php
+                        require_once "composer.json";
+                        echo $name;',
+                    // both are on the disk, analysed with this code
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'composer.json' => '<?php
+                        $name = "project";',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'examples' . DIRECTORY_SEPARATOR . 'plugins' . DIRECTORY_SEPARATOR
+                        . 'composer-based' . DIRECTORY_SEPARATOR . 'echo-checker' . DIRECTORY_SEPARATOR . 'composer.json' => '<?php
+                        $other = 1;',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'examples' . DIRECTORY_SEPARATOR . 'plugins' . DIRECTORY_SEPARATOR
+                        . 'composer-based' . DIRECTORY_SEPARATOR . 'echo-checker' . DIRECTORY_SEPARATOR . 'entry.php',
                 ],
             ],
             'requireOfAPathCheckedThroughAVariable' => [
@@ -1305,6 +1343,9 @@ final class IncludeTest extends TestCase
             ],
             'superglobalNarrowedToAnEmptyArrayGetsItsTypeBackAfterAnUnresolvableInclude' => [
                 'files' => [
+                    // the type of a superglobal is an alias of this stub, which these tests do not load
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'stubs' . DIRECTORY_SEPARATOR . 'RecursiveTypes.phpstub'
+                        => (string) file_get_contents(__DIR__ . '/../stubs/RecursiveTypes.phpstub'),
                     (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
                         function field(): string {
                             if (empty($_POST)) {
@@ -1736,6 +1777,25 @@ final class IncludeTest extends TestCase
                     (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php',
                 ],
                 'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'relativePathMissingFromTheDirectoryOfOneOfTheEntryScripts' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'examples' . DIRECTORY_SEPARATOR . 'entry.php' => '<?php
+                        define("DIR", "./");
+                        require __DIR__ . "/../lib/sub/inner.php";',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'other.php' => '<?php
+                        define("DIR", "./");
+                        require __DIR__ . "/lib/sub/inner.php";',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'lib' . DIRECTORY_SEPARATOR . 'sub' . DIRECTORY_SEPARATOR . 'inner.php' => '<?php
+                        function load(): void {
+                            require_once DIR . "TemplateChecker.php";
+                        }',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'examples' . DIRECTORY_SEPARATOR . 'entry.php',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'other.php',
+                ],
+                'error_message' => 'MissingFile',
             ],
             'requireGuardedByFileExistsOfAnotherFile' => [
                 'files' => [
@@ -3368,6 +3428,131 @@ final class IncludeTest extends TestCase
         }
 
         return $path;
+    }
+
+    /**
+     * The caller can't fix a type declared outside the project, so its issues say where it is written
+     */
+    public function testIssueOfAnExternalReturnTypeNamesWhereTheTypeIsDeclared(): void
+    {
+        $library_file = (string) getcwd() . DIRECTORY_SEPARATOR . 'models.php';
+        $this->addFile($library_file, '<?php
+            class Model {}
+
+            /**
+             * @template TKey of array-key
+             * @template TModel of Model
+             */
+            final class Models {
+                /** @return Models<TKey, int> */
+                public function ids(): Models {
+                    return new Models();
+                }
+
+                /** @return Models<int, string> */
+                public static function allNames(): Models {
+                    return new Models();
+                }
+            }
+
+            /** @return Unknown */
+            function findUnknown() { return 1; }
+        ');
+        $this->project_analyzer->getCodebase()->scanner->addFilesToDeepScan([$library_file => $library_file]);
+        $caller_file = (string) getcwd() . DIRECTORY_SEPARATOR . 'caller.php';
+        $this->addFile($caller_file, '<?php
+            /** @param Models<int, Model> $models */
+            function f(Models $models): void {
+                $models->ids();
+                Models::allNames();
+                findUnknown();
+            }
+        ');
+
+        $this->analyzeFilesInOrder(['caller.php']);
+
+        $this->assertSame(
+            [
+                'InvalidTemplateParam: Extended template param TModel of Models<int, int> expects type Model, type int'
+                    . ' given (the return type of Models::ids(), declared in models.php:9:29)',
+                'InvalidTemplateParam: Extended template param TModel of Models<int, string> expects type Model,'
+                    . ' type string given (the return type of Models::allNames(), declared in models.php:14:29)',
+                'UndefinedDocblockClass: Docblock-defined class, interface or enum named Unknown does not exist'
+                    . ' (the return type of findUnknown(), declared in models.php:20:25)',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($caller_file),
+            ),
+        );
+    }
+
+    /**
+     * The issue of a return type declared outside the project is reported once, whichever class the method is called
+     * on: the note names the method the type belongs to
+     */
+    public function testIssueOfAnInheritedExternalReturnTypeIsReportedOnceAndNamesTheMethodDeclaringIt(): void
+    {
+        $library_file = (string) getcwd() . DIRECTORY_SEPARATOR . 'library.php';
+        $this->addFile($library_file, '<?php
+            abstract class Base {
+                /** @return Unknown */
+                public function get() { return 1; }
+            }
+            final class ChildA extends Base {}
+            final class ChildB extends Base {}
+
+            interface Getter {
+                /** @return Unknown2 */
+                public function fetch();
+            }
+            final class Impl implements Getter {
+                public function fetch() { return 1; }
+            }
+
+            trait Shared {
+                /** @return Unknown3 */
+                public function shared() { return 1; }
+            }
+            final class UsesA { use Shared; }
+            final class UsesB { use Shared; }
+        ');
+        $this->project_analyzer->getCodebase()->scanner->addFilesToDeepScan([$library_file => $library_file]);
+        $caller_file = (string) getcwd() . DIRECTORY_SEPARATOR . 'caller.php';
+        $this->addFile($caller_file, '<?php
+            function f(ChildA $a, ChildB $b, Getter $g, Impl $i, UsesA $ua, UsesB $ub): void {
+                $a->get();
+                $b->get();
+                $g->fetch();
+                $i->fetch();
+                $ua->shared();
+                $ub->shared();
+            }
+
+            final class Mine extends Base {
+                public function m(): void {
+                    $this->get();
+                    parent::get();
+                }
+            }
+        ');
+
+        $this->analyzeFilesInOrder(['caller.php']);
+
+        $this->assertSame(
+            [
+                'UndefinedDocblockClass: Docblock-defined class, interface or enum named Unknown does not exist'
+                    . ' (the return type of Base::get(), declared in library.php:3:29)',
+                'UndefinedDocblockClass: Docblock-defined class, interface or enum named Unknown2 does not exist'
+                    . ' (the return type of Getter::fetch(), declared in library.php:10:29)',
+                'UndefinedDocblockClass: Docblock-defined class, interface or enum named Unknown3 does not exist'
+                    . ' (the return type of Shared::shared(), declared in library.php:18:29)',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($caller_file),
+            ),
+        );
     }
 
     /**

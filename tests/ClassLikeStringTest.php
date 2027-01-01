@@ -671,6 +671,65 @@ final class ClassLikeStringTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'templatedClassStringNarrowedToSeveralClassesHasNoKnownConstructor' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    class A {
+                        /** @param-out string $out */
+                        public function __construct(mixed &$out) { $out = "x"; }
+                    }
+
+                    /** @psalm-consistent-constructor */
+                    class B {
+                        /** @param-out int $out */
+                        public function __construct(mixed &$out) { $out = 1; }
+                    }
+
+                    /** @psalm-consistent-constructor */
+                    class Z {
+                        public function __construct(bool $val) {}
+                    }
+
+                    /**
+                     * @template T of A|B|Z
+                     * @param class-string<T> $c
+                     */
+                    function create(string $c): void {
+                        if (!is_a($c, Z::class, true)) {
+                            $out = null;
+                            new $c($out);
+                            if (is_int($out)) {
+                                echo "B was created";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'newTemplatedClassStringWithTheArgumentsOfItsBoundIsTheTemplate' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    class C {
+                        public function __construct(string $val) {}
+                    }
+
+                    class D extends C {}
+
+                    /**
+                     * @template T of C
+                     * @param class-string<T> $c
+                     * @return T
+                     */
+                    function create(string $c): C {
+                        return new $c("a");
+                    }
+
+                    $d = create(D::class);',
+                'assertions' => [
+                    '$d===' => 'D',
+                ],
+            ],
             'isAWithStringsNarrowsBothTheObjectsAndTheClassStringsOfAUnion' => [
                 'code' => '<?php
                     interface X {
@@ -3550,6 +3609,54 @@ final class ClassLikeStringTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'constructorArgumentOfATemplatedClassString' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    class C {
+                        public function __construct(string $val) {}
+                    }
+
+                    /**
+                     * @template T of C
+                     * @param class-string<T> $c
+                     * @return T
+                     */
+                    function create(string $c): C {
+                        return new $c(5);
+                    }',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'argumentOfATemplatedClassStringOfAClassWithoutAConstructor' => [
+                'code' => '<?php
+                    final class C {}
+
+                    /**
+                     * @template T of C
+                     * @param class-string<T> $c
+                     * @return T
+                     */
+                    function create(string $c): C {
+                        return new $c(5);
+                    }',
+                'error_message' => 'TooManyArguments',
+            ],
+            'missingConstructorArgumentOfATemplatedClassString' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    class C {
+                        public function __construct(string $val) {}
+                    }
+
+                    /**
+                     * @template T of C
+                     * @param class-string<T> $c
+                     * @return T
+                     */
+                    function create(string $c): C {
+                        return new $c();
+                    }',
+                'error_message' => 'TooFewArguments',
+            ],
             'classStringOfUnionTypeParameterRejectsAClassOutsideTheBound' => [
                 'code' => '<?php
                     final class A {}
@@ -3567,6 +3674,34 @@ final class ClassLikeStringTest extends TestCase
 
                     test(C::class);',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:26 - Argument 1 of test expects class-string<A>|class-string<B>, but C::class provided',
+            ],
+            'argumentsOfNewWithEmptyString' => [
+                'code' => '<?php
+                    $class = "";
+                    new $class(undefinedFunction());',
+                'error_message' => 'UndefinedFunction',
+                'error_levels' => ['InvalidStringClass'],
+            ],
+            'argumentsOfNewWithBackslashString' => [
+                'code' => '<?php
+                    $class = "\\\\";
+                    new $class(undefinedFunction());',
+                'error_message' => 'UndefinedFunction',
+                'error_levels' => ['InvalidStringClass'],
+            ],
+            'argumentsOfNewWithZeroString' => [
+                'code' => '<?php
+                    $class = "0";
+                    new $class(undefinedFunction());',
+                'error_message' => 'UndefinedFunction',
+                'error_levels' => ['InvalidStringClass', 'UndefinedClass'],
+            ],
+            'newWithZeroString' => [
+                'code' => '<?php
+                    $class = "0";
+                    new $class();',
+                'error_message' => 'UndefinedClass',
+                'error_levels' => ['InvalidStringClass'],
             ],
             'numericStringIsNeverAClassString' => [
                 'code' => '<?php

@@ -142,7 +142,6 @@ use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
 use function strcspn;
-use function strpos;
 use function strrpos;
 use function strtolower;
 use function strval;
@@ -485,6 +484,11 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             && $function_stmts[0]->expr
         ) {
             $function_stmts[0]->setAttributes($function_stmts[0]->expr->getAttributes());
+        }
+
+        // no statement can be added before the expression of an arrow function or a property hook
+        if ($this->function instanceof ArrowFunction || ($function_stmts[0] ?? null) instanceof VirtualNode) {
+            $context->branch_point = 0;
         }
 
         $this->addConstantsOfFile($context, $global_context);
@@ -1049,7 +1053,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 'UndefinedMethod',
                 'PossiblyUndefinedMethod',
             ]);
-        } elseif ($cased_method_id && strpos($cased_method_id, '__destruct')) {
+        } elseif ($cased_method_id !== null && str_ends_with($cased_method_id, '::__destruct')) {
             $statements_analyzer->addSuppressedIssues([
                 'InvalidPropertyAssignmentValue',
                 'PossiblyNullPropertyAssignmentValue',
@@ -1820,6 +1824,11 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
                     foreach ($thrown_types as $thrown_name => $thrown_type) {
                         if (UnionTypeComparator::isContainedBy($codebase, $thrown_type, $container_type)) {
+                            continue;
+                        }
+
+                        // a parent that does not exist may well be a Throwable
+                        if ($codebase->classlikes->mayBeUnknownThrowable($thrown_type->getSingleAtomic())) {
                             continue;
                         }
 

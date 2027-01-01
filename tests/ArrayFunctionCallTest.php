@@ -2567,6 +2567,98 @@ final class ArrayFunctionCallTest extends TestCase
                     '$filtered===' => 'array<never, never>',
                 ],
             ],
+            'arrayMapAndFilterOfAnArrayStillEmptyInALoop' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $names
+                     * @param list<int> $ids
+                     */
+                    function f(array $names, array $ids): void {
+                        $seen_names = [];
+                        foreach ($names as $name) {
+                            if (in_array((int) $name, array_map("intval", $seen_names), true)) {
+                                continue;
+                            }
+                            $seen_names[] = $name;
+                        }
+
+                        $seen_ids = [];
+                        foreach ($ids as $id) {
+                            if (in_array($id, array_filter($seen_ids, "intval"), true)) {
+                                continue;
+                            }
+                            $seen_ids[] = $id;
+                        }
+                    }',
+            ],
+            'arrayMapAndFilterOfEmptyArraysAreEmpty' => [
+                'code' => '<?php
+                    $empty = [];
+                    $a = array_map("strlen", $empty);
+                    $b = array_map("max", $empty, []);
+                    $c = array_filter($empty, "is_string");',
+                'assertions' => [
+                    '$a===' => 'array<never, never>',
+                    '$b===' => 'array<never, never>',
+                    '$c===' => 'array<never, never>',
+                ],
+            ],
+            'arrayMapPadsEmptyArrayForNamedFunction' => [
+                'code' => '<?php
+                    $empty = [];
+                    $others = [1, 2];
+                    $a = array_map("max", $empty, $others);',
+                'assertions' => [
+                    '$a===' => 'non-empty-list<1|2|null>',
+                ],
+            ],
+            'arrayMapPadsEmptyArrayForParameterByReference' => [
+                'code' => '<?php
+                    function pick(?int &$first, int $second): int {
+                        return $first ?? $second;
+                    }
+
+                    $empty = [];
+                    $a = array_map("pick", $empty, [1, 2]);',
+                'assertions' => [
+                    '$a===' => 'non-empty-list<int>',
+                ],
+            ],
+            'arrayMapAndFilterOfAnArrayAnIncludedFileMayFill' => [
+                'code' => '<?php
+                    function f(string $file): void {
+                        $rows = [];
+                        /** @psalm-suppress UnresolvableInclude */
+                        include $file;
+
+                        if (isset(array_map("strlen", $rows)[0])) {
+                            echo "mapped";
+                        }
+
+                        $filtered = array_filter($rows, "is_string");
+                        if (isset($filtered[0])) {
+                            echo $filtered[0];
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument'],
+            ],
+            'appendToTheResultOfArrayMapAndFilterOfAnEmptiedArray' => [
+                'code' => '<?php
+                    $emptied = [1];
+                    unset($emptied[0]);
+                    $mapped = array_map("abs", $emptied);
+                    $mapped[] = "x";
+                    $mapped_together = array_map("max", $emptied, []);
+                    $mapped_together[] = "x";
+                    $filtered = array_filter($emptied, "is_int");
+                    $filtered[] = "x";',
+                'assertions' => [
+                    '$mapped===' => "array{1: 'x'}",
+                    '$mapped_together===' => "list{'x'}",
+                    '$filtered===' => "list{'x'}",
+                ],
+            ],
             'arrayFilterOfATemplateKeepsWhatItsBoundHolds' => [
                 'code' => '<?php
                     /**
@@ -13605,6 +13697,28 @@ final class ArrayFunctionCallTest extends TestCase
                     array_multisort($a, "x");',
                 'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:41 - Argument 2 of array_multisort expects array<array-key, mixed>|int, but \'x\' provided',
             ],
+            'arrayMapOfAReferenceToAnEmptyArrayIsNotPassedByReference' => [
+                'code' => '<?php
+                    $names = [];
+                    $reference = &$names;
+                    sort(array_map("trim", $reference));',
+                'error_message' => 'InvalidPassByReference',
+            ],
+            'arrayFilterOfAReferenceToAnEmptyArrayIsNotPassedByReference' => [
+                'code' => '<?php
+                    $names = [];
+                    $reference = &$names;
+                    sort(array_filter($reference, "is_string"));',
+                'error_message' => 'InvalidPassByReference',
+            ],
+            'arrayFilterOfAnEmptyArrayWithAVoidClosure' => [
+                'code' => '<?php
+                    $empty = [];
+                    $a = array_filter($empty, function (int $i): void {
+                        echo $i;
+                    });',
+                'error_message' => 'InvalidReturnType',
+            ],
             'arrayFilterWithoutCallbackChecksTheArray' => [
                 'code' => '<?php
                     /** @var string $s */
@@ -13862,6 +13976,16 @@ final class ArrayFunctionCallTest extends TestCase
                         return array_map(static fn (int $first, int ...$rest): int => $first + array_sum($rest), $x, $y, $z);
                     }',
                 'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:42 - Parameter 3 of closure passed to function array_map expects int',
+            ],
+            'arrayMapRejectsNullPaddingForNonNullableParameter' => [
+                'code' => '<?php
+                    function add(int $first, int $second): int {
+                        return $first + $second;
+                    }
+
+                    $empty = [];
+                    $a = array_map("add", $empty, [1, 2]);',
+                'error_message' => 'NullArgument',
             ],
             'arrayMapWithAnInvokableObjectChecksTheElements' => [
                 'code' => '<?php

@@ -3624,6 +3624,42 @@ final class CapabilitiesTest extends TestCase
                         return 1;
                     }',
             ],
+            'unsettingAnElementOfAStaticPropertyWithWriteGlobals' => [
+                'code' => '<?php
+                    final class Cache {
+                        /** @var array<string, int> */
+                        private static array $items = [];
+
+                        /** @psalm-capabilities read-globals|write-globals */
+                        public static function forget(string $key): int {
+                            unset(self::$items[$key]);
+                            return 1;
+                        }
+                    }',
+            ],
+            'unsettingAnOffsetOfAnObjectDoesNotWriteTheStaticPropertyHoldingIt' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, int> */
+                    final class Items implements ArrayAccess {
+                        /** @psalm-pure */
+                        public function offsetExists($offset): bool { return true; }
+                        /** @psalm-pure */
+                        public function offsetGet($offset): int { return 1; }
+                        /** @psalm-capabilities write-this-props */
+                        public function offsetSet($offset, $value): void {}
+                        /** @psalm-capabilities io */
+                        public function offsetUnset($offset): void {}
+                    }
+                    final class Cache {
+                        public static ?Items $items = null;
+
+                        /** @psalm-capabilities read-globals|io */
+                        public static function forget(string $key): int {
+                            unset(self::$items[$key]);
+                            return 1;
+                        }
+                    }',
+            ],
             'unsettingAnOffsetOfAnObjectDoesNotWriteTheVariableHoldingIt' => [
                 'code' => '<?php
                     /** @implements ArrayAccess<int, int> */
@@ -6046,6 +6082,75 @@ final class CapabilitiesTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'freshObjectsReturnedByForwardedCallsMayBeWritten' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $x = 0;
+                    }
+
+                    /** @psalm-pure */
+                    function make(): Box {
+                        return new Box();
+                    }
+
+                    final class Maker {
+                        /** @psalm-pure */
+                        public function make(): Box {
+                            return new Box();
+                        }
+
+                        /** @psalm-capabilities read-props|write-props|read-globals */
+                        public function write(): void {
+                            $b = self::make();
+                            $b->x = 1;
+                        }
+                    }
+
+                    /**
+                     * @param pure-Closure(): Box $make
+                     * @psalm-capabilities read-props|write-props|read-globals
+                     */
+                    function write(Closure $make, Maker $maker): void {
+                        $a = call_user_func("make");
+                        $a->x = 1;
+                        $b = call_user_func_array("make", []);
+                        $b->x = 1;
+                        $c = call_user_func($make);
+                        $c->x = 1;
+                        $d = $make->__invoke();
+                        $d->x = 1;
+                        $e = call_user_func([$maker, "make"]);
+                        $e->x = 1;
+                    }',
+            ],
+            'firstClassCallableOfAMethodReadingGlobalsIsNotReachedFromGlobalState' => [
+                'code' => '<?php
+                    final class Counter {
+                        public static int $count = 0;
+
+                        /** @psalm-capabilities read-globals */
+                        public function get(): int {
+                            return self::$count;
+                        }
+                    }
+
+                    final class Holder {
+                        public ?Closure $closure = null;
+                    }
+
+                    /** @psalm-capabilities write-props */
+                    function hold(Holder $holder, Closure $closure): void {
+                        $holder->closure = $closure;
+                    }
+
+                    /** @psalm-capabilities read-props|write-props|read-globals */
+                    function f(Counter $counter, Holder $holder): void {
+                        hold($holder, [$counter, "get"](...));
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'theCloneOfAnObjectReachedFromGlobalStateIsFresh' => [
                 'code' => '<?php
@@ -12033,6 +12138,183 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'ImpurePropertyAssignment',
             ],
+            'readGlobalsGetterResultThroughCallUserFuncCannotBeMutated' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $x = 0;
+                        public static ?Box $g = null;
+                    }
+
+                    /** @psalm-capabilities read-globals */
+                    function get(): Box {
+                        return Box::$g ?? new Box();
+                    }
+
+                    /** @psalm-capabilities read-props|write-props|read-globals */
+                    function leak(): void {
+                        $b = call_user_func("get");
+                        $b->x = 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:25 - The context is read-props|write-props|read-globals but property assignment to Box::$x on an object reached from global state requires write-props|write-globals',
+            ],
+            'readGlobalsGetterResultThroughCallUserFuncArrayCannotBeMutated' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $x = 0;
+                        public static ?Box $g = null;
+                    }
+
+                    /** @psalm-capabilities read-globals */
+                    function get(): Box {
+                        return Box::$g ?? new Box();
+                    }
+
+                    /** @psalm-capabilities read-props|write-props|read-globals */
+                    function leak(): void {
+                        $b = call_user_func_array("get", []);
+                        $b->x = 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:25 - The context is read-props|write-props|read-globals but property assignment to Box::$x on an object reached from global state requires write-props|write-globals',
+            ],
+            'readGlobalsClosureResultThroughCallUserFuncCannotBeMutated' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $x = 0;
+                        public static ?Box $g = null;
+                    }
+
+                    /**
+                     * @param Closure[read-globals](): Box $get
+                     * @psalm-capabilities read-props|write-props|read-globals
+                     */
+                    function leak(Closure $get): void {
+                        $b = call_user_func($get);
+                        $b->x = 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:25 - The context is read-props|write-props|read-globals but property assignment to Box::$x on an object reached from global state requires write-props|write-globals',
+            ],
+            'readGlobalsClosureResultThroughInvokeMethodCannotBeMutated' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $x = 0;
+                        public static ?Box $g = null;
+                    }
+
+                    /**
+                     * @param Closure[read-globals](): Box $get
+                     * @psalm-capabilities read-props|write-props|read-globals
+                     */
+                    function leak(Closure $get): void {
+                        $b = $get->__invoke();
+                        $b->x = 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:25 - The context is read-props|write-props|read-globals but property assignment to Box::$x on an object reached from global state requires write-props|write-globals',
+            ],
+            'readGlobalsClosureResultThroughCallMethodCannotBeMutated' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $x = 0;
+                        public static ?Box $g = null;
+                    }
+
+                    /**
+                     * @param Closure[read-globals](): Box $get
+                     * @psalm-capabilities read-props|write-props|read-globals
+                     */
+                    function leak(Closure $get): void {
+                        $b = $get->call(new Box());
+                        $b->x = 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:25 - The context is read-props|write-props|read-globals but property assignment to Box::$x on an object reached from global state requires write-props|write-globals',
+            ],
+            'readGlobalsMethodResultThroughSelfCannotBeMutated' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $x = 0;
+                        public static ?Box $g = null;
+                    }
+
+                    final class Getter {
+                        /** @psalm-capabilities read-globals */
+                        public function get(): Box {
+                            return Box::$g ?? new Box();
+                        }
+
+                        /** @psalm-capabilities read-props|write-props|read-globals */
+                        public function leak(): void {
+                            $b = self::get();
+                            $b->x = 1;
+                        }
+                    }',
+                'error_message' => 'ImpurePropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:29 - The context is read-props|write-props|read-globals but property assignment to Box::$x on an object reached from global state requires write-props|write-globals',
+            ],
+            'readGlobalsMethodResultThroughCallableArrayCannotBeMutated' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $x = 0;
+                        public static ?Box $g = null;
+                    }
+
+                    final class Getter {
+                        /** @psalm-capabilities read-globals */
+                        public function get(): Box {
+                            return Box::$g ?? new Box();
+                        }
+                    }
+
+                    /** @psalm-capabilities read-props|write-props|read-globals */
+                    function leak(Getter $getter): void {
+                        $b = call_user_func([$getter, "get"]);
+                        $b->x = 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:25 - The context is read-props|write-props|read-globals but property assignment to Box::$x on an object reached from global state requires write-props|write-globals',
+            ],
+            'readGlobalsMethodResultThroughCallableStringCannotBeMutated' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $x = 0;
+                        public static ?Box $g = null;
+                    }
+
+                    final class Getter {
+                        /** @psalm-capabilities read-globals */
+                        public static function get(): Box {
+                            return Box::$g ?? new Box();
+                        }
+                    }
+
+                    /** @psalm-capabilities read-props|write-props|read-globals */
+                    function leak(): void {
+                        $b = call_user_func("Getter::get");
+                        $b->x = 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:25 - The context is read-props|write-props|read-globals but property assignment to Box::$x on an object reached from global state requires write-props|write-globals',
+            ],
+            'readGlobalsMethodResultThroughCallableArrayOnAnIntersectionCannotBeMutated' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $x = 0;
+                        public static ?Box $g = null;
+                    }
+
+                    interface Named {}
+
+                    interface Provider {
+                        /** @psalm-capabilities read-globals */
+                        public function get(): Box;
+                    }
+
+                    interface Getter extends Provider {}
+
+                    /** @psalm-capabilities read-props|write-props|read-globals */
+                    function leak(Named&Getter $getter): void {
+                        $b = [$getter, "get"]();
+                        $b->x = 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:25 - The context is read-props|write-props|read-globals but property assignment to Box::$x on an object reached from global state requires write-props|write-globals',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'mutatingMethodOnGlobalObjectNeedsWriteGlobals' => [
                 'code' => '<?php
                     final class Box {
@@ -12320,6 +12602,34 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'ImpureGlobalVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:31',
                 'error_levels' => ['MixedArrayAccess'],
+            ],
+            'unsettingAnElementOfAStaticPropertyWritesIt' => [
+                'code' => '<?php
+                    final class Cache {
+                        /** @var array<string, int> */
+                        private static array $items = [];
+
+                        /** @psalm-capabilities read-globals */
+                        public static function forget(string $key): int {
+                            unset(self::$items[$key]);
+                            return 1;
+                        }
+                    }',
+                'error_message' => 'ImpureStaticProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:35',
+            ],
+            'unsettingANestedElementOfAStaticPropertyWritesIt' => [
+                'code' => '<?php
+                    final class Cache {
+                        /** @var array<string, array<string, int>> */
+                        private static array $items = [];
+
+                        /** @psalm-capabilities read-globals */
+                        public static function forget(string $group, string $key): int {
+                            unset(self::$items[$group][$key]);
+                            return 1;
+                        }
+                    }',
+                'error_message' => 'ImpureStaticProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:35',
             ],
             'unsettingANestedElementOfAByRefParameterWritesIt' => [
                 'code' => '<?php
@@ -15753,6 +16063,47 @@ final class CapabilitiesTest extends TestCase
                 [41, 'The context is read-props but property assignment requires write-props'],
             ],
             $issues,
+        );
+    }
+
+    public function testNewObjectIsFreshOnlyInThePassOfTheLoopThatKnowsItsClass(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile($file_path, '<?php
+            /** @psalm-external-mutation-free */
+            final class A {
+                private int $i = 0;
+                public function inc(): int { return ++$this->i; }
+            }
+            final class Shared {
+                public static ?Shared $last = null;
+                private int $i = 0;
+                public function __construct() { self::$last = $this; }
+                /** @psalm-external-mutation-free */
+                public function inc(): int { return ++$this->i; }
+            }
+            /** @psalm-pure */
+            function f(): int {
+                $class = A::class;
+                $n = 0;
+                foreach ([1, 2] as $_) {
+                    $n += (new $class())->inc();
+                    $class = Shared::class;
+                }
+                return $n;
+            }
+        ');
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertContains(
+            'The context is pure but method Shared::inc requires write-props|write-globals',
+            array_map(
+                static fn(IssueData $issue): string => $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
         );
     }
 

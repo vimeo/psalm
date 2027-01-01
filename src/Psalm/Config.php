@@ -195,6 +195,7 @@ use const PHP_EOL;
 use const PHP_MAJOR_VERSION;
 use const PHP_MINOR_VERSION;
 use const PHP_VERSION_ID;
+use const PREG_OFFSET_CAPTURE;
 use const PSALM_VERSION;
 use const SCANDIR_SORT_NONE;
 
@@ -1077,6 +1078,7 @@ final class Config
     /**
      * Searches up a folder hierarchy for the most immediate config.
      *
+     * @return non-falsy-string|null
      * @throws ConfigException
      */
     public static function locateConfigFile(string $path): ?string
@@ -1378,12 +1380,15 @@ final class Config
         self $config,
         string $config_path,
     ): void {
-        $line = $deprecated_element_xml->getLineNo();
-        assert($line > 0);
-
-        $offset = self::lineNumberToByteOffset($file_contents, $line);
-        $element_start = strpos($file_contents, $deprecated_element_xml->localName, $offset) ?: 0;
-        $element_end = $element_start + strlen($deprecated_element_xml->localName) - 1;
+        // getLineNo() is the line where the start tag ends, so the tag is searched, outside of the comments
+        preg_match(
+            '/<!--.*?-->(*SKIP)(*FAIL)|<\K' . preg_quote($deprecated_element_xml->tagName, '/') . '\b/s',
+            $file_contents,
+            $matches,
+            PREG_OFFSET_CAPTURE,
+        );
+        $element_start = $matches[0][1] ?? 0;
+        $element_end = $element_start + strlen($deprecated_element_xml->tagName) - 1;
 
         $config->config_issues[] = new ConfigIssue(
             'Element "' . $deprecated_element_xml->localName . '" is deprecated '
@@ -2955,7 +2960,11 @@ final class Config
         }
     }
 
-    private function loadPlugin(?ProjectAnalyzer $projectAnalyzer, string $pluginClassName): PluginInterface
+    /**
+     * @internal
+     * @throws ConfigException
+     */
+    public function loadPlugin(?ProjectAnalyzer $projectAnalyzer, string $pluginClassName): PluginInterface
     {
         if (isset($this->plugins[$pluginClassName])) {
             return $this->plugins[$pluginClassName];
@@ -4195,6 +4204,7 @@ final class Config
             $codebase->analysis_php_version_id,
             $codebase->diff_methods || $codebase->diff_run || $codebase->language_server,
             is_stub_file: true,
+            is_user_stub: true,
         );
         // as when the stub is scanned, an invalid import doesn't stop it
         $stmts = (new NodeTraverser(new NameResolver(new Collecting())))->traverse($stmts);
@@ -4295,14 +4305,26 @@ final class Config
     }
 
     /**
-     * Reports again the docblock issues of the stubs the config and the plugins add, which a scan of changed files
-     * doesn't visit
+     * Reports again the docblock issues and parse errors of the stubs the config and the plugins add, which a scan
+     * of changed files doesn't visit
      *
      * @internal
      */
-    public function reportUserStubDocblockIssues(Codebase $codebase): void
+    public function reportUserStubIssues(Codebase $codebase): void
     {
-        self::reportStubDocblockIssues($codebase, array_keys($this->user_stub_paths));
+        $file_paths = array_keys($this->user_stub_paths);
+
+        self::reportStubDocblockIssues($codebase, $file_paths);
+
+        foreach ($file_paths as $file_path) {
+            // a plugin may add a stub that doesn't exist, which the scan skips
+            if ($codebase->file_provider->fileExists($file_path)
+                && !$codebase->file_provider->isDirectory($file_path)
+            ) {
+                // docblock issues are stored, but parse errors are only reported while the statements are read
+                $codebase->getStatementsForFile($file_path);
+            }
+        }
     }
 
     /**
@@ -5235,6 +5257,7 @@ final class Config
      * `config.platform` installs the dependencies for
      *
      * @param array<array-key, mixed> $composer_json
+     * @return non-falsy-string|null
      * @psalm-suppress MixedAssignment
      * @psalm-suppress MixedArrayAccess
      */
@@ -5384,6 +5407,9 @@ final class Config
         ];
     }
 
+    /**
+     * @return non-falsy-string|null
+     */
     public function getPHPVersionFromComposerJson(): ?string
     {
         $composer_json = $this->readValidProjectComposerJson();

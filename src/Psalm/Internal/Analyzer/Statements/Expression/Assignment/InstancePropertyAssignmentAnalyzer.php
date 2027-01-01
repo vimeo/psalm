@@ -36,6 +36,7 @@ use Psalm\Internal\Codebase\Methods;
 use Psalm\Internal\Codebase\Properties;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\FileManipulation\PropertyWrites;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
@@ -77,6 +78,7 @@ use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
@@ -293,6 +295,7 @@ final class InstancePropertyAssignmentAnalyzer
 
     /**
      * @param list<AssignedProperty> $assigned_properties
+     * @param non-falsy-string|null $var_id
      */
     private static function checkAssignmentToNamedProperty(
         StatementsAnalyzer $statements_analyzer,
@@ -564,6 +567,7 @@ final class InstancePropertyAssignmentAnalyzer
 
     /**
      * @param non-empty-list<AssignedProperty> $assigned_properties
+     * @param non-falsy-string|null $var_id
      */
     public static function checkAssignedProperties(
         StatementsAnalyzer $statements_analyzer,
@@ -1791,7 +1795,32 @@ final class InstancePropertyAssignmentAnalyzer
         return $ancestors;
     }
 
+    private static function reportMixedObject(
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+        PropertyFetch $stmt,
+        Context $context,
+        ?string $lhs_var_id,
+    ): void {
+        if ($stmt->name instanceof PhpParser\Node\Identifier) {
+            $codebase->analyzer->addMixedMemberName(
+                '$' . $stmt->name->name,
+                $context->calling_method_id ?: $statements_analyzer->getFileName(),
+            );
+        }
+
+        IssueBuffer::maybeAdd(
+            new MixedPropertyAssignment(
+                ExpressionIdentifier::getNameForMessage($lhs_var_id, $stmt->var)
+                    . ' of type mixed cannot be assigned to',
+                new CodeLocation($statements_analyzer, $stmt->var),
+            ),
+            $statements_analyzer->getSuppressedIssues(),
+        );
+    }
+
     /**
+     * @param non-falsy-string|null $var_id
      * @return list<AssignedProperty>
      */
     private static function analyzeRegularAssignment(
@@ -1818,6 +1847,8 @@ final class InstancePropertyAssignmentAnalyzer
 
             $context->inside_general_use = $was_inside_general_use;
         }
+
+        PropertyWrites::record($statements_analyzer, $context, $stmt, $assignment_value_type, $prop_name);
 
         $lhs_type = $statements_analyzer->node_data->getType($stmt->var);
 
@@ -1868,21 +1899,7 @@ final class InstancePropertyAssignmentAnalyzer
         if ($lhs_type->hasMixed()) {
             $statements_analyzer->countMixed($context, true);
 
-            if ($stmt->name instanceof PhpParser\Node\Identifier) {
-                $codebase->analyzer->addMixedMemberName(
-                    '$' . $stmt->name->name,
-                    $context->calling_method_id ?: $statements_analyzer->getFileName(),
-                );
-            }
-
-            IssueBuffer::maybeAdd(
-                new MixedPropertyAssignment(
-                    ExpressionIdentifier::getNameForMessage($lhs_var_id, $stmt->var)
-                        . ' of type mixed cannot be assigned to',
-                    new CodeLocation($statements_analyzer, $stmt->var),
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
+            self::reportMixedObject($statements_analyzer, $codebase, $stmt, $context, $lhs_var_id);
 
             return [];
         }
@@ -1940,6 +1957,15 @@ final class InstancePropertyAssignmentAnalyzer
                     $lhs_atomic_types,
                     $lhs_type_part->as->getAtomicTypes(),
                 );
+
+                continue;
+            }
+
+            // the bound of a template
+            if ($lhs_type_part instanceof TMixed) {
+                self::reportMixedObject($statements_analyzer, $codebase, $stmt, $context, $lhs_var_id);
+
+                $has_valid_assignment_type = true;
 
                 continue;
             }
@@ -2050,6 +2076,7 @@ final class InstancePropertyAssignmentAnalyzer
     }
 
     /**
+     * @param non-falsy-string|null $var_id
      * @psalm-suppress ComplexMethod Unavoidably complex method
      */
     private static function analyzeAtomicAssignment(
@@ -2701,11 +2728,12 @@ final class InstancePropertyAssignmentAnalyzer
                 $class_storage->final,
             );
             $read_type = Methods::localizeType($codebase, $read_type, $fq_class_name, $declaring_property_class);
-            if ($lhs_type_part instanceof TGenericObject) {
+            $read_type_part = self::withTypeArguments($lhs_type_part, $class_storage);
+            if ($read_type_part !== null) {
                 $read_type = AtomicPropertyFetchAnalyzer::localizePropertyType(
                     $codebase,
                     $read_type,
-                    $lhs_type_part,
+                    $read_type_part,
                     $class_storage,
                     $declaring_class_storage,
                     null,
@@ -2782,6 +2810,8 @@ final class InstancePropertyAssignmentAnalyzer
     /**
      * An object that takes any property (stdClass, SimpleXMLElement, `object`) isn't checked: it holds the value under
      * the name of the property
+     *
+     * @param non-falsy-string|null $var_id
      */
     private static function analyzeUniversalObjectAssignment(
         StatementsAnalyzer $statements_analyzer,
@@ -3060,6 +3090,7 @@ final class InstancePropertyAssignmentAnalyzer
             $lhs_var_id,
             $lhs_type_part,
             $fq_class_name,
+            $class_storage,
         );
 
         return $localizing_type_part === null
@@ -3085,6 +3116,7 @@ final class InstancePropertyAssignmentAnalyzer
         ?string $lhs_var_id,
         TNamedObject $lhs_type_part,
         string $fq_class_name,
+        ClassLikeStorage $class_storage,
     ): ?TGenericObject {
         $source = $statements_analyzer->getSource();
 
@@ -3110,12 +3142,30 @@ final class InstancePropertyAssignmentAnalyzer
             }
         }
 
-        return $lhs_type_part instanceof TGenericObject ? $lhs_type_part : null;
+        return self::withTypeArguments($lhs_type_part, $class_storage);
     }
 
     /**
-     * Whether `@property` or `@property-write` declares the property although there is no `__set`, and
-     * `usePhpDocPropertiesWithoutMagicCall` or `#[AllowDynamicProperties]` lets it stand in for one
+     * The object with its type arguments: an object without them has the bounds of its own class's templates, in terms
+     * of which it extends the class declaring the property
+     *
+     * @psalm-pure
+     */
+    private static function withTypeArguments(
+        TNamedObject $lhs_type_part,
+        ClassLikeStorage $class_storage,
+    ): ?TGenericObject {
+        if ($lhs_type_part instanceof TGenericObject) {
+            return $lhs_type_part;
+        }
+
+        $template_types = $class_storage->getClassTemplateTypes();
+
+        return $template_types !== [] ? new TGenericObject($lhs_type_part->value, $template_types) : null;
+    }
+
+    /**
+     * Whether `@property` or `@property-write` declares the property and the class needs no `__set()` for it
      *
      * @psalm-capabilities read-props
      */
@@ -3125,8 +3175,7 @@ final class InstancePropertyAssignmentAnalyzer
         string $prop_name,
     ): bool {
         return isset($class_storage->pseudo_property_set_types['$' . $prop_name])
-            && ($codebase->config->use_phpdoc_property_without_magic_or_parent
-                || $class_storage->hasAttributeIncludingParents('AllowDynamicProperties', $codebase));
+            && PropertyAccessAnalyzer::hasPseudoPropertiesWithoutMagicMethod($codebase, $class_storage);
     }
 
     /** @psalm-capabilities read-props */
@@ -3211,6 +3260,9 @@ final class InstancePropertyAssignmentAnalyzer
             || $expr instanceof Expr\ConstFetch;
     }
 
+    /**
+     * @param non-falsy-string|null $var_id
+     */
     private static function analyzeSetCall(
         ?string $var_id,
         Context $context,

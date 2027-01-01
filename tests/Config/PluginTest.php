@@ -5116,6 +5116,68 @@ final class PluginTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, new Context());
     }
 
+    public function testTheTemplateExamplesReadTheVariablesOfTheMethodTheTemplateNames(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <fileExtensions>
+                        <extension name=".php" />
+                        <extension
+                            name=".tpl"
+                            scanner="examples/TemplateScanner.php"
+                            checker="examples/TemplateChecker.php"
+                        />
+                    </fileExtensions>
+                </psalm>',
+            ),
+        );
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $config = $codebase->config;
+        $config->initializePlugins($this->project_analyzer);
+
+        $class_path = (string) getcwd() . '/src/controller.php';
+        $template_path = (string) getcwd() . '/src/show.tpl';
+
+        $this->addFile(
+            $class_path,
+            '<?php
+            class Controller {
+                /** @var string */
+                public $title = "";
+
+                public function show(): void {
+                    $this->title = "Home";
+                }
+            }',
+        );
+        $this->addFile(
+            $template_path,
+            '<?php /** @variablesfrom Controller::show */ ?>
+            <?= $title ?>
+            <?= $missing ?>',
+        );
+
+        $codebase->addFilesToAnalyze([$class_path => $class_path, $template_path => $template_path]);
+        $codebase->scanFiles();
+        $config->visitStubFiles($codebase);
+
+        // the placeholder of the examples, which no code can declare
+        $codebase->classlike_storage_provider->create('Your\View\Class');
+
+        $checker_class = $config->getFiletypeAnalyzers()['tpl'];
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessageMatches('/^UndefinedVariable.*\$missing/');
+        (new $checker_class($this->project_analyzer, $template_path, 'show.tpl'))->analyze();
+    }
+
     public function testTheScannerOfAnExtensionMustExtendFileScannerAndIsNotLoadedOtherwise(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(

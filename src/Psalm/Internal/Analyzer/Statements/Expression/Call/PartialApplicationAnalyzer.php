@@ -327,7 +327,13 @@ final class PartialApplicationAnalyzer
             ? null
             : new TClosure(
                 $matching->params,
-                $matching->return_type,
+                $matching->return_type === null
+                    ? null
+                    : FunctionCallReturnTypeFetcher::ignoreFalse(
+                        $statements_analyzer->codebase,
+                        $closure->callable_id,
+                        $matching->return_type,
+                    ),
                 $closure->purity,
                 callable_id: $closure->callable_id,
             );

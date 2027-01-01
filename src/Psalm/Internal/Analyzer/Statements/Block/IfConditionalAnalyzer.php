@@ -978,16 +978,13 @@ final class IfConditionalAnalyzer
         if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal
             || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Identical
         ) {
-            if ($stmt->left instanceof PhpParser\Node\Expr\ConstFetch
-                && $stmt->left->name->getParts() === ['true']
-            ) {
-                return self::getDefinitelyEvaluatedExpression($stmt->right, $after_if);
-            }
+            foreach ([[$stmt->left, $stmt->right], [$stmt->right, $stmt->left]] as [$operand, $compared]) {
+                if ($operand instanceof PhpParser\Node\Expr\ConstFetch && $operand->name->getParts() === ['true']) {
+                    $inner_stmt = self::getDefinitelyEvaluatedExpression($compared, $after_if);
 
-            if ($stmt->right instanceof PhpParser\Node\Expr\ConstFetch
-                && $stmt->right->name->getParts() === ['true']
-            ) {
-                return self::getDefinitelyEvaluatedExpression($stmt->left, $after_if);
+                    // without the comparison, the same operand would be analysed twice
+                    return $inner_stmt === $compared ? $stmt : $inner_stmt;
+                }
             }
         }
 
