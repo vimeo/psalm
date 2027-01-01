@@ -22,19 +22,23 @@ use function substr;
  * What the files running in the same scope as an included file read there: those including it, directly or not, and the
  * other files these include
  *
+ * A scope has the variables it reads, true for any, how many times it may run each file it includes (2 in a loop), and
+ * those it doesn't only include with `include_once` or `require_once`.
+ *
+ * @psalm-type Scope = array{
+ *     reads: array<string, true>|true,
+ *     includes: array<string, int>,
+ *     without_once: array<string, true>,
+ * }
  * @internal
  */
 final class IncluderReads
 {
     /**
      * The scopes of each file that other files may share: the one of its top-level code, then those of the
-     * function-likes including files. Each has the variables it reads, true for any, and how many times it may run each
-     * file it includes: 0 for `include_once`, 2 in a loop.
+     * function-likes including files
      *
-     * @var ?WeakMap<FileStorage, non-empty-list<array{
-     *     reads: array<string, true>|true,
-     *     includes: array<string, int>,
-     * }>>
+     * @var ?WeakMap<FileStorage, non-empty-list<Scope>>
      */
     private static ?WeakMap $scopes = null;
 
@@ -98,7 +102,8 @@ final class IncluderReads
                         $path_lc = strtolower($path);
 
                         if ($path_lc === $included_file_path_lc) {
-                            $is_included_without_once = $is_included_without_once || $path_runs > 0;
+                            $is_included_without_once = $is_included_without_once
+                                || isset($scope['without_once'][$path]);
                         } elseif (!isset(
                             $file_storage_provider->get($path)->required_file_paths[$included_file_path_lc],
                         )) {
@@ -134,17 +139,12 @@ final class IncluderReads
     }
 
     /**
-     * @return non-empty-list<array{reads: array<string, true>|true, includes: array<string, int>}>
+     * @return non-empty-list<Scope>
      */
     private static function getScopes(Codebase $codebase, FileStorage $file_storage): array
     {
         if (self::$scopes === null) {
-            /**
-             * @var WeakMap<FileStorage, non-empty-list<array{
-             *     reads: array<string, true>|true,
-             *     includes: array<string, int>,
-             * }>>
-             */
+            /** @var WeakMap<FileStorage, non-empty-list<Scope>> */
             self::$scopes = new WeakMap();
         }
 
@@ -152,19 +152,19 @@ final class IncluderReads
     }
 
     /**
-     * @return non-empty-list<array{reads: array<string, true>|true, includes: array<string, int>}>
+     * @return non-empty-list<Scope>
      */
     private static function findScopes(Codebase $codebase, FileStorage $file_storage): array
     {
         // it only declares functions and classes, which include no known file
         if ($file_storage->only_includes === [] && $file_storage->required_file_paths === []) {
-            return [['reads' => [], 'includes' => []]];
+            return [['reads' => [], 'includes' => [], 'without_once' => []]];
         }
 
         try {
             $stmts = $codebase->getStatementsForFile($file_storage->file_path);
         } catch (PhpParser\Error) {
-            return [['reads' => true, 'includes' => []]];
+            return [['reads' => true, 'includes' => [], 'without_once' => []]];
         }
 
         $node_finder = new NodeFinder();
@@ -203,7 +203,7 @@ final class IncluderReads
     /**
      * @param array<PhpParser\Node\Stmt> $stmts
      * @param array<int, true> $includes_in_loops by object id
-     * @return array{reads: array<string, true>|true, includes: array<string, int>}
+     * @return Scope
      */
     private static function getScope(
         Codebase $codebase,
@@ -214,6 +214,7 @@ final class IncluderReads
         $variables = ReadVariablesVisitor::collect($stmts, false);
         $reads = $variables->reads_every_variable ? true : $variables->read_variables;
         $includes = [];
+        $without_once = [];
 
         foreach ($variables->includes as $include) {
             $is_once = $include->type === Include_::TYPE_INCLUDE_ONCE || $include->type === Include_::TYPE_REQUIRE_ONCE;
@@ -232,14 +233,15 @@ final class IncluderReads
                     continue;
                 }
 
-                $includes[$file_path] = ($includes[$file_path] ?? 0) + match (true) {
-                    $is_once => 0,
-                    isset($includes_in_loops[spl_object_id($include)]) => 2,
-                    default => 1,
-                };
+                $includes[$file_path] = ($includes[$file_path] ?? 0)
+                    + (!$is_once && isset($includes_in_loops[spl_object_id($include)]) ? 2 : 1);
+
+                if (!$is_once) {
+                    $without_once[$file_path] = true;
+                }
             }
         }
 
-        return ['reads' => $reads, 'includes' => $includes];
+        return ['reads' => $reads, 'includes' => $includes, 'without_once' => $without_once];
     }
 }
