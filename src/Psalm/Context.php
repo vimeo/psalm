@@ -209,11 +209,11 @@ final class Context
     public array $foreach_keys = [];
 
     /**
-     * The variables that a foreach over an array of known items, which is not left early, assigns and its body does
-     * not: variable id => what each iteration gives it
+     * What the iterations of a foreach that is not left early surely give the variables it assigns, and its body does
+     * not: variable id => one type per item the iterated array surely has
      *
      * @internal
-     * @var array<string, non-empty-list<Union>>
+     * @var array<string, list<Union>>
      */
     public array $items_of_every_iteration = [];
 

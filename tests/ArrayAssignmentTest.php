@@ -3120,7 +3120,7 @@ final class ArrayAssignmentTest extends TestCase
                             $a[$k]["flags"] = array_merge($d["flags"], [3]);
                         }
 
-                        /** @psalm-check-type-exact $a = array{1: array{flags: non-empty-list<1|3>, options: array<never, never>}, 2: array{flags: non-empty-list<1|3>, options: array<never, never>}} */;
+                        /** @psalm-check-type-exact $a = array{1: array{flags: non-empty-list<1|3>, options: array<never, never>}, 2?: array{flags: list<1|3>, options: array<never, never>}} */;
                     }
 
                     $items = [];
@@ -5029,6 +5029,16 @@ final class ArrayAssignmentTest extends TestCase
                         }
                     }
 
+                    /** @return array{a: int, b: int, c?: int} */
+                    function optional(): array {
+                        return ["a" => 1, "b" => 2];
+                    }
+
+                    $optional = [];
+                    foreach (optional() as $k => $_) {
+                        $optional[$k] = 1;
+                    }
+
                     $values = [];
                     $names = [];
                     foreach (Suit::cases() as $suit) {
@@ -5040,6 +5050,7 @@ final class ArrayAssignmentTest extends TestCase
                     '$rows===' => 'array{a: 1, b: 1}',
                     '$destructured===' => 'array{a: 1|2, b: 1|2}',
                     '$nested===' => 'array{a: array{0: 1, 5: 1}, b: array{0: 1, 5: 1}}',
+                    '$optional===' => 'array{a: 1, b: 1, c?: 1}',
                     '$values===' => 'array{h: 1, s: 1}',
                     '$names===' => 'array{Hearts: 1, Spades: 1}',
                 ],

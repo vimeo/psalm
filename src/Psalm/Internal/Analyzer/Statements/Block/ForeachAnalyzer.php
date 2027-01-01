@@ -137,7 +137,6 @@ use function strtolower;
 use function substr;
 
 use const ARRAY_FILTER_USE_BOTH;
-use const ARRAY_FILTER_USE_KEY;
 
 /**
  * @internal
@@ -399,11 +398,7 @@ final class ForeachAnalyzer
             $foreach_context,
         );
 
-        $foreach_context->items_of_every_iteration = self::getItemsOfEveryIteration(
-            $statements_analyzer,
-            $stmt,
-            $foreach_context,
-        ) + $foreach_context->items_of_every_iteration;
+        self::trackItemsOfEveryIteration($statements_analyzer, $stmt, $foreach_context);
 
         $loop_scope = new LoopScope($foreach_context, $context);
         $loop_scope->body_start = ($stmt->keyVar ?? $stmt->valueVar)->getStartFilePos();
@@ -744,48 +739,40 @@ final class ForeachAnalyzer
     }
 
     /**
-     * The iterated array when it surely has each of the items its type lists, and no other
+     * Sets Context::$items_of_every_iteration for the variables the loop assigns
      */
-    private static function getArrayOfKnownItems(
-        StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Stmt\Foreach_ $stmt,
-    ): ?TKeyedArray {
-        $iterator_type = $statements_analyzer->node_data->getType($stmt->expr);
-        $array = $iterator_type?->isSingleAtomic() ? $iterator_type->getSingleAtomic() : null;
-
-        return $array instanceof TKeyedArray
-            && $array->fallback_params === null
-            && !array_any($array->properties, static fn(Union $property): bool => $property->possibly_undefined)
-                ? $array
-                : null;
-    }
-
-    /**
-     * @return array<string, non-empty-list<Union>> see Context::$items_of_every_iteration
-     */
-    private static function getItemsOfEveryIteration(
+    private static function trackItemsOfEveryIteration(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Stmt\Foreach_ $stmt,
         Context $foreach_context,
-    ): array {
-        $array = self::getArrayOfKnownItems($statements_analyzer, $stmt);
+    ): void {
+        $iterator_type = $statements_analyzer->node_data->getType($stmt->expr);
+        $array = $iterator_type?->isSingleAtomic() ? $iterator_type->getSingleAtomic() : null;
 
-        if ($array === null) {
-            return [];
+        if (!$array instanceof TKeyedArray) {
+            return;
+        }
+
+        $properties = array_filter(
+            $array->properties,
+            static fn(Union $property): bool => !$property->possibly_undefined,
+        );
+
+        if ($properties === []) {
+            return;
         }
 
         // a reference to the item may change it
-        $items = $stmt->byRef ? [] : self::getItemsOfTargets($stmt->valueVar, array_values($array->properties));
+        $items = $stmt->byRef ? [] : self::getItemsOfTargets($stmt->valueVar, array_values($properties));
         $key_var_id = self::getPlainVarId($stmt->keyVar);
 
         if ($key_var_id !== null) {
-            $items[$key_var_id] = [];
-
-            foreach ($array->properties as $key => $_) {
-                $items[$key_var_id][] = is_int($key)
+            $items[$key_var_id] = array_map(
+                static fn(int|string $key): Union => is_int($key)
                     ? Type::getInt(false, $key)
-                    : new Union([Type::getAtomicStringFromLiteral($key)]);
-            }
+                    : new Union([Type::getAtomicStringFromLiteral($key)]),
+                array_keys($properties),
+            );
         }
 
         if ($items === []
@@ -802,7 +789,7 @@ final class ForeachAnalyzer
             ) !== []
             || (new NodeFinder())->findFirst($stmt->stmts, ExpressionIdentifier::mayWriteAnyVariable(...)) !== null
         ) {
-            return [];
+            return;
         }
 
         $written_var_ids = FormulaGenerator::getRootVarIds(
@@ -810,22 +797,23 @@ final class ForeachAnalyzer
             $statements_analyzer->getFQCLN(),
         );
 
-        return array_filter(
-            $items,
-            static fn(string $var_id): bool => !isset($written_var_ids[$var_id])
+        foreach ($items as $var_id => $items_of_var) {
+            if (!isset($written_var_ids[$var_id])
                 && !$statements_analyzer->isCapturedByReference($var_id)
                 && !isset($foreach_context->references_in_scope[$var_id])
                 && !isset($foreach_context->references_to_external_scope[$var_id])
-                && ($foreach_context->referenced_counts[$var_id] ?? 0) === 0,
-            ARRAY_FILTER_USE_KEY,
-        );
+                && ($foreach_context->referenced_counts[$var_id] ?? 0) === 0
+            ) {
+                $foreach_context->items_of_every_iteration[$var_id] = $items_of_var;
+            }
+        }
     }
 
     /**
      * What the variables of a target take from each of the items
      *
      * @param list<Union> $items
-     * @return array<string, non-empty-list<Union>>
+     * @return array<string, list<Union>>
      * @psalm-capabilities read-props
      */
     private static function getItemsOfTargets(PhpParser\Node\Expr $target, array $items): array
@@ -869,11 +857,11 @@ final class ForeachAnalyzer
     }
 
     /**
-     * What each of the items holds under the key, empty when one may not have it
+     * What the items that surely have the key hold under it
      *
      * @param list<Union> $items
      * @return list<Union>
-     * @psalm-capabilities read-props
+     * @psalm-pure
      */
     public static function getItemsAt(array $items, int|string $key): array
     {
@@ -883,11 +871,9 @@ final class ForeachAnalyzer
             $array = $item->isSingleAtomic() ? $item->getSingleAtomic() : null;
             $item_at_key = $array instanceof TKeyedArray ? $array->properties[$key] ?? null : null;
 
-            if ($item_at_key === null || $item_at_key->possibly_undefined) {
-                return [];
+            if ($item_at_key !== null && !$item_at_key->possibly_undefined) {
+                $items_at_key[] = $item_at_key;
             }
-
-            $items_at_key[] = $item_at_key;
         }
 
         return $items_at_key;
@@ -904,9 +890,21 @@ final class ForeachAnalyzer
         Context $inner_loop_context,
         LoopScope $loop_scope,
     ): void {
-        $array = self::getArrayOfKnownItems($statements_analyzer, $stmt);
+        $iterator_type = $statements_analyzer->node_data->getType($stmt->expr);
 
-        if ($array === null || in_array(ScopeAnalyzer::ACTION_BREAK, $loop_scope->final_actions, true)) {
+        if ($iterator_type === null
+            || !$iterator_type->isSingleAtomic()
+            || in_array(ScopeAnalyzer::ACTION_BREAK, $loop_scope->final_actions, true)
+        ) {
+            return;
+        }
+
+        $array = $iterator_type->getSingleAtomic();
+
+        if (!$array instanceof TKeyedArray
+            || $array->fallback_params !== null
+            || array_any($array->properties, static fn(Union $property): bool => $property->possibly_undefined)
+        ) {
             return;
         }
 

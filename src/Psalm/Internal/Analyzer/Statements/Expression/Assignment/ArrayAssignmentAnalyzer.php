@@ -84,6 +84,7 @@ use Psalm\Type\Union;
 use function array_all;
 use function array_any;
 use function array_fill;
+use function array_fill_keys;
 use function array_filter;
 use function array_key_last;
 use function array_keys;
@@ -327,7 +328,7 @@ final class ArrayAssignmentAnalyzer
                 $current_type,
                 $key_values,
                 $write_below,
-                self::isEachOfTheKeys($context, $current_dim, $key_values),
+                self::getKeysOfEveryLoop($context, $current_dim, $key_values),
             );
         } else {
             $new_child_type = self::updateTypeAtAnOffsetThatIsNoLiteral(
@@ -1583,7 +1584,7 @@ final class ArrayAssignmentAnalyzer
         Union $written_type,
         bool $has_several_keys,
         ?Union $rest_type,
-        bool $writes_each_key,
+        bool $is_written_by_the_loop,
         bool $is_list = false,
         bool $writes_each_rest_key = false,
     ): Union {
@@ -1593,7 +1594,7 @@ final class ArrayAssignmentAnalyzer
 
         if ($item_type->possibly_undefined && !$item_type->isNever()) {
             // a loop over the keys writes each of them, a list is one only with the items before
-            return $writes_each_key && !$is_list
+            return $is_written_by_the_loop && !$is_list
                 ? $written_type
                 : Type::combineUnionTypes($item_type, $written_type, $codebase)->setPossiblyUndefined(true);
         }
@@ -1803,53 +1804,55 @@ final class ArrayAssignmentAnalyzer
     }
 
     /**
-     * Whether the iterations of a loop around the write give the dim each of the keys: the dim is a variable a foreach
-     * over known items assigns (see Context::$items_of_every_iteration), or an item or enum value it holds
+     * Which of the keys the iterations of a foreach around the write surely give the dim: a variable the loop assigns
+     * (see Context::$items_of_every_iteration), an item of it, or the value or name of the enum case it holds
      *
      * @param list<TLiteralInt|TLiteralString> $key_values
+     * @return array<int|string, true>
      * @psalm-capabilities read-props
      */
-    private static function isEachOfTheKeys(Context $context, ?PhpParser\Node\Expr $dim, array $key_values): bool
+    private static function getKeysOfEveryLoop(Context $context, ?PhpParser\Node\Expr $dim, array $key_values): array
     {
         if ($dim === null || count($key_values) < 2 || $context->items_of_every_iteration === []) {
-            return false;
+            return [];
         }
 
-        if ($dim instanceof PhpParser\Node\Expr\PropertyFetch
+        $property_name = $dim instanceof PhpParser\Node\Expr\PropertyFetch
             && $dim->name instanceof PhpParser\Node\Identifier
-            && ($dim->name->name === 'value' || $dim->name->name === 'name')
-        ) {
-            $cases = self::getItemsOfEveryIteration($context, $dim->var);
-
-            // each case of an enum has a value and a name of its own
-            return count($key_values) <= count($cases)
-                && array_all(
-                    $cases,
-                    static fn(Union $case): bool => $case->isSingleAtomic()
-                        && $case->getSingleAtomic() instanceof TEnumCase,
-                );
-        }
-
+                ? $dim->name->name
+                : null;
         $keys = [];
 
-        foreach (self::getItemsOfEveryIteration($context, $dim) as $item) {
-            $literal = $item->isSingleAtomic() ? $item->getSingleAtomic() : null;
+        foreach (self::getItemsOfEveryIteration(
+            $context,
+            $dim instanceof PhpParser\Node\Expr\PropertyFetch ? $dim->var : $dim,
+        ) as $item) {
+            $atomic = $item->isSingleAtomic() ? $item->getSingleAtomic() : null;
 
-            if (!$literal instanceof TLiteralInt && !$literal instanceof TLiteralString) {
-                return false;
+            if ($property_name !== null) {
+                if ($atomic instanceof TEnumCase) {
+                    $keys[$atomic->case_name] = true;
+                }
+            } elseif ($atomic instanceof TLiteralInt || $atomic instanceof TLiteralString) {
+                $keys[$atomic->value] = true;
             }
-
-            $keys[$literal->value] = true;
         }
 
-        return array_all(
-            $key_values,
-            static fn(TLiteralInt|TLiteralString $key_value): bool => isset($keys[$key_value->value]),
-        );
+        if ($property_name !== 'value') {
+            return $keys;
+        }
+
+        // each case of an enum has a value of its own
+        return count($keys) >= count($key_values)
+            ? array_fill_keys(
+                array_map(static fn(TLiteralInt|TLiteralString $key): int|string => $key->value, $key_values),
+                true,
+            )
+            : [];
     }
 
     /**
-     * What the expression is in each iteration of a foreach over known items, empty when that is not known
+     * What the iterations of a foreach surely give the expression
      *
      * @return list<Union>
      * @psalm-capabilities read-props
@@ -1876,7 +1879,7 @@ final class ArrayAssignmentAnalyzer
      * @param non-empty-list<TLiteralInt|TLiteralString> $key_values
      * @param (Closure(Union): ?Union)|null $write_below the write below the keys of a nested write, which gives
      *     what $current_type is for the item of one key
-     * @param bool $writes_each_key whether the iterations of a loop write each of the keys
+     * @param array<int|string, true> $keys_of_every_loop see getKeysOfEveryLoop()
      */
     private static function updateTypeWithKeyValues(
         Codebase $codebase,
@@ -1884,7 +1887,7 @@ final class ArrayAssignmentAnalyzer
         Union $current_type,
         array $key_values,
         ?Closure $write_below = null,
-        bool $writes_each_key = false,
+        array $keys_of_every_loop = [],
         bool $item_may_be_missing = false,
     ): Union {
         foreach ($key_values as $key_value) {
@@ -1929,7 +1932,7 @@ final class ArrayAssignmentAnalyzer
                     $current_type,
                     $key_values,
                     $write_below,
-                    $writes_each_key,
+                    $keys_of_every_loop,
                 ));
                 $has_matching_objectlike_property = true;
             } elseif ($type instanceof TKeyedArray && $type->disjoint_shapes !== null) {
@@ -1939,7 +1942,7 @@ final class ArrayAssignmentAnalyzer
                     $current_type,
                     $key_values,
                     $has_several_keys,
-                    $writes_each_key,
+                    $keys_of_every_loop,
                 ) as $written_type) {
                     $types[$written_type->getKey()] = $written_type;
                 }
@@ -1948,6 +1951,8 @@ final class ArrayAssignmentAnalyzer
                 continue;
             } elseif ($type instanceof TKeyedArray) {
                 $properties = $type->properties;
+                $previous_write = null;
+                $item_after_write = $current_type;
                 foreach ($key_values as $key_value) {
                     if (isset($properties[$key_value->value])) {
                         $has_matching_objectlike_property = true;
@@ -1957,24 +1962,37 @@ final class ArrayAssignmentAnalyzer
                             $type = $type->setIsCallable(false);
                         }
 
-                        $properties[$key_value->value] = self::writeItemUnderOneOfTheKeys(
-                            $codebase,
-                            $properties[$key_value->value],
-                            ($write_below && $has_several_keys
-                                // a key the shape lacks holds an item of its rest, if any
-                                ? $write_below(
-                                    $properties[$key_value->value]->isNever() && $type->fallback_params !== null
-                                        ? $type->fallback_params[1]
-                                        : $properties[$key_value->value]->setPossiblyUndefined(false),
-                                )
-                                : null) ?? $current_type,
-                            $has_several_keys,
-                            $type->fallback_params[1] ?? null,
-                            $writes_each_key,
-                            $type->is_list,
-                            // a loop over the keys writes each of them, and the rest takes back a key a pass added
-                            $writes_each_key && !$type->is_list && $type->fallback_params !== null,
-                        );
+                        $item_type = $properties[$key_value->value];
+                        $written_type = ($write_below && $has_several_keys
+                            // a key the shape lacks holds an item of its rest, if any
+                            ? $write_below(
+                                $item_type->isNever() && $type->fallback_params !== null
+                                    ? $type->fallback_params[1]
+                                    : $item_type->setPossiblyUndefined(false),
+                            )
+                            : null) ?? $current_type;
+                        $is_key_of_every_loop = isset($keys_of_every_loop[$key_value->value]);
+                        // the keys of an earlier write often hold the same type: they share the new one too
+                        if ($previous_write === null
+                            || $previous_write[1] !== $written_type
+                            || $previous_write[2] !== $is_key_of_every_loop
+                            || !$previous_write[0]->equals($item_type)
+                        ) {
+                            $previous_write = [$item_type, $written_type, $is_key_of_every_loop];
+                            $item_after_write = self::writeItemUnderOneOfTheKeys(
+                                $codebase,
+                                $item_type,
+                                $written_type,
+                                $has_several_keys,
+                                $type->fallback_params[1] ?? null,
+                                $is_key_of_every_loop,
+                                $type->is_list,
+                                // a loop over the keys writes each of them, and the rest takes back a key a pass added
+                                $is_key_of_every_loop && !$type->is_list && $type->fallback_params !== null,
+                            );
+                        }
+
+                        $properties[$key_value->value] = $item_after_write;
                     }
                 }
 
@@ -1989,7 +2007,7 @@ final class ArrayAssignmentAnalyzer
                                 : null) ?? $current_type,
                             true,
                             $type->fallback_params[1] ?? null,
-                            $writes_each_key,
+                            isset($keys_of_every_loop[$key_value->value]),
                         );
                         $leaves_a_gap = $leaves_a_gap || (is_int($key_value->value)
                             && $key_value->value > 0
@@ -2138,6 +2156,7 @@ final class ArrayAssignmentAnalyzer
      * Each shape, sealed, gets the item under the key, whether it has the key or not
      *
      * @param non-empty-list<TLiteralInt|TLiteralString> $key_values
+     * @param array<int|string, true> $keys_of_every_loop see getKeysOfEveryLoop()
      * @return non-empty-array<Atomic>
      */
     private static function writeToDisjointShapes(
@@ -2146,7 +2165,7 @@ final class ArrayAssignmentAnalyzer
         Union $current_type,
         array $key_values,
         bool $has_several_keys,
-        bool $writes_each_key,
+        array $keys_of_every_loop,
     ): array {
         if (!$has_several_keys) {
             $written_type = TypeCombiner::writeItemOfEachShape(
@@ -2171,7 +2190,7 @@ final class ArrayAssignmentAnalyzer
                     $current_type,
                     $has_several_keys,
                     null,
-                    $writes_each_key,
+                    isset($keys_of_every_loop[$key_value->value]),
                 );
             }
             $written_shape = $shape->setProperties($properties);
@@ -4019,7 +4038,7 @@ final class ArrayAssignmentAnalyzer
                 $current_type,
                 $key_values,
                 $write_below,
-                self::isEachOfTheKeys($context, $current_dim, $key_values),
+                self::getKeysOfEveryLoop($context, $current_dim, $key_values),
                 $item_may_be_missing,
             );
         }
