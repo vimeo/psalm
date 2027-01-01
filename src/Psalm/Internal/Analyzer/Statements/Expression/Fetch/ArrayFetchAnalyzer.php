@@ -152,6 +152,12 @@ use function strtolower;
 final class ArrayFetchAnalyzer
 {
     /**
+     * Set on the method calls an item of an object is read or written with: what they do to the items is what the
+     * read or the write does
+     */
+    public const OFFSET_CALL_ATTRIBUTE = 'psalmOffsetCall';
+
+    /**
      * What a message names as the array: the variable, an item by its offsets or, as an expression with no
      * variable id, its constant, else a placeholder
      */
@@ -3640,6 +3646,7 @@ final class ArrayFetchAnalyzer
             $stmt->var,
             new VirtualIdentifier($method_name, $stmt->var->getAttributes()),
             [new VirtualArg($dim)],
+            [self::OFFSET_CALL_ATTRIBUTE => true],
         );
 
         self::analyzeOffsetCall($statements_analyzer, $call, $context, $real_method_call, $non_virtual_args);
@@ -3861,6 +3868,7 @@ final class ArrayFetchAnalyzer
                             : [ArgumentAnalyzer::NOT_PASSED => true],
                     ),
                 ],
+                [self::OFFSET_CALL_ATTRIBUTE => true],
             );
 
             self::analyzeOffsetCall(

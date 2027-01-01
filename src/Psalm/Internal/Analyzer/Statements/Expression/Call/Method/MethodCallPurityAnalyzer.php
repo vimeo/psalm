@@ -20,6 +20,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\NoDiscardAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ParamPropertyMutationResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ObjectHandOffAnalyzer;
@@ -1117,17 +1118,14 @@ final class MethodCallPurityAnalyzer
     }
 
     /**
-     * The receiver whose items a call may change, null for the offsetGet() or offsetSet() Psalm calls for `$a[...]`:
-     * the analysis of the offset access itself tells what happens to the items
+     * The receiver whose items a call may change, null for the calls Psalm makes for `$a[...]`: the analysis of the
+     * offset access itself tells what happens to the items
      *
-     * @psalm-capabilities read-props
+     * @psalm-pure
      */
     private static function getItemsReceiverId(PhpParser\Node\Expr\MethodCall $stmt, ?string $lhs_var_id): ?string
     {
-        return $stmt->name instanceof VirtualIdentifier
-            && str_starts_with(strtolower($stmt->name->name), 'offset')
-            ? null
-            : $lhs_var_id;
+        return $stmt->getAttribute(ArrayFetchAnalyzer::OFFSET_CALL_ATTRIBUTE) === true ? null : $lhs_var_id;
     }
 
     /**
