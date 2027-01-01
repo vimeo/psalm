@@ -1298,15 +1298,9 @@ class Reconciler
                 // A set property of a DOM item also shows that the offset exists.
                 $can_remember_object_offset = true;
 
-                foreach ($new_types as $new_key => $_) {
-                    if (str_starts_with($new_key, $key . '[')
-                        || str_starts_with($new_key, $key . '->')
-                        || str_starts_with($new_key, $key . '::$')
-                    ) {
-                        $can_remember_object_offset = $has_only_dom_object_offsets
-                            && self::isAssertedSet($key, $old_new_types);
-                        break;
-                    }
+                if (self::isOnTheWayToAnAssertedOffset($key, $new_types, true)) {
+                    $can_remember_object_offset = $has_only_dom_object_offsets
+                        && self::isAssertedSet($key, $old_new_types);
                 }
 
                 // a check of the value of an offset isset() leaves untracked narrows what a read of it gives, as it
@@ -1633,15 +1627,21 @@ class Reconciler
     }
 
     /**
-     * Whether an assertion is about an offset of what the key holds
+     * Whether an assertion is about an offset of what the key holds, or with $or_property, about a property of it
      *
      * @param array<string, mixed> $new_types
      * @psalm-pure
      */
-    private static function isOnTheWayToAnAssertedOffset(string $key, array $new_types): bool
-    {
+    private static function isOnTheWayToAnAssertedOffset(
+        string $key,
+        array $new_types,
+        bool $or_property = false,
+    ): bool {
         foreach ($new_types as $new_key => $_) {
-            if (str_starts_with($new_key, $key . '[')) {
+            if (str_starts_with($new_key, $key . '[')
+                || ($or_property
+                    && (str_starts_with($new_key, $key . '->') || str_starts_with($new_key, $key . '::$')))
+            ) {
                 return true;
             }
         }
