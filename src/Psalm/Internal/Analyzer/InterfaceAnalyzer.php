@@ -335,7 +335,9 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
         $codebase = $this->getCodebase();
         $type = $property_storage->type;
         $location = $property_storage->type_location;
-        $suppressed_issues = $property_storage->suppressed_issues + $class_storage->suppressed_issues;
+        $suppressed_issues = $property_storage->suppressed_issues
+            + $class_storage->suppressed_issues
+            + $this->getSuppressedIssues();
 
         if ($type === null || $location === null) {
             return;

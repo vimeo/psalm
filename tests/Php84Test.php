@@ -1559,4 +1559,23 @@ final class Php84Test extends TestCase
 
         $this->analyzeFile('somefile.php', new Context());
     }
+
+    public function testInterfacePropertyDocblockIssuesHonourStatementSuppression(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.4', 'tests');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @psalm-suppress MismatchingDocblockPropertyType */
+                if (rand(0, 1) === 1) {
+                    interface I {
+                        /** @var string */
+                        public int $a { get; }
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
 }
