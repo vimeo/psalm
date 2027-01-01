@@ -1330,12 +1330,13 @@ final class ArrayFetchAnalyzer
                 if ($in_assignment) {
                     if ($replacement_type) {
                         // the write makes an array of the null, which has the keys of an array
-                        $invalid_offset_types = self::getUncastableOffsetTypes($offset_type);
+                        $key_type = self::replaceTemplatesWithBounds($offset_type);
+                        $invalid_offset_types = self::getUncastableOffsetTypes($key_type);
 
                         if ($invalid_offset_types !== []) {
                             $expected_offset_types[] = 'array-key';
 
-                            if (count($invalid_offset_types) < count($offset_type->getAtomicTypes())) {
+                            if (count($invalid_offset_types) < count($key_type->getAtomicTypes())) {
                                 $has_valid_expected_offset = true;
                             }
                         }
@@ -1501,6 +1502,11 @@ final class ArrayFetchAnalyzer
                 }
 
                 $has_array_access = true;
+
+                // offsetSet() may take a key that the other types don't
+                if ($in_assignment && $type->hasArrayAccessInterface($codebase)) {
+                    $has_valid_expected_offset = true;
+                }
 
                 // the object may have the item that the arrays before it lack
                 if (!$in_assignment
@@ -3346,7 +3352,7 @@ final class ArrayFetchAnalyzer
      *
      * @psalm-pure
      */
-    private static function replaceTemplatesWithBounds(Union $type): Union
+    public static function replaceTemplatesWithBounds(Union $type): Union
     {
         if (!array_any($type->getAtomicTypes(), static fn(Atomic $atomic): bool => $atomic instanceof TTemplateParam)) {
             return $type;
