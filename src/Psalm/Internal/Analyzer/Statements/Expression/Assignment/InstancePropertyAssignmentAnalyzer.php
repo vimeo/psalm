@@ -155,6 +155,16 @@ final class InstancePropertyAssignmentAnalyzer
             $context->forgetNarrowedShapeProperty($assigned_var_id);
             $context->forgetPropertiesAliasedBy($assigned_var_id);
 
+            // before the shape of the object changes: it tells which objects may be the same
+            self::addAssignedTypeToPossibleAliases(
+                $statements_analyzer,
+                $context,
+                $assigned_var_id,
+                $assignment_value,
+                $context->vars_in_scope[$assigned_var_id] ?? $assignment_value_type,
+                $direct_assignment,
+            );
+
             // an object shape of the object records the property as written
             $lhs_var_id = ExpressionIdentifier::getExtendedVarId($stmt->var, $context->self, $statements_analyzer);
 
@@ -172,15 +182,6 @@ final class InstancePropertyAssignmentAnalyzer
                 );
                 CallAnalyzer::updateEnclosingCreationShapes($codebase, $context, $lhs_var_id);
             }
-
-            self::addAssignedTypeToPossibleAliases(
-                $statements_analyzer,
-                $context,
-                $assigned_var_id,
-                $assignment_value,
-                $context->vars_in_scope[$assigned_var_id] ?? $assignment_value_type,
-                $direct_assignment,
-            );
         }
 
         self::checkAssignmentToNamedProperty(
@@ -914,6 +915,17 @@ final class InstancePropertyAssignmentAnalyzer
                     $added_type,
                     $declared_type,
                 );
+
+                // the object shape of the other object records what the property may now hold
+                if (isset($context->vars_in_scope[$object_id])) {
+                    $context->vars_in_scope[$object_id] = CallAnalyzer::replacePropertyInCreationShape(
+                        $codebase,
+                        $context->vars_in_scope[$object_id],
+                        substr($alias_id, strlen($object_id) + 2),
+                        $context->vars_in_scope[$alias_id] ?? null,
+                    );
+                    CallAnalyzer::updateEnclosingCreationShapes($codebase, $context, $object_id);
+                }
             }
         }
     }
@@ -2844,11 +2856,7 @@ final class InstancePropertyAssignmentAnalyzer
         foreach ($object_type->getAtomicTypes() as $atomic) {
             if ($atomic instanceof TObjectWithProperties
                 && !isset($atomic->properties[$prop_name])
-                && array_any(
-                    $atomic->getIntersectionTypes(),
-                    static fn(Atomic $type): bool => $type instanceof TNamedObject
-                        && strtolower($type->value) === 'stdclass',
-                )
+                && self::isShapeOfAStdClass($atomic)
             ) {
                 $properties = $atomic->properties;
                 $properties[$prop_name] = $assigned_type;
@@ -2870,6 +2878,17 @@ final class InstancePropertyAssignmentAnalyzer
         }
 
         return $changed ? $object_type->setTypes($atomic_types) : $object_type;
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private static function isShapeOfAStdClass(TObjectWithProperties $shape): bool
+    {
+        return array_any(
+            $shape->getIntersectionTypes(),
+            static fn(Atomic $type): bool => $type instanceof TNamedObject && strtolower($type->value) === 'stdclass',
+        );
     }
 
     /**
@@ -2896,11 +2915,7 @@ final class InstancePropertyAssignmentAnalyzer
                 || ($lhs_type_part instanceof TObjectWithProperties
                     && (isset($lhs_type_part->properties[$prop_name])
                         // a shape of `(object) [...]` describes a stdClass, which holds any property as assigned
-                        || array_any(
-                            $lhs_type_part->getIntersectionTypes(),
-                            static fn(Atomic $type): bool => $type instanceof TNamedObject
-                                && strtolower($type->value) === 'stdclass',
-                        )))
+                        || self::isShapeOfAStdClass($lhs_type_part)))
             ) {
                 $context->vars_in_scope[$var_id] = $assignment_value_type;
             } else {

@@ -759,10 +759,7 @@ abstract class CallAnalyzer
                 $context->forgetMethodResultsDependingOn($property_id);
 
                 if (isset($context->vars_in_scope[$var_id])) {
-                    $context->vars_in_scope[$var_id] = self::unsealCreationShape(
-                        $statements_analyzer->codebase,
-                        $context->vars_in_scope[$var_id],
-                    );
+                    $context->vars_in_scope[$var_id] = self::unsealCreationShape($context->vars_in_scope[$var_id]);
                     self::updateEnclosingCreationShapes($statements_analyzer->codebase, $context, $var_id);
                 }
 
@@ -798,11 +795,7 @@ abstract class CallAnalyzer
                 $written_name = explode('->', $name, 2)[0];
                 $context->vars_in_scope[$var_id] = self::replacePropertyInCreationShape(
                     $statements_analyzer->codebase,
-                    self::unsealCreationShape(
-                        $statements_analyzer->codebase,
-                        $context->vars_in_scope[$var_id],
-                        $written_name,
-                    ),
+                    self::unsealCreationShape($context->vars_in_scope[$var_id], $written_name),
                     $written_name,
                 );
                 self::updateEnclosingCreationShapes($statements_analyzer->codebase, $context, $var_id);
@@ -836,11 +829,7 @@ abstract class CallAnalyzer
         foreach ($object_type->getAtomicTypes() as $atomic) {
             if ($atomic instanceof TObjectWithProperties && isset($atomic->properties[$name])) {
                 if (self::mayBeUnset($atomic->properties[$name], $written_type)
-                    || array_any(
-                        $atomic->getIntersectionTypes(),
-                        static fn(Atomic $intersection_type): bool => $intersection_type instanceof TNamedObject
-                            && $codebase->classlikes->isUniversalObjectCrate($intersection_type->value, $name),
-                    )
+                    || self::isCreationShape($codebase, $atomic, $name)
                 ) {
                     $properties = $atomic->properties;
                     $properties[$name] = $written_type ?? Type::getMixed();
@@ -872,12 +861,12 @@ abstract class CallAnalyzer
     }
 
     /**
-     * The type with the shapes of objects of a class that takes any property no longer sealed when they don't hold
-     * $name: a write Psalm doesn't see added it (or any property, when $name is null)
+     * The type with the sealed shapes (of objects of a class that takes any property) no longer sealed when they don't
+     * hold $name: a write Psalm doesn't see added it (or any property, when $name is null)
      *
      * @psalm-mutation-free
      */
-    public static function unsealCreationShape(Codebase $codebase, Union $object_type, ?string $name = null): Union
+    public static function unsealCreationShape(Union $object_type, ?string $name = null): Union
     {
         $atomic_types = [];
         $changed = false;
@@ -886,7 +875,6 @@ abstract class CallAnalyzer
             if ($atomic instanceof TObjectWithProperties
                 && $atomic->is_sealed
                 && ($name === null || !isset($atomic->properties[$name]))
-                && self::isCreationShape($codebase, $atomic, $name)
             ) {
                 $atomic = $atomic->setSealed(false);
                 $changed = true;

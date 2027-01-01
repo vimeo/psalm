@@ -5084,6 +5084,18 @@ final class ArgTest extends TestCase
                     takesObject($o);',
                 'error_message' => 'ArgumentTypeCoercion',
             ],
+            'propertyOfAStdClassOverwrittenThroughAnAliasMayHoldEitherValue' => [
+                'code' => '<?php
+                    /** @param object{foo: int} $_o */
+                    function takesObject(object $_o): void {}
+
+                    $o = new stdClass();
+                    $alias = $o;
+                    $o->foo = 1;
+                    $alias->foo = "a";
+                    takesObject($o);',
+                'error_message' => "ArgumentTypeCoercion - src" . DIRECTORY_SEPARATOR . "somefile.php:9:33 - Argument 1 of takesObject expects object{foo:int}, but parent type object{foo:'a'|1}&stdClass provided",
+            ],
             'cloneOfAStdClassMayHoldOtherProperties' => [
                 'code' => '<?php
                     /** @param object{foo: string, bar: int} $_o */
@@ -5160,6 +5172,34 @@ final class ArgTest extends TestCase
                     $o->foo = 1;
                     takesObject($o);',
                 'error_message' => 'InvalidArgument',
+            ],
+            'stdClassWithAnAssignedPropertyIsNotAnObjectOfAnotherClass' => [
+                'code' => '<?php
+                    final class Snoopy {}
+                    function takesSnoopy(Snoopy $_s): void {}
+
+                    $o = new stdClass();
+                    $o->status = 1;
+                    takesSnoopy($o);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'castObjectIsNotAnObjectOfAnotherClass' => [
+                'code' => '<?php
+                    final class Snoopy {}
+                    function takesSnoopy(Snoopy $_s): void {}
+
+                    takesSnoopy((object) ["status" => 1]);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'stdClassWithAnAssignedPropertyMayBeOfASubclass' => [
+                'code' => '<?php
+                    class Child extends stdClass {}
+                    function takesChild(Child $_c): void {}
+
+                    $o = new stdClass();
+                    $o->status = 1;
+                    takesChild($o);',
+                'error_message' => 'ArgumentTypeCoercion',
             ],
             'objectRedundantCast' => [
                 'code' => '<?php

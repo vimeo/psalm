@@ -546,7 +546,9 @@ final class TypeCombiner
 
         if ($combination->named_object_types !== null) {
             foreach ($combination->value_types as $key => $atomic_type) {
-                if ($atomic_type instanceof TEnumCase && isset($combination->named_object_types[$atomic_type->value])) {
+                if (($atomic_type instanceof TEnumCase && isset($combination->named_object_types[$atomic_type->value]))
+                    || self::isShapeOfANamedObjectOf($combination->named_object_types, $atomic_type)
+                ) {
                     unset($combination->value_types[$key]);
                 }
             }
@@ -1120,6 +1122,32 @@ final class TypeCombiner
                 => $extra_type->getId() === $extra_types_2[$key]->getId(),
             ARRAY_FILTER_USE_BOTH,
         );
+    }
+
+    /**
+     * Whether the type is an object shape of a class the combination holds, with nothing else: `Foo|object{a: int}&Foo`
+     * is `Foo`
+     *
+     * @param array<string, TNamedObject> $named_object_types
+     * @psalm-pure
+     */
+    private static function isShapeOfANamedObjectOf(array $named_object_types, Atomic $type): bool
+    {
+        if (!$type instanceof TObjectWithProperties) {
+            return false;
+        }
+
+        foreach ($type->extra_types as $extra_type) {
+            if ($extra_type::class === TNamedObject::class
+                && ($named_object = $named_object_types[$extra_type->value] ?? null) !== null
+                && $named_object::class === TNamedObject::class
+                && !$named_object->extra_types
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
