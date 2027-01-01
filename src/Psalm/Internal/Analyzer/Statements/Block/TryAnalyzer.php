@@ -978,6 +978,7 @@ final class TryAnalyzer
 
             if ($codebase->classOrInterfaceExists($fq_catch_class, null, $context)
                 && !TypeExpander::isOrExtends($codebase, $fq_catch_class, 'Throwable')
+                && !$codebase->classlikes->hasUnknownParent($fq_catch_class)
             ) {
                 IssueBuffer::maybeAdd(
                     new InvalidCatch(

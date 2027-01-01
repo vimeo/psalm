@@ -107,6 +107,8 @@ use Psalm\Node\Expr\BinaryOp\VirtualShiftRight;
 use Psalm\Node\Expr\VirtualArrayDimFetch;
 use Psalm\Node\Expr\VirtualAssign;
 use Psalm\Node\Expr\VirtualVariable;
+use Psalm\Node\Scalar\VirtualInt;
+use Psalm\Node\Scalar\VirtualString;
 use Psalm\Storage\Assertion\Falsy;
 use Psalm\Storage\Assertion\IsNotType;
 use Psalm\Storage\Assertion\IsType;
@@ -2011,17 +2013,64 @@ final class AssignmentAnalyzer
         $type = $type->setParentNodes($new_parent_nodes, false);
     }
 
+    /**
+     * Whether what is in scope tells that the expression is an array: itself, or the array it is an item of when that
+     * array holds no object
+     */
+    private static function isKnownArray(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+        Context $context,
+    ): bool {
+        $is_item = false;
+
+        while (true) {
+            $var_id = ExpressionIdentifier::getExtendedVarId(
+                $expr,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+            $type = $var_id === null ? null : $context->vars_in_scope[$var_id] ?? null;
+
+            if ($type !== null) {
+                return $type->initialized
+                    && $type->isArray()
+                    && (!$is_item || !$type->canContainObjectType($statements_analyzer->getCodebase()));
+            }
+
+            if (!$expr instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+                return false;
+            }
+
+            $expr = $expr->var;
+            $is_item = true;
+        }
+    }
+
     public static function analyzeAssignmentOperation(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\AssignOp $stmt,
         Context $context,
     ): bool {
+        $left = $stmt->var;
+
+        // `$list[] .= $value` reads no item of an array: the operation takes null, which counts as an empty string or
+        // as 0. An object would be read with offsetGet(null)
+        if ($left instanceof PhpParser\Node\Expr\ArrayDimFetch
+            && $left->dim === null
+            && self::isKnownArray($statements_analyzer, $left->var, $context)
+        ) {
+            $left = $stmt instanceof PhpParser\Node\Expr\AssignOp\Concat
+                ? new VirtualString('', $left->getAttributes())
+                : new VirtualInt(0, [ArithmeticOpAnalyzer::NULL_AS_ZERO => true] + $left->getAttributes());
+        }
+
         if ($stmt instanceof PhpParser\Node\Expr\AssignOp\BitwiseAnd) {
-            $operation = new VirtualBitwiseAnd($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualBitwiseAnd($left, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\BitwiseOr) {
-            $operation = new VirtualBitwiseOr($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualBitwiseOr($left, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\BitwiseXor) {
-            $operation = new VirtualBitwiseXor($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualBitwiseXor($left, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\Coalesce) {
             // the offsets `??=` reads may be missing: it creates them
             for ($var = $stmt->var; $var instanceof PhpParser\Node\Expr\ArrayDimFetch; $var = $var->var) {
@@ -2035,23 +2084,23 @@ final class AssignmentAnalyzer
 
             $operation = new VirtualCoalesce($stmt->var, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\Concat) {
-            $operation = new VirtualConcat($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualConcat($left, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\Div) {
-            $operation = new VirtualDiv($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualDiv($left, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\Minus) {
-            $operation = new VirtualMinus($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualMinus($left, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\Mod) {
-            $operation = new VirtualMod($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualMod($left, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\Mul) {
-            $operation = new VirtualMul($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualMul($left, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\Plus) {
-            $operation = new VirtualPlus($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualPlus($left, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\Pow) {
-            $operation = new VirtualPow($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualPow($left, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\ShiftLeft) {
-            $operation = new VirtualShiftLeft($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualShiftLeft($left, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\ShiftRight) {
-            $operation = new VirtualShiftRight($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualShiftRight($left, $stmt->expr, $stmt->getAttributes());
         } else {
             throw new UnexpectedValueException('Unknown assign op');
         }
