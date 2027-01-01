@@ -20,6 +20,7 @@ use function array_map;
 use function array_values;
 use function explode;
 use function getcwd;
+use function preg_match;
 use function sort;
 
 use const DIRECTORY_SEPARATOR;
@@ -16230,9 +16231,10 @@ final class CapabilitiesTest extends TestCase
         self::assertSame([32, 34, 36, 38, 40, 42, 44, 49, 54, 59, 64, 69, 74, 83, 92], $lines);
     }
 
-    public function testItemsOfWhatACallReadsFromGlobalStateAreReportedWhereTheyMayBeWritten(): void
+    public function testItemsOfWhatIsReachedFromGlobalStateAreReportedWhereTheyMayBeWritten(): void
     {
         $this->testConfig->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
         $file_path = self::$src_dir_path . 'somefile.php';
         $this->addFile($file_path, '<?php
             final class Box {
@@ -16245,52 +16247,135 @@ final class CapabilitiesTest extends TestCase
             }
             /** @psalm-capabilities write-props */
             function bump(Box $box): int { $box->n = 1; return 1; }
+            final class Registry {
+                /** @var non-empty-list<Box> */
+                public static array $list;
+                /** @var non-empty-list<non-empty-list<Box>> */
+                public static array $lists;
+                /** @var list<int> */
+                public static array $ids = [];
+                /** @var WeakMap<Box, int> */
+                public static WeakMap $keys;
+            }
+            final class Counter {
+                private int $n = 0;
+                /** @psalm-capabilities read-props|write-this-props */
+                public function add(int $id): void { $this->n += $id; }
+            }
             /**
-             * @return list<Box>
+             * @return non-empty-list<Box>
              * @psalm-capabilities read-globals
              */
             function shared(): array { return [Box::$shared ?? new Box()]; }
             /**
-             * @return list<list<Box>>
+             * @return non-empty-list<non-empty-list<Box>>
              * @psalm-capabilities read-globals
              */
             function sharedLists(): array { return [shared()]; }
             /**
-             * @return list<Box>
+             * @return non-empty-list<Box>
              * @psalm-pure
              */
             function fresh(): array { return [new Box()]; }
             /**
-             * @return list<list<Box>>
+             * @return non-empty-list<non-empty-list<Box>>
              * @psalm-pure
              */
             function freshLists(): array { return [fresh()]; }
 
             /** @psalm-capabilities read-props|write-props|read-globals */
-            function unpackShared(): array { return array_map("bump", ...sharedLists()); }
+            function unpackCall(): void { array_map("bump", ...sharedLists()); }
             /** @psalm-capabilities read-props|write-props|read-globals */
-            function unpackFresh(): array { return array_map("bump", ...freshLists()); }
+            function unpackProperty(): void { array_map("bump", ...Registry::$lists); }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function unpackVariable(): void { $lists = sharedLists(); array_map("bump", ...$lists); }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function unpackFresh(): void { array_map("bump", ...freshLists()); }
             /**
              * @psalm-capabilities read-props|write-props|read-globals
              * @psalm-suppress UndefinedMagicPropertyAssignment
              */
-            function setShared(Bumper $b): void { foreach (shared() as $b->box) {} }
+            function setFromCall(Bumper $b): void { foreach (shared() as $b->box) {} }
             /**
              * @psalm-capabilities read-props|write-props|read-globals
              * @psalm-suppress UndefinedMagicPropertyAssignment
              */
-            function setFresh(Bumper $b): void { foreach (fresh() as $b->box) {} }
+            function setFromProperty(Bumper $b): void { foreach (Registry::$list as $b->box) {} }
+            /**
+             * @psalm-capabilities read-props|write-props|read-globals
+             * @psalm-suppress UndefinedMagicPropertyAssignment
+             */
+            function setFromVariable(Bumper $b): void { $list = shared(); foreach ($list as $b->box) {} }
+            /**
+             * @psalm-capabilities read-props|write-props|read-globals
+             * @psalm-suppress UndefinedMagicPropertyAssignment
+             */
+            function setFromFresh(Bumper $b): void { foreach (fresh() as $b->box) {} }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function iterateCall(): void { foreach (shared() as $box) { $box->n = 1; } }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function iterateProperty(): void { foreach (Registry::$list as $box) { bump($box); } }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function iterateNested(): void { foreach (Registry::$lists as $list) { foreach ($list as $box) { bump($box); } } }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function iterateKeys(): void { foreach (Registry::$keys as $box => $_) { bump($box); } }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function iterateWithVar(): void { /** @var Box $box */ foreach (shared() as $box) { $box->n = 1; } }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function iterateListWithVar(): void { $list = shared(); /** @var list<Box> $list */ foreach ($list as $box) { $box->n = 1; } }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function iterateByRef(): void { $list = shared(); foreach ($list as &$box) { $box->n = 1; } }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function iterateClones(): void { foreach (shared() as $box) { $copy = clone $box; $copy->n = 1; } }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function iterateReplaced(): void { foreach (shared() as $box) { $box = new Box(); $box->n = 1; } }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function replaceItems(): void { $list = shared(); foreach ($list as &$box) { $box = new Box(); } }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function iterateFresh(): void { foreach (fresh() as $box) { $box->n = 1; } }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function iterateIds(Counter $c): void { foreach (Registry::$ids as $id) { $c->add($id); } }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function destructure(): void { [$box] = shared(); $box->n = 1; }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function destructureNested(): void { [[$box]] = Registry::$lists; $box->n = 1; }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function destructureItems(): void { foreach (Registry::$lists as [$box]) { $box->n = 1; } }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function destructureFresh(): void { [$box] = fresh(); $box->n = 1; }
         ');
 
         $this->analyzeFile($file_path, new Context());
 
-        $issues = [];
+        $code = explode("\n", $this->file_provider->getContents($file_path));
+        $reported = [];
         foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
-            self::assertStringContainsString('passing a value reached from global state', $issue->message);
-            $issues[] = $issue->line_from . ' ' . $issue->type;
+            self::assertStringContainsString('reached from global state', $issue->message);
+            self::assertSame(1, preg_match('/function (\w+)/', $code[$issue->line_from - 1], $match));
+            $reported[$match[1]] = $issue->type;
         }
 
-        self::assertSame(['34 ImpureFunctionCall', '41 ImpureMethodCall'], $issues);
+        self::assertSame(
+            [
+                'unpackCall' => 'ImpureFunctionCall',
+                'unpackProperty' => 'ImpureFunctionCall',
+                'unpackVariable' => 'ImpureFunctionCall',
+                'setFromCall' => 'ImpureMethodCall',
+                'setFromProperty' => 'ImpureMethodCall',
+                'setFromVariable' => 'ImpureMethodCall',
+                'iterateCall' => 'ImpurePropertyAssignment',
+                'iterateProperty' => 'ImpureFunctionCall',
+                'iterateNested' => 'ImpureFunctionCall',
+                'iterateKeys' => 'ImpureFunctionCall',
+                'iterateWithVar' => 'ImpurePropertyAssignment',
+                'iterateListWithVar' => 'ImpurePropertyAssignment',
+                'iterateByRef' => 'ImpurePropertyAssignment',
+                'destructure' => 'ImpurePropertyAssignment',
+                'destructureNested' => 'ImpurePropertyAssignment',
+                'destructureItems' => 'ImpurePropertyAssignment',
+            ],
+            $reported,
+        );
     }
 
     public function testComparisonWithAValueThatMayBeAStringCallsToString(): void

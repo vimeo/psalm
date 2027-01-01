@@ -11,8 +11,8 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Issue\CodeIssue;
-use Psalm\Node\Expr\VirtualPipeValue;
 use Psalm\Storage\Capabilities;
+use Psalm\Type\Union;
 
 use function is_string;
 
@@ -97,12 +97,21 @@ final class GlobalStateAnalyzer
             }
         }
 
-        // a pipe value has the attributes of the expression it stands for, which may be a call
-        if (($stmt instanceof Expr\CallLike || $stmt instanceof VirtualPipeValue)
-            && $stmt->getAttribute(self::ATTRIBUTE) === true
-        ) {
+        if ($stmt instanceof Expr\CallLike && $stmt->getAttribute(self::ATTRIBUTE) === true) {
             self::mark($statements_analyzer, $stmt, $context);
         }
+    }
+
+    /**
+     * The type of an item of $holder, whose objects are reached from global state if $holder is
+     *
+     * @psalm-pure
+     */
+    public static function propagateToItem(Union $item, ?Union $holder): Union
+    {
+        return $holder !== null && $holder->from_global_state && !$item->from_global_state && !$item->holdsNoObject()
+            ? $item->setProperties(['from_global_state' => true])
+            : $item;
     }
 
     private static function mark(StatementsAnalyzer $statements_analyzer, Expr $stmt, Context $context): void

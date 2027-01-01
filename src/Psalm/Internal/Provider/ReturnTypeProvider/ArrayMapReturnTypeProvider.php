@@ -22,6 +22,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\RekeyedArrayTaints;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\StaticCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
@@ -1282,7 +1283,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             ));
         }
 
-        return $elements_type->addParentNodes(
+        return GlobalStateAnalyzer::propagateToItem($elements_type, $unpacked_type)->addParentNodes(
             RekeyedArrayTaints::getArgumentNodesOfUnpacked($statements_analyzer, $unpacked_arg),
         );
     }

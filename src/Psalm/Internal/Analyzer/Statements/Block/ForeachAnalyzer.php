@@ -31,6 +31,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
@@ -339,6 +340,8 @@ final class ForeachAnalyzer
             $value_type = new Union([new TMixed()], ['by_ref' => $stmt->byRef]);
         }
 
+        $value_type = GlobalStateAnalyzer::propagateToItem($value_type, $stmt_expr_type);
+
         // nothing is iterated: the item is never, and what the body does with it is not reported
         $iterates_nothing = $value_type->isNever() || $key_type?->isNever() === true;
 
@@ -374,7 +377,7 @@ final class ForeachAnalyzer
 
         // PHP evaluates the iterated expression once, before it assigns the value and then a key of the same name
         if ($stmt->keyVar) {
-            $key_type ??= Type::getMixed();
+            $key_type = GlobalStateAnalyzer::propagateToItem($key_type ?? Type::getMixed(), $stmt_expr_type);
 
             AssignmentAnalyzer::analyze(
                 $statements_analyzer,
@@ -542,6 +545,7 @@ final class ForeachAnalyzer
                 $comment_type = $comment_type->setProperties([
                     'parent_nodes' => $existing_var_type->parent_nodes,
                     'by_ref' => $existing_var_type->by_ref,
+                    'from_global_state' => $existing_var_type->from_global_state,
                 ]);
             }
 
