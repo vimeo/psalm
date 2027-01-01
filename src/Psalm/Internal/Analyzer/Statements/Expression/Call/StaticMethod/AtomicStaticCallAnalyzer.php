@@ -707,11 +707,11 @@ final class AtomicStaticCallAnalyzer
 
             if ($found_method_and_class_storage) {
                 [$method_storage, $defining_class_storage] = $found_method_and_class_storage;
-                $declaring_method_id = $defining_class_storage->declaring_pseudo_static_method_ids[$method_name_lc]
-                    ?? null;
-                $declaring_class_storage = $declaring_method_id
-                    ? $codebase->classlike_storage_provider->get($declaring_method_id->fq_class_name)
-                    : $defining_class_storage;
+                $declaring_class_storage = self::getDeclaringPseudoStaticStorage(
+                    $codebase,
+                    $defining_class_storage,
+                    $method_name_lc,
+                );
                 $pseudo_method_class_storage = $declaring_class_storage;
 
                 $closure = new TClosure(
@@ -1400,10 +1400,11 @@ final class AtomicStaticCallAnalyzer
     ): array|false {
         $codebase = $statements_analyzer->codebase;
 
-        $declaring_method_id = $class_storage->declaring_pseudo_static_method_ids[$method_id->method_name] ?? null;
-        $declaring_class_storage = $declaring_method_id
-            ? $codebase->classlike_storage_provider->get($declaring_method_id->fq_class_name)
-            : $class_storage;
+        $declaring_class_storage = self::getDeclaringPseudoStaticStorage(
+            $codebase,
+            $class_storage,
+            $method_id->method_name,
+        );
         $self_class_storage = $declaring_class_storage->is_trait
             ? MethodComparator::getSelfStorage($codebase, $declaring_class_storage, $static_class_storage)
             : $class_storage;
@@ -1889,6 +1890,21 @@ final class AtomicStaticCallAnalyzer
             return [$pseudo_method_storage, $static_class_storage];
         }
 
+        return self::findPseudoStaticMethodInImplements($codebase, $static_class_storage, $method_name_lc);
+    }
+
+    /**
+     * The `@method static` of an interface the class implements
+     *
+     * @param lowercase-string $method_name_lc
+     * @return array{MethodStorage, ClassLikeStorage}|null
+     * @psalm-mutation-free
+     */
+    public static function findPseudoStaticMethodInImplements(
+        Codebase $codebase,
+        ClassLikeStorage $static_class_storage,
+        string $method_name_lc,
+    ): ?array {
         foreach ($static_class_storage->class_implements as $fq_class_name => $_) {
             $class_storage = $codebase->classlikes->getStorageFor($fq_class_name);
 
@@ -1901,6 +1917,24 @@ final class AtomicStaticCallAnalyzer
         }
 
         return null;
+    }
+
+    /**
+     * The class whose docblock declares a `@method static` found on the given storage
+     *
+     * @param lowercase-string $method_name_lc
+     * @psalm-mutation-free
+     */
+    public static function getDeclaringPseudoStaticStorage(
+        Codebase $codebase,
+        ClassLikeStorage $defining_class_storage,
+        string $method_name_lc,
+    ): ClassLikeStorage {
+        $declaring_method_id = $defining_class_storage->declaring_pseudo_static_method_ids[$method_name_lc] ?? null;
+
+        return $declaring_method_id
+            ? $codebase->classlike_storage_provider->get($declaring_method_id->fq_class_name)
+            : $defining_class_storage;
     }
 
     /**

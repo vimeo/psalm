@@ -28,6 +28,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAn
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MissingMethodCallHandler;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ReturnsThisAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\StaticMethod\AtomicStaticCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CloneAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
@@ -1735,29 +1736,15 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             return [$found[0], $found[1], $found[1]->pseudo_method_overloads[$name] ?? null];
         }
 
-        $storages = [$class_storage];
+        $own = $class_storage->pseudo_static_methods[$name] ?? null;
+        $static = $own !== null
+            ? [$own, $class_storage]
+            : AtomicStaticCallAnalyzer::findPseudoStaticMethodInImplements($codebase, $class_storage, $name);
 
-        foreach ($class_storage->class_implements as $fq_class_name => $_) {
-            $interface_storage = $codebase->classlikes->getStorageFor($fq_class_name);
+        if ($static !== null) {
+            $declaring = AtomicStaticCallAnalyzer::getDeclaringPseudoStaticStorage($codebase, $static[1], $name);
 
-            if ($interface_storage !== null) {
-                $storages[] = $interface_storage;
-            }
-        }
-
-        foreach ($storages as $storage) {
-            if (isset($storage->pseudo_static_methods[$name])) {
-                $declaring_id = $storage->declaring_pseudo_static_method_ids[$name] ?? null;
-                $declaring = $declaring_id !== null
-                    ? $codebase->classlike_storage_provider->get($declaring_id->fq_class_name)
-                    : $storage;
-
-                return [
-                    $storage->pseudo_static_methods[$name],
-                    $declaring,
-                    $declaring->pseudo_static_method_overloads[$name] ?? null,
-                ];
-            }
+            return [$static[0], $declaring, $declaring->pseudo_static_method_overloads[$name] ?? null];
         }
 
         return null;
