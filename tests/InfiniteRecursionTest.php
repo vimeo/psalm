@@ -302,6 +302,49 @@ final class InfiniteRecursionTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'callInATryAfterWhatMayThrowWithoutACall' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        /** @param Generator<int, int> $items */
+                        public function sumItems(Generator $items): int {
+                            try {
+                                foreach ($items as $item) {
+                                    echo $item;
+                                }
+
+                                return $this->sumItems($items);
+                            } catch (Exception) {
+                                return 0;
+                            }
+                        }
+
+                        public function divide(int $n): int {
+                            try {
+                                echo 10 % $n;
+
+                                return $this->divide($n);
+                            } catch (DivisionByZeroError) {
+                                return 0;
+                            }
+                        }
+
+                        public function quotient(int $n): int {
+                            try {
+                                $q = 10;
+                                $q /= $n;
+
+                                return $this->quotient($n);
+                            } catch (DivisionByZeroError) {
+                                return 0;
+                            }
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'callInTheRestOfANullsafeChain' => [
                 'code' => <<<'PHP'
                     <?php
@@ -521,6 +564,68 @@ final class InfiniteRecursionTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'InfiniteRecursion - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:9',
+            ],
+            'callInAnEchoBeforeAThrowInALaterExpression' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        public function m(?int $i): int {
+                            echo $this->m($i), $i ?? throw new RuntimeException();
+
+                            return 0;
+                        }
+                    }
+                    PHP,
+                'error_message' => 'InfiniteRecursion - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:14',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'callInTheInitOfAForBeforeAThrowInItsCondition' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        public function m(?int $i): int {
+                            for ($j = $this->m($i); $j < ($i ?? throw new RuntimeException()); $j++) {}
+
+                            return 0;
+                        }
+                    }
+                    PHP,
+                'error_message' => 'InfiniteRecursion - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:19',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'callInTheInitOfAForInATryBeforeACallInItsCondition' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        public function m(string $s): int {
+                            try {
+                                for ($j = $this->m($s); $j < strlen($s); $j++) {}
+                            } catch (Exception) {
+                                return 0;
+                            }
+
+                            return 1;
+                        }
+                    }
+                    PHP,
+                'error_message' => 'InfiniteRecursion - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:23',
+            ],
+            'callInTheConditionOfADoWhile' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        public function m(int $i): bool {
+                            do {
+                                echo $i;
+                            } while ($this->m($i));
+
+                            return true;
+                        }
+                    }
+                    PHP,
+                'error_message' => 'InfiniteRecursion - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:18',
             ],
             'callInTheBodyOfADoWhile' => [
                 'code' => <<<'PHP'

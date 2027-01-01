@@ -111,10 +111,17 @@ final class InfiniteRecursionAnalyzer
     ): ?array {
         foreach ($stmts as $stmt) {
             $found = match (true) {
-                // the body of a do-while runs at least once
-                $stmt instanceof Stmt\Block,
-                $stmt instanceof Stmt\Do_
+                $stmt instanceof Stmt\Block
                     => self::findCall($statements_analyzer, $stmt->stmts, $own_id, $context_self, $caught),
+                // the body of a do-while runs at least once, then its condition
+                $stmt instanceof Stmt\Do_
+                    => self::findCall(
+                        $statements_analyzer,
+                        [...$stmt->stmts, new Stmt\Expression($stmt->cond, $stmt->cond->getAttributes())],
+                        $own_id,
+                        $context_self,
+                        $caught,
+                    ),
                 $stmt instanceof Stmt\TryCatch
                     => self::findCall(
                         $statements_analyzer,
@@ -216,9 +223,16 @@ final class InfiniteRecursionAnalyzer
             return null;
         }
 
+        // the expressions run in order, so what follows the call doesn't stop it
         foreach ($exprs as $expr) {
-            if (self::mayStop($statements_analyzer, $expr, $caught, $call)) {
+            $stops = self::stopsOrReachesCall($statements_analyzer, $expr, $caught, $call);
+
+            if ($stops === true) {
                 return null;
+            }
+
+            if ($stops === false) {
+                break;
             }
         }
 
@@ -266,7 +280,7 @@ final class InfiniteRecursionAnalyzer
 
         if ($node instanceof Expr\Throw_
             || $node instanceof Expr\Exit_
-            || ($caught && $node instanceof Expr\Include_)
+            || ($caught && self::mayThrowWithoutACall($statements_analyzer, $node))
             || ($node instanceof Expr\CallLike
                 && ($caught || $statements_analyzer->node_data->getType($node)?->isNever() === true))
         ) {
@@ -274,6 +288,25 @@ final class InfiniteRecursionAnalyzer
         }
 
         return null;
+    }
+
+    /**
+     * Whether the node may throw without calling a function: an include, an operation that may throw an
+     * ArithmeticError, and a foreach over what may be a Traversable
+     */
+    private static function mayThrowWithoutACall(StatementsAnalyzer $statements_analyzer, Node $node): bool
+    {
+        return $node instanceof Expr\Include_
+            || $node instanceof Expr\BinaryOp\Div
+            || $node instanceof Expr\BinaryOp\Mod
+            || $node instanceof Expr\BinaryOp\ShiftLeft
+            || $node instanceof Expr\BinaryOp\ShiftRight
+            || $node instanceof Expr\AssignOp\Div
+            || $node instanceof Expr\AssignOp\Mod
+            || $node instanceof Expr\AssignOp\ShiftLeft
+            || $node instanceof Expr\AssignOp\ShiftRight
+            || ($node instanceof Stmt\Foreach_
+                && $statements_analyzer->node_data->getType($node->expr)?->isArray() !== true);
     }
 
     /**
