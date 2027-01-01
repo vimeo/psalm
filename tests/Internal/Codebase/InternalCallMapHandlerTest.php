@@ -11,7 +11,6 @@ use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Depends;
 use PHPUnit\Framework\Attributes\Group;
-use PHPUnit\Framework\ExpectationFailedException;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
@@ -299,6 +298,45 @@ final class InternalCallMapHandlerTest extends TestCase
         }
     }
 
+    /**
+     * Without the extension, which has no stub, no code can name the class
+     */
+    public function testXsltProcessorTransformsAnyDocumentObject(): void
+    {
+        /** @var array<string, array<string, array<string>>> $call_maps */
+        $call_maps = [
+            '7.0' => require dirname(__DIR__, 3) . '/dictionaries/CallMap_70.php',
+            '8.0' => require dirname(__DIR__, 3) . '/dictionaries/CallMap_80.php',
+            '8.5' => require dirname(__DIR__, 3) . '/dictionaries/CallMap_85.php',
+        ];
+
+        foreach ($call_maps as $version => $call_map) {
+            foreach (['transformtodoc', 'transformtouri', 'transformtoxml'] as $method) {
+                $signature = $call_map['xsltprocessor::' . $method];
+                $document = $signature['document'] ?? $signature['doc'] ?? null;
+
+                $this->assertSame('DOMNode|Dom\\Node|SimpleXMLElement', $document, "$method with PHP $version");
+            }
+        }
+    }
+
+    /**
+     * Without the extension, which has no stub, no code can name the class
+     */
+    public function testMethodsOfFinfoTakeANullContextSincePhp80(): void
+    {
+        /** @var array<string, array<string, array<string>>> $call_maps */
+        $call_maps = [
+            'resource' => require dirname(__DIR__, 3) . '/dictionaries/CallMap_74.php',
+            'null|resource' => require dirname(__DIR__, 3) . '/dictionaries/CallMap_80.php',
+        ];
+
+        foreach ($call_maps as $context => $call_map) {
+            $this->assertSame($context, $call_map['finfo::buffer']['context='] ?? null);
+            $this->assertSame($context, $call_map['finfo::file']['context='] ?? null);
+        }
+    }
+
     public function testGetCallablesFromCallmapRemovesRwPrefixFromParameterNames(): void
     {
         $entries = InternalCallMapHandler::getCallablesFromCallMap('collator_sort'); // has &rw_array parameter as second parameter
@@ -458,6 +496,22 @@ final class InternalCallMapHandlerTest extends TestCase
         $this->assertSame('false|string', $php74_entries[0]->return_type?->getId());
     }
 
+    public function testCallmapFollowsThePhpVersionSwitchedBack(): void
+    {
+        $project_analyzer = new ProjectAnalyzer(
+            new TestConfig(),
+            new Providers(new FakeFileProvider(), new FakeParserCacheProvider()),
+        );
+
+        foreach (['8.0', '7.4', '8.0', '7.4'] as $php_version) {
+            $project_analyzer->setPhpVersion($php_version, 'tests');
+            $call_map = InternalCallMapHandler::getCallMap();
+
+            // added in PHP 8.0
+            self::assertSame($php_version === '8.0', isset($call_map['str_contains']), $php_version);
+        }
+    }
+
     public function testCallmapIsKeptForAnotherPatchOfTheAnalysedPhpVersion(): void
     {
         $project_analyzer = new ProjectAnalyzer(
@@ -572,7 +626,7 @@ final class InternalCallMapHandlerTest extends TestCase
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals
      */
     private function isIgnored(string $functionName): bool
     {
@@ -590,7 +644,7 @@ final class InternalCallMapHandlerTest extends TestCase
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals
      */
     private function isReturnTypeOnlyIgnored(string $functionName): bool
     {
@@ -608,7 +662,7 @@ final class InternalCallMapHandlerTest extends TestCase
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals
      */
     private function isUnreflectableIgnored(string $functionName): bool
     {
@@ -659,10 +713,7 @@ final class InternalCallMapHandlerTest extends TestCase
                 /** @var array<string, string> $callMapEntry */
                 $this->assertEntryParameters($function, $callMapEntry);
                 $this->assertEntryReturnType($function, $entryReturnType);
-            } catch (AssertionFailedError $e) {
-                $this->assertTrue(true);
-                return;
-            } catch (ExpectationFailedException $e) {
+            } catch (AssertionFailedError) {
                 $this->assertTrue(true);
                 return;
             }
@@ -671,10 +722,7 @@ final class InternalCallMapHandlerTest extends TestCase
 
         try {
             $this->assertEntryReturnType($function, $entryReturnType);
-        } catch (AssertionFailedError $e) {
-            $this->assertTrue(true);
-            return;
-        } catch (ExpectationFailedException $e) {
+        } catch (AssertionFailedError) {
             $this->assertTrue(true);
             return;
         }
@@ -732,7 +780,7 @@ final class InternalCallMapHandlerTest extends TestCase
 
             /** @var callable-string $functionName */
             return new ReflectionFunction($functionName);
-        } catch (ReflectionException $e) {
+        } catch (ReflectionException) {
             return null;
         }
     }
@@ -780,7 +828,7 @@ final class InternalCallMapHandlerTest extends TestCase
             if ($normalizedEntry['byRef']) {
                 $parts = explode(' ', $normalizedKey, 2);
                 if (count($parts) === 2) {
-                    if (!($parts[0] === 'rw' || $parts[0] === 'w' || $parts[0] === 'r')) {
+                    if (!in_array($parts[0], ['rw', 'w', 'r'], true)) {
                         throw new InvalidArgumentException('Invalid refMode: '.$parts[0]);
                     }
                     $normalizedEntry['refMode'] = $parts[0];

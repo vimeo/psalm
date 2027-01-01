@@ -2260,6 +2260,137 @@ final class TypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'offsetThatIsNoStringNarrowsAwayStringFromItsArray' => [
+                'code' => '<?php
+                    /** @param list{int, string, int}|string $token */
+                    function identical($token): void {
+                        if ($token[0] === 393) {
+                            /** @psalm-check-type-exact $token = list{393, string, int} */
+                        } else {
+                            /** @psalm-check-type-exact $token = list{int, string, int}|string */
+                        }
+                    }
+
+                    /** @param list{int, string, int}|string $token */
+                    function isInt($token): void {
+                        if (is_int($token[0])) {
+                            /** @psalm-check-type-exact $token = list{int, string, int} */
+                        }
+                    }
+
+                    /** @param array<int, int>|string $token */
+                    function genericArray($token): void {
+                        if ($token[0] === 5) {
+                            /** @psalm-check-type-exact $token = array{0: 5, ...<int, int>} */
+                        }
+                    }
+
+                    /** @param list{int, string} $token */
+                    function takesList(array $token): void {
+                        echo $token[1];
+                    }
+
+                    /**
+                     * @template T of list{int, string}|string
+                     * @param T $token
+                     */
+                    function template($token): void {
+                        if ($token[0] === 5) {
+                            takesList($token);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'offsetThatIsNoStringNarrowsAwayStringFromAnArrayInAnArray' => [
+                'code' => '<?php
+                    /** @param array{x: list{int, int}|string} $tokens */
+                    function nested(array $tokens): void {
+                        if ($tokens["x"][0] === 5) {
+                            /** @psalm-check-type-exact $tokens = array{x: list{5, int}} */
+                        }
+                    }',
+            ],
+            'offsetThatIsNoStringNarrowsAwayStringFromDisjointShapes' => [
+                'code' => '<?php
+                    /** @param array{0: 1, a: int}|array{0: 2, b: int}|string|null $token */
+                    function disjoint($token): void {
+                        if ($token[0] === 1) {
+                            /** @psalm-check-type-exact $token = array{0: 1, a: int} */
+                        } else {
+                            /** @psalm-check-type-exact $token = array{0: 2, b: int}|string|null */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullArrayAccess'],
+            ],
+            'offsetConditionThatNullPassesKeepsScalarsNextToTheArray' => [
+                'code' => '<?php
+                    /** @param list{int, int}|false $value */
+                    function falsy($value): string {
+                        if (!$value[0]) {
+                            return $value === false ? "none" : "empty";
+                        }
+
+                        return "filled";
+                    }
+
+                    /** @param array{0: 1, a: int}|array{0: 2, b: int}|int $value */
+                    function disjoint($value): string {
+                        if ($value[0] !== 1) {
+                            return is_int($value) ? "int" : "shape";
+                        }
+
+                        return "first";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+            ],
+            'offsetThatMayBeAStringKeepsStringNextToItsArray' => [
+                'code' => '<?php
+                    /** @param list{string, string}|string $token */
+                    function looselyEqual($token): void {
+                        if ($token[0] == 4) {
+                            /** @psalm-check-type-exact $token = list{string, string}|string */
+                        }
+                    }
+
+                    /** @param list{int, string}|string $token */
+                    function notIdentical($token): void {
+                        if ($token[0] !== 4) {
+                            /** @psalm-check-type-exact $token = list{int, string}|string */
+                        }
+                    }
+
+                    /** @param list{int, string}|string $token */
+                    function negatedIsset($token): void {
+                        if (!isset($token[0])) {
+                            /** @psalm-check-type-exact $token = string */
+                        }
+                    }
+
+                    /** @param list{int|null, string}|string $token */
+                    function identicalToNull($token): void {
+                        if ($token[0] === null) {
+                            /** @psalm-check-type-exact $token = list{null, string}|string */
+                        }
+                    }
+
+                    /** @param list{list{int, int}, int}|string $token */
+                    function nestedIsset($token): void {
+                        if (!isset($token[0][0])) {
+                            /** @psalm-check-type-exact $token = list{list{int, int}, int}|string */
+                        }
+                    }
+
+                    /** @param array{0?: int, 1?: int}|string $token */
+                    function coalesce($token): void {
+                        if (($token[0] ?? 5) === 5) {
+                            /** @psalm-check-type-exact $token = array{0?: int, 1?: int}|string */
+                        }
+                    }',
+            ],
             'isArrayNarrowsArithmeticExpressionOffsetForNestedWrite' => [
                 'code' => '<?php
                     /** @param array<int, array{x: int}|int> $a */

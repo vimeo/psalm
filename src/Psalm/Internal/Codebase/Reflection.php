@@ -7,6 +7,7 @@ namespace Psalm\Internal\Codebase;
 use LibXMLError;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFetcher;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Storage\Capabilities;
@@ -59,7 +60,7 @@ final class Reflection
     private static array $builtin_functions = [];
 
     /**
-     * @psalm-mutation-free
+     * @psalm-capabilities write-globals
      */
     public function __construct(
         private readonly ClassLikeStorageProvider $storage_provider,
@@ -158,8 +159,10 @@ final class Reflection
 
             $property->has_default = $reflected_property->hasDefaultValue();
             $property->is_static = $reflected_property->isStatic();
-            $property->native_readonly = $property->readonly = $reflected_property->isReadOnly();
-            $property->visibility = $property->set_visibility = self::getVisibility($reflected_property);
+            $property->native_readonly = $reflected_property->isReadOnly();
+            $property->readonly = $property->native_readonly;
+            $property->visibility = self::getVisibility($reflected_property);
+            $property->set_visibility = $property->visibility;
 
             if (PHP_VERSION_ID >= 8_04_00) {
                 if ($reflected_property->isPrivateSet()) {
@@ -388,6 +391,12 @@ final class Reflection
 
             $return_type = $reflection_function->getReturnType() ?? $reflection_function->getTentativeReturnType();
             $storage->return_type = $return_type === null ? null : self::getPsalmTypeFromReflectionType($return_type);
+        } elseif ($storage->return_type !== null) {
+            $storage->return_type = FunctionCallReturnTypeFetcher::ignoreFalse(
+                $this->codebase,
+                $function_id,
+                $storage->return_type,
+            );
         }
 
         self::setRequiredParamCount($storage);
@@ -433,7 +442,7 @@ final class Reflection
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals
      */
     public function hasFunction(string $function_id): bool
     {
@@ -441,7 +450,7 @@ final class Reflection
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals
      */
     public function getFunctionStorage(string $function_id): FunctionStorage
     {
@@ -454,7 +463,7 @@ final class Reflection
 
     /**
      * @return array<string, FunctionStorage>
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals
      */
     public function getFunctions(): array
     {
@@ -462,7 +471,7 @@ final class Reflection
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities write-globals
      */
     public static function clearCache(): void
     {

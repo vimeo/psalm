@@ -118,6 +118,93 @@ final class SuperGlobalsTest extends TestCase
             'assertions' => [],
             'ignored_issues' => ['DeprecatedSyntax'],
         ];
+        yield 'http_response_header set before the request' => [
+            'code' => '<?php
+                function status(string $url): string {
+                    $http_response_header = [];
+                    file_get_contents($url);
+                    if (isset($http_response_header[0])) {
+                        return $http_response_header[0];
+                    }
+                    return "";
+                }
+
+                /** @return list<string> */
+                function headers(string $url): array {
+                    $http_response_header = null;
+                    $stream = fopen($url, "r");
+                    if (is_array($http_response_header)) {
+                        return $http_response_header;
+                    }
+                    return $stream ? ["opened"] : [];
+                }
+
+                function statusOfAFailure(string $url): string {
+                    $http_response_header = null;
+                    if (get_headers($url) !== false || $http_response_header === null) {
+                        return "";
+                    }
+                    return $http_response_header[0];
+                }
+
+                function literalUrl(): void {
+                    $http_response_header = null;
+                    readfile("https://example.com");
+                    /** @psalm-check-type-exact $http_response_header = non-empty-list<non-falsy-string>|null */;
+                }
+
+                function hmacOfAUrl(string $url): void {
+                    $http_response_header = null;
+                    hash_hmac_file("sha256", $url, "key");
+                    /** @psalm-check-type-exact $http_response_header = non-empty-list<non-falsy-string>|null */;
+                }
+
+                function urlInAFilter(string $url): void {
+                    $http_response_header = null;
+                    file_get_contents("php://filter/resource=" . $url);
+                    /** @psalm-check-type-exact $http_response_header = non-empty-list<non-falsy-string>|null */;
+                }
+
+                function compressedUrl(string $url): void {
+                    $http_response_header = null;
+                    file_get_contents("compress.zlib://$url");
+                    /** @psalm-check-type-exact $http_response_header = non-empty-list<non-falsy-string>|null */;
+                }
+
+                function pageOfAHost(string $page): void {
+                    $http_response_header = null;
+                    file_get_contents("https://example.com/$page");
+                    /** @psalm-check-type-exact $http_response_header = non-empty-list<non-falsy-string>|null */;
+                }
+
+                function startOfAUrl(string $url): void {
+                    $http_response_header = null;
+                    file_get_contents("ht" . $url);
+                    /** @psalm-check-type-exact $http_response_header = non-empty-list<non-falsy-string>|null */;
+                }
+
+                function statusAfterALocalFile(string $url, string $name, int $max): string {
+                    file_get_contents($url);
+                    if (isset($http_response_header[1])) {
+                        file_get_contents(__FILE__);
+                        hash_file("sha256", __FILE__);
+                        file_get_contents(__DIR__ . "/" . $name);
+                        file_get_contents("/var/cache/$name.json");
+                        fopen("php://temp/maxmemory:" . $max, "r");
+                        return $http_response_header[1];
+                    }
+                    return "";
+                }
+
+                function local(string $url): void {
+                    $http_response_header = [];
+                    file_put_contents($url, "");
+                    /** @psalm-check-type-exact $http_response_header = array<never, never> */;
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => ['DeprecatedSyntax'],
+        ];
 
         yield 'COOKIE keys can be ints' => [
             'code' => '<?php
@@ -559,6 +646,21 @@ final class SuperGlobalsTest extends TestCase
     #[Override]
     public static function providerInvalidCodeParse(): iterable
     {
+        yield 'reference to http_response_header kept by a request' => [
+            'code' => '<?php
+                function status(string $url): string {
+                    $http_response_header = "";
+                    $status = &$http_response_header;
+                    file_get_contents($url);
+                    $http_response_header = "ok";
+                    $status = 42;
+                    return $http_response_header;
+                }
+            ',
+            'error_message' => 'InvalidReturnStatement',
+            'error_levels' => ['DeprecatedSyntax'],
+        ];
+
         yield 'undefined http_response_header' => [
             'code' => '<?php
                 /** @return non-empty-list<non-falsy-string> */

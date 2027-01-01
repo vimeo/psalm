@@ -34,6 +34,7 @@ use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_diff_assoc;
 use function array_diff_key;
 use function array_filter;
@@ -343,20 +344,7 @@ final class OrAnalyzer
             $left_assigned_var_ids,
         );
 
-        if (!$right_context->has_returned) {
-            $context->mergeChangesOfPossiblySkippedBranch($right_context, $pre_right_remove_vars, $codebase);
-            $context->intersectNullArrayOffsets($right_context);
-            $context->intersectReleasedReferences($right_context);
-        } elseif (!$context->has_returned) {
-            // the expression only ends where the left side holds
-            $changed_var_ids = self::applyClauses($statements_analyzer, $context, $lasting_left_clauses);
-            $context->clauses = AlgebraAnalyzer::removeReconciledClauses(
-                [...$context->clauses, ...$lasting_left_clauses],
-                $changed_var_ids,
-                $context->vars_in_scope,
-                $statements_analyzer,
-            )[0];
-        }
+        self::mergeRight($statements_analyzer, $context, $right_context, $lasting_left_clauses, $pre_right_remove_vars);
 
         if ($context->inside_conditional) {
             $context->updateChecks($right_context);
@@ -387,6 +375,41 @@ final class OrAnalyzer
         ];
 
         return true;
+    }
+
+    /**
+     * Gives the context what the right side leaves: its exceptions, and where it may return what it changes, or
+     * where it never returns what the left side says, as the expression only ends where that holds
+     *
+     * @param list<Clause> $lasting_left_clauses
+     * @param array<string, int> $pre_right_remove_vars
+     */
+    private static function mergeRight(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        Context $right_context,
+        array $lasting_left_clauses,
+        array $pre_right_remove_vars,
+    ): void {
+        $context->mergeExceptions($right_context);
+
+        if (!$right_context->has_returned) {
+            $context->mergeChangesOfPossiblySkippedBranch(
+                $right_context,
+                $pre_right_remove_vars,
+                $statements_analyzer->codebase,
+            );
+            $context->intersectNullArrayOffsets($right_context);
+            $context->intersectReleasedReferences($right_context);
+        } elseif (!$context->has_returned) {
+            $changed_var_ids = self::applyClauses($statements_analyzer, $context, $lasting_left_clauses);
+            $context->clauses = AlgebraAnalyzer::removeReconciledClauses(
+                [...$context->clauses, ...$lasting_left_clauses],
+                $changed_var_ids,
+                $context->vars_in_scope,
+                $statements_analyzer,
+            )[0];
+        }
     }
 
     private static function analyzeRight(
@@ -572,6 +595,23 @@ final class OrAnalyzer
         ];
 
         $if_body_context->updateChecks($context);
+
+        if ($if_body_context->if_body_context !== null) {
+            // in `($a || exit()) || $b`, the body of the enclosing condition gets what the nested one leaves too
+            self::mergeIntoIfBody(
+                $statements_analyzer,
+                $if_body_context->if_body_context,
+                $context,
+                $left_context,
+                $right_context,
+                $lasting_left_clauses,
+                $right_clauses,
+                $left_assigned_var_ids,
+                $right_assigned_var_ids,
+                $pre_left_remove_vars,
+                $pre_right_remove_vars,
+            );
+        }
     }
 
     /**
@@ -860,13 +900,10 @@ final class OrAnalyzer
      */
     private static function isInOtherKey(string $var_id, array $keys): bool
     {
-        foreach ($keys as $key => $_) {
-            if (ExpressionIdentifier::dependsOnVar($key, $var_id)) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any(
+            $keys,
+            static fn(mixed $_, string $key): bool => ExpressionIdentifier::dependsOnVar($key, $var_id),
+        );
     }
 
     /**

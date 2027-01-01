@@ -236,7 +236,10 @@ final class ElseIfAnalyzer
         if ($reconcilable_elseif_types !== []) {
             [$elseif_context->vars_in_scope, $elseif_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
                 $reconcilable_elseif_types,
-                AndAnalyzer::removeAssertionsCheckedByTheAnd($elseif->cond, $active_elseif_types),
+                AndAnalyzer::removeIssetOfAssignedItems(
+                    AndAnalyzer::removeAssertionsCheckedByTheAnd($elseif->cond, $active_elseif_types),
+                    $assigned_in_conditional_var_ids,
+                ),
                 $elseif_context->vars_in_scope,
                 $elseif_context->references_in_scope,
                 $newly_reconciled_var_ids,
@@ -359,11 +362,8 @@ final class ElseIfAnalyzer
             $if_scope->reasonable_clauses = [];
         }
 
-        if (!$has_ending_statements) {
-            $if_scope->recordVarsPossiblyInScope($elseif_context, $outer_context, $has_leaving_statements);
-        }
-
         if (!$has_leaving_statements) {
+            $if_scope->recordVarsPossiblyInScope($elseif_context, $outer_context);
             $outer_context->mergeVariableChecks($elseif_context);
         }
 

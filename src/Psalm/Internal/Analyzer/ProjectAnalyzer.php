@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Psalm\Internal\Analyzer;
 
 use InvalidArgumentException;
+use PhpParser\Node;
 use PhpParser\Node\Stmt;
 use PhpParser\Node\Stmt\Namespace_;
+use PhpParser\NodeFinder;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Context;
@@ -162,6 +164,12 @@ final class ProjectAnalyzer
     private ?array $reference_stamps = null;
 
     public bool $only_replace_php_types_with_non_docblock_types = false;
+
+    /**
+     * Whether Psalter replaces the loose comparisons of docblock types too: a wrong docblock changes their result
+     * without an error, unlike a wrong native type
+     */
+    public bool $replace_loose_comparisons_of_docblock_types = false;
 
     public ?int $onchange_line_limit = null;
 
@@ -825,8 +833,16 @@ final class ProjectAnalyzer
                 );
             }
         }
+
+        // what else moves is known only now
+        foreach ($this->codebase->classes_to_move as $source => $destination) {
+            $this->requireNothingElseMovesWith($source, $destination);
+        }
     }
 
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
     private function expandWildcards(): void
     {
         foreach ($this->to_refactor as $source => $destination) {
@@ -936,6 +952,71 @@ final class ProjectAnalyzer
         $destination_class_storage->populated = true;
 
         $this->codebase->class_transforms[strtolower($source)] = $destination;
+    }
+
+    /**
+     * A class is moved by renaming the namespace its file declares, which moves everything declared there
+     *
+     * @param string $source the lower-cased name
+     * @throws RefactorException when something would move that no refactoring moves to the same namespace
+     */
+    private function requireNothingElseMovesWith(string $source, string $destination): void
+    {
+        $storage = $this->codebase->classlike_storage_provider->get($source);
+        $source_ns = implode('\\', explode('\\', $storage->name, -1));
+        $destination_ns = implode('\\', explode('\\', $destination, -1));
+
+        if ($storage->location === null || strtolower($source_ns) === strtolower($destination_ns)) {
+            return;
+        }
+
+        $stmts = $this->codebase->getStatementsForFile($storage->location->file_path);
+
+        foreach ($stmts as $stmt) {
+            if ($stmt instanceof Namespace_
+                && $stmt->name?->getStartFilePos() === $storage->namespace_name_location?->raw_file_start
+            ) {
+                $stmts = $stmt->stmts;
+                break;
+            }
+        }
+
+        $prefix = $source_ns === '' ? '' : $source_ns . '\\';
+        $declarations = (new NodeFinder())->find(
+            $stmts,
+            static fn(Node $node): bool => $node instanceof Stmt\ClassLike
+                || $node instanceof Stmt\Function_
+                || $node instanceof Stmt\Const_,
+        );
+
+        foreach ($declarations as $declaration) {
+            $name = match (true) {
+                $declaration instanceof Stmt\ClassLike => $declaration->name?->name,
+                $declaration instanceof Stmt\Function_ => $declaration->name->name . '()',
+                $declaration instanceof Stmt\Const_ && isset($declaration->consts[0])
+                    => $declaration->consts[0]->name->name,
+                default => null,
+            };
+
+            // an anonymous class has no name to change
+            if ($name === null) {
+                continue;
+            }
+
+            $name = $prefix . $name;
+            $new_name = $declaration instanceof Stmt\ClassLike
+                ? $this->codebase->classes_to_move[strtolower($name)] ?? null
+                : null;
+
+            if ($new_name !== null && implode('\\', explode('\\', $new_name, -1)) === $destination_ns) {
+                continue;
+            }
+
+            throw new RefactorException(
+                'Cannot rename ' . $storage->name . ' into ' . $destination . ': ' . $name
+                    . ' is declared next to it and would move too',
+            );
+        }
     }
 
     /**
@@ -1282,6 +1363,7 @@ final class ProjectAnalyzer
      * methods that no longer override or implement it
      *
      * @return list<MethodIdentifier>
+     * @psalm-capabilities read-props
      */
     private function getMethodsToRenameWith(MethodIdentifier $method_id, string $new_name): array
     {
@@ -1331,6 +1413,7 @@ final class ProjectAnalyzer
      * The class and those whose declaration of the property overrides its own, or is overridden by it
      *
      * @return array<lowercase-string, ClassLikeStorage>
+     * @psalm-capabilities read-props
      */
     private function getClassesToRenamePropertyIn(string $fq_class_name, string $property_name): array
     {
@@ -1368,6 +1451,7 @@ final class ProjectAnalyzer
      * The class and those whose declaration of the constant overrides its own, or is overridden by it
      *
      * @return array<lowercase-string, ClassLikeStorage>
+     * @psalm-capabilities read-props
      */
     private function getClassesToRenameConstantIn(string $fq_class_name, string $constant_name): array
     {
@@ -1770,7 +1854,7 @@ final class ProjectAnalyzer
     /**
      * @param array<string>  $diff_files
      * @return array<string, string>
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals
      */
     public function getReferencedFilesFromDiff(array $diff_files, bool $include_referencing_files = true): array
     {
@@ -1807,9 +1891,12 @@ final class ProjectAnalyzer
         return $this->file_provider->isDirectory($file_path);
     }
 
+    /**
+     * @param bool|null $safe_types whether not to trust docblock types, null for the default of each fix
+     */
     public function alterCodeAfterCompletion(
         bool $dry_run = false,
-        bool $safe_types = false,
+        ?bool $safe_types = null,
         bool $show_diff = false,
     ): void {
         $this->codebase->alter_code = true;
@@ -1817,7 +1904,8 @@ final class ProjectAnalyzer
         $this->show_issues = false;
         $this->dry_run = $dry_run;
         $this->show_diff = $show_diff;
-        $this->only_replace_php_types_with_non_docblock_types = $safe_types;
+        $this->only_replace_php_types_with_non_docblock_types = $safe_types === true;
+        $this->replace_loose_comparisons_of_docblock_types = $safe_types === false;
     }
 
     /**
@@ -1831,9 +1919,10 @@ final class ProjectAnalyzer
     }
 
     /**
-     * @param 'cli'|'config'|'composer'|'tests' $source
+     * @throws UnexpectedValueException if Psalm can't analyse code for this version
+     * @psalm-pure
      */
-    public function setPhpVersion(string $version, string $source): void
+    public static function checkPhpVersion(string $version): void
     {
         if (!preg_match('/' . self::PHP_VERSION_REGEX . '/', $version)) {
             throw new UnexpectedValueException('Expecting a version number in the format x.y or x.y.z');
@@ -1846,6 +1935,14 @@ final class ProjectAnalyzer
                 . " is either not supported or doesn't exist.",
             );
         }
+    }
+
+    /**
+     * @param 'cli'|'config'|'composer'|'tests' $source
+     */
+    public function setPhpVersion(string $version, string $source): void
+    {
+        self::checkPhpVersion($version);
 
         [$php_major_version, $php_minor_version] = explode('.', $version);
 

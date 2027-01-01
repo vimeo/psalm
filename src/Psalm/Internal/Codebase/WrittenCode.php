@@ -11,12 +11,13 @@ use PhpParser\Node\FunctionLike;
 use PhpParser\Node\Scalar;
 use PhpParser\Node\Stmt;
 use PhpParser\NodeFinder;
-use Psalm\CodeLocation;
 use Psalm\CodeLocation\Raw;
 use Psalm\Codebase;
+use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeStorage;
+use Psalm\Storage\FunctionStorage;
 use Psalm\Type\Atomic\Scalar as ScalarType;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TFloat;
@@ -26,6 +27,7 @@ use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TVoid;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_key_exists;
 use function array_key_first;
 use function array_pop;
@@ -93,6 +95,9 @@ final class WrittenCode
 
     /** @var array<string, FunctionLikeStorage>|null the functions and the methods declared in the code, by their id */
     private ?array $functions = null;
+
+    /** @var array<string, list<FunctionStorage>> the functions declared in the code, by their lowercase name */
+    private array $functions_by_name = [];
 
     /** @var array<string, ?WrittenExpr> the values of the global constants */
     private array $constants = [];
@@ -294,7 +299,7 @@ final class WrittenCode
         foreach ($around as $node) {
             if ($node instanceof Expr\FuncCall
                 && $node->getStartFilePos() === $start
-                && $this->getBuiltinFunction($node) === $function_id
+                && $this->getBuiltinFunction($node, $file_path) === $function_id
             ) {
                 return new WrittenExpr($node, $file_path, self::getClass($around));
             }
@@ -348,7 +353,7 @@ final class WrittenCode
             return [];
         }
 
-        $name = (string) preg_replace('/^.*(?:::|\\\\)/', '', $function_id);
+        $name = (string) preg_replace('/^.*(?:::|\\\\)|@[0-9a-f]+$/', '', $function_id);
         $is_method = str_contains($function_id, '::');
 
         if ($offset === null && !$is_returned) {
@@ -482,7 +487,7 @@ final class WrittenCode
         foreach ($call->getRawArgs() as $i => $arg) {
             if ($arg instanceof Arg) {
                 $places[$file_path . ':' . $arg->value->getStartFilePos()] = true;
-                $given[$arg->name === null ? $i : $arg->name->name] = true;
+                $given[$arg->name->name ?? $i] = true;
                 $is_unpacked = $is_unpacked || $arg->unpack;
             }
         }
@@ -571,9 +576,9 @@ final class WrittenCode
     /**
      * The lowercase name of the builtin function $call calls, null if it calls anything else
      *
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals|write-globals
      */
-    public function getBuiltinFunction(Expr\FuncCall $call): ?string
+    public function getBuiltinFunction(Expr\FuncCall $call, string $file_path): ?string
     {
         if (!$call->name instanceof Node\Name || $call->isFirstClassCallable()) {
             return null;
@@ -581,7 +586,7 @@ final class WrittenCode
 
         $function_id = strtolower($call->name->getAttribute('resolvedName') ?? $call->name->toString());
 
-        return $this->isBuiltinFunction($function_id) && $this->getDeclaredFunction($call) === null
+        return InternalCallMapHandler::inCallMap($function_id) && $this->getDeclaredFunction($call, $file_path) === null
             ? $function_id
             : null;
     }
@@ -589,9 +594,9 @@ final class WrittenCode
     /**
      * The id of the function declared in the code $call calls, null if it calls anything else
      *
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals|write-globals
      */
-    public function getDeclaredFunction(Expr\FuncCall $call): ?string
+    public function getDeclaredFunction(Expr\FuncCall $call, string $file_path): ?string
     {
         if (!$call->name instanceof Node\Name || $call->isFirstClassCallable()) {
             return null;
@@ -600,11 +605,40 @@ final class WrittenCode
         $resolved_name = $call->name->getAttribute('resolvedName');
         $namespaced_name = $call->name->getAttribute('namespacedName');
 
+        if ($this->functions === null) {
+            $this->getFunction('');
+        }
+
         foreach ([$resolved_name, $namespaced_name, $call->name->toString()] as $name) {
             $function_id = is_string($name) ? strtolower($name) : '';
 
-            if ($function_id !== '' && $this->getFunction($function_id) !== null) {
-                return $function_id;
+            if ($function_id === '') {
+                continue;
+            }
+
+            $storage = $this->codebase->functions->findStorage(null, $function_id, $file_path, $file_path);
+
+            if ($storage !== null) {
+                if (!$storage->builtin && $storage->location !== null) {
+                    if (InternalCallMapHandler::inCallMap($function_id)
+                        && !Functions::isGlobalFunction($function_id)
+                        && strtolower($storage->location->file_path) !== strtolower($file_path)
+                    ) {
+                        continue;
+                    }
+
+                    return DataFlowNode::getFunctionLikeId($function_id, $storage);
+                }
+
+                continue;
+            }
+
+            if (InternalCallMapHandler::inCallMap($function_id)) {
+                continue;
+            }
+
+            if (isset($this->functions_by_name[$function_id]) && count($this->functions_by_name[$function_id]) === 1) {
+                return DataFlowNode::getFunctionLikeId($function_id, $this->functions_by_name[$function_id][0]);
             }
         }
 
@@ -618,10 +652,12 @@ final class WrittenCode
     {
         if ($this->functions === null) {
             $this->functions = [];
+            $this->functions_by_name = [];
             foreach (FileStorageProvider::getAll() as $storage) {
                 foreach ($storage->functions as $id => $function_storage) {
                     if (!$function_storage->builtin && $function_storage->location !== null) {
-                        $this->functions[$id] = $function_storage;
+                        $this->functions[DataFlowNode::getFunctionLikeId($id, $function_storage)] = $function_storage;
+                        $this->functions_by_name[$id][] = $function_storage;
                     }
                 }
 
@@ -693,7 +729,8 @@ final class WrittenCode
             return [true, true];
         }
 
-        $can_have_items = $can_be_string = false;
+        $can_have_items = false;
+        $can_be_string = false;
         foreach ($type->getAtomicTypes() as $atomic_type) {
             $can_have_items = $can_have_items
                 || !($atomic_type instanceof ScalarType
@@ -758,13 +795,7 @@ final class WrittenCode
         $expr = $value->expr;
 
         if ($expr instanceof Scalar\InterpolatedString || $expr instanceof Expr\BinaryOp\Concat) {
-            foreach (self::getJoinedParts($value) as $part) {
-                if (!$this->isWritten($part)) {
-                    return false;
-                }
-            }
-
-            return true;
+            return array_all(self::getJoinedParts($value), fn(WrittenExpr $part): bool => $this->isWritten($part));
         }
 
         if ($expr instanceof Scalar) {
@@ -802,7 +833,7 @@ final class WrittenCode
         }
 
         if ($expr instanceof Expr\FuncCall) {
-            $function_id = $this->getBuiltinFunction($expr);
+            $function_id = $this->getBuiltinFunction($expr, $value->file_path);
 
             if ($function_id === null || $expr->args === [] || !$this->isComputed($function_id)) {
                 return false;
@@ -1041,7 +1072,7 @@ final class WrittenCode
         foreach ((new NodeFinder())->findInstanceOf($statements, Expr\FuncCall::class) as $call) {
             $args = $call->isFirstClassCallable() ? [] : $call->getArgs();
 
-            if ($this->getBuiltinFunction($call) === 'define'
+            if ($this->getBuiltinFunction($call, $file_path) === 'define'
                 && isset($args[1])
                 && $args[0]->value instanceof Scalar\String_
                 && ltrim($args[0]->value->value, '\\') === $name
@@ -1151,7 +1182,7 @@ final class WrittenCode
         return mb_strimwidth((string) preg_replace('/\s+/', ' ', $code), 0, 32, '...');
     }
 
-    public function getLocation(WrittenExpr $value): CodeLocation
+    public function getLocation(WrittenExpr $value): Raw
     {
         return new Raw(
             $this->codebase->getFileContents($value->file_path),

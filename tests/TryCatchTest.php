@@ -277,6 +277,461 @@ final class TryCatchTest extends TestCase
         );
     }
 
+    public function testAPropertyACallInAFinallyMayWriteIsForgottenAfterTheTry(): void
+    {
+        $config = $this->project_analyzer->getConfig();
+        $config->throw_exception = false;
+        $config->remember_property_assignments_after_call = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Box {
+                    public ?string $p = "s";
+
+                    public function clear(): void {
+                        $this->p = null;
+                    }
+                }
+
+                function mayThrow(): void {
+                    if (random_int(0, 1)) {
+                        throw new Exception();
+                    }
+                }
+
+                function takesString(string $s): void {
+                    echo $s;
+                }
+
+                function inFinally(Box $o): void {
+                    if ($o->p === null) {
+                        return;
+                    }
+                    try {
+                        echo "x";
+                    } finally {
+                        $o->clear();
+                    }
+                    takesString($o->p);
+                }
+
+                function inLoop(Box $o): void {
+                    while (random_int(0, 1)) {
+                        if ($o->p === null) {
+                            return;
+                        }
+                        try {
+                            echo "x";
+                        } finally {
+                            $o->clear();
+                        }
+                        takesString($o->p);
+                    }
+                }
+
+                function aroundLoop(Box $o): void {
+                    if ($o->p === null) {
+                        return;
+                    }
+                    foreach ([1, 2] as $_) {
+                        try {
+                            echo "x";
+                        } finally {
+                            $o->clear();
+                        }
+                    }
+                    takesString($o->p);
+                }
+
+                function inBranch(Box $o): void {
+                    if ($o->p === null) {
+                        return;
+                    }
+                    if (random_int(0, 1)) {
+                        try {
+                            echo "x";
+                        } finally {
+                            $o->clear();
+                        }
+                    }
+                    takesString($o->p);
+                }
+
+                function beforeBreakOutOfSwitch(Box $o, int $i): void {
+                    if ($o->p === null) {
+                        return;
+                    }
+                    switch ($i) {
+                        case 1:
+                            try {
+                                echo "x";
+                            } finally {
+                                $o->clear();
+                            }
+                            break;
+                    }
+                    takesString($o->p);
+                }
+
+                function onBreakOutOfSwitch(Box $o, int $i): void {
+                    if ($o->p === null) {
+                        return;
+                    }
+                    switch ($i) {
+                        case 1:
+                            try {
+                                echo "x";
+                                break;
+                            } finally {
+                                $o->clear();
+                            }
+                    }
+                    takesString($o->p);
+                }
+
+                function afterCatch(Box $o): void {
+                    if ($o->p === null) {
+                        return;
+                    }
+                    try {
+                        mayThrow();
+                    } catch (Exception) {
+                        echo "c";
+                    } finally {
+                        $o->clear();
+                    }
+                    takesString($o->p);
+                }
+
+                function inNestedFinally(Box $o): void {
+                    if ($o->p === null) {
+                        return;
+                    }
+                    try {
+                        mayThrow();
+                    } finally {
+                        try {
+                            mayThrow();
+                        } finally {
+                            $o->clear();
+                        }
+                    }
+                    takesString($o->p);
+                }
+
+                function inBranchOfFinally(Box $o): void {
+                    if ($o->p === null) {
+                        return;
+                    }
+                    try {
+                        echo "x";
+                    } finally {
+                        if (random_int(0, 1)) {
+                            $o->clear();
+                        }
+                    }
+                    takesString($o->p);
+                }
+
+                function narrowedInTry(Box $o): void {
+                    try {
+                        if ($o->p === null) {
+                            return;
+                        }
+                    } finally {
+                        $o->clear();
+                    }
+                    takesString($o->p);
+                }
+
+                function finallyAssignsToo(Box $o): void {
+                    if ($o->p === null) {
+                        return;
+                    }
+                    try {
+                        echo "x";
+                    } finally {
+                        $o->clear();
+                        $z = 1;
+                    }
+                    takesString($o->p);
+                    echo $z;
+                }
+
+                function reportedOnceInFinally(Box $o): void {
+                    if ($o->p === null) {
+                        return;
+                    }
+                    try {
+                        echo "x";
+                    } finally {
+                        $o->clear();
+                        takesString($o->p);
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            [
+                'PossiblyNullArgument 29:33 Argument 1 of takesString cannot be null, possibly null value provided',
+                'PossiblyNullArgument 42:37 Argument 1 of takesString cannot be null, possibly null value provided',
+                'PossiblyNullArgument 57:33 Argument 1 of takesString cannot be null, possibly null value provided',
+                'PossiblyNullArgument 71:33 Argument 1 of takesString cannot be null, possibly null value provided',
+                'PossiblyNullArgument 87:33 Argument 1 of takesString cannot be null, possibly null value provided',
+                'PossiblyNullArgument 103:33 Argument 1 of takesString cannot be null, possibly null value provided',
+                'PossiblyNullArgument 117:33 Argument 1 of takesString cannot be null, possibly null value provided',
+                'PossiblyNullArgument 133:33 Argument 1 of takesString cannot be null, possibly null value provided',
+                'PossiblyNullArgument 147:33 Argument 1 of takesString cannot be null, possibly null value provided',
+                'PossiblyNullArgument 158:33 Argument 1 of takesString cannot be null, possibly null value provided',
+                'PossiblyNullArgument 171:33 Argument 1 of takesString cannot be null, possibly null value provided',
+                'PossiblyNullArgument 183:37 Argument 1 of takesString cannot be null, possibly null value provided',
+            ],
+            array_map(
+                static fn(IssueData $issue): string
+                    => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from . ' ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testAStaticPropertyACallInAFinallyWritesIsForgottenAfterTheTry(): void
+    {
+        $config = $this->project_analyzer->getConfig();
+        $config->throw_exception = false;
+        $config->remember_property_assignments_after_call = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Box {
+                    public static ?string $p = "s";
+                }
+
+                function clearBox(): void {
+                    Box::$p = null;
+                }
+
+                function takesString(string $s): void {
+                    echo $s;
+                }
+
+                function known(): void {
+                    if (Box::$p === null) {
+                        return;
+                    }
+                    try {
+                        echo "x";
+                    } finally {
+                        clearBox();
+                    }
+                    takesString(Box::$p);
+                }
+
+                function narrowedInTry(): void {
+                    try {
+                        if (Box::$p === null) {
+                            return;
+                        }
+                    } finally {
+                        clearBox();
+                    }
+                    takesString(Box::$p);
+                }
+
+                /** @psalm-capabilities read-globals|write-globals */
+                function clearSession(): void {
+                    $_SESSION["k"] = null;
+                }
+
+                function knownSuperglobal(): void {
+                    if (!isset($_SESSION["k"]) || !is_string($_SESSION["k"])) {
+                        return;
+                    }
+                    try {
+                        echo "x";
+                    } finally {
+                        clearSession();
+                    }
+                    takesString($_SESSION["k"]);
+                }
+
+                function superglobalNarrowedInTry(): void {
+                    try {
+                        if (!is_string($_SESSION["k"])) {
+                            return;
+                        }
+                    } finally {
+                        clearSession();
+                    }
+                    takesString($_SESSION["k"]);
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            [
+                'PossiblyNullArgument 23:33 Argument 1 of takesString cannot be null, possibly null value provided',
+                'PossiblyNullArgument 34:33 Argument 1 of takesString cannot be null, possibly null value provided',
+                'MixedArgument 51:33 Argument 1 of takesString cannot be mixed, expecting string',
+                'MixedArgument 62:33 Argument 1 of takesString cannot be mixed, expecting string',
+            ],
+            array_map(
+                static fn(IssueData $issue): string
+                    => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from . ' ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testAPropertyACallInAFinallyCannotWriteStaysNarrowedAfterTheTry(): void
+    {
+        $config = $this->project_analyzer->getConfig();
+        $config->throw_exception = false;
+        $config->remember_property_assignments_after_call = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Box {
+                    public ?string $p = "s";
+
+                    public function clear(): void {
+                        $this->p = null;
+                    }
+
+                    /** @psalm-mutation-free */
+                    public function get(): int {
+                        return 1;
+                    }
+                }
+
+                function takesString(string $s): void {
+                    echo $s;
+                }
+
+                function mutationFreeCall(Box $o): void {
+                    if ($o->p === null) {
+                        return;
+                    }
+                    try {
+                        echo "x";
+                    } finally {
+                        echo $o->get();
+                    }
+                    takesString($o->p);
+                }
+
+                function variable(Box $o, ?string $s): void {
+                    if ($s === null) {
+                        return;
+                    }
+                    try {
+                        echo "x";
+                    } finally {
+                        $o->clear();
+                    }
+                    takesString($s);
+                }
+
+                function assignedAfterTheCall(Box $o): void {
+                    try {
+                        echo "x";
+                    } finally {
+                        $o->clear();
+                        $o->p = "x";
+                    }
+                    takesString($o->p);
+                }
+
+                function checkedAfterTheCall(Box $o): void {
+                    if ($o->p === null) {
+                        return;
+                    }
+                    try {
+                        echo "x";
+                    } finally {
+                        $o->clear();
+                        if ($o->p === null) {
+                            throw new Exception();
+                        }
+                    }
+                    takesString($o->p);
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            [],
+            array_map(
+                static fn(IssueData $issue): string
+                    => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from . ' ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testAPropertyCheckedInAFinallyAfterACallHoldsThatTypeAfterTheTry(): void
+    {
+        $config = $this->project_analyzer->getConfig();
+        $config->throw_exception = false;
+        $config->remember_property_assignments_after_call = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Box {
+                    public ?string $p = "s";
+
+                    public function clear(): void {
+                        $this->p = null;
+                    }
+                }
+
+                function f(Box $o): void {
+                    if ($o->p === null) {
+                        return;
+                    }
+                    try {
+                        echo "x";
+                    } finally {
+                        $o->clear();
+                        if ($o->p !== null) {
+                            throw new Exception();
+                        }
+                    }
+                    $p = $o->p;
+                    /** @psalm-trace $p */
+                    echo gettype($p);
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            [
+                'Trace 24:21 $p: null',
+            ],
+            array_map(
+                static fn(IssueData $issue): string
+                    => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from . ' ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testAConditionOnAPureCallInTheTryBodyDoesNotNarrowACallWhoseArgumentIsReassignedInTheBody(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
@@ -1570,6 +2025,57 @@ final class TryCatchTest extends TestCase
                         return 1;
                     }',
             ],
+            'catchesThatNoEarlierCatchOfTheirTryTakesAreReachable' => [
+                'code' => '<?php
+                    function run(callable $work): void {
+                        try {
+                            $work();
+                        } catch (InvalidArgumentException $e) {
+                        } catch (LogicException | RuntimeException $e) {
+                        } catch (Exception | Error $e) {
+                        }
+
+                        try {
+                            try {
+                                $work();
+                            } catch (LogicException $e) {
+                            }
+                        } catch (InvalidArgumentException $e) {
+                        }
+
+                        try {
+                            $work();
+                        } catch (Exception | RuntimeException $e) {
+                        }
+                    }',
+            ],
+            'catchOfExceptionAfterThrowableIsReachableBeforePhp7' => [
+                'code' => '<?php
+                    /** @param callable $work */
+                    function run($work) {
+                        try {
+                            $work();
+                        } catch (Throwable $e) {
+                        } catch (Exception $e) {
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingReturnType'],
+                'php_version' => '5.6',
+            ],
+            'catchOfParseErrorAfterCompileErrorIsReachableBeforePhp73' => [
+                'code' => '<?php
+                    function run(callable $work): void {
+                        try {
+                            $work();
+                        } catch (CompileError $e) {
+                        } catch (ParseError $e) {
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.2',
+            ],
             'conditionHoldsAfterATryWhoseCatchBreaksEvenIfABranchThatThrowsChangedIt' => [
                 'code' => '<?php
                     final class File
@@ -1836,6 +2342,218 @@ final class TryCatchTest extends TestCase
                         } catch (RuntimeException) {
                             /** @psalm-check-type-exact $step = "done"|"download"|"start" */
                             echo $step;
+                        }
+                    }
+                    PHP,
+            ],
+            'catchChecksWhetherAVariableOfTheTryWithADocblockTypeIsSet' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return positive-int */
+                    function parse() { return 1; }
+
+                    function convert(): ?int {
+                        try {
+                            $input = parse();
+                            return $input + parse();
+                        } catch (Exception) {
+                            return $input ?? null;
+                        }
+                    }
+
+                    function convertWithTernary(): ?int {
+                        try {
+                            $input = parse();
+                            return $input + parse();
+                        } catch (Exception) {
+                            return isset($input) ? $input : null;
+                        }
+                    }
+
+                    function convertWithClosure(): ?int {
+                        try {
+                            $input = parse();
+                            return $input + parse();
+                        } catch (Exception) {
+                            $get = static fn(): ?int => $input ?? null;
+                            return $get();
+                        }
+                    }
+
+                    function convertTwice(): ?int {
+                        try {
+                            $input = parse();
+                            return $input + parse();
+                        } catch (LogicException) {
+                            return $input ?? null;
+                        } catch (Exception) {
+                            try {
+                                $output = parse();
+                                return $output + parse();
+                            } catch (Exception) {
+                                return $input ?? $output ?? null;
+                            }
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'catchChecksThatAVariableOfTheTryWithADocblockTypeIsNotSetOrAnotherCondition' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return positive-int */
+                    function parse() { return 1; }
+
+                    function convert(): void {
+                        try {
+                            $input = parse();
+                            parse();
+                        } catch (Exception $_) {
+                            if (!isset($input) || $input > 3) {
+                                echo 'not parsed or too big';
+                            }
+                        }
+                    }
+                    PHP,
+            ],
+            'catchChecksWhetherAPropertyOfAnObjectOfTheTryIsSet' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Input {
+                        /** @var positive-int */
+                        public $size = 1;
+                    }
+
+                    function parse(): Input { return new Input(); }
+
+                    function convert(): void {
+                        try {
+                            $input = parse();
+                            parse();
+                        } catch (Exception $_) {
+                            echo $input->size ?? 'not parsed';
+                        }
+                    }
+                    PHP,
+            ],
+            'catchChecksWhetherABooleanOfTheTryIsEmpty' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function parse(): bool { return true; }
+
+                    function convert(): void {
+                        try {
+                            $done = parse();
+                            parse();
+                        } catch (Exception $_) {
+                            echo empty($done) ? 'not done' : 'done';
+                        }
+                    }
+                    PHP,
+            ],
+            'catchChecksWhetherABooleanOffsetOfAnArrayOfTheTryIsEmpty' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function parse(): bool { return true; }
+
+                    function convert(): void {
+                        try {
+                            $row = ['done' => parse()];
+                            parse();
+                        } catch (Exception $_) {
+                            echo empty($row['done']) ? 'not done' : 'done';
+                        }
+                    }
+                    PHP,
+            ],
+            'catchChecksWhetherAnOffsetOfAnArrayOfTheTryWithADocblockTypeIsEmpty' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array{size: positive-int} */
+                    function parse() { return ['size' => 1]; }
+
+                    function convert(): void {
+                        try {
+                            $row = parse();
+                            parse();
+                        } catch (Exception $_) {
+                            echo empty($row['size']) ? 'not parsed' : 'parsed';
+                        }
+                    }
+                    PHP,
+            ],
+            'catchPassesAVariableOfTheTryByReference' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param-out string $error */
+                    function parse(mixed &$error): int { $error = 'none'; return 1; }
+
+                    function convert(): void {
+                        try {
+                            $input = parse($_);
+                            parse($_);
+                        } catch (Exception $_) {
+                            parse($input);
+                            echo $input;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'catchExtractsAVariableOfTheTryThatMayNotBeSet' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function parse(): int { return 1; }
+
+                    function convert(): void {
+                        try {
+                            $input = parse();
+                            parse();
+                        } catch (Exception $_) {
+                            extract(['input' => 'none'], EXTR_SKIP);
+                            /** @psalm-check-type-exact $input = 'none'|int */
+                            echo $input;
+                        }
+                    }
+                    PHP,
+            ],
+            'catchReadsAVariableOfTheTryThatIsNotSetAsNull' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function parse(): int { return 1; }
+
+                    function convert(): void {
+                        try {
+                            $input = parse();
+                            parse();
+                        } catch (Exception $_) {
+                            if (!isset($input)) {
+                                /** @psalm-check-type-exact $input? = null */
+                                echo 'not parsed';
+                            } else {
+                                /** @psalm-check-type-exact $input = int */
+                                echo $input;
+                            }
+                        }
+                    }
+                    PHP,
+            ],
+            'finallyChecksWhetherAVariableOfTheTryWithADocblockTypeIsSet' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return positive-int */
+                    function parse() { return 1; }
+
+                    function convert(): void {
+                        try {
+                            $input = parse();
+                            parse();
+                        } finally {
+                            echo $input ?? 'not parsed';
                         }
                     }
                     PHP,
@@ -2148,6 +2866,47 @@ final class TryCatchTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['ContinueTargetingSwitch'],
+            ],
+            'finallyAssignmentRunsOnABreakOutOfASwitch' => [
+                'code' => '<?php
+                    function f(string $s, bool $f): int {
+                        switch ($s) {
+                            case "A":
+                                try {
+                                    if ($f) {
+                                        throw new RuntimeException("x");
+                                    }
+                                    break;
+                                } finally {
+                                    $fin = 1;
+                                }
+                            default:
+                                $fin = 2;
+                        }
+
+                        return $fin;
+                    }',
+            ],
+            'finallyAssignmentRunsOnABreakTwoOutOfANestedSwitch' => [
+                'code' => '<?php
+                    function f(string $s): string {
+                        $x = 0;
+                        switch ($s) {
+                            case "A":
+                                switch ($s) {
+                                    default:
+                                        try {
+                                            break 2;
+                                        } finally {
+                                            $x = "a";
+                                        }
+                                }
+                            default:
+                                $x = "b";
+                        }
+
+                        return $x;
+                    }',
             ],
             'finallyDoesNotSeeWhatABreakThatStaysInTheTryLeaves' => [
                 'code' => '<?php
@@ -3233,6 +3992,22 @@ final class TryCatchTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'throwOfAPossiblyUndefinedVariableIsOnlyPossiblyUndefined' => [
+                'code' => '<?php
+                    /** @param array<string> $hosts */
+                    function connect(array $hosts): PDO {
+                        foreach ($hosts as $host) {
+                            try {
+                                return new PDO($host);
+                            } catch (PDOException $e) {
+                            }
+                        }
+
+                        throw $e;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyUndefinedVariable'],
+            ],
             'rethrowInterfaceExceptionWithoutInvalidThrow' => [
                 'code' => '<?php
                     interface CustomThrowable {}
@@ -3244,6 +4019,144 @@ final class TryCatchTest extends TestCase
                     } catch (CustomThrowable $e) {
                         throw $e;
                     }',
+            ],
+            'exceptionWithAnUnknownParentIsThrownAndCaught' => [
+                'code' => '<?php
+                    class EngineException extends Vendor\BuildException {}
+                    final class ParserException extends EngineException {}
+                    interface Failure extends Vendor\Failure {}
+
+                    function f(bool $b): void {
+                        try {
+                            if ($b) {
+                                throw new ParserException();
+                            }
+
+                            throw new EngineException();
+                        } catch (ParserException $e) {
+                            throw $e;
+                        } catch (Failure $e) {
+                            throw $e;
+                        } catch (EngineException) {
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedClass', 'MissingDependency'],
+                'php_version' => '8.0',
+            ],
+            'intersectionOrTemplateOfAnExceptionWithAnUnknownParentIsThrown' => [
+                'code' => '<?php
+                    class EngineException extends Vendor\BuildException {}
+                    interface Marker {}
+
+                    function checked(Marker $marker): void {
+                        if ($marker instanceof EngineException) {
+                            throw $marker;
+                        }
+                    }
+
+                    /**
+                     * @template T of EngineException
+                     * @param T $e
+                     */
+                    function template(EngineException $e): void {
+                        throw $e;
+                    }
+
+                    /**
+                     * @template T of EngineException
+                     * @param T&Marker $e
+                     */
+                    function markedTemplate(object $e): void {
+                        throw $e;
+                    }
+
+                    function unknown(Marker $marker): void {
+                        if ($marker instanceof Vendor\BuildException) {
+                            throw $marker;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedClass', 'MissingDependency'],
+            ],
+            'exceptionWhoseUnknownParentIsNamedByALaterAliasIsThrownAndCaught' => [
+                'code' => '<?php
+                    class EngineException extends BuildAlias {}
+                    class ParserException extends EngineException {}
+
+                    function f(): void {
+                        try {
+                            throw new ParserException();
+                        } catch (EngineException $e) {
+                            throw $e;
+                        }
+                    }
+
+                    class_alias("Vendor\BuildException", "BuildAlias");',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedClass', 'MissingDependency'],
+            ],
+            'catchThatMayTakeAnExceptionWithAnUnknownParentSeesWhatWasAssignedBeforeTheThrow' => [
+                'code' => '<?php
+                    class EngineException extends Vendor\BuildException {}
+
+                    $thrown = 0;
+                    $thrown_step = 0;
+                    try {
+                        if (rand(0, 1)) {
+                            $thrown_step = 1;
+                            throw new EngineException();
+                        }
+                    } catch (RuntimeException $e) {
+                        $thrown = $thrown_step;
+                    }
+
+                    $caught = 0;
+                    $caught_step = 0;
+                    try {
+                        if (rand(0, 1)) {
+                            $caught_step = 1;
+                            throw new RuntimeException();
+                        }
+                    } catch (EngineException $e) {
+                        $caught = $caught_step;
+                    }
+
+                    final class ParserException extends EngineException {}
+                    final class RendererException extends EngineException {}
+
+                    $sibling = 0;
+                    $sibling_step = 0;
+                    try {
+                        if (rand(0, 1)) {
+                            $sibling_step = 1;
+                            throw new ParserException();
+                        }
+                    } catch (RendererException $e) {
+                        $sibling = $sibling_step;
+                    } catch (ParserException $e) {
+                    }
+
+                    interface Failure extends Vendor\Failure {}
+
+                    $interface = 0;
+                    $interface_step = 0;
+                    try {
+                        if (rand(0, 1)) {
+                            $interface_step = 1;
+                            throw new RuntimeException();
+                        }
+                    } catch (Failure $e) {
+                        $interface = $interface_step;
+                    } catch (RuntimeException $e) {
+                    }',
+                'assertions' => [
+                    '$thrown===' => '0|1',
+                    '$caught===' => '0|1',
+                    '$sibling===' => '0',
+                    '$interface===' => '0',
+                ],
+                'ignored_issues' => ['UndefinedClass', 'MissingDependency'],
             ],
             'tryCatchVar' => [
                 'code' => '<?php
@@ -3375,6 +4288,65 @@ final class TryCatchTest extends TestCase
 
                     echo $var;
                     echo $a;',
+            ],
+            'catchThatAssignsAVariableOfTheTryIfItIsNotSetDefinesIt' => [
+                'code' => '<?php
+                    function mayThrow(): int {
+                        return random_int(0, 5);
+                    }
+
+                    function assigned(): int {
+                        try {
+                            $x = mayThrow();
+                            mayThrow();
+                        } catch (Exception) {
+                            if (!isset($x)) {
+                                $x = 3;
+                            }
+                        }
+
+                        return $x;
+                    }
+
+                    function assignedBeforeAFinally(): int {
+                        try {
+                            $x = mayThrow();
+                            mayThrow();
+                        } catch (Exception) {
+                            if (!isset($x)) {
+                                $x = 3;
+                            }
+                        } finally {
+                            echo "done";
+                        }
+
+                        return $x;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'catchThatThrowsIfAVariableOfTheTryIsNotSetDefinesIt' => [
+                'code' => '<?php
+                    function mayThrow(): int {
+                        return random_int(0, 5);
+                    }
+
+                    function thrown(): int {
+                        try {
+                            $x = mayThrow();
+                            mayThrow();
+                        } catch (Exception) {
+                            if (!isset($x)) {
+                                throw new LogicException();
+                            }
+                        }
+
+                        return $x;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'issetAfterTryCatchWithIfInCatch' => [
                 'code' => '<?php
@@ -4112,6 +5084,243 @@ final class TryCatchTest extends TestCase
                         /** @psalm-check-type-exact $t = 1 */;
                     }',
             ],
+            'propertyStaysNarrowedAfterAFinallyCallingAMethodOfAnotherObject' => [
+                'code' => '<?php
+                    final class Box {
+                        public ?string $p = "s";
+
+                        public function clear(): void {
+                            $this->p = null;
+                        }
+                    }
+
+                    function takesString(string $s): void {
+                        echo $s;
+                    }
+
+                    function f(Box $o, Box $other): void {
+                        if ($o->p === null) {
+                            return;
+                        }
+                        try {
+                            echo "x";
+                        } finally {
+                            $other->clear();
+                        }
+                        takesString($o->p);
+                    }',
+            ],
+            'breakThroughFinallyKeepsOnlyWhatTheBreakHolds' => [
+                'code' => '<?php
+                    function f(int $i): void {
+                        $w = "";
+
+                        switch ($i) {
+                            default:
+                                $v = 1;
+
+                                try {
+                                    $v = "a";
+                                    break;
+                                } finally {
+                                    $w = $v;
+                                }
+                        }
+
+                        /** @psalm-check-type-exact $w = "a" */;
+                    }',
+            ],
+            'finallyWriteThroughReferenceOnBreakOutOfASwitch' => [
+                'code' => '<?php
+                    function takesString(string $s): void { echo $s; }
+
+                    function f(int $i): void {
+                        $a = null;
+                        $r = &$a;
+                        switch ($i) {
+                            default:
+                                try {
+                                    break;
+                                } finally {
+                                    $r = "x";
+                                }
+                        }
+                        takesString($a);
+                        echo $r;
+                    }',
+            ],
+            'referenceBoundInTryOnBreakOutOfASwitch' => [
+                'code' => '<?php
+                    function f(int $i): void {
+                        $a = "s";
+                        switch ($i) {
+                            default:
+                                try {
+                                    $r = &$a;
+                                    $r = "x";
+                                    break;
+                                } finally {
+                                    echo "f";
+                                }
+                        }
+
+                        /** @psalm-check-type-exact $a = "x" */;
+                        echo $a;
+                    }',
+            ],
+            'referenceBoundInTryAndUnsetInFinallyOnBreakOutOfASwitch' => [
+                'code' => '<?php
+                    function f(int $i): void {
+                        $a = "s";
+                        switch ($i) {
+                            default:
+                                try {
+                                    $r = &$a;
+                                    $r = "x";
+                                    break;
+                                } finally {
+                                    unset($r);
+                                }
+                        }
+
+                        /** @psalm-check-type-exact $a = "x" */;
+                        echo $a;
+                    }',
+            ],
+            'referenceBoundBeforeOnlyTheBreakAndUnsetInFinally' => [
+                'code' => '<?php
+                    function f(int $i, bool $c): void {
+                        $a = "s";
+                        switch ($i) {
+                            default:
+                                try {
+                                    if ($c) {
+                                        $r = &$a;
+                                        $r = "x";
+                                        break;
+                                    }
+                                    echo "no";
+                                } finally {
+                                    unset($r);
+                                }
+                        }
+
+                        /** @psalm-check-type-exact $a = "s"|"x" */;
+                        echo $a;
+                    }',
+            ],
+            'referenceBoundBeforeOnlyTheBreakAndReboundInFinally' => [
+                'code' => '<?php
+                    function f(int $i, bool $c): void {
+                        $a = "s";
+                        $b = "b";
+                        switch ($i) {
+                            default:
+                                try {
+                                    if ($c) {
+                                        $r = &$a;
+                                        $r = "x";
+                                        break;
+                                    }
+                                    echo "no";
+                                } finally {
+                                    $r = &$b;
+                                }
+                        }
+
+                        /** @psalm-check-type-exact $a = "s"|"x" */;
+                        echo $a . $r;
+                    }',
+            ],
+            'referenceUnsetWhereTheTryDoesNotBreakAndAgainInFinally' => [
+                'code' => '<?php
+                    function f(int $i, bool $c): void {
+                        $a = "s";
+                        $r = &$a;
+                        switch ($i) {
+                            default:
+                                try {
+                                    if ($c) {
+                                        $r = "x";
+                                        break;
+                                    }
+                                    unset($r);
+                                } finally {
+                                    unset($r);
+                                }
+                        }
+
+                        /** @psalm-check-type-exact $a = "s"|"x" */;
+                        echo $a;
+                    }',
+            ],
+            'referenceUnsetInFinallyOnBreakOutOfASwitch' => [
+                'code' => '<?php
+                    function f(int $i): void {
+                        $a = "s";
+                        $r = &$a;
+                        switch ($i) {
+                            default:
+                                try {
+                                    break;
+                                } finally {
+                                    unset($r);
+                                }
+                        }
+
+                        /** @psalm-check-type-exact $a = "s" */;
+                        echo $a;
+                    }',
+            ],
+            'referenceUnsetInFinallyOnBreakTwoOutOfANestedSwitch' => [
+                'code' => '<?php
+                    function f(int $i, int $j): void {
+                        $a = "s";
+                        $r = &$a;
+                        switch ($i) {
+                            default:
+                                switch ($j) {
+                                    default:
+                                        try {
+                                            break 2;
+                                        } finally {
+                                            unset($r);
+                                        }
+                                }
+                        }
+
+                        /** @psalm-check-type-exact $a = "s" */;
+                        echo $a;
+                    }',
+            ],
+            'assignmentWhereTheTryDoesNotBreakIsNotSeenAfterTheSwitch' => [
+                'code' => '<?php
+                    function takesString(string $s): void { echo $s; }
+
+                    function f(int $i, ?string $a, ?string $b, bool $c): void {
+                        if ($a === null && $b === null) {
+                            return;
+                        }
+
+                        switch ($i) {
+                            default:
+                                try {
+                                    if ($c) {
+                                        break;
+                                    }
+                                    $a = rand(0, 1) ? "x" : null;
+                                    echo (string) $a;
+                                } finally {
+                                    echo "f";
+                                }
+                                return;
+                        }
+
+                        if ($a === null) {
+                            takesString($b);
+                        }
+                    }',
+            ],
         ];
     }
 
@@ -4225,6 +5434,7 @@ final class TryCatchTest extends TestCase
                         return null;
                     }',
                 'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:38',
+                'error_levels' => ['TypeDoesNotContainType'],
             ],
             'variableAssignedInAForeachThatMayNotRunInATryIsPossiblyUndefinedAfterIt' => [
                 'code' => '<?php
@@ -4291,6 +5501,73 @@ final class TryCatchTest extends TestCase
                         unset($x["a"]);
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'catchThatReadsAVariableOfTheTryOnlyIfItIsSetLeavesItPossiblyUndefined' => [
+                'code' => '<?php
+                    function mayThrow(): int {
+                        return random_int(0, 5);
+                    }
+
+                    function onlyRead(): void {
+                        try {
+                            $x = mayThrow();
+                            mayThrow();
+                        } catch (Exception) {
+                            if (isset($x)) {
+                                echo $x;
+                            }
+                        }
+
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:30',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'catchThatAssignsAVariableOfTheTryInOneBranchLeavesItPossiblyUndefined' => [
+                'code' => '<?php
+                    function mayThrow(): int {
+                        return random_int(0, 5);
+                    }
+
+                    function sometimes(): void {
+                        try {
+                            $x = mayThrow();
+                            mayThrow();
+                        } catch (Exception) {
+                            if (rand(0, 1)) {
+                                $x = 3;
+                            }
+                        }
+
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:30',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'anotherCatchThatDoesNotSetAVariableOfTheTryLeavesItPossiblyUndefined' => [
+                'code' => '<?php
+                    function mayThrow(): int {
+                        return random_int(0, 5);
+                    }
+
+                    function twoCatches(): void {
+                        try {
+                            $x = mayThrow();
+                            mayThrow();
+                        } catch (RuntimeException) {
+                            if (!isset($x)) {
+                                $x = 3;
+                            }
+                        } catch (Exception) {
+                        }
+
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:30',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'possiblyUndefinedVariableInArrayItemIsStillReported' => [
                 'code' => '<?php
@@ -4558,6 +5835,109 @@ final class TryCatchTest extends TestCase
                     PHP,
                 'error_message' => 'TypeDoesNotContainType',
             ],
+            'aCheckOfAMethodCallGivenAnArgumentInTheTryIsNotTrustedAfterACatchThatGoesOn' => [
+                'code' => '<?php
+                    final class Translations {
+                        /** @param array<string, string> $translations */
+                        public function __construct(private array $translations) {}
+
+                        /** @psalm-capabilities read-props */
+                        public function get(string $locale): ?string {
+                            return $this->translations[$locale] ?? null;
+                        }
+                    }
+
+                    function mayThrow(): void {
+                        if (rand(0, 1)) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function f(Translations $t): string {
+                        try {
+                            mayThrow();
+                            if ($t->get("en") === null) {
+                                return "";
+                            }
+                        } catch (Exception $e) {
+                        }
+
+                        return $t->get("en");
+                    }',
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:27:32',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'aCheckOfAMethodCallGivenAVariableInTheTryIsNotTrustedAfterACatchThatGoesOn' => [
+                'code' => '<?php
+                    final class Translations {
+                        /** @param array<string, string> $translations */
+                        public function __construct(private array $translations) {}
+
+                        /** @psalm-capabilities read-props */
+                        public function get(string $locale): ?string {
+                            return $this->translations[$locale] ?? null;
+                        }
+                    }
+
+                    function mayThrow(): void {
+                        if (rand(0, 1)) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function f(Translations $t, string $k): string {
+                        try {
+                            mayThrow();
+                            if ($t->get($k) === null) {
+                                return "";
+                            }
+                        } catch (Exception $e) {
+                        }
+
+                        return $t->get($k);
+                    }',
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:27:32',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'aCheckOfAMethodCallGivenAnArgumentReassignedInTheTryIsNotTrustedInTheCatch' => [
+                'code' => '<?php
+                    final class Translations {
+                        /** @param array<string, string> $translations */
+                        public function __construct(private array $translations) {}
+
+                        /** @psalm-capabilities read-props */
+                        public function get(string $locale): ?string {
+                            return $this->translations[$locale] ?? null;
+                        }
+                    }
+
+                    function mayThrow(): void {
+                        if (rand(0, 1)) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function g(Translations $t, string $k): string {
+                        if ($t->get($k) === null) {
+                            return "";
+                        }
+                        try {
+                            $k = "other";
+                            mayThrow();
+                            if ($t->get($k) === null) {
+                                return "";
+                            }
+                        } catch (Exception $e) {
+                            return $t->get($k);
+                        }
+                        return "";
+                    }',
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:29:36',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'catchSeesAVariableAssignedInABranchThatCallsAndReturns' => [
                 'code' => <<<'PHP'
                     <?php
@@ -4582,6 +5962,78 @@ final class TryCatchTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'variableOfTheTryIsPossiblyUndefinedAfterACheckOfTheCatchThatGoesOn' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function parse(): int { return 1; }
+
+                    function convert(): void {
+                        try {
+                            $input = parse();
+                            parse();
+                        } catch (Exception $_) {
+                            if (!isset($input)) {
+                                echo 'not parsed';
+                            }
+
+                            echo $input;
+                        }
+                    }
+                    PHP,
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:14',
+            ],
+            'catchChecksWhetherABooleanOffsetOfAnArraySetBeforeTheTryIsEmpty' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function parse(): bool { return true; }
+
+                    function convert(): void {
+                        $row = ['done' => parse()];
+                        try {
+                            $row = ['done' => parse()];
+                            parse();
+                        } catch (Exception $_) {
+                            echo empty($row['done']) ? 'not done' : 'done';
+                        }
+                    }
+                    PHP,
+                'error_message' => 'InvalidArgument',
+            ],
+            'catchPassesNullByReferenceForAVariableOfTheTryThatMayNotBeSet' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function parse(): int { return 1; }
+                    function increment(int &$value): void { $value++; }
+
+                    function convert(): void {
+                        try {
+                            $input = parse();
+                            parse();
+                        } catch (Exception $_) {
+                            increment($input);
+                        }
+                    }
+                    PHP,
+                'error_message' => 'PossiblyNullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:19',
+            ],
+            'catchChecksWhetherAVariableSetBeforeTheTryIsSet' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return positive-int */
+                    function parse() { return 1; }
+
+                    function convert(): void {
+                        $input = parse();
+                        try {
+                            $input = parse();
+                            parse();
+                        } catch (Exception $_) {
+                            echo isset($input) ? $input : 'not parsed';
+                        }
+                    }
+                    PHP,
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'finallySeesANullTheTryOverwritesLater' => [
                 'code' => <<<'PHP'
@@ -4632,6 +6084,76 @@ final class TryCatchTest extends TestCase
                     }
                     catch (A $e) {}',
                 'error_message' => 'InvalidCatch',
+            ],
+            'catchOfASubclassAfterTheCatchOfItsParentIsUnreachable' => [
+                'code' => '<?php
+                    /** @throws RuntimeException */
+                    function work(): void {
+                        throw new RuntimeException("x");
+                    }
+
+                    function run(): string {
+                        try {
+                            work();
+                            return "ok";
+                        } catch (Exception $e) {
+                            return "exception";
+                        } catch (RuntimeException $e) {
+                            return "runtime";
+                        }
+                    }',
+                'error_message' => 'UnreachableCatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:34 - RuntimeException is already caught by the earlier catch of Exception',
+            ],
+            'catchOfExceptionAfterThrowableIsUnreachableFromPhp71' => [
+                'code' => '<?php
+                    function run(callable $work): void {
+                        try {
+                            $work();
+                        } catch (Throwable $e) {
+                        } catch (Exception $e) {
+                        }
+                    }',
+                'error_message' => 'UnreachableCatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:34 - Exception is already caught by the earlier catch of Throwable',
+                'error_levels' => [],
+                'php_version' => '7.1',
+            ],
+            'catchOfParseErrorAfterCompileErrorIsUnreachableFromPhp73' => [
+                'code' => '<?php
+                    function run(callable $work): void {
+                        try {
+                            $work();
+                        } catch (CompileError $e) {
+                        } catch (ParseError $e) {
+                        }
+                    }',
+                'error_message' => 'UnreachableCatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:34 - ParseError is already caught by the earlier catch of CompileError',
+                'error_levels' => [],
+                'php_version' => '7.3',
+            ],
+            'eachClassOfAMultiCatchIsCheckedAgainstTheEarlierCatches' => [
+                'code' => '<?php
+                    interface Marker extends Throwable {}
+                    final class MarkedException extends RuntimeException implements Marker {}
+
+                    function run(callable $work): void {
+                        try {
+                            $work();
+                        } catch (Marker $e) {
+                        } catch (LogicException | MarkedException $e) {
+                        }
+                    }',
+                'error_message' => 'UnreachableCatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:51 - MarkedException is already caught by the earlier catch of Marker',
+            ],
+            'catchRepeatingAnEarlierCatchIsUnreachable' => [
+                'code' => '<?php
+                    function run(callable $work): void {
+                        try {
+                            $work();
+                        } catch (LogicException $e) {
+                        } catch (\\LogicException $e) {
+                        }
+                    }',
+                'error_message' => 'UnreachableCatch',
             ],
             'variableAssignedByOnlyOneCatchOfALoopWhoseTryBodyNeverCompletes' => [
                 'code' => <<<'PHP'
@@ -4687,11 +6209,82 @@ final class TryCatchTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.3',
             ],
+            'throwOfAPossiblyUndefinedVariableThatMayBeNull' => [
+                'code' => '<?php
+                    /** @param array<string> $hosts */
+                    function connect(array $hosts): PDO {
+                        foreach ($hosts as $host) {
+                            $e = null;
+
+                            try {
+                                return new PDO($host);
+                            } catch (PDOException $e) {
+                            }
+
+                            if ($host === "a") {
+                                $e = null;
+                            }
+                        }
+
+                        throw $e;
+                    }',
+                'error_message' => 'InvalidThrow',
+                'error_levels' => ['PossiblyUndefinedVariable'],
+            ],
             'invalidThrowClass' => [
                 'code' => '<?php
                     class A {}
                     throw new A();',
                 'error_message' => 'InvalidThrow',
+            ],
+            'classThatExtendsNothingIsNoThrowableEvenIfItImplementsAnUnknownInterface' => [
+                'code' => '<?php
+                    class A implements Vendor\Failure {}
+                    throw new A();',
+                'error_message' => 'InvalidThrow',
+                'error_levels' => ['UndefinedClass', 'MissingDependency'],
+            ],
+            'intersectionWithAClassWhoseParentsAreKnownIsNoThrowable' => [
+                'code' => '<?php
+                    class A {}
+                    interface Failure extends Vendor\Failure {}
+
+                    /** @param A&Failure $e */
+                    function f(A $e): void {
+                        throw $e;
+                    }',
+                'error_message' => 'InvalidThrow',
+                'error_levels' => ['UndefinedClass', 'MissingDependency'],
+            ],
+            'intersectionWithATemplateOfAClassWhoseParentsAreKnownIsNoThrowable' => [
+                'code' => '<?php
+                    class EngineException extends Vendor\BuildException {}
+                    class A {}
+
+                    /**
+                     * @template T of A
+                     * @param EngineException&T $e
+                     */
+                    function f(object $e): void {
+                        throw $e;
+                    }',
+                'error_message' => 'InvalidThrow',
+                'error_levels' => ['UndefinedClass', 'MissingDependency'],
+            ],
+            'templateThatMayBeAClassThatIsNoThrowable' => [
+                'code' => '<?php
+                    class EngineException extends Vendor\BuildException {}
+                    class A {}
+
+                    /**
+                     * @template T of EngineException|A
+                     * @param T $e
+                     */
+                    function f(object $e): void {
+                        throw $e;
+                    }',
+                'error_message' => 'InvalidThrow',
+                'error_levels' => ['UndefinedClass', 'MissingDependency'],
             ],
             'theresNoCatch' => [
                 'code' => '<?php
@@ -4866,6 +6459,59 @@ final class TryCatchTest extends TestCase
                         echo $u;
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'propertyAFunctionCalledInAFinallyWritesIsForgottenAfterTheTry' => [
+                'code' => '<?php
+                    final class Box {
+                        public ?string $p = "s";
+                    }
+
+                    function clearBox(Box $box): void {
+                        $box->p = null;
+                    }
+
+                    function takesString(string $s): void {
+                        echo $s;
+                    }
+
+                    function f(Box $o): void {
+                        if ($o->p === null) {
+                            return;
+                        }
+                        try {
+                            echo "x";
+                        } finally {
+                            clearBox($o);
+                        }
+                        takesString($o->p);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'staticPropertyNarrowedInATryAndWrittenByACallInItsFinallyIsForgottenAfterTheTry' => [
+                'code' => '<?php
+                    final class Box {
+                        public static ?string $p = "s";
+
+                        public static function clear(): void {
+                            self::$p = null;
+                        }
+                    }
+
+                    function takesString(string $s): void {
+                        echo $s;
+                    }
+
+                    function f(): void {
+                        try {
+                            if (Box::$p === null) {
+                                return;
+                            }
+                        } finally {
+                            Box::clear();
+                        }
+                        takesString(Box::$p);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
             ],
             'finallyDoesNotSeeAVariableAfterABreakThatLeavesTheTryLoopsToo' => [
                 'code' => '<?php
@@ -5188,6 +6834,46 @@ final class TryCatchTest extends TestCase
                         }
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'finallyAssignmentOnABreakOutOfASwitchIsUndefinedInOtherCases' => [
+                'code' => '<?php
+                    function f(string $s, bool $f): void {
+                        switch ($s) {
+                            case "D":
+                                break;
+                            case "A":
+                                try {
+                                    if ($f) {
+                                        throw new RuntimeException("x");
+                                    }
+                                    break;
+                                } finally {
+                                    $fin = 1;
+                                }
+                        }
+
+                        echo $fin;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'arrayEmptiedInFinallyIsKnownAfterABreakOutOfASwitch' => [
+                'code' => '<?php
+                    function f(int $i): void {
+                        $a = [];
+                        $a[0] = 1;
+
+                        switch ($i) {
+                            default:
+                                try {
+                                    break;
+                                } finally {
+                                    $a = [];
+                                }
+                        }
+
+                        echo $a[0];
+                    }',
+                'error_message' => 'EmptyArrayAccess',
             ],
         ];
     }

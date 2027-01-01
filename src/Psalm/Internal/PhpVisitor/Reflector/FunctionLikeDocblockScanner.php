@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ReturnsThisAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\NewAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ReturnAnalyzer;
 use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\DecodingCalls;
@@ -88,6 +89,7 @@ use function array_map;
 use function array_merge;
 use function array_values;
 use function count;
+use function explode;
 use function implode;
 use function in_array;
 use function is_string;
@@ -100,6 +102,7 @@ use function str_ends_with;
 use function str_replace;
 use function str_starts_with;
 use function strlen;
+use function strrpos;
 use function strtolower;
 use function substr;
 use function substr_replace;
@@ -273,7 +276,7 @@ final class FunctionLikeDocblockScanner
      * The names of the classes and templates of a thrown type, one list per intersection type of its union, without
      * their type arguments, which are not tracked for thrown exceptions
      *
-     * @param list<array{0: string, 1: int, 2?: string, 3?: string}> $tokens
+     * @param list<array{0: string, 1: int, 2?: string, 3?: string, 4?: string}> $tokens
      * @return list<non-empty-list<string>>
      * @psalm-external-mutation-free
      */
@@ -1076,7 +1079,7 @@ final class FunctionLikeDocblockScanner
     /**
      * @param array<string, array<string, Union>> $template_types
      * @param array<string, TypeAlias> $type_aliases
-     * @return list<array{0: string, 1: int, 2?: string, 3?: string}>
+     * @return list<array{0: string, 1: int, 2?: string, 3?: string, 4?: string}>
      * @throws TypeParseTreeException
      * @psalm-external-mutation-free
      */
@@ -1113,7 +1116,7 @@ final class FunctionLikeDocblockScanner
      * @return array{
      *     Union,
      *     array<string, non-empty-array<string, Union>>,
-     *     list<array{0: string, 1: int, 2?: string, 3?: string}>
+     *     list<array{0: string, 1: int, 2?: string, 3?: string, 4?: string}>
      * } the type, the templates in scope with the generated ones, and the tokens of the type
      * @throws TypeParseTreeException
      */
@@ -1370,6 +1373,7 @@ final class FunctionLikeDocblockScanner
                 }
 
                 $storage_param = new FunctionLikeParameter($param_name, false, is_optional: false, is_variadic: true);
+                $storage_param->is_docblock_only = true;
 
                 $storage->addParam($storage_param);
             }
@@ -1422,7 +1426,20 @@ final class FunctionLikeDocblockScanner
             // a tag replaces the type of the previous one
             $storage_param->int_keyed_docblock_type = null;
 
-            if (!$docblock_param_variadic && $storage_param->is_variadic && $new_param_type->hasArray()) {
+            // `@param T[] $x` of `...$x` is the type of $x. `T|T[]` and `T[]|null` are the type of each argument,
+            // unless the native type refuses an array
+            $other_types = array_diff_key($new_param_type->getAtomicTypes(), ['array' => true]);
+            $native_type = $storage_param->signature_type;
+
+            if (!$docblock_param_variadic
+                && $storage_param->is_variadic
+                && $new_param_type->hasArray()
+                && ($other_types === []
+                    || ($native_type !== null
+                        && !$native_type->hasMixed()
+                        && !$native_type->hasArray()
+                        && !$native_type->hasIterable()))
+            ) {
                 /**
                  * @var TArray|TKeyedArray
                  */
@@ -1440,6 +1457,13 @@ final class FunctionLikeDocblockScanner
                     static fn(Atomic $atomic_key_type): bool => $atomic_key_type instanceof TInt,
                 )) {
                     $storage_param->int_keyed_docblock_type = $array_type->getId();
+                }
+
+                if ($other_types !== []) {
+                    $new_param_type = TypeCombiner::combineDeclared([
+                        ...array_values($new_param_type->getAtomicTypes()),
+                        ...array_values($other_types),
+                    ]);
                 }
             }
 
@@ -1580,7 +1604,7 @@ final class FunctionLikeDocblockScanner
                 $storage->has_docblock_return_type = true;
 
                 // the type of `$this` is `static`, but the annotation also promises the receiver itself
-                if ($docblock_return_type === '$this' && !$fake_method && !$storage->is_static) {
+                if ($docblock_return_type === '$this' && !$storage->is_static) {
                     $storage->returns_this = true;
                 }
 
@@ -2155,6 +2179,20 @@ final class FunctionLikeDocblockScanner
         $assertions = [];
 
         foreach ($docblock_assertions as $assertion) {
+            // only a call on `$this` given arguments is supported: another one is reported where it is applied
+            if (str_ends_with($assertion['param_name'], ')')
+                && !str_ends_with($assertion['param_name'], '()')
+                && preg_match('/^\$?this->/', $assertion['param_name']) === 1
+            ) {
+                $call_target = self::getCallTargetWithArgumentOffsets($storage, $location, $assertion['param_name']);
+
+                if ($call_target === null) {
+                    continue;
+                }
+
+                $assertion['param_name'] = $call_target;
+            }
+
             $assertion_type_parts = self::getAssertionParts(
                 $codebase,
                 $file_storage,
@@ -2213,6 +2251,47 @@ final class FunctionLikeDocblockScanner
     }
 
     /**
+     * The target `$this->get($key, 'a')` of an assertion on what a method returns for some arguments, with `#<offset>`
+     * in place of each parameter among them, so a call can put its arguments there
+     * ({@see CallAnalyzer::getAssertionWithArguments()}), and each literal written as the id of a call writes it
+     */
+    private static function getCallTargetWithArgumentOffsets(
+        FunctionLikeStorage $storage,
+        CodeLocation $location,
+        string $target,
+    ): ?string {
+        $call_start = (int) strrpos($target, '(');
+        $arguments = [];
+
+        foreach (explode(',', substr($target, $call_start + 1, -1)) as $argument) {
+            $argument = trim($argument);
+
+            if (preg_match('/^\$(\w+)$/', $argument, $matches) === 1
+                && ($offset = $storage->getParamOffset($matches[1])) !== null
+            ) {
+                $arguments[] = '#' . $offset;
+            } elseif (preg_match('/^\d+$/', $argument) === 1) {
+                $arguments[] = (string) (int) $argument;
+            } elseif (preg_match('/^([\'"])(.*)\1$/s', $argument, $matches) === 1
+                && ($string_id = ExpressionIdentifier::getMethodCallStringArgumentId($matches[2])) !== null
+            ) {
+                $arguments[] = $string_id;
+            } elseif (in_array(strtolower($argument), ['true', 'false', 'null'], true)) {
+                $arguments[] = strtolower($argument);
+            } else {
+                $storage->docblock_issues[] = new InvalidDocblock(
+                    'Assertion on $' . $target . ' needs each argument to be a parameter or a literal',
+                    $location,
+                );
+
+                return null;
+            }
+        }
+
+        return substr($target, 0, $call_start) . '(' . implode(', ', $arguments) . ')';
+    }
+
+    /**
      * An assertion on a literal offset of a parameter. A variadic parameter's offsets are the collected arguments, and
      * an offset given by a variable is handled by {@see getArrayOffsetTarget()}.
      *
@@ -2234,7 +2313,7 @@ final class FunctionLikeDocblockScanner
         CodeLocation $location,
         string $param_name,
     ): ?string {
-        if (preg_match('/^(\w+)\[\$(\w+)\]$/', $param_name, $matches) !== 1 || !isset($matches[1], $matches[2])) {
+        if (preg_match('/^(\w+)\[\$(\w+)\]$/', $param_name, $matches) !== 1) {
             return null;
         }
 

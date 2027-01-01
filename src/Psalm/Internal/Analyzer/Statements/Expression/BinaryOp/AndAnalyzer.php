@@ -21,6 +21,8 @@ use Psalm\Internal\Clause;
 use Psalm\Node\Stmt\VirtualExpression;
 use Psalm\Node\Stmt\VirtualIf;
 use Psalm\Storage\Assertion;
+use Psalm\Storage\Assertion\IsIsset;
+use Psalm\Storage\Assertion\IsNotIsset;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
@@ -82,22 +84,33 @@ final class AndAnalyzer
         $context->calculateClauseNegations();
         $pre_left_clauses = $context->clauses;
 
-        $left_context = clone $context;
-        $left_context->inside_logical_operand = true;
-        $left_context->is_and_operand_of_and = self::isAnd($stmt->left);
+        $analysed_first_operand = $context->analysed_first_operand;
+        $context->analysed_first_operand = null;
+        $is_left_analysed = $analysed_first_operand !== null && $analysed_first_operand[0] === $stmt->left;
 
-        $left_context->cond_referenced_var_ids = [];
-        $left_context->assigned_var_ids = [];
+        if ($is_left_analysed) {
+            $left_context = $analysed_first_operand[1];
+        } else {
+            $left_context = clone $context;
+            $left_context->analysed_first_operand = $analysed_first_operand;
+            $left_context->inside_logical_operand = true;
+            $left_context->is_and_operand_of_and = self::isAnd($stmt->left);
 
-        /** @var list<string> $left_context->reconciled_expression_clauses */
-        $left_context->reconciled_expression_clauses = [];
+            $left_context->cond_referenced_var_ids = [];
+            $left_context->assigned_var_ids = [];
+
+            /** @var list<string> $left_context->reconciled_expression_clauses */
+            $left_context->reconciled_expression_clauses = [];
+        }
 
         // the right side of `!($a || $b) && ...` is analysed from where the left one started: both operands ran
         $pre_left_context = IfConditionalAnalyzer::isWorthAnalyzingAgain($statements_analyzer, $stmt->left)
             ? clone $context
             : null;
 
-        if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->left, $left_context) === false) {
+        if (!$is_left_analysed
+            && ExpressionAnalyzer::analyze($statements_analyzer, $stmt->left, $left_context) === false
+        ) {
             return false;
         }
 
@@ -258,6 +271,9 @@ final class AndAnalyzer
         if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->right, $right_context) === false) {
             return false;
         }
+
+        $context->mergeExceptions($left_context);
+        $context->mergeExceptions($right_context);
 
         IfConditionalAnalyzer::handleParadoxicalCondition($statements_analyzer, $stmt->right, $right_context);
 
@@ -655,6 +671,20 @@ final class AndAnalyzer
     }
 
     /**
+     * The operand of a chain of `&&` that is always evaluated, or the expression itself if it is not an `&&`
+     *
+     * @psalm-mutation-free
+     */
+    public static function getFirstOperand(PhpParser\Node\Expr $expr): PhpParser\Node\Expr
+    {
+        while (self::isAnd($expr)) {
+            $expr = $expr->left;
+        }
+
+        return $expr;
+    }
+
+    /**
      * @psalm-assert-if-true PhpParser\Node\Expr\BinaryOp\BooleanAnd|PhpParser\Node\Expr\BinaryOp\LogicalAnd $expr
      * @psalm-pure
      */
@@ -712,6 +742,36 @@ final class AndAnalyzer
         }
 
         return $referenced_var_ids;
+    }
+
+    /**
+     * The active assertions of a condition without the isset() of an item of a variable the condition assigns: the
+     * type of the variable assumes the whole condition, so it can't show that the item was set before
+     *
+     * @param array<string, array<int, array<int, Assertion>>> $active_assertions
+     * @param array<string, mixed> $assigned_var_ids
+     * @return array<string, array<int, array<int, Assertion>>>
+     * @psalm-pure
+     */
+    public static function removeIssetOfAssignedItems(array $active_assertions, array $assigned_var_ids): array
+    {
+        foreach ($active_assertions as $var_id => $orred_assertions_list) {
+            if (!BranchWrites::isItemOfAny($var_id, $assigned_var_ids)) {
+                continue;
+            }
+
+            foreach ($orred_assertions_list as $offset => $orred_assertions) {
+                if (array_any(
+                    $orred_assertions,
+                    static fn(Assertion $assertion): bool => $assertion instanceof IsIsset
+                        || $assertion instanceof IsNotIsset,
+                )) {
+                    unset($active_assertions[$var_id][$offset]);
+                }
+            }
+        }
+
+        return $active_assertions;
     }
 
     /**

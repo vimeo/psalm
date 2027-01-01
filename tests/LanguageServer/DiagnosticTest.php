@@ -3045,7 +3045,7 @@ final class DiagnosticTest extends AsyncTestCase
             }',
         );
 
-        $this->assertEmpty($issues);
+        $this->assertCount(0, $issues);
 
         $issues = $this->changeFile(
             'somefile.php',
@@ -3161,7 +3161,7 @@ final class DiagnosticTest extends AsyncTestCase
             }',
         );
 
-        $this->assertEmpty($issues);
+        $this->assertCount(0, $issues);
     }
 
      /**

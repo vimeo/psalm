@@ -11,6 +11,7 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 
+use function array_any;
 use function array_filter;
 use function array_key_exists;
 use function is_string;
@@ -127,12 +128,9 @@ final class BranchWrites
      */
     public static function isItemOfAny(string $var_id, array $holder_ids): bool
     {
-        foreach ($holder_ids as $holder_id => $_) {
-            if (self::isItemOf($var_id, $holder_id)) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any(
+            $holder_ids,
+            static fn(mixed $_, string $holder_id): bool => self::isItemOf($var_id, $holder_id),
+        );
     }
 }

@@ -41,7 +41,7 @@ final class FailsCtype extends Assertion
     }
 
     #[Override]
-    public function getNegation(): Assertion
+    public function getNegation(): PassesCtype
     {
         return new PassesCtype($this->string_type, $this->int_ranges, $this->removed_taints);
     }

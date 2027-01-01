@@ -21,6 +21,7 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_keys;
 use function array_reverse;
 use function array_values;
@@ -129,7 +130,21 @@ final class ClassLikeStorage implements HasAttributesInterface
 
     public ?bool $sealed_properties = null;
 
+    /**
+     * Whether $sealed_properties comes from the class-like's own `@seal-properties` or `@psalm-seal-properties`
+     *
+     * @internal
+     */
+    public bool $explicitly_sealed_properties = false;
+
     public ?bool $sealed_methods = null;
+
+    /**
+     * Whether $sealed_methods comes from the class-like's own `@seal-methods` or `@psalm-seal-methods`
+     *
+     * @internal
+     */
+    public bool $explicitly_sealed_methods = false;
 
     public bool $override_property_visibility = false;
 
@@ -312,6 +327,14 @@ final class ClassLikeStorage implements HasAttributesInterface
      * instance methods, and the function-likes requiring an instance of it, only run from the command line
      */
     public bool $cli_only_instances = false;
+
+    /**
+     * Whether only command-line processes load the class-like, which a plugin can say of e.g. the classes of a test
+     * suite, in AfterCodebasePopulatedInterface: its code only runs from the command line, whatever it overrides. It
+     * also holds for the class-likes extending or implementing it, but not for the classes using it as a trait. Unlike
+     * $cli_only, it doesn't make Psalm report the code calling it.
+     */
+    public bool $cli_only_loaded = false;
 
     /**
      * @var array<lowercase-string, MethodStorage>
@@ -902,13 +925,10 @@ final class ClassLikeStorage implements HasAttributesInterface
      */
     private function hasAttribute(string $fq_class_name): bool
     {
-        foreach ($this->attributes as $attribute) {
-            if ($fq_class_name === $attribute->fq_class_name) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any(
+            $this->attributes,
+            static fn(AttributeStorage $attribute): bool => $fq_class_name === $attribute->fq_class_name,
+        );
     }
 
     /**

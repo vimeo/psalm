@@ -161,7 +161,7 @@ final class Pass
             return Strategy::VISIBILITY;
         }
 
-        if ($leaf === '' || $leaf === '/classlikes' || $leaf === '/file') {
+        if (in_array($leaf, ['', '/classlikes', '/file'], true)) {
             // a file that was not scanned before, or is not now
             return Strategy::DECLARATIONS;
         }
@@ -253,10 +253,7 @@ final class Pass
             $strategy = Strategy::DECLARATIONS;
         }
 
-        if ($strategy === Strategy::DECLARATIONS
-            || $strategy === Strategy::FRESH
-            || $strategy === Strategy::WHOLE_PROJECT
-        ) {
+        if (in_array($strategy, [Strategy::DECLARATIONS, Strategy::FRESH, Strategy::WHOLE_PROJECT], true)) {
             $files = $project_files;
         } else {
             $files = $strategy === Strategy::SIGNATURE ? $index->getDependents($paths) : $index->getInheritors($paths);

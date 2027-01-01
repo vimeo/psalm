@@ -989,6 +989,22 @@ final class InterfaceTest extends TestCase
 
                     foo(new C);',
             ],
+            'filesystemIteratorKeepsItsKeysAndValuesInAnotherIterator' => [
+                'code' => '<?php
+                    $files = new RegexIterator(new FilesystemIterator("a", FilesystemIterator::KEY_AS_FILENAME), "/b/");
+                    $glob = new IteratorIterator(new GlobIterator("a/*"));
+                    $directory = new IteratorIterator(new DirectoryIterator("a"));
+
+                    foreach ($files as $name => $file) {}
+                    foreach ($glob as $path => $match) {}
+                    foreach ($directory as $position => $entry) {}
+                    /** @psalm-check-type-exact $name? = string */
+                    /** @psalm-check-type-exact $file? = SplFileInfo */
+                    /** @psalm-check-type-exact $path? = string */
+                    /** @psalm-check-type-exact $match? = SplFileInfo */
+                    /** @psalm-check-type-exact $position? = int */
+                    /** @psalm-check-type-exact $entry? = DirectoryIterator */',
+            ],
             'extendIteratorIterator' => [
                 'code' => '<?php
                     /**
