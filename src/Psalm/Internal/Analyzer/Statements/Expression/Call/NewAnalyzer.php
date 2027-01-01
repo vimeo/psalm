@@ -1135,19 +1135,7 @@ final class NewAnalyzer extends CallAnalyzer
             return;
         }
 
-        $arg_value = null;
-
-        foreach ($args as $offset => $arg) {
-            if ($arg->unpack) {
-                return;
-            }
-
-            if ($arg->name !== null ? $arg->name->name === $param_name : $offset === 0) {
-                $arg_value = $arg->value;
-                break;
-            }
-        }
-
+        $arg_value = ArgumentsAnalyzer::getArgByPositionOrName($args, 0, $param_name)?->value;
         $arg_type = $arg_value !== null ? $statements_analyzer->node_data->getType($arg_value) : null;
 
         if ($arg_value === null || $arg_type === null) {
