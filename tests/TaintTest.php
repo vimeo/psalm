@@ -30025,6 +30025,7 @@ final class TaintTest extends TestCase
 
                     show(fn(string $s): string => $s . (string) $_GET["a"]);',
                 'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
             ],
             'taintTheReturnOfACallableParameterOnTheRightOfACoalesce' => [
                 'code' => '<?php // --taint-analysis
