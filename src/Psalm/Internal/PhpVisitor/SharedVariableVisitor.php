@@ -12,11 +12,12 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 
+use function in_array;
 use function is_string;
 
 /**
- * Tells whether a closure tests a variable it captures by reference, and finds the nodes that may write the variable
- * between the creation of the closure and a call of it: those of the scope of the variable that run after the
+ * Tells whether a closure tests or uses a variable it captures by reference, and finds the nodes that may write the
+ * variable between the creation of the closure and a call of it: those of the scope of the variable that run after the
  * creation, and those of the other closures sharing the variable, which may be called at any time. A call that is
  * passed the variable is one of them, as it may take it by reference.
  *
@@ -34,6 +35,28 @@ final class SharedVariableVisitor extends PhpParser\NodeVisitorAbstract
      * created, wherever the node is in them
      */
     private int $repeated_depth = 0;
+
+    /**
+     * How many functions with their own copy of the variable the current node is in: they use it, but don't write it
+     */
+    private int $copy_depth = 0;
+
+    /**
+     * The copy_depth at which a copy was written: it no longer holds the value of the variable
+     */
+    private ?int $written_copy_depth = null;
+
+    /**
+     * Where the operands of `unset()` start: `unset($x['k'])` is no error on null
+     *
+     * @var list<int>
+     */
+    private array $unset_starts = [];
+
+    /**
+     * Where the variable is first used in a way that is an error on null
+     */
+    private ?int $first_use = null;
 
     /**
      * @psalm-mutation-free
@@ -73,6 +96,16 @@ final class SharedVariableVisitor extends PhpParser\NodeVisitorAbstract
                 return false;
             },
         ) !== null;
+    }
+
+    /**
+     * Where the closure, or a function in it, first does with the variable what is an error on null: call it, take a
+     * member or an offset of it, iterate over it, clone it. `$x::f()` isn't there, as it is reported the same way when
+     * the variable is only possibly null.
+     */
+    public static function getFirstUse(Expr\Closure $closure, string $var_name): ?int
+    {
+        return self::visit($closure->stmts, $var_name, $closure)->first_use;
     }
 
     /**
@@ -143,13 +176,21 @@ final class SharedVariableVisitor extends PhpParser\NodeVisitorAbstract
      */
     public static function getWrites(array $stmts, string $var_name, Expr\Closure $closure): array
     {
+        return self::visit($stmts, $var_name, $closure)->writes;
+    }
+
+    /**
+     * @param array<PhpParser\Node\Stmt> $stmts
+     */
+    private static function visit(array $stmts, string $var_name, Expr\Closure $closure): self
+    {
         $visitor = new self($var_name, $closure->getStartFilePos(), $closure->getEndFilePos());
 
         $traverser = new PhpParser\NodeTraverser();
         $traverser->addVisitor($visitor);
         $traverser->traverse($stmts);
 
-        return $visitor->writes;
+        return $visitor;
     }
 
     /**
@@ -158,7 +199,9 @@ final class SharedVariableVisitor extends PhpParser\NodeVisitorAbstract
     #[Override]
     public function enterNode(PhpParser\Node $node): ?int
     {
-        if ($node instanceof Stmt\ClassLike
+        if ($this->hasCopy($node)) {
+            ++$this->copy_depth;
+        } elseif ($node instanceof Stmt\ClassLike
             || ($node instanceof PhpParser\Node\FunctionLike && !$this->isOtherClosureSharingTheVariable($node))
         ) {
             return self::DONT_TRAVERSE_CHILDREN;
@@ -168,7 +211,35 @@ final class SharedVariableVisitor extends PhpParser\NodeVisitorAbstract
             ++$this->repeated_depth;
         }
 
-        if ($this->isReferenceTo($node)
+        if ($node instanceof Stmt\Unset_) {
+            foreach ($node->vars as $var) {
+                $this->unset_starts[] = $var->getStartFilePos();
+            }
+        }
+
+        $used = match (true) {
+            $node instanceof Expr\FuncCall => $node->name,
+            $node instanceof Expr\MethodCall, $node instanceof Expr\PropertyFetch => $node->var,
+            $node instanceof Expr\ArrayDimFetch => in_array($node->getStartFilePos(), $this->unset_starts, true)
+                ? null
+                : $node->var,
+            $node instanceof Expr\StaticPropertyFetch => $node->class,
+            $node instanceof Stmt\Foreach_, $node instanceof Expr\Clone_ => $node->expr,
+            default => null,
+        };
+
+        if ($this->written_copy_depth === null
+            && $used instanceof Expr\Variable
+            && $used->name === $this->var_name
+        ) {
+            $this->first_use ??= $node->getStartFilePos();
+        }
+
+        if ($this->copy_depth > 0) {
+            if ($this->isWrite($node)) {
+                $this->written_copy_depth ??= $this->copy_depth;
+            }
+        } elseif ($this->isReferenceTo($node)
             || ($this->isWrite($node) && ($this->repeated_depth > 0 || $this->runsAfterTheClosureIsMade($node)))
         ) {
             $this->writes[] = $node;
@@ -183,6 +254,14 @@ final class SharedVariableVisitor extends PhpParser\NodeVisitorAbstract
     #[Override]
     public function leaveNode(PhpParser\Node $node): ?int
     {
+        if ($this->hasCopy($node)) {
+            if ($this->written_copy_depth === $this->copy_depth) {
+                $this->written_copy_depth = null;
+            }
+
+            --$this->copy_depth;
+        }
+
         if ($this->isRepeated($node)) {
             --$this->repeated_depth;
         }
@@ -216,6 +295,34 @@ final class SharedVariableVisitor extends PhpParser\NodeVisitorAbstract
         }
 
         return $this->isOtherClosureSharingTheVariable($node);
+    }
+
+    /**
+     * Whether the node is a function that gets the value of the variable when it is made
+     *
+     * @psalm-mutation-free
+     */
+    private function hasCopy(PhpParser\Node $node): bool
+    {
+        if ($node instanceof Expr\ArrowFunction) {
+            foreach ($node->params as $param) {
+                if ($this->isVariable($param->var)) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        if ($node instanceof Expr\Closure) {
+            foreach ($node->uses as $use) {
+                if (!$use->byRef && $this->isVariable($use->var)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**

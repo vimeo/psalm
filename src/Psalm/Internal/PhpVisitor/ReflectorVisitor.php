@@ -35,7 +35,6 @@ use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Internal\Scanner\PhpStormMetaScanner;
 use Psalm\Internal\Type\LegacyEmptyArrayFinder;
 use Psalm\Internal\Type\TypeAlias;
-use Psalm\Internal\Type\TypeAlias\LinkableTypeAlias;
 use Psalm\Issue\InvalidDocblock;
 use Psalm\Issue\LegacySyntax;
 use Psalm\Issue\TaintedInput;
@@ -503,13 +502,6 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             array_filter($classlike_node_scanner->type_aliases, ClassLikeNodeScanner::isRefusedTypeAlias(...)),
         );
         $this->type_aliases = [...$this->type_aliases, ...$classlike_node_scanner->type_aliases];
-
-        foreach ($classlike_node_scanner->type_aliases as $type_alias) {
-            // a recursive alias of the class itself is no import, and has no line
-            if ($storage && $type_alias instanceof LinkableTypeAlias && $type_alias->line_number !== 0) {
-                $this->file_storage->type_imports[$storage->name][] = $type_alias;
-            }
-        }
 
         return true;
     }

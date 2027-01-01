@@ -83,6 +83,7 @@ use Psalm\Type\Atomic\TClassConstant;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TClosedResource;
+use Psalm\Type\Atomic\TDecimalIntString;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
@@ -135,6 +136,7 @@ use function count;
 use function implode;
 use function in_array;
 use function is_int;
+use function is_numeric;
 use function is_string;
 use function max;
 use function preg_match;
@@ -1323,19 +1325,20 @@ final class ArrayFetchAnalyzer
             }
 
             if ($type instanceof TNull) {
-                if ($array_type->ignore_nullable_issues) {
+                if ($array_type->ignore_nullable_issues && !$array_type->isNull()) {
                     continue;
                 }
 
                 if ($in_assignment) {
                     if ($replacement_type) {
                         // the write makes an array of the null, which has the keys of an array
-                        $invalid_offset_types = self::getUncastableOffsetTypes($offset_type);
+                        $key_type = self::replaceTemplatesWithBounds($offset_type);
+                        $invalid_offset_types = self::getUncastableOffsetTypes($key_type);
 
                         if ($invalid_offset_types !== []) {
                             $expected_offset_types[] = 'array-key';
 
-                            if (count($invalid_offset_types) < count($offset_type->getAtomicTypes())) {
+                            if (count($invalid_offset_types) < count($key_type->getAtomicTypes())) {
                                 $has_valid_expected_offset = true;
                             }
                         }
@@ -1453,12 +1456,13 @@ final class ArrayFetchAnalyzer
 
             if ($type instanceof TString) {
                 $has_array_access = true;
+                $string_offset_type = self::getOffsetOfStringAsInt($offset_type);
 
                 if ($codebase->config->ensure_string_offsets_exist && !$in_assignment) {
                     self::checkLiteralIntStringOffset(
                         $codebase,
                         $type,
-                        $offset_type,
+                        $string_offset_type,
                         $extended_var_id,
                         $stmt,
                         $context,
@@ -1474,7 +1478,7 @@ final class ArrayFetchAnalyzer
                     $context,
                     $replacement_type,
                     $type,
-                    $offset_type,
+                    $string_offset_type,
                     $expected_offset_types,
                     $array_access_type,
                     $has_valid_expected_offset,
@@ -1501,6 +1505,11 @@ final class ArrayFetchAnalyzer
                 }
 
                 $has_array_access = true;
+
+                // offsetSet() may take a key that the other types don't
+                if ($in_assignment && $type->hasArrayAccessInterface($codebase)) {
+                    $has_valid_expected_offset = true;
+                }
 
                 // the object may have the item that the arrays before it lack
                 if (!$in_assignment
@@ -1942,7 +1951,8 @@ final class ArrayFetchAnalyzer
 
     /**
      * The key a write gives the array: PHP casts a float or resource offset to an int and null to an empty string, and
-     * throws for an object or an array, so those are not keys the array can get
+     * throws for an object or an array, so those are not keys the array can get. Neither is the false that
+     * replaceOffsetTypeWithInts() leaves, whose issues are ignored
      *
      * @psalm-pure
      */
@@ -1971,7 +1981,8 @@ final class ArrayFetchAnalyzer
             } elseif ($atomic_type instanceof TNull) {
                 $atomic_type = TLiteralString::make('', $atomic_type->from_docblock);
                 $changed = true;
-            } elseif ($atomic_type instanceof TObject
+            } elseif ($atomic_type instanceof TFalse
+                || $atomic_type instanceof TObject
                 || $atomic_type instanceof TNamedObject
                 || $atomic_type instanceof TArray
                 || $atomic_type instanceof TKeyedArray
@@ -2144,9 +2155,8 @@ final class ArrayFetchAnalyzer
      */
     private static function hasOffsetsOutsideArrays(Codebase $codebase, Union $array_type, Union $offset_type): bool
     {
-        $offset_type = self::replaceTemplatesWithBounds($offset_type);
-
         // the offsets of a string are integers
+        $offset_type = self::getOffsetOfStringAsInt($offset_type);
         $may_be_in_string = $offset_type->hasInt() || $offset_type->hasMixed();
 
         return array_any(
@@ -3346,7 +3356,7 @@ final class ArrayFetchAnalyzer
      *
      * @psalm-pure
      */
-    private static function replaceTemplatesWithBounds(Union $type): Union
+    public static function replaceTemplatesWithBounds(Union $type): Union
     {
         if (!array_any($type->getAtomicTypes(), static fn(Atomic $atomic): bool => $atomic instanceof TTemplateParam)) {
             return $type;
@@ -3555,8 +3565,8 @@ final class ArrayFetchAnalyzer
     }
 
     /**
-     * Unknown classlikes (traits included) are left to the method calls, which report them. The DOM collections are
-     * indexable for reads only: PHP throws for a write or an unset of an offset.
+     * Unknown classlikes (traits included), and those with an unknown parent, are left to the method calls, which
+     * report them. The DOM collections are indexable for reads only: PHP throws for a write or an unset of an offset.
      */
     public static function isIndexableObject(Codebase $codebase, TNamedObject $type, bool $is_read): bool
     {
@@ -3567,7 +3577,8 @@ final class ArrayFetchAnalyzer
                 || in_array(strtolower($part->value), ['arrayaccess', 'simplexmlelement'], true)
                 || $codebase->classExtendsOrImplements($part->value, 'ArrayAccess')
                 || $codebase->classExtendsOrImplements($part->value, 'SimpleXMLElement')
-                || $codebase->interfaceExtends($part->value, 'ArrayAccess'),
+                || $codebase->interfaceExtends($part->value, 'ArrayAccess')
+                || ($codebase->classlikes->getStorageFor($part->value)->invalid_dependencies ?? []) !== [],
         );
     }
 
@@ -4022,6 +4033,35 @@ final class ArrayFetchAnalyzer
                 Type::getSingleLetter(),
             );
         }
+    }
+
+    /**
+     * PHP reads a string holding an int, with or without spaces around it, as that int, and refuses the other ones
+     *
+     * @psalm-pure
+     */
+    private static function getOffsetOfStringAsInt(Union $offset_type): Union
+    {
+        $offset_types = [];
+
+        foreach (self::replaceTemplatesWithBounds($offset_type)->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TLiteralString
+                && is_numeric($atomic_type->value)
+                && is_int(+$atomic_type->value)
+            ) {
+                $offset_types[] = new TLiteralInt((int) $atomic_type->value);
+            } elseif ($atomic_type instanceof TDecimalIntString) {
+                $offset_types[] = new TInt();
+            } elseif ($atomic_type instanceof TNumericString) {
+                // it may hold a float
+                $offset_types[] = new TInt();
+                $offset_types[] = $atomic_type;
+            } else {
+                $offset_types[] = $atomic_type;
+            }
+        }
+
+        return new Union($offset_types);
     }
 
     /**

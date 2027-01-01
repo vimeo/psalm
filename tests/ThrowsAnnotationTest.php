@@ -642,6 +642,44 @@ final class ThrowsAnnotationTest extends TestCase
         );
     }
 
+    public function testClassWithAnUnknownParentAsThrows(): void
+    {
+        $this->testConfig->setCustomErrorLevel('UndefinedClass', Config::REPORT_SUPPRESS);
+        $this->testConfig->setCustomErrorLevel('MissingDependency', Config::REPORT_SUPPRESS);
+
+        $this->assertSame(
+            [
+                'InvalidThrow 13: Class supplied for @throws NotThrowable does not implement Throwable',
+                'InvalidThrow 20: Class supplied for @throws NotThrowable&Failure does not implement Throwable',
+            ],
+            $this->analyzeThrows('<?php
+                class EngineException extends Vendor\BuildException {}
+
+                class NotThrowable implements Vendor\Failure {}
+
+                /** @throws EngineException */
+                function build(): void {}
+
+                /** @throws EngineException&Countable */
+                function buildAll(): void {}
+
+                /**
+                 * @throws NotThrowable
+                 */
+                function run(): void {}
+
+                /** @throws Marker&Vendor\Gone */
+                function runUnknown(): void {}
+
+                /** @throws NotThrowable&Failure */
+                function runAll(): void {}
+
+                interface Failure extends Vendor\Failure {}
+
+                interface Marker {}'),
+        );
+    }
+
     public function testIntersectionWithSelfInATraitAsThrows(): void
     {
         $this->assertSame(

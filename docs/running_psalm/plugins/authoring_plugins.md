@@ -335,6 +335,72 @@ Psalm calls `getFileReads()` on every start, before `__invoke()`. `psalm-mcp` al
 
 Only plugins enabled with `<pluginClass>` (or enabled automatically because the project requires their library) can declare the files they read. They require `psalm/psalm-plugin-api` `^0.5.9`.
 
+## Changing the config `psalm --init` creates
+
+Implement `PluginInitConfigInterface` to change the `psalm.xml` that `psalm --init` creates. This requires `psalm/psalm-plugin-api` `^0.5.11`.
+
+```php
+use Override;
+use Psalm\Plugin\InitConfig;
+use Psalm\Plugin\PluginEntryPointInterface;
+use Psalm\Plugin\PluginInitConfigInterface;
+
+final class Plugin implements PluginEntryPointInterface, PluginInitConfigInterface
+{
+    // __invoke() as in every plugin
+
+    #[Override]
+    public function configureInit(InitConfig $init): void
+    {
+        if (!is_file($init->projectDir . '/artisan')) {
+            return; // not a Laravel project: change nothing
+        }
+
+        $init->set('findUnusedCode', false); // <psalm findUnusedCode="false">
+        $init->addProjectFiles(['config', 'routes', 'artisan']); // those that exist
+        $init->addIgnoreFiles(['storage']); // may be missing
+        $init->addIssueHandler('ClassMustBeFinal', 'info');
+        $init->addForbiddenFunctions(['dd', 'dump']);
+        $init->printMessage('Options: https://example.com/options'); // shown even if Psalm rejects the changes
+    }
+}
+```
+
+`set()` replaces a value. The `add` methods add to the section of `psalm.xml` they are named after, and keep what Psalm or another plugin wrote there.
+
+Change everything else in `$init->xml`, the `<psalm>` element as a `SimpleXMLElement`. For example, to set an option of your plugin:
+
+```php
+foreach ($init->xml->plugins->pluginClass as $plugin) {
+    if ((string) $plugin['class'] === self::class) {
+        $plugin->cache['dir'] = 'build'; // $config->cache['dir'] in __invoke()
+    }
+}
+```
+
+To try it, install the plugin in a project. `psalm-plugin enable` isn't needed:
+
+```bash
+composer require --dev acme/plugin
+vendor/bin/psalm --init --force # replaces an existing psalm.xml
+```
+
+### Changes Psalm rejects
+
+Psalm rejects each of these lines. It then drops all changes of the plugin and prints the reason:
+
+```php
+$init->set('errorLevel', 8); // plugins can't set the global level
+$init->addIssueHandler('TaintedHtml', 'info'); // hides security issues
+$init->addIssueHandler('MyPluginIssue', 'info'); // only issues of Psalm
+$init->addIgnoreFiles(['app/Models']); // app is the source: Psalm has to analyze all of it
+```
+
+An exception, a PHP warning or an invalid config also drops all changes.
+
+- Don't write files: Psalm may call the method twice.
+- Don't call `exit()`: it ends `psalm --init` without a config.
+
 ## Reporting issues in files Psalm doesn't analyze
 
 A plugin that compiles templates to PHP analyzes the compiled file and reports its issues on the template. Psalm reports issues only in project files, so make the templates reportable from the plugin entry point. They are neither scanned nor analyzed:

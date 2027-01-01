@@ -442,6 +442,50 @@ final class TypeAnnotationTest extends TestCase
                 /** @param Row \$a */
                 public function g(\$a): void { $check }
             }"];
+        foreach ([
+            'refused, then imported in another docblock' => "/** $refused */ /** @psalm-import-type Row from A */",
+            'imported, then refused in another docblock' => "/** @psalm-import-type Row from A */ /** $refused */",
+            'refused, then imported in the same docblock' => "/**
+                 * $refused
+                 * @psalm-import-type Row from A
+                 */",
+            'imported, then refused in the same docblock' => "/**
+                 * @psalm-import-type Row from A
+                 * $refused
+                 */",
+        ] as $name => $docblocks) {
+            yield "$name, then imported from there" => ["
+                /** $valid */
+                final class A {}
+
+                $docblocks
+                final class B {
+                    /** @param Row \$a */
+                    public function g(\$a): void { $check }
+                }
+
+                /** @psalm-import-type Row from B */
+                final class C {
+                    /** @param Row \$a */
+                    public function g(\$a): void { $check }
+                }"];
+        }
+
+        yield 'refused, then imported directly and through another class' => ["
+            /** $refused */
+            final class A {}
+
+            /** @psalm-import-type Row from A */
+            final class B {
+                /** @param Row \$a */
+                public function g(\$a): void { /** @psalm-check-type-exact \$a = mixed */; }
+            }
+
+            /** @psalm-import-type Row from B */
+            final class C {
+                /** @param Row \$a */
+                public function g(\$a): void { /** @psalm-check-type-exact \$a = mixed */; }
+            }"];
         yield 'alias using the refused one, then both valid' => ["
             /**
              * $refused
@@ -1893,6 +1937,180 @@ final class TypeAnnotationTest extends TestCase
                      * @extends A<NewName>
                      */
                     class C extends A {}',
+            ],
+            'typeAliasImportedFromAClassThatImportsIt' => [
+                'code' => '<?php
+                    /** @psalm-type Row = array{id: int} */
+                    final class Declaring {}
+
+                    /**
+                     * @psalm-import-type Row from Declaring
+                     * @psalm-import-type Row from Declaring as Line
+                     */
+                    final class Importing {}
+
+                    /**
+                     * @psalm-import-type Row from Importing
+                     * @psalm-import-type Line from Importing as Record
+                     */
+                    final class Reader {
+                        /**
+                         * @param Row $row
+                         * @param Record $record
+                         */
+                        public function read(array $row, array $record): void {
+                            /** @psalm-check-type-exact $row = array{id: int} */;
+                            /** @psalm-check-type-exact $record = array{id: int} */;
+                        }
+                    }',
+            ],
+            'typeAliasOfTheClassWinsOverTheOneItImports' => [
+                'code' => '<?php
+                    /** @psalm-type Row = array{id: int} */
+                    final class Declaring {}
+
+                    /**
+                     * @psalm-import-type Row from Declaring as DeclaredRow
+                     * @psalm-type Row = DeclaredRow|null
+                     */
+                    final class Importing {}
+
+                    /** @psalm-import-type Row from Importing */
+                    final class Reader {
+                        /** @param Row $row */
+                        public function read(?array $row): void {
+                            /** @psalm-check-type-exact $row = array{id: int}|null */;
+                        }
+                    }',
+            ],
+            'typeAliasWithTemplatesImportedFromAClassThatImportsIt' => [
+                'code' => '<?php
+                    /** @psalm-type Pair<T of int|string> = array{T, T} */
+                    final class Declaring {}
+
+                    /** @psalm-import-type Pair from Declaring as Couple */
+                    final class Importing {}
+
+                    /** @psalm-import-type Couple from Importing */
+                    final class Reader {
+                        /**
+                         * @param Couple<int> $ints
+                         * @param Couple $any
+                         */
+                        public function read(array $ints, array $any): void {
+                            /** @psalm-check-type-exact $ints = list{int, int} */;
+                            /** @psalm-check-type-exact $any = list{int|string, int|string} */;
+                        }
+                    }',
+            ],
+            'intMaskAliasImportedFromAClassThatImportsIt' => [
+                'code' => '<?php
+                    /** @psalm-type Flags = int-mask<1, 2, 4> */
+                    final class Declaring {}
+
+                    /** @psalm-import-type Flags from Declaring */
+                    final class Importing {}
+
+                    /** @psalm-import-type Flags from Importing */
+                    final class Reader {
+                        /**
+                         * @param Flags $flags
+                         * @return Flags
+                         */
+                        public function add(int $flags): int {
+                            return $flags | 4;
+                        }
+                    }',
+            ],
+            'typeAliasImportedInTwoDocblocksIsTheSameForTheClassesThatImportIt' => [
+                'code' => '<?php
+                    /** @psalm-type Row = array{one: int} */
+                    final class First {}
+
+                    /** @psalm-type Row = array{two: int} */
+                    final class Second {}
+
+                    /** @psalm-import-type Row from First */
+                    /** @psalm-import-type Row from Second */
+                    final class Importing {
+                        /** @param Row $row */
+                        public static function read(array $row): void {
+                            /** @psalm-check-type-exact $row = array{two: int} */;
+                        }
+                    }
+
+                    /** @psalm-import-type Row from Importing */
+                    final class Reader {
+                        /** @param Row $row */
+                        public function read(array $row): void {
+                            /** @psalm-check-type-exact $row = array{two: int} */;
+                        }
+                    }',
+            ],
+            'typeAliasRenamedByTheClassThatDeclaresIt' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-type Row = array{id: int}
+                     * @psalm-import-type Row from Declaring as Line
+                     */
+                    final class Declaring {}
+
+                    /** @psalm-import-type Line from Declaring */
+                    final class Reader {
+                        /** @param Line $line */
+                        public function read(array $line): void {
+                            /** @psalm-check-type-exact $line = array{id: int} */;
+                        }
+                    }',
+            ],
+            'recursiveTypeAliasIsTheSameThroughAClassThatImportsIt' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-import-type Tree from Importing as Branch
+                     * @psalm-type Tree = array{left: Tree|null, right: Branch|null}
+                     */
+                    final class Declaring {}
+
+                    /** @psalm-import-type Tree from Declaring */
+                    final class Importing {}
+
+                    /** @psalm-import-type Tree from Declaring */
+                    final class Reader {
+                        /** @return Tree */
+                        public static function read(): array {
+                            return ["left" => null, "right" => null];
+                        }
+                    }
+
+                    $tree = Reader::read();
+                    $child = rand(0, 1) ? $tree["left"] : $tree["right"];',
+                'assertions' => [
+                    '$child===' => 'Declaring::Tree|null',
+                ],
+            ],
+            'recursiveTypeAliasThatNamesItselfThroughAClassThatImportsIt' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-import-type Tree from Importing as Branch
+                     * @psalm-type Tree = array{name: string, children: list<Branch>}
+                     */
+                    final class Declaring {}
+
+                    /** @psalm-import-type Tree from Declaring */
+                    final class Importing {}
+
+                    /** @psalm-import-type Tree from Importing */
+                    final class Reader {
+                        /** @param Tree $tree */
+                        public function read(array $tree): void {
+                            foreach ($tree["children"] as $child) {
+                                foreach ($child["children"] as $grandchild) {
+                                    /** @psalm-check-type-exact $name = string */
+                                    $name = $grandchild["name"];
+                                }
+                            }
+                        }
+                    }',
             ],
             'importedTypeInsideLocalTypeAliasUsedAsTypeParameter' => [
                 'code' => '<?php
@@ -3640,6 +3858,21 @@ final class TypeAnnotationTest extends TestCase
                     }',
                 'error_message' => 'TooManyTemplateParams - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:36 - Type alias Pair has too many template params, expecting 1',
             ],
+            'typeAliasWithTemplatesImportedFromAClassThatImportsItGivenTooManyArguments' => [
+                'code' => '<?php
+                    /** @psalm-type Pair<T> = array{T, T} */
+                    final class Declaring {}
+
+                    /** @psalm-import-type Pair from Declaring */
+                    final class Importing {}
+
+                    /** @psalm-import-type Pair from Importing */
+                    final class Reader {
+                        /** @param Pair<int, string> $pair */
+                        public function read(array $pair): void {}
+                    }',
+                'error_message' => 'TooManyTemplateParams - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36 - Type alias Pair has too many template params, expecting 1',
+            ],
             'typeAliasWithTemplatesGivenAnArgumentOutsideTheBound' => [
                 'code' => '<?php
                     /** @psalm-type Num<T of int> = array{v: T} */
@@ -3809,6 +4042,19 @@ final class TypeAnnotationTest extends TestCase
                         public function setPrice($price): void {}
                     }',
                 'error_message' => 'UndefinedDocblockClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:44',
+            ],
+            'typeAliasThatNamesItselfThroughAnImportFromSelf' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-type Row = array{kids: list<Line>}
+                     * @psalm-import-type Row from self as Line
+                     */
+                    final class Rows {
+                        /** @param Row $row */
+                        public function read(array $row): void {}
+                    }',
+                'error_message' => 'UndefinedDocblockClass - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:4:43 - Docblock-defined class, interface or enum named self does not exist',
             ],
             'typeAliasImportedFromCallableWithoutNamespace' => [
                 'code' => '<?php
@@ -4072,6 +4318,116 @@ final class TypeAnnotationTest extends TestCase
                     PHP,
                 'error_message' => 'UndefinedDocblockClass - src' . DIRECTORY_SEPARATOR
                     . 'somefile.php:4:24 - Docblock-defined class, interface or enum named Shop\Prices does not exist',
+            ],
+            'typeAliasRenamedByTheClassThatImportsItIsNotImportedByItsFirstName' => [
+                'code' => '<?php
+                    /** @psalm-type Row = array{id: int} */
+                    final class Declaring {}
+
+                    /** @psalm-import-type Row from Declaring as Line */
+                    final class Importing {}
+
+                    /** @psalm-import-type Row from Importing */
+                    final class Reader {}',
+                'error_message' => 'Type alias Row imported from Importing is not defined on the source class',
+            ],
+            'typeAliasImportedInACycleIsReportedOnce' => [
+                'code' => '<?php
+                    /** @psalm-import-type Row from B */
+                    final class A {}
+
+                    /** @psalm-import-type Row from A */
+                    final class B {}',
+                'error_message' => 'InvalidTypeImport - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:2:44 - Type alias Row imported from B is circular',
+            ],
+            'typeAliasImportedFromAClassThatImportsOneThatDoesNotExist' => [
+                'code' => '<?php
+                    /** @psalm-import-type Gone from Importing */
+                    final class Reader {}
+
+                    /** @psalm-import-type Gone from Declaring */
+                    final class Importing {}
+
+                    final class Declaring {}',
+                'error_message' => 'InvalidTypeImport - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:2:44 - Type alias Gone imported from Importing is not defined on the source class',
+            ],
+            'typeAliasImportedFromAClassThatImportsItFromSelf' => [
+                'code' => '<?php
+                    /** @psalm-import-type Line from Importing */
+                    final class Reader {
+                        /** @param Line $line */
+                        public function read(mixed $line): void {}
+                    }
+
+                    /**
+                     * @psalm-type Row = array{id: int}
+                     * @psalm-import-type Row from self as Line
+                     */
+                    final class Importing {}',
+                'error_message' => 'InvalidTypeImport - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:2:44 - Type alias Line imported from Importing is not defined on the source class',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'typeAliasImportedFromAClassThatImportsItFromAnImportCycle' => [
+                'code' => '<?php
+                    /** @psalm-import-type Row from Importing */
+                    final class Reader {}
+
+                    /** @psalm-import-type Row from First */
+                    final class Importing {}
+
+                    /** @psalm-import-type Row from Second */
+                    final class First {}
+
+                    /** @psalm-import-type Row from First */
+                    final class Second {}',
+                'error_message' => 'InvalidTypeImport - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:2:44 - Type alias Row imported from Importing is circular',
+            ],
+            'typeAliasesThatAClassImportsFromItselfInACycle' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-import-type Row from Importing as Line
+                     * @psalm-import-type Line from Importing as Row
+                     */
+                    final class Importing {
+                        /** @param Row $row */
+                        public function read(array $row): void {}
+                    }',
+                'error_message' => 'InvalidTypeImport - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:3:43 - Type alias Row imported from Importing is circular',
+            ],
+            'typeAliasImportedFromAClassOfAnImportCycle' => [
+                'code' => '<?php
+                    /** @psalm-import-type Row from Importing */
+                    final class Reader {
+                        /** @param Row<int> $row */
+                        public function read(array $row): void {}
+                    }
+
+                    /** @psalm-import-type Row from Other */
+                    final class Importing {}
+
+                    /** @psalm-import-type Row from Importing */
+                    final class Other {}',
+                'error_message' => 'InvalidTypeImport - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:2:44 - Type alias Row imported from Importing is circular',
+            ],
+            'recursiveTypeAliasWithStaticIsReportedInTheClassThatDeclaresItOnly' => [
+                'code' => '<?php
+                    /** @psalm-import-type Tree from Declaring */
+                    class Importing {}
+
+                    /**
+                     * @psalm-import-type Tree from Importing as Branch
+                     * @psalm-type Tree = array{node: static, children: list<Branch>}
+                     */
+                    class Declaring {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:9:27 - Invalid type alias Tree provided: it refers to itself, so it can\'t use static',
             ],
             'importOfAnAliasTheSourceDoesNotDefineIsReportedWhenAnotherClassImportsTheSameAlias' => [
                 'code' => <<<'PHP'
