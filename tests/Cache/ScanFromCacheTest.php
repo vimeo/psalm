@@ -554,6 +554,34 @@ final class ScanFromCacheTest extends TestCase
         }
     }
 
+    #[DataProvider('provideGuards')]
+    public function testFileIsCachedWhenItsGuardAsksForNoClassOfAnotherFile(string $guard, bool $is_cached): void
+    {
+        [$config, $file_provider, $providers] = $this->createProviders();
+        $contents = '<?php if (' . $guard . ') { class Adapter {} }';
+        $file_provider->registerFile($this->srcPath('adapter.php'), $contents);
+
+        self::assertSame([], $this->analyze($config, $providers));
+        self::assertSame(
+            $is_cached,
+            $providers->file_storage_provider->cache?->hasEntry($this->srcPath('adapter.php'), $file_provider),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string, bool}>
+     * @psalm-pure
+     */
+    public static function provideGuards(): iterable
+    {
+        yield 'native class' => ['class_exists(ArrayObject::class)', true];
+        yield 'class of the project' => ['!class_exists(Foo::class)', false];
+        yield '&& decided by its left side' => ['PHP_VERSION_ID < 80000 && !class_exists(Foo::class)', true];
+        yield '&& decided by the class' => ['PHP_VERSION_ID >= 80000 && !class_exists(Foo::class)', false];
+        yield '|| decided by its left side' => ['PHP_VERSION_ID >= 80000 || class_exists(Foo::class)', true];
+        yield '|| decided by the class' => ['PHP_VERSION_ID < 80000 || class_exists(Foo::class)', false];
+    }
+
     /**
      * @param positive-int $scan_threads
      * @param list<string> $paths

@@ -406,6 +406,12 @@ final class ExpressionResolver
                 $expr->left,
                 $declared_classlikes,
             );
+
+            // as PHP does: the right side may check a class that keeps the file out of the cache
+            if ($enter_conditional_left === false) {
+                return false;
+            }
+
             $enter_conditional_right = self::enterConditional(
                 $codebase,
                 $file_path,
@@ -413,7 +419,7 @@ final class ExpressionResolver
                 $declared_classlikes,
             );
 
-            if ($enter_conditional_left === false || $enter_conditional_right === false) {
+            if ($enter_conditional_right === false) {
                 return false;
             }
 
@@ -429,6 +435,11 @@ final class ExpressionResolver
                 $expr->left,
                 $declared_classlikes,
             );
+
+            if ($enter_conditional_left === true) {
+                return true;
+            }
+
             $enter_conditional_right = self::enterConditional(
                 $codebase,
                 $file_path,
@@ -436,7 +447,7 @@ final class ExpressionResolver
                 $declared_classlikes,
             );
 
-            if ($enter_conditional_left === true || $enter_conditional_right === true) {
+            if ($enter_conditional_right === true) {
                 return true;
             }
 
