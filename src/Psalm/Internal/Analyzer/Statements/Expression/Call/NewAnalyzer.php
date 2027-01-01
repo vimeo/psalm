@@ -1554,7 +1554,6 @@ final class NewAnalyzer extends CallAnalyzer
             $statements_analyzer,
             $context,
             $args,
-            $method_storage->params,
             $constructor_capabilities,
             ImpureMethodCall::class,
             $cased_method_id,

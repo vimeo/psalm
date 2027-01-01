@@ -9,12 +9,10 @@ use PhpParser\Node\Arg;
 use PhpParser\Node\Expr;
 use Psalm\Codebase;
 use Psalm\Context;
-use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Issue\CodeIssue;
 use Psalm\Storage\Capabilities;
-use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 
@@ -110,16 +108,43 @@ final class GlobalStateAnalyzer
      * The type of an item of $holder, which is reached from global state if $holder is: its objects are, and the item
      * itself if it is taken by reference
      *
-     * @psalm-pure
+     * @psalm-capabilities read-props
      */
-    public static function propagateToItem(Union $item, ?Union $holder, bool $by_ref = false): Union
-    {
+    public static function propagateToItem(
+        Union $item,
+        ?Union $holder,
+        Codebase $codebase,
+        bool $by_ref = false,
+    ): Union {
         return $holder !== null
             && $holder->from_global_state
             && !$item->from_global_state
-            && ($by_ref || !$item->holdsNoObject())
+            && ($by_ref || self::mayBeMutated($item, $codebase))
             ? $item->setProperties(['from_global_state' => true])
             : $item;
+    }
+
+    /**
+     * Whether the value holds an object that is no enum case
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function mayBeMutated(Union $type, Codebase $codebase): bool
+    {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TNamedObject
+                && $codebase->classlike_storage_provider->has($atomic_type->value)
+                && $codebase->classlike_storage_provider->get($atomic_type->value)->is_enum
+            ) {
+                continue;
+            }
+
+            if (!(new Union([$atomic_type]))->holdsNoObject()) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static function mark(StatementsAnalyzer $statements_analyzer, Expr $stmt, Context $context): void
@@ -150,8 +175,7 @@ final class GlobalStateAnalyzer
      * A callee that may write properties may mutate the objects it is given: passing it one
      * reached from global state lets it mutate global state.
      *
-     * @param array<int, Arg|PhpParser\Node\VariadicPlaceholder> $args
-     * @param array<int, FunctionLikeParameter>|null $params the callee's parameters, null when unknown
+     * @param array<Arg|PhpParser\Node\VariadicPlaceholder> $args
      * @param CapabilitySet $callee_capabilities
      * @param class-string<CodeIssue> $issue_class
      */
@@ -159,7 +183,6 @@ final class GlobalStateAnalyzer
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         array $args,
-        ?array $params,
         int $callee_capabilities,
         string $issue_class,
         string $callee,
@@ -171,7 +194,7 @@ final class GlobalStateAnalyzer
             return;
         }
 
-        foreach ($args as $offset => $arg) {
+        foreach ($args as $arg) {
             if (!$arg instanceof Arg) {
                 continue;
             }
@@ -180,43 +203,13 @@ final class GlobalStateAnalyzer
 
             if ($arg_type !== null && $arg_type->from_global_state) {
                 $statements_analyzer->signalMutation(
-                    self::mayBeMutated($arg_type, $statements_analyzer->codebase)
-                        || $params === null
-                        || ArgumentsAnalyzer::passesByReference($params, [$offset => $arg])
-                        ? Capabilities::WRITE_GLOBALS
-                        : Capabilities::NONE,
+                    Capabilities::WRITE_GLOBALS,
                     $context,
                     'passing a value reached from global state to ' . $callee . ', which may mutate it,',
                     $issue_class,
                     $arg->value,
-                    // a function inferred to do less has more of its calls specialized by the taint analysis
-                    Capabilities::WRITE_GLOBALS,
                 );
             }
         }
-    }
-
-    /**
-     * Whether a callee may mutate what it is given by value: an object that is no enum case, even an immutable one,
-     * which may hold another object
-     *
-     * @psalm-capabilities read-props
-     */
-    private static function mayBeMutated(Union $type, Codebase $codebase): bool
-    {
-        foreach ($type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TNamedObject
-                && $codebase->classlike_storage_provider->has($atomic_type->value)
-                && $codebase->classlike_storage_provider->get($atomic_type->value)->is_enum
-            ) {
-                continue;
-            }
-
-            if (!(new Union([$atomic_type]))->holdsNoObject()) {
-                return true;
-            }
-        }
-
-        return false;
     }
 }

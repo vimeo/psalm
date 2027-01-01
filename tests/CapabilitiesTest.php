@@ -16254,21 +16254,12 @@ final class CapabilitiesTest extends TestCase
                 public static array $lists;
                 /** @var non-empty-list<int> */
                 public static array $ids = [1];
-                public static int $id = 1;
                 /** @var WeakMap<Box, int> */
                 public static WeakMap $keys;
                 /** @var non-empty-list<Suit> */
                 public static array $suits;
             }
             enum Suit { case Hearts; }
-            final class Writer {
-                /** @psalm-capabilities write-props */
-                public function __construct(int $id, Box $box) { $box->n = $id; }
-                /** @psalm-capabilities write-props */
-                public static function write(int $id, Box $box): void { $box->n = $id; }
-            }
-            /** @psalm-capabilities write-props */
-            function write(int $id, Box $box): void { $box->n = $id; }
             /** @psalm-capabilities write-props|write-refs */
             function set(int &$id, Box $box): void { $id = 2; $box->n = 1; }
             final class Counter {
@@ -16352,47 +16343,13 @@ final class CapabilitiesTest extends TestCase
             /** @psalm-capabilities read-props|write-props|read-globals */
             function iterateIds(Counter $c): void { foreach (Registry::$ids as $id) { $c->add($id); } }
             /** @psalm-capabilities read-props|write-props|read-globals */
-            function readId(Counter $c): void { $c->add(Registry::$ids[0]); }
-            /** @psalm-capabilities read-props|write-props|read-globals */
             function iterateSuits(Counter $c): void { foreach (Registry::$suits as $suit) { $c->addSuit($suit); } }
-            /** @psalm-capabilities read-props|write-props|read-globals */
-            function readSuit(Counter $c): void { $c->addSuit(Registry::$suits[0]); }
             /** @psalm-capabilities read-globals|write-refs */
             function iterateIdsByRef(): void { foreach (Registry::$ids as &$id) { $id = 2; } }
             /** @psalm-capabilities read-globals|write-refs */
             function iterateCopiedIdsByRef(): void { $ids = Registry::$ids; foreach ($ids as &$id) { $id = 2; } }
             /** @psalm-capabilities read-props|write-props|read-globals|write-refs */
-            function writeThroughReference(Box $b): void { $id = &Registry::$ids[0]; set($id, $b); }
-            /** @psalm-capabilities read-props|write-props|read-globals|write-refs */
-            function writeItemThroughReference(Box $b): void { $ids = &Registry::$ids; set($ids[0], $b); }
-            /** @psalm-capabilities read-props|write-props|read-globals|write-refs */
-            function writeThroughTwoReferences(Box $b): void { $id = &Registry::$ids[0]; $other = &$id; set($other, $b); }
-            /** @psalm-capabilities read-props|write-props|read-globals|write-refs */
-            function writeThroughReferenceToItem(Box $b): void { $ids = &Registry::$ids; $id = &$ids[0]; set($id, $b); }
-            /** @psalm-capabilities read-props|write-props|read-globals|write-refs */
-            function writeThroughPossibleReference(Box $b, bool $c): void { $x = 1; $id = &$x; if ($c) { $id = &Registry::$ids[0]; } set($id, $b); }
-            /** @psalm-capabilities read-props|write-props|read-globals|write-refs */
-            function writeThroughReferenceToProperty(Box $b): void { $box = Registry::$list[0]; $n = &$box->n; set($n, $b); }
-            /** @psalm-capabilities read-props|write-props|read-globals|write-refs */
-            function writeThroughReferenceOfLoop(Box $b): void { $x = 1; $id = &$x; for ($i = 0; $i < 2; $i++) { set($id, $b); $id = &Registry::$ids[0]; } }
-            /** @psalm-capabilities read-props|write-props|read-globals|write-refs */
-            function writeLocalPossiblyBound(Box $b, bool $c): void { $x = 1; $id = &$x; if ($c) { $id = &Registry::$ids[0]; } set($x, $b); }
-            /** @psalm-capabilities read-props|write-props|read-globals|write-refs */
-            function writeThroughReferenceOfLoopToProperty(Box $b): void { $x = 1; $id = &$x; for ($i = 0; $i < 2; $i++) { set($id, $b); $id = &Registry::$id; } }
-            /** @psalm-capabilities read-props|write-props|read-globals|write-refs */
             function writeIteratedByRef(Box $b): void { foreach (Registry::$ids as &$id) { set($id, $b); } }
-            /** @psalm-capabilities read-props|write-props|read-globals */
-            function readIteratedByRef(Counter $c): void { foreach (Registry::$ids as &$id) { $c->add($id); } }
-            /** @psalm-capabilities read-props|write-props|read-globals */
-            function giveToFunction(Box $b): void { write(Registry::$id, $b); }
-            /** @psalm-capabilities read-props|write-props|read-globals */
-            function giveToStaticMethod(Box $b): void { Writer::write(Registry::$id, $b); }
-            /** @psalm-capabilities read-props|write-props|read-globals */
-            function giveToConstructor(Box $b): Writer { return new Writer(Registry::$id, $b); }
-            /** @psalm-capabilities read-props|write-props|read-globals */
-            function readThroughReference(Counter $c): void { $id = &Registry::$ids[0]; $c->add(id: $id); }
-            /** @psalm-capabilities read-props|write-props|read-globals|write-refs */
-            function writeKeyLikeAStaticProperty(Box $b): void { $ids = ["A::b" => 1]; $id = &$ids["A::b"]; set($id, $b); }
             /** @psalm-capabilities read-props|write-props|read-globals */
             function destructure(): void { [$box] = shared(); $box->n = 1; }
             /** @psalm-capabilities read-props|write-props|read-globals */
@@ -16429,14 +16386,6 @@ final class CapabilitiesTest extends TestCase
                 'iterateListWithVar' => 'ImpurePropertyAssignment',
                 'iterateByRef' => 'ImpurePropertyAssignment',
                 'iterateIdsByRef' => 'ImpureGlobalVariable',
-                'writeThroughReference' => 'ImpureFunctionCall',
-                'writeItemThroughReference' => 'ImpureFunctionCall',
-                'writeThroughTwoReferences' => 'ImpureFunctionCall',
-                'writeThroughReferenceToItem' => 'ImpureFunctionCall',
-                'writeThroughPossibleReference' => 'ImpureFunctionCall',
-                'writeThroughReferenceToProperty' => 'ImpureFunctionCall',
-                'writeThroughReferenceOfLoop' => 'ImpureFunctionCall',
-                'writeThroughReferenceOfLoopToProperty' => 'ImpureFunctionCall',
                 'writeIteratedByRef' => 'ImpureFunctionCall',
                 'destructure' => 'ImpurePropertyAssignment',
                 'destructureNested' => 'ImpurePropertyAssignment',

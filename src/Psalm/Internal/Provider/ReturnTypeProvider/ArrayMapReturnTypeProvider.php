@@ -1283,7 +1283,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             ));
         }
 
-        return GlobalStateAnalyzer::propagateToItem($elements_type, $unpacked_type)->addParentNodes(
+        return GlobalStateAnalyzer::propagateToItem($elements_type, $unpacked_type, $codebase)->addParentNodes(
             RekeyedArrayTaints::getArgumentNodesOfUnpacked($statements_analyzer, $unpacked_arg),
         );
     }

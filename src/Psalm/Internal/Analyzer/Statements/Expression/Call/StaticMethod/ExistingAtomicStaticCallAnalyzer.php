@@ -705,7 +705,6 @@ final class ExistingAtomicStaticCallAnalyzer
             $statements_analyzer,
             $context,
             $args,
-            $method_storage->params,
             $call_capabilities,
             ImpureMethodCall::class,
             'method ' . $cased_method_id,
