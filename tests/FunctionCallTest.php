@@ -9064,6 +9064,166 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.2',
             ],
+            'positionsAndWrittenBytesAreNotNegative' => [
+                'code' => '<?php
+                    /**
+                     * @var string $s
+                     * @var resource $stream
+                     */
+                    $strrpos = strrpos($s, "b");
+                    $strripos = strripos($s, "b");
+                    $mb_strpos = mb_strpos($s, "b");
+                    $mb_stripos = mb_stripos($s, "b");
+                    $mb_strrpos = mb_strrpos($s, "b");
+                    $mb_strripos = mb_strripos($s, "b");
+                    $grapheme_strpos = grapheme_strpos($s, "b");
+                    $grapheme_stripos = grapheme_stripos($s, "b");
+                    $grapheme_strrpos = grapheme_strrpos($s, "b");
+                    $grapheme_strripos = grapheme_strripos($s, "b");
+                    $iconv_strpos = iconv_strpos($s, "b");
+                    $iconv_strrpos = iconv_strrpos($s, "b");
+                    $fwrite = fwrite($stream, "abc");
+                    $fputs = fputs($stream, "abc");
+                    $gzwrite = gzwrite($stream, "abc");
+                    $gzputs = gzputs($stream, "abc");
+                    $file = (new SplFileObject("a", "w"))->fwrite("abc");
+                    $temp_file = (new SplTempFileObject())->fwrite("abc");',
+                'assertions' => [
+                    '$strrpos===' => 'false|int<0, max>',
+                    '$strripos===' => 'false|int<0, max>',
+                    '$mb_strpos===' => 'false|int<0, max>',
+                    '$mb_stripos===' => 'false|int<0, max>',
+                    '$mb_strrpos===' => 'false|int<0, max>',
+                    '$mb_strripos===' => 'false|int<0, max>',
+                    '$grapheme_strpos===' => 'false|int<0, max>',
+                    '$grapheme_stripos===' => 'false|int<0, max>',
+                    '$grapheme_strrpos===' => 'false|int<0, max>',
+                    '$grapheme_strripos===' => 'false|int<0, max>',
+                    '$iconv_strpos===' => 'false|int<0, max>',
+                    '$iconv_strrpos===' => 'false|int<0, max>',
+                    '$fwrite===' => 'false|int<0, max>',
+                    '$fputs===' => 'false|int<0, max>',
+                    '$gzwrite===' => 'false|int<0, max>',
+                    '$gzputs===' => 'false|int<0, max>',
+                    '$file===' => 'false|int<0, max>',
+                    '$temp_file===' => 'false|int<0, max>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.5',
+            ],
+            'positionsAndWrittenBytesAreNotNegativeBeforePhp80' => [
+                'code' => '<?php
+                    /**
+                     * @var string $s
+                     * @var resource $stream
+                     */
+                    $strrpos = strrpos($s, "b");
+                    $strripos = strripos($s, "b");
+                    $mb_strpos = mb_strpos($s, "b");
+                    $mb_stripos = mb_stripos($s, "b");
+                    $mb_strrpos = mb_strrpos($s, "b");
+                    $mb_strripos = mb_strripos($s, "b");
+                    $grapheme_strpos = grapheme_strpos($s, "b");
+                    $grapheme_stripos = grapheme_stripos($s, "b");
+                    $grapheme_strrpos = grapheme_strrpos($s, "b");
+                    $grapheme_strripos = grapheme_strripos($s, "b");
+                    $iconv_strpos = iconv_strpos($s, "b");
+                    $iconv_strrpos = iconv_strrpos($s, "b");
+                    $fwrite = fwrite($stream, "abc");
+                    $fputs = fputs($stream, "abc");
+                    $gzwrite = gzwrite($stream, "abc");
+                    $gzputs = gzputs($stream, "abc");
+                    $file = (new SplFileObject("a", "w"))->fwrite("abc");
+                    $temp_file = (new SplTempFileObject())->fwrite("abc");',
+                'assertions' => [
+                    '$strrpos===' => 'false|int<0, max>',
+                    '$strripos===' => 'false|int<0, max>',
+                    '$mb_strpos===' => 'false|int<0, max>',
+                    '$mb_stripos===' => 'false|int<0, max>',
+                    '$mb_strrpos===' => 'false|int<0, max>',
+                    '$mb_strripos===' => 'false|int<0, max>',
+                    '$grapheme_strpos===' => 'false|int<0, max>',
+                    '$grapheme_stripos===' => 'false|int<0, max>',
+                    '$grapheme_strrpos===' => 'false|int<0, max>',
+                    '$grapheme_strripos===' => 'false|int<0, max>',
+                    '$iconv_strpos===' => 'false|int<0, max>',
+                    '$iconv_strrpos===' => 'false|int<0, max>',
+                    '$fwrite===' => 'false|int<0, max>',
+                    '$fputs===' => 'false|int<0, max>',
+                    '$gzwrite===' => 'false|int<0, max>',
+                    '$gzputs===' => 'false|int<0, max>',
+                    '$file===' => 'false|int<0, max>',
+                    '$temp_file===' => 'false|int<0, max>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'bytesWrittenByAFileObjectBeforePhp74' => [
+                'code' => '<?php
+                    $bytes = (new SplFileObject("a", "w"))->fwrite("abc");',
+                'assertions' => ['$bytes===' => 'int<0, max>'],
+                'ignored_issues' => [],
+                'php_version' => '7.3',
+            ],
+            'sizesAndOffsetsOfFilesMayBeNegativeOn32Bits' => [
+                'code' => '<?php
+                    /** @var resource $stream */
+                    $size = filesize("a");
+                    $offset = ftell($stream);
+                    $is_over_2_gb = $size !== false && $size < 0;',
+                'assertions' => [
+                    '$size===' => 'false|int',
+                    '$offset===' => 'false|int',
+                    '$is_over_2_gb===' => 'bool',
+                ],
+            ],
+            'overriddenFwriteOfAFileObjectReturningAnyInt' => [
+                'code' => '<?php
+                    class Log extends SplFileObject {
+                        /** @psalm-capabilities read-props|write-this-props|io */
+                        public function fwrite(string $data, ?int $length = null): int|false {
+                            return parent::fwrite($data, $length);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.5',
+            ],
+            'namesAndVersionsOfTheRuntimeAreNotEmpty' => [
+                'code' => '<?php
+                    $zend = zend_version();
+                    $sapi = php_sapi_name();
+                    $sapi_constant = PHP_SAPI;
+                    $extensions = get_loaded_extensions();',
+                'assertions' => [
+                    '$zend===' => 'non-empty-string',
+                    '$sapi===' => 'non-empty-string',
+                    '$sapi_constant===' => 'non-empty-string',
+                    '$extensions===' => 'list<non-empty-string>',
+                ],
+            ],
+            'zendVersionIsPure' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function engine(): string {
+                        return zend_version();
+                    }',
+            ],
+            'graphemesOfAStringAreNotEmpty' => [
+                'code' => '<?php
+                    $graphemes = grapheme_str_split("abc");',
+                'assertions' => ['$graphemes===' => 'false|list<non-empty-string>'],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'charactersOfAnInvalidStringMayBeEmpty' => [
+                'code' => '<?php
+                    mb_substitute_character("none");
+                    $characters = mb_str_split("\xD8\x00", 1, "UTF-16");',
+                'assertions' => ['$characters===' => 'list<string>'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'number_formatNamedArgument' => [
                 'code' => '<?php
                     echo number_format(10.363, 1, thousands_separator: " ");
