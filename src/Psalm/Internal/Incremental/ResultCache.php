@@ -111,6 +111,8 @@ final class ResultCache
     public function start(array $files): array
     {
         $this->global_key = $this->computeGlobalKey();
+        // what save() stored, which the taint analysis would take for what the other caches hold
+        /** @psalm-taint-escape input */
         $item = $this->cache->getItem(self::ITEM, null);
         $this->cache->evictItem(self::ITEM);
 
@@ -183,6 +185,10 @@ final class ResultCache
     /**
      * Analyses the file, in this process or in a worker
      *
+     * The serialized result loses the keys the data is under: the taint analysis would take each part of it for what
+     * any other holds.
+     *
+     * @psalm-taint-escape input
      * @return FileResult
      */
     public function analyzeFile(Progress $progress, string $file_path): array
@@ -197,8 +203,6 @@ final class ResultCache
             $reads = ReadRecorder::stop();
         }
 
-        // the serialized copy would lose the keys the data is under, and taint all of it with what any part holds
-        /** @psalm-taint-escape input */
         $data = Pool::createSerializer()->serialize($this->takeData());
 
         // the result has positions in these files, which move with their contents

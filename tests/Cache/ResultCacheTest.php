@@ -20,6 +20,7 @@ use Psalm\Internal\Provider\ParserCacheProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\RuntimeCaches;
 use Psalm\IssueBuffer;
+use Psalm\Storage\MethodStorage;
 use Psalm\Tests\Internal\Provider\ProjectCacheProvider;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\TestConfig;
@@ -77,14 +78,6 @@ final class ResultCacheTest extends TestCase
         parent::setUp();
 
         $this->cache_directory = self::$temporary_directory . DIRECTORY_SEPARATOR . uniqid('', true);
-    }
-
-    #[Override]
-    public function tearDown(): void
-    {
-        RuntimeCaches::clearAll();
-
-        parent::tearDown();
     }
 
     /**
@@ -339,6 +332,28 @@ final class ResultCacheTest extends TestCase
 
         self::assertSame($hash, (new StorageHasher())->hashGraph($config));
         self::assertNotSame($hash, (new StorageHasher())->hashGraph($this->loadConfig('errorLevel="8"')));
+    }
+
+    public function testTheOrderThePopulationMeetsTheMethodsInDoesNotChangeTheHashOfAMethod(): void
+    {
+        $method = new MethodStorage();
+        $method->this_property_mutations = ['a' => true, 'b' => false];
+        $method->this_property_item_mutations = ['c' => ['d' => true, 'e' => false]];
+        $method->param_calls = [['this', 'f', 0, null], ['this', 'g', 1, null]];
+
+        $reordered = new MethodStorage();
+        $reordered->this_property_mutations = ['b' => false, 'a' => true];
+        $reordered->this_property_item_mutations = ['c' => ['e' => false, 'd' => true]];
+        $reordered->param_calls = [['this', 'g', 1, null], ['this', 'f', 0, null]];
+
+        $other = new MethodStorage();
+        $other->this_property_mutations = ['a' => false, 'b' => true];
+        $other->this_property_item_mutations = $method->this_property_item_mutations;
+        $other->param_calls = $method->param_calls;
+
+        $hasher = new StorageHasher();
+        self::assertSame($hasher->hash($method), $hasher->hash($reordered));
+        self::assertNotSame($hasher->hash($method), $hasher->hash($other));
     }
 
     public function testChangeOfTheComposerJsonOfAPackage(): void

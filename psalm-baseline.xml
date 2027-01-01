@@ -1074,13 +1074,7 @@
     </MissingInterfaceImmutableAnnotation>
   </file>
   <file src="src/Psalm/IssueBuffer.php">
-    <ImpureMethodCall>
-      <code><![CDATA[self::addIssueData($file_path, $issue)]]></code>
-    </ImpureMethodCall>
     <ImpureStaticProperty>
-      <code><![CDATA[self::$emitted]]></code>
-      <code><![CDATA[self::$emitted]]></code>
-      <code><![CDATA[self::$emitted]]></code>
       <code><![CDATA[self::$emitted]]></code>
       <code><![CDATA[self::$error_count]]></code>
       <code><![CDATA[self::$grouped_issues]]></code>

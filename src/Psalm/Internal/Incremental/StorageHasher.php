@@ -20,6 +20,7 @@ use function array_filter;
 use function array_values;
 use function count;
 use function hash;
+use function implode;
 use function is_array;
 use function is_bool;
 use function is_float;
@@ -27,6 +28,7 @@ use function is_int;
 use function is_object;
 use function is_string;
 use function serialize;
+use function sort;
 use function spl_object_id;
 use function str_contains;
 use function strlen;
@@ -106,6 +108,15 @@ final class StorageHasher
     private const KEYED_BY_OFFSET = [
         'suppressed_issues' => true,
         'namespace_aliases' => true,
+    ];
+
+    /** What the population adds in the order it met the methods, which the cache of the scan changes */
+    private const UNORDERED = [
+        'this_property_mutations' => true,
+        'this_property_item_mutations' => true,
+        'static_property_mutations' => true,
+        'param_property_mutations' => true,
+        'param_calls' => true,
     ];
 
     /** @var WeakMap<object, string> */
@@ -188,6 +199,22 @@ final class StorageHasher
         return $encoded . 'e';
     }
 
+    private function encodeUnordered(array $value): string
+    {
+        $items = [];
+
+        /** @var mixed $item */
+        foreach ($value as $key => $item) {
+            $items[] = is_string($key)
+                ? strlen($key) . ':' . $key . (is_array($item) ? $this->encodeUnordered($item) : $this->encode($item))
+                : $this->encode($item);
+        }
+
+        sort($items);
+
+        return 'a' . implode('', $items) . 'e';
+    }
+
     private function encodeObject(object $value): string
     {
         if ($value instanceof CodeLocation) {
@@ -254,7 +281,9 @@ final class StorageHasher
                     $item = self::withoutClosures($item);
                 }
 
-                $encoded .= $name . '=' . $this->encode($item);
+                $encoded .= $name . '=' . (is_array($item) && isset(self::UNORDERED[$name])
+                    ? $this->encodeUnordered($item)
+                    : $this->encode($item));
             }
         }
 
