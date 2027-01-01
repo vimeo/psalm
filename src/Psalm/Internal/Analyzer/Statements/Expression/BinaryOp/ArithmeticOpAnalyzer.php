@@ -84,6 +84,9 @@ use const PHP_INT_MIN;
  */
 final class ArithmeticOpAnalyzer
 {
+    /** Set on the 0 that stands for the null `$list[] += $value` takes */
+    public const NULL_AS_ZERO = 'nullAsZero';
+
     /** @var array<lowercase-string, string> classes whose instances overload the arithmetic operators */
     private const OPERATOR_OVERLOADING_CLASSES = [
         'decimal\\decimal' => 'Decimal\\Decimal',
@@ -736,6 +739,14 @@ final class ArithmeticOpAnalyzer
         ?bool &$computes_literal_pairs,
         ?Union &$result_type,
     ): bool {
+        // null counts as 0.0 when the other operand is a float
+        if ($right_type_part instanceof TFloat
+            && $left->getAttribute(self::NULL_AS_ZERO) === true
+            && !self::isIntegerOperator($parent)
+        ) {
+            $left_type_part = new TLiteralFloat(0.0);
+        }
+
         $are_bitwise_strings = $left_type_part instanceof TString
             && $right_type_part instanceof TString
             && self::isBitwiseOperator($parent);
