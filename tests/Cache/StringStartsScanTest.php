@@ -75,7 +75,7 @@ final class StringStartsScanTest extends TestCase
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-refs|write-globals
      */
     #[Override]
     public function tearDown(): void
@@ -127,7 +127,8 @@ final class StringStartsScanTest extends TestCase
         $with_taint->cache_directory = $cache_directory;
         $path = $this->getFilePath($without_taint);
 
-        $classes = $files = null;
+        $classes = null;
+        $files = null;
         try {
             $classes = new ClassLikeStorageCacheProvider($without_taint, '');
             $files = new FileStorageCacheProvider($without_taint, '');
@@ -143,8 +144,8 @@ final class StringStartsScanTest extends TestCase
 
             $classes = new ClassLikeStorageCacheProvider($without_taint, '');
             $files = new FileStorageCacheProvider($without_taint, '');
-            self::assertNotNull($classes->getLatestFromCache('lock', $path, self::CODE));
-            self::assertNotNull($files->getLatestFromCache($path, self::CODE));
+            self::assertInstanceOf(ClassLikeStorage::class, $classes->getLatestFromCache('lock', $path, self::CODE));
+            self::assertInstanceOf(FileStorage::class, $files->getLatestFromCache($path, self::CODE));
         } finally {
             unset($classes, $files);
             Config::removeCacheDirectory($cache_directory);
@@ -166,8 +167,8 @@ final class StringStartsScanTest extends TestCase
     {
         $providers = $this->createProviders($this->createConfig(true), true);
 
-        self::assertNotNull($providers->file_storage_provider->cache);
-        self::assertNotNull($providers->classlike_storage_provider->cache);
+        self::assertInstanceOf(FileStorageCacheProvider::class, $providers->file_storage_provider->cache);
+        self::assertInstanceOf(ClassLikeStorageCacheProvider::class, $providers->classlike_storage_provider->cache);
     }
 
     public function testCliTaintAnalysisOptionSetsTheConfigBeforeTheCaches(): void
@@ -196,7 +197,7 @@ final class StringStartsScanTest extends TestCase
         $providers = ProjectBootstrap::initProviders([], $config, $config->base_dir);
 
         self::assertNull($providers->file_reference_provider->cache);
-        self::assertNotNull($providers->statements_provider->parser_cache_provider);
+        self::assertInstanceOf(ParserCacheProvider::class, $providers->statements_provider->parser_cache_provider);
     }
 
     public function testRunWithoutReferenceCacheKeepsNone(): void
@@ -210,7 +211,7 @@ final class StringStartsScanTest extends TestCase
         );
 
         self::assertNull($providers->file_reference_provider->cache);
-        self::assertNotNull($providers->statements_provider->parser_cache_provider);
+        self::assertInstanceOf(ParserCacheProvider::class, $providers->statements_provider->parser_cache_provider);
     }
 
     /**
@@ -302,7 +303,7 @@ final class StringStartsScanTest extends TestCase
 
         $providers = new Providers(
             $file_provider,
-            new ParserCacheProvider($config, '', CacheMode::Memory),
+            new ParserCacheProvider($config, CacheMode::Memory),
             new FileStorageCacheProvider($config, '', CacheMode::Memory),
             new ClassLikeStorageCacheProvider($config, '', CacheMode::Memory),
             new FileReferenceCacheProvider($config, '', CacheMode::Memory),

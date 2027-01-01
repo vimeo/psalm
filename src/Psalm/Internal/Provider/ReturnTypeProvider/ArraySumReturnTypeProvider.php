@@ -6,6 +6,7 @@ namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
@@ -37,9 +38,6 @@ final class ArraySumReturnTypeProvider implements FunctionReturnTypeProviderInte
         return ['array_sum', 'array_product'];
     }
 
-    /**
-     * @psalm-capabilities read-props
-     */
     #[Override]
     public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): ?Union
     {
@@ -52,7 +50,8 @@ final class ArraySumReturnTypeProvider implements FunctionReturnTypeProviderInte
 
         $arg_type = $statements_source->node_data->getType($arg->value);
 
-        return $arg_type !== null && self::alwaysHasFloat($arg_type)
+        return $arg_type !== null
+            && self::alwaysHasFloat(TypeVariableResolver::resolveInArrays($arg_type, $statements_source->getCodebase()))
             ? Type::getFloat()->setFromDocblock()
             : null;
     }

@@ -8,6 +8,7 @@ use function array_key_first;
 use function explode;
 use function pathinfo;
 use function preg_match;
+use function preg_replace;
 use function trim;
 
 use const PATHINFO_EXTENSION;
@@ -26,7 +27,7 @@ final class ParsedDocblock
      * @param array<string, array<int, string>> $tags
      * @psalm-mutation-free
      */
-    public function __construct(public string $description, public array $tags, public string $first_line_padding = '')
+    public function __construct(public string $description, public array $tags)
     {
     }
 
@@ -36,18 +37,28 @@ final class ParsedDocblock
      * Only major.minor is read: `@since 8.0.3` applies from PHP 8.0. Repeated declarations of one
      * symbol must be listed in ascending `@since` order, since the last applicable one wins.
      *
+     * Outside of the stubs, `@since` is commonly the version of the project: only `@since 8.0 PHP` is read, when
+     * $allow_php_suffix is set (https://github.com/vimeo/psalm/issues/10761).
+     *
      * @psalm-capabilities read-props
      */
-    public function parseSincePhpVersionId(string $file_path): ?int
+    public function parseSincePhpVersionId(string $file_path, bool $allow_php_suffix = false): ?int
     {
         $since_tags = $this->tags['since'] ?? [];
-        if ($since_tags === [] || pathinfo($file_path, PATHINFO_EXTENSION) !== 'phpstub') {
+        if ($since_tags === []) {
+            return null;
+        }
+
+        $is_stub = pathinfo($file_path, PATHINFO_EXTENSION) === 'phpstub';
+        if (!$is_stub && !$allow_php_suffix) {
             return null;
         }
 
         $since = trim($since_tags[array_key_first($since_tags)]);
 
-        if (preg_match('/^([4578])\.(\d)(\.\d+)?(\s+PHP)?$/i', $since, $matches)) {
+        if (preg_match('/^([4578])\.(\d)(\.\d+)?(\s+PHP)?$/i', $since, $matches)
+            && ($is_stub || isset($matches[4]))
+        ) {
             return (int) $matches[1] * 10_000 + (int) $matches[2] * 100;
         }
 
@@ -55,7 +66,7 @@ final class ParsedDocblock
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|read-globals
      */
     public function render(string $left_padding): string
     {
@@ -67,7 +78,7 @@ final class ParsedDocblock
             $description_lines = explode("\n", $this->description);
 
             foreach ($description_lines as $line) {
-                $doc_comment_text .= $left_padding . ' *' . (trim($line) ? ' ' . $line : '') . "\n";
+                $doc_comment_text .= $left_padding . ' *' . (trim($line) !== '' ? ' ' . $line : '') . "\n";
             }
         }
 
@@ -81,12 +92,14 @@ final class ParsedDocblock
             foreach ($this->tags as $type => $lines) {
                 if ($last_type !== null
                     && $last_type !== 'psalm-return'
-                    && static::shouldAddNewLineBetweenAnnotations()
+                    && self::$shouldAddNewLineBetweenAnnotations
                 ) {
                     $doc_comment_text .= $left_padding . ' *' . "\n";
                 }
 
                 foreach ($lines as $line) {
+                    // the parser empties the lines that only have a `*`
+                    $line = (string) preg_replace('/\n(?=\n)/', "\n" . $left_padding . ' *', $line);
                     $doc_comment_text .= $left_padding . ' * @' . $type . ($line !== '' ? ' ' . $line : '') . "\n";
                 }
 
@@ -100,17 +113,9 @@ final class ParsedDocblock
     }
 
     /**
-     * @psalm-external-mutation-free
-     */
-    private static function shouldAddNewLineBetweenAnnotations(): bool
-    {
-        return self::$shouldAddNewLineBetweenAnnotations;
-    }
-
-    /**
      * Sets whether a new line should be added between the annotations or not.
      *
-     * @psalm-external-mutation-free
+     * @psalm-capabilities write-globals
      */
     public static function addNewLineBetweenAnnotations(bool $should = true): void
     {
@@ -118,7 +123,7 @@ final class ParsedDocblock
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities write-globals
      */
     public static function resetNewlineBetweenAnnotations(): void
     {

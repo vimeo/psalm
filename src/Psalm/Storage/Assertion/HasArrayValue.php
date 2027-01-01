@@ -26,7 +26,7 @@ final class HasArrayValue extends Assertion
     }
 
     #[Override]
-    public function getNegation(): Assertion
+    public function getNegation(): DoesNotHaveArrayValue
     {
         return new DoesNotHaveArrayValue($this->value_type, $this->strict);
     }

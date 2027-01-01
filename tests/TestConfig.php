@@ -36,6 +36,10 @@ final class TestConfig extends Config
         $this->ignore_internal_nullable_issues = true;
         $this->ensure_override_attribute = false;
         $this->strict_binary_operands = false;
+        // the snippets that compare with == test what it does
+        $this->setCustomErrorLevel('LooseEqualityComparison', self::REPORT_SUPPRESS);
+        // many snippets name a templated class without its type arguments to test how Psalm reads it
+        $this->setCustomErrorLevel('MissingTypeArguments', self::REPORT_SUPPRESS);
         $this->filetype_scanners = ['phpstub' => MemoizedStubScanner::class];
 
         $this->base_dir = (string) getcwd();
@@ -71,7 +75,7 @@ final class TestConfig extends Config
     /**
      * @psalm-pure
      */
-    protected function getContents(): string
+    private function getContents(): string
     {
         return '<?xml version="1.0"?>
                 <projectFiles>

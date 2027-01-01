@@ -37,6 +37,12 @@ const PLATFORM_DEPENDENT = [
     'P_SIGN_POSN', 'THOUSANDS_SEP', 'YESSTR',
 ];
 
+/** constants only Windows builds define, which the Linux images can't date */
+const WINDOWS_ONLY = [
+    'PHP_WINDOWS_EVENT_CTRL_BREAK' => 70_400,
+    'PHP_WINDOWS_EVENT_CTRL_C' => 70_400,
+];
+
 $repository = 'php';
 foreach (array_slice($argv, 1) as $arg) {
     if (str_starts_with($arg, '--repository=')) {
@@ -76,7 +82,7 @@ foreach (PAIRS as [$version, $tag, $previous_tag]) {
         $previous_names += array_fill_keys($names, true);
     }
 
-    [$major, $minor] = array_map('intval', explode('.', $version));
+    [$major, $minor] = array_map(intval(...), explode('.', $version));
 
     foreach ($constants as $extension => $names) {
         if (!isset($previous_constants[$extension])) {
@@ -90,6 +96,8 @@ foreach (PAIRS as [$version, $tag, $previous_tag]) {
         }
     }
 }
+
+$introductions += WINDOWS_ONLY;
 
 ksort($introductions);
 

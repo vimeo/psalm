@@ -19,7 +19,7 @@ final class IsNotIsset extends Assertion
      * @psalm-pure
      */
     #[Override]
-    public function getNegation(): Assertion
+    public function getNegation(): IsIsset
     {
         return new IsIsset();
     }

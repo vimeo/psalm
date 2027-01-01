@@ -156,7 +156,7 @@ final class TimingComparisonAnalyzer
             return;
         }
 
-        $location = new CodeLocation($statements_analyzer->getSource(), $comparison);
+        $location = new CodeLocation($statements_analyzer, $comparison);
 
         $graph->addTimingComparison(
             [DataFlowNode::getForAssignment($label . '#1', $location), $first_paths],

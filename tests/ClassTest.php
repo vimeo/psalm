@@ -94,6 +94,40 @@ final class ClassTest extends TestCase
         $this->assertSame([], array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'));
     }
 
+    public function testTheCodeAfterADuplicateClassDeclaredAfterATopLevelReturnDoesNotRun(): void
+    {
+        $this->testConfig->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $first_path = self::$src_dir_path . 'first.php';
+        $second_path = self::$src_dir_path . 'second.php';
+
+        $this->addFile($first_path, '<?php
+            class Duplicate {}');
+        $this->addFile($second_path, '<?php
+            return;
+
+            class Duplicate {}
+
+            if (rand(0, 1)) {
+                class Later {}
+            }');
+        $this->addFile($file_path, '<?php
+            new Later();');
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->scanner->addFilesToDeepScan([$first_path => $first_path]);
+        $codebase->scanFiles();
+        $codebase->scanner->addFilesToDeepScan([$second_path => $second_path]);
+
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertSame(
+            ['UndefinedClass'],
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'),
+        );
+    }
+
     public function testAnUndefinedClassOfTheSameNativeAndDocblockTypeIsReportedOnce(): void
     {
         $this->testConfig->throw_exception = false;
@@ -126,6 +160,144 @@ final class ClassTest extends TestCase
         self::assertCount(2, $issues);
         self::assertSame(3, $issues[0]->line_from);
         self::assertContains($issues[1]->line_from, [10, 11]);
+    }
+
+    /**
+     * @param list<string> $expected_issues line and type of each issue
+     */
+    #[DataProvider('providerClassLikesThatExtendEachOther')]
+    public function testClassLikesThatExtendEachOtherAreReported(string $code, array $expected_issues): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile($file_path, $code);
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame($expected_issues, array_map(
+            static fn(IssueData $issue): string => $issue->line_from . ' ' . $issue->type,
+            IssueBuffer::getIssuesDataForFile($file_path),
+        ));
+    }
+
+    /**
+     * @return iterable<string, array{code: string, expected_issues: list<string>}>
+     * @psalm-pure
+     */
+    public static function providerClassLikesThatExtendEachOther(): iterable
+    {
+        return [
+            'propertyOfATemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @extends B<T>
+                     */
+                    class A extends B {
+                        /** @var T|null */
+                        public $p = null;
+                    }
+                    /**
+                     * @template T
+                     * @extends A<T>
+                     */
+                    class B extends A {
+                        /** @var T|null */
+                        public $p = null;
+                    }',
+                'expected_issues' => ['6 CircularReference'],
+            ],
+            'propertyOfClassesWithoutTemplates' => [
+                'code' => '<?php
+                    class A extends B { public int $p = 1; }
+                    class B extends C { public int $p = 1; }
+                    class C extends A { public int $p = 1; }
+                    final class Child extends B { public int $p = 1; }',
+                'expected_issues' => ['2 CircularReference'],
+            ],
+            'propertyOfAClassThatExtendsItself' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @extends A<T>
+                     */
+                    class A extends A {
+                        /** @var T|null */
+                        public $p = null;
+                    }
+                    new A();',
+                'expected_issues' => ['6 CircularReference'],
+            ],
+            'newObjectOfTemplatedClasses' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @extends B<T>
+                     */
+                    class A extends B {
+                        /** @var T */
+                        private $t;
+                        /** @param T $t */
+                        public function __construct($t) { $this->t = $t; }
+                        /** @return T */
+                        public function get() { return $this->t; }
+                    }
+                    /**
+                     * @template T
+                     * @extends A<T>
+                     */
+                    class B extends A {}
+                    /** @extends B<int> */
+                    final class Child extends B {}
+                    function takesString(string $s): void {}
+                    takesString((new A(1))->get());
+                    takesString((new B(1))->get());
+                    takesString((new Child(1))->get());',
+                'expected_issues' => [
+                    '6 CircularReference',
+                    '22 InvalidScalarArgument',
+                    '23 InvalidScalarArgument',
+                    '24 InvalidScalarArgument',
+                ],
+            ],
+            'iterationOfTemplatedInterfaces' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @extends B<T>
+                     * @extends IteratorAggregate<int, T>
+                     */
+                    interface A extends B, IteratorAggregate {}
+                    /**
+                     * @template T
+                     * @extends A<T>
+                     */
+                    interface B extends A {}
+                    /** @param A<string> $a */
+                    function f(A $a): void {
+                        foreach ($a as $value) {
+                            echo $value;
+                        }
+                    }',
+                'expected_issues' => ['7 CircularReference'],
+            ],
+            'constantOfAClass' => [
+                'code' => '<?php
+                    class A extends B { const X = 1; }
+                    class B extends A { const Y = self::X; }
+                    echo A::X, B::X, B::Y;',
+                'expected_issues' => ['2 CircularReference'],
+            ],
+            'constantOfAnInterface' => [
+                'code' => '<?php
+                    interface A extends B { const X = 1; }
+                    interface B extends A { const Y = self::X; }
+                    final class C implements A {}
+                    echo A::X, B::X, B::Y, C::X;',
+                'expected_issues' => ['2 CircularReference'],
+            ],
+        ];
     }
 
     /**
@@ -506,6 +678,37 @@ final class ClassTest extends TestCase
                         }
                     }',
             ],
+            'parentConstructorOfAClassDeclaredAgainAfterTheIfInANamespaceIsTheOneOfTheIf' => [
+                'code' => '<?php
+                    namespace N {
+                        if (PHP_VERSION_ID >= 70000) {
+                            abstract class P {
+                                protected int $x;
+
+                                public function __construct() {
+                                    $this->x = 1;
+                                }
+                            }
+
+                            return;
+                        }
+
+                        abstract class P {
+                            protected int $x;
+
+                            public function __construct() {}
+                        }
+                    }
+
+                    namespace {
+                        final class C extends \N\P {
+                            public function __construct() {
+                                parent::__construct();
+                                echo $this->x;
+                            }
+                        }
+                    }',
+            ],
             'classDeclaredInAnIfOfANamespaceThatIsNotTakenIsNotAnalysed' => [
                 'code' => '<?php
                     namespace Foo;
@@ -641,6 +844,127 @@ final class ClassTest extends TestCase
                     '$b===' => 'int',
                 ],
             ],
+            'existenceChecksAreReadWhateverTheirCaseAndTheBackslashOfTheirArgument' => [
+                'code' => '<?php
+                    namespace App;
+
+                    if (!Function_Exists("strtolower")) {
+                        final class A {}
+                    } else {
+                        final class A {
+                            public function v(): int { return 1; }
+                        }
+                    }
+
+                    if (!Class_Exists("ArrayObject")) {
+                        final class B {}
+                    } else {
+                        final class B {
+                            public function v(): int { return 1; }
+                        }
+                    }
+
+                    if (!DEFINED("PHP_EOL")) {
+                        final class C {}
+                    } else {
+                        final class C {
+                            public function v(): int { return 1; }
+                        }
+                    }
+
+                    if (!defined("\\PHP_EOL")) {
+                        final class D {}
+                    } else {
+                        final class D {
+                            public function v(): int { return 1; }
+                        }
+                    }
+
+                    $v = (new A())->v() + (new B())->v() + (new C())->v() + (new D())->v();',
+            ],
+            'classDeclaredUnderAComparisonWithThePhpVersionIsTheOneItSelects' => [
+                'code' => '<?php
+                    if (PHP_VERSION_ID >= 80100) {
+                        final class A {
+                            public function v(): int { return 1; }
+                        }
+                    } else {
+                        final class A {}
+                    }
+
+                    if (80100 > \PHP_VERSION_ID) {
+                        final class B {}
+                    } else {
+                        final class B {
+                            public function v(): int { return 1; }
+                        }
+                    }
+
+                    if (PHP_VERSION_ID > 80100) {
+                        final class C {}
+                    } else {
+                        final class C {
+                            public function v(): int { return 1; }
+                        }
+                    }
+
+                    if (80100 <= PHP_VERSION_ID) {
+                        final class D {
+                            public function v(): int { return 1; }
+                        }
+                    } else {
+                        final class D {}
+                    }
+
+                    $v = (new A())->v() + (new B())->v() + (new C())->v() + (new D())->v();',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'classDeclaredUnderVersionCompareWithPhpVersion' => [
+                'code' => '<?php
+                    use function version_compare as compare;
+
+                    if (version_compare(PHP_VERSION, "8.0", ">=")
+                        && compare(PHP_VERSION, "8.1", ">=")
+                        && version_compare(PHP_VERSION, "8.2.0") >= 0
+                        && 0 >= \VERSION_COMPARE("8.3.0", PHP_VERSION)
+                    ) {
+                        final class A {
+                            public function value(): int { return 1; }
+                        }
+                    } else {
+                        final class A {}
+                    }
+
+                    if (version_compare("8.4", \PHP_VERSION, "le")) {
+                        final class B {}
+                    } else {
+                        final class B {
+                            public function value(): int { return 1; }
+                        }
+                    }
+
+                    echo (new A())->value() + (new B())->value();',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'classDeclaredUnderVersionCompareWithPhpversionAtPatchBoundary' => [
+                'code' => '<?php
+                    if (\VERSION_COMPARE(phpversion(), "8.3", ">")) {
+                        final class A {
+                            public function value(): int { return 1; }
+                        }
+                    } else {
+                        final class A {}
+                    }
+
+                    echo (new A())->value();',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'paramNamedAsInOneOfTwoConflictingAncestors' => [
                 'code' => '<?php
                     class A {
@@ -764,6 +1088,70 @@ final class ClassTest extends TestCase
                      */
                     function f(string $class): A {
                         return new $class(1);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'newOfTheClassOfAFinalObject' => [
+                'code' => '<?php
+                    abstract class Base {
+                        public function __construct(public string $s) {}
+                    }
+                    final class A extends Base {}
+                    final class B extends Base {}
+
+                    function f(A $a): A {
+                        return new ($a::class)("x");
+                    }
+
+                    function g(A|B $a): Base {
+                        $class = $a::class;
+                        return new $class("x");
+                    }
+
+                    /**
+                     * @param class-string<A> $class
+                     */
+                    function h(string $class): A {
+                        return new $class("x");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'newOfAnUnknownClassRunsItsArgumentsOnce' => [
+                'code' => '<?php
+                    /** @param class-string $class */
+                    function f(string $class): int {
+                        $i = 0;
+                        new $class($i++);
+                        return $i;
+                    }
+
+                    /** @var class-string $class */
+                    $class = stdClass::class;
+                    $i = 0;
+                    $list = [];
+                    $object = new $class($i++, $list[] = "a");',
+                'assertions' => [
+                    '$i===' => '1',
+                    '$list===' => "list{'a'}",
+                ],
+                'ignored_issues' => ['MixedMethodCall'],
+            ],
+            'newParentInAClosureOfAClassExtendingAnAlias' => [
+                'code' => '<?php
+                    class A {
+                        public function __construct(public int $i) {}
+                    }
+                    class_alias(A::class, "AliasOfA");
+
+                    class B extends AliasOfA {
+                        /** @return Closure(): A */
+                        public function f(): Closure {
+                            return fn(): A => new parent(1);
+                        }
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -1111,6 +1499,7 @@ final class ClassTest extends TestCase
                 'ignored_issues' => [
                     'UndefinedClass',
                     'MissingReturnType',
+                    'UnanalyzedCode',
                 ],
             ],
             'subclassWithSimplerArg' => [
@@ -1332,6 +1721,7 @@ final class ClassTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [
                     'UndefinedClass',
+                    'UnanalyzedCode',
                 ],
             ],
             'noCrashWhenIgnoringUndefinedParam' => [
@@ -1500,6 +1890,13 @@ final class ClassTest extends TestCase
 
                     echo A_A::class;',
             ],
+            'classAliasWithAFunctionNameInUppercase' => [
+                'code' => '<?php
+                    class A {}
+                    CLASS_ALIAS("A", "B");
+
+                    function b(): B { return new B(); }',
+            ],
             'classAliasTrait' => [
                 'code' => '<?php
                     trait FeatureV1 {}
@@ -1516,6 +1913,148 @@ final class ClassTest extends TestCase
                     class OldAChild extends OldA {}
                     action(new OldA());
                     action(new OldAChild());',
+            ],
+            'classAliasInIsAOnMixed' => [
+                'code' => '<?php
+                    class Category {
+                        /** @var list<int> */
+                        public array $children = [];
+                        public function id(): int { return 1; }
+                    }
+                    class_alias(Category::class, "OldCategory");
+
+                    function byString(mixed $c): int {
+                        return is_a($c, "OldCategory") ? count($c->children) : 0;
+                    }
+                    function byConstant(mixed $c): int {
+                        return is_a($c, OldCategory::class) ? $c->id() : 0;
+                    }
+                    function bySubclass(mixed $c): int {
+                        return is_subclass_of($c, OldCategory::class, false) ? $c->id() : 0;
+                    }
+                    function write(mixed $c): void {
+                        if (is_a($c, OldCategory::class)) {
+                            $c->children = [1];
+                        }
+                    }
+                    /** @return Category|class-string<Category>|null */
+                    function orClassString(mixed $c): Category|string|null {
+                        return is_a($c, OldCategory::class, true) ? $c : null;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ArgumentTypeCoercion', 'MixedArgument'],
+                'php_version' => '8.0',
+            ],
+            'classAliasComparedWithTheClassOfMixed' => [
+                'code' => '<?php
+                    class Category {
+                        public function id(): int { return 1; }
+                    }
+                    class_alias(Category::class, "OldCategory");
+
+                    function byGetClass(mixed $c): int {
+                        return get_class($c) === OldCategory::class ? $c->id() : 0;
+                    }
+                    function byGetDebugType(mixed $c): int {
+                        return get_debug_type($c) === OldCategory::class ? $c->id() : 0;
+                    }
+                    function bySwitch(mixed $c): int {
+                        switch (get_class($c)) {
+                            case OldCategory::class:
+                                return $c->id();
+                            default:
+                                return 0;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument'],
+                'php_version' => '8.0',
+            ],
+            'classAliasInIsAOnUndefinedProperty' => [
+                'code' => '<?php
+                    class Category {
+                        public function id(): int { return 1; }
+                    }
+                    class_alias(Category::class, "OldCategory");
+                    class Registry {}
+
+                    function f(): int {
+                        return is_a(Registry::$category, OldCategory::class) ? Registry::$category->id() : 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedPropertyFetch'],
+            ],
+            'classAliasInNewOfAString' => [
+                'code' => '<?php
+                    class Category {
+                        public function id(): int { return 1; }
+                    }
+                    class_alias(Category::class, "OldCategory");
+
+                    function f(): int {
+                        $name = "OldCategory";
+                        $category = new $name;
+
+                        return $category->id();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidStringClass'],
+            ],
+            'classAliasOfAnInterfaceOnAnObject' => [
+                'code' => '<?php
+                    class Category {}
+                    interface HasId { public function id(): int; }
+                    class_alias(HasId::class, "OldHasId");
+
+                    function byIsA(Category $c): int {
+                        return is_a($c, OldHasId::class) ? $c->id() : 0;
+                    }
+                    function byInstanceofString(Category $c): int {
+                        $name = OldHasId::class;
+
+                        return $c instanceof $name ? $c->id() : 0;
+                    }',
+            ],
+            'classAliasOfAnInterfaceOnAClassString' => [
+                'code' => '<?php
+                    interface HasId { public function id(): int; }
+                    class_alias(HasId::class, "OldHasId");
+
+                    /** @param class-string $s */
+                    function f(string $s): int {
+                        return is_subclass_of($s, OldHasId::class) ? (new $s)->id() : 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnsafeInstantiation'],
+            ],
+            'classAliasOnAClassStringOfATemplate' => [
+                'code' => '<?php
+                    class Category {}
+                    class_alias(Category::class, "OldCategory");
+
+                    /**
+                     * @template T of object
+                     * @param class-string<T> $s
+                     */
+                    function f(string $s): void {
+                        if (is_a($s, OldCategory::class, true)) {
+                            new $s();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnsafeInstantiation'],
+            ],
+            'classAliasOfAnInterfaceOnThisInATrait' => [
+                'code' => '<?php
+                    interface HasId { public function id(): int; }
+                    class_alias(HasId::class, "OldHasId");
+
+                    trait Identified {
+                        public function get(): int {
+                            return is_a($this, OldHasId::class) ? $this->id() : 0;
+                        }
+                    }
+                    final class WithoutId { use Identified; }',
             ],
             'classAliasStaticProperty' => [
                 'code' => '<?php
@@ -1783,6 +2322,48 @@ final class ClassTest extends TestCase
                     class Child extends OldName {}',
                 'assertions' => [],
                 'ignored_issues' => ['TypeDoesNotContainType'],
+            ],
+            'aliasedInterfaceATraitRequires' => [
+                'code' => '<?php
+                    interface NewI {}
+                    class_alias(NewI::class, OldI::class);
+
+                    /** @psalm-require-implements NewI */
+                    trait T {}
+
+                    class A implements OldI {
+                        use T;
+                    }
+
+                    class B extends A {
+                        use T;
+                    }
+
+                    function takesNew(NewI $_): void {}
+                    takesNew(new A());
+                    takesNew(new B());',
+            ],
+            'aliasOfTheInterfaceATraitRequires' => [
+                'code' => '<?php
+                    interface NewI {}
+                    class_alias(NewI::class, OldI::class);
+
+                    /** @psalm-require-implements OldI */
+                    trait T {}
+
+                    class A implements NewI {
+                        use T;
+                    }
+
+                    class NewC {}
+                    class_alias(NewC::class, OldC::class);
+
+                    /** @psalm-require-extends OldC */
+                    trait U {}
+
+                    class B extends NewC {
+                        use U;
+                    }',
             ],
             'classAliasInterfaceMethodCall' => [
                 'code' => '<?php
@@ -2066,6 +2647,60 @@ final class ClassTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
+            ],
+            'symbolsCheckedByAnElseIfThatReturnsExistAfterIt' => [
+                'code' => '<?php
+                    function checkedClass(bool $f): void {
+                        if ($f) {
+                            return;
+                        } elseif (!class_exists(Missing\\A::class)) {
+                            return;
+                        }
+
+                        Missing\\A::run();
+                    }
+
+                    function checkedFunction(bool $f): void {
+                        if ($f) {
+                            return;
+                        } elseif (!function_exists("missing_function")) {
+                            return;
+                        }
+
+                        missing_function();
+                    }
+
+                    function checkedInTheElse(bool $f): void {
+                        if ($f) {
+                            echo 1;
+                        } elseif (!function_exists("missing_function")) {
+                            echo 2;
+                        } else {
+                            missing_function();
+                        }
+                    }
+
+                    function checkedConstant(bool $f): void {
+                        if ($f) {
+                            echo 1;
+                        } elseif (!defined("MISSING_CONSTANT")) {
+                            echo 2;
+                        } else {
+                            print_r(MISSING_CONSTANT);
+                        }
+                    }
+
+                    function checkedConstantAfterTheIf(bool $f): void {
+                        if ($f) {
+                            return;
+                        } elseif (!defined("OTHER_CONSTANT")) {
+                            return;
+                        }
+
+                        print_r(OTHER_CONSTANT);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument'],
             ],
             'classNameOfAClassThatANegatedClassExistsFoundMissing' => [
                 'code' => '<?php
@@ -2365,6 +3000,126 @@ final class ClassTest extends TestCase
                     function hoisted(): string {
                         return "declared when the file is compiled";
                     }',
+            ],
+            'functionDeclaredAfterATopLevelReturnAndAClosureIsDeclared' => [
+                'code' => '<?php
+                    echo hoisted();
+
+                    return;
+
+                    $f = static fn(): int => 1;
+
+                    function hoisted(): string {
+                        return "declared when the file is compiled";
+                    }',
+            ],
+            'functionDeclaredPerPhpVersionAfterAClosureInASkippedBranch' => [
+                'code' => '<?php
+                    if (\PHP_VERSION_ID < 70000) {
+                        $f = static function (): int { return 1; };
+                        echo $f();
+                    }
+
+                    if (\PHP_VERSION_ID < 70000) {
+                        function version(): string { return "5"; }
+                    } else {
+                        function version(): int { return 7; }
+                    }
+
+                    $v = version();',
+                'assertions' => ['$v' => 'int'],
+            ],
+            'classDeclaredPerPhpVersionAfterAnArrowFunctionInASkippedClass' => [
+                'code' => '<?php
+                    if (\PHP_VERSION_ID < 70000) {
+                        final class Old {
+                            /** @return array<int> */
+                            public function f(): array { return array_map(fn(int $a): int => $a, [1]); }
+                        }
+                    }
+
+                    if (\PHP_VERSION_ID < 70000) {
+                        final class Feature { public function before70(): void {} }
+                    } else {
+                        final class Feature { public function since70(): void {} }
+                    }
+
+                    (new Feature())->since70();',
+            ],
+            'classDeclaredPerPhpVersionAfterAPropertyHookInASkippedClass' => [
+                'code' => '<?php
+                    if (\PHP_VERSION_ID < 80000) {
+                        final class Old {
+                            public int $p { get => 1; }
+                        }
+                    }
+
+                    if (\PHP_VERSION_ID < 80000) {
+                        final class Feature { public function before80(): void {} }
+                    } else {
+                        final class Feature { public function since80(): void {} }
+                    }
+
+                    (new Feature())->since80();',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'anonymousClassUsingATraitInASkippedBranch' => [
+                'code' => '<?php
+                    trait T {
+                        public function f(): int { return 1; }
+                    }
+
+                    if (\PHP_VERSION_ID < 70000) {
+                        $o = new class { use T; };
+                        echo $o->f();
+                    }',
+            ],
+            'anonymousClassWithAnArrowFunctionInASkippedBranch' => [
+                'code' => '<?php
+                    if (\PHP_VERSION_ID < 70000) {
+                        $o = new class {
+                            public int $p = 1;
+
+                            /** @return array<int> */
+                            public function f(): array { return array_map(fn(int $a): int => $a + $this->p, [1]); }
+                        };
+
+                        foreach ($o->f() as $i) {
+                            echo $i;
+                        }
+                    }
+
+                    if (\PHP_VERSION_ID < 70000) {
+                        final class Feature { public function before70(): void {} }
+                    } else {
+                        final class Feature { public function since70(): void {} }
+                    }
+
+                    (new Feature())->since70();',
+            ],
+            'classDeclaredPerPhpVersionAfterAnAnonymousClassInASkippedFunction' => [
+                'code' => '<?php
+                    if (\PHP_VERSION_ID < 70000) {
+                        function old(): object {
+                            return new class {
+                                public function f(): int {
+                                    final class Nested { public function g(): int { return (fn(): int => 1)(); } }
+
+                                    return 1;
+                                }
+                            };
+                        }
+                    }
+
+                    if (\PHP_VERSION_ID < 70000) {
+                        final class Feature { public function before70(): void {} }
+                    } else {
+                        final class Feature { public function since70(): void {} }
+                    }
+
+                    (new Feature())->since70();',
             ],
             'classDeclaredAfterATopLevelReturnIsDeclared' => [
                 'code' => '<?php
@@ -2981,6 +3736,371 @@ final class ClassTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'staticNarrowedInAGenericClassIsNotBoundToLaterReceivers' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Collection {}
+
+                    /**
+                     * @template T
+                     * @implements Collection<T>
+                     */
+                    class ListCollection implements Collection {
+                        /** @param Collection<int> $collection */
+                        public function test(Collection $collection): void {
+                            if ($collection instanceof static) {
+                                $a = box($collection)->same()->same();
+                                /** @psalm-check-type-exact $a = Box<ListCollection<int>&Collection<int>&static> */;
+                            }
+                        }
+                    }
+
+                    /** @template T of int */
+                    class IntCollection {
+                        public function test(object $object): void {
+                            if ($object instanceof static) {
+                                $b = box($object)->same()->same();
+                                /** @psalm-check-type-exact $b = Box<IntCollection<int>&static> */;
+                            }
+                        }
+                    }
+
+                    /** @template T */
+                    final class Box {
+                        /** @return self<T> */
+                        public function same(): self {
+                            return $this;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return Box<T>
+                     */
+                    function box(mixed $value): Box {
+                        return new Box();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodUsingNewStaticCalledSoThatStaticIsAConcreteClass' => [
+                'code' => '<?php
+                    abstract class Foo {
+                        final public function __construct() {}
+
+                        public static function create(): static {
+                            return new static();
+                        }
+
+                        public function copy(): static {
+                            return new static();
+                        }
+
+                        public static function viaSelf(): static {
+                            return self::create();
+                        }
+
+                        public static function viaStatic(): static {
+                            return static::create();
+                        }
+                    }
+
+                    final class Sub extends Foo {
+                        public static function viaParent(): static {
+                            return parent::create();
+                        }
+
+                        public function viaNameFromAnInstance(): Foo {
+                            return Foo::copy();
+                        }
+                    }
+
+                    Sub::create();
+                    Sub::viaSelf();
+                    Sub::viaStatic();
+                    Sub::viaParent();
+                    (new Sub())->viaNameFromAnInstance();
+                    $f = Foo::create(...);
+
+                    /** @param class-string<Sub> $c */
+                    function make(string $c): Foo {
+                        return $c::create();
+                    }
+                    make(Sub::class);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'staticOnlyUsesPrivateMembersWhereNoSubclassCanReplaceTheClass' => [
+                'code' => '<?php
+                    final class FinalClass {
+                        private const X = 1;
+                        private static int $n = 0;
+
+                        public function f(): int {
+                            static::$n = static::X;
+                            return static::make(static::$n);
+                        }
+
+                        private static function make(int $i): int {
+                            return $i;
+                        }
+                    }
+
+                    /** @final */
+                    class DocblockFinal {
+                        /** @var int */
+                        private const X = 1;
+
+                        public function f(): int {
+                            return static::X;
+                        }
+                    }
+
+                    enum Suit {
+                        case Hearts;
+
+                        private const X = 1;
+
+                        public function f(): int {
+                            return static::X;
+                        }
+                    }
+
+                    class Base {
+                        private const X = 1;
+                        /** @var int */
+                        protected const Y = 2;
+                        private static int $n = 0;
+
+                        public function f(): int {
+                            return self::X + static::Y + self::$n + self::make() + static::shared();
+                        }
+
+                        private static function make(): int {
+                            return 1;
+                        }
+
+                        protected static function shared(): int {
+                            return 1;
+                        }
+                    }
+
+                    trait MakesOne {
+                        private static function one(): int {
+                            return 1;
+                        }
+
+                        public function f(): int {
+                            return static::one();
+                        }
+                    }
+
+                    final class UsesMakesOne {
+                        use MakesOne;
+                    }
+
+                    $o = new class {
+                        /** @var int */
+                        private const X = 1;
+
+                        public function f(): int {
+                            return static::X;
+                        }
+                    };',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'staticMethodUsingNewStaticOnlyForSubclassesCalledOnTheAbstractClass' => [
+                'code' => '<?php
+                    abstract class Foo {
+                        final public function __construct() {}
+
+                        public static function create(): self {
+                            if (static::class === self::class) {
+                                return new DefaultFoo();
+                            }
+
+                            return new static();
+                        }
+                    }
+
+                    final class DefaultFoo extends Foo {}
+
+                    Foo::create();',
+            ],
+            'staticMethodUsingNewStaticInABranchOrAGeneratorCalledOnTheAbstractClass' => [
+                'code' => '<?php
+                    abstract class Foo {
+                        final public function __construct() {}
+
+                        public static function ternary(): self {
+                            return self::class === static::class ? new DefaultFoo() : new static();
+                        }
+
+                        public static function param(string $type): self {
+                            if ($type === "default") {
+                                return new DefaultFoo();
+                            }
+
+                            return new static();
+                        }
+
+                        public static function reflection(): ?self {
+                            if ((new ReflectionClass(static::class))->isAbstract()) {
+                                return null;
+                            }
+
+                            return new static();
+                        }
+
+                        public static function coalesce(?self $s): self {
+                            return $s ?? new static();
+                        }
+
+                        public static function nullsafe(?Foo $s): ?self {
+                            return $s?->with(new static());
+                        }
+
+                        public function with(self $o): self {
+                            return $o;
+                        }
+
+                        /** @return Generator<int, static> */
+                        public static function generate(): Generator {
+                            yield new static();
+                        }
+                    }
+
+                    final class DefaultFoo extends Foo {}
+
+                    Foo::ternary();
+                    Foo::param("x");
+                    Foo::reflection();
+                    Foo::coalesce(null);
+                    Foo::nullsafe(null);
+                    Foo::generate();',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'privateStaticMethodUsingNewStaticCalledOnAConcreteSubclassFromTheAbstractClass' => [
+                'code' => '<?php
+                    abstract class Foo {
+                        final public function __construct() {}
+
+                        private static function create(): static {
+                            return new static();
+                        }
+
+                        public static function make(): Foo {
+                            return Sub::create();
+                        }
+                    }
+
+                    final class Sub extends Foo {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodPassingNewStaticToAStaticCallOnANullsafeChainCalledOnTheAbstractClass' => [
+                'code' => '<?php
+                    abstract class Foo {
+                        final public function __construct() {}
+
+                        public ?Foo $next = null;
+
+                        public static function nullsafe(?Foo $s): ?Foo {
+                            return $s?->next::of(new static());
+                        }
+
+                        public static function of(Foo $o): Foo {
+                            return $o;
+                        }
+                    }
+
+                    Foo::nullsafe(null);',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedClass'],
+                'php_version' => '8.0',
+            ],
+            'staticOfAMethodOverriddenWithSelfIsBoundToTheCalledClass' => [
+                'code' => '<?php
+                    abstract class Factory {
+                        /** @return static */
+                        abstract public static function make(): self;
+
+                        /** @return static|null */
+                        abstract public static function makeOrNull(): ?self;
+                    }
+
+                    /** @psalm-consistent-constructor */
+                    class Concrete extends Factory {
+                        public static function make(): self {
+                            return new static();
+                        }
+
+                        public static function makeOrNull(): ?self {
+                            return new static();
+                        }
+                    }
+
+                    class Child extends Concrete {
+                        public function onlyOnChild(): void {}
+                    }
+
+                    $child = Child::make();
+                    $child->onlyOnChild();
+                    $child_or_null = Child::makeOrNull();
+                    if ($child_or_null) {
+                        $child_or_null->onlyOnChild();
+                    }',
+                'assertions' => [
+                    '$child===' => 'Child',
+                    '$child_or_null===' => 'Child|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'genericStaticOfAnInheritedStaticFactoryIsBoundToTheFinalCalledClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Collection {
+                        /** @return static<T> */
+                        abstract public static function empty(): static;
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Collection<T>
+                     * @psalm-consistent-constructor
+                     * @psalm-consistent-templates
+                     */
+                    class ListCollection extends Collection {
+                        public static function empty(): static {
+                            return new static();
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @extends ListCollection<T>
+                     */
+                    final class Leaf extends ListCollection {
+                        public function onlyOnLeaf(): void {}
+                    }
+
+                    $leaf = Leaf::empty();
+                    $leaf->onlyOnLeaf();',
+                'assertions' => [
+                    '$leaf===' => 'Leaf<mixed>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'allowTraversableImplementationAlongWithIteratorAggregate' => [
                 'code' => '<?php
                     /**
@@ -3038,6 +4158,52 @@ final class ClassTest extends TestCase
                     '$o2===' => 'stdClass',
                 ],
             ],
+            'newOnClassIntersectedWithObjectShapeKeepsMethods' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    class A {
+                        public ?int $a = null;
+                    }
+
+                    /** @param A&object{a: int} $o */
+                    function f(object $o): void {
+                        if (method_exists($o, "extra")) {
+                            $n = new $o();
+                            $a = $n->a;
+                            /** @psalm-check-type-exact $a = int|null */
+                            $n->extra();
+                        }
+                    }',
+            ],
+            'newOnObjectShapeIntersectedWithTemplate' => [
+                'code' => '<?php
+                    final class A {}
+
+                    /**
+                     * @template T of A
+                     * @param object{a: int}&T $o
+                     */
+                    function f(object $o): void {
+                        $n = new $o();
+                        /** @psalm-check-type-exact $n = T */;
+                    }',
+            ],
+            'newOnObjectShapeIntersectedWithGenericClassAndInterface' => [
+                'code' => '<?php
+                    interface I {}
+
+                    /**
+                     * @template T
+                     * @psalm-consistent-constructor
+                     */
+                    class Box {}
+
+                    /** @param object{a: int}&Box<int>&I $o */
+                    function f(object $o): void {
+                        $n = new $o();
+                        /** @psalm-check-type-exact $n = Box<int>&I */;
+                    }',
+            ],
             'newOnObjectOfAnonymousClass' => [
                 'code' => '<?php
                     function f(): object {
@@ -3092,6 +4258,26 @@ final class ClassTest extends TestCase
                      */
                     class BaseClass {}
                     class FooClass extends BaseClass {}
+                    PHP,
+            ],
+            'inheritorsNamedByATypeAliasAreAllowed' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @psalm-type Allowed = FooClass|BarClass
+                     * @psalm-inheritors Allowed
+                     */
+                    interface BaseInterface {}
+                    class FooClass implements BaseInterface {}
+                    class BarClass implements BaseInterface {}
+
+                    /**
+                     * @psalm-import-type Allowed from BaseInterface as Imported
+                     * @psalm-inheritors Imported|ChildInterface
+                     */
+                    interface OtherInterface {}
+                    class BazClass extends FooClass implements OtherInterface {}
+                    interface ChildInterface extends OtherInterface {}
                     PHP,
             ],
             'unionInheritorIsAllowed' => [
@@ -3595,6 +4781,37 @@ final class ClassTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'newOfTheClassOfAFinalObjectChecksTheConstructorArguments' => [
+                'code' => '<?php
+                    abstract class Base {
+                        public function __construct(public string $val) {}
+                    }
+                    final class A extends Base {}
+
+                    function f(A $a): A {
+                        return new ($a::class)();
+                    }',
+                'error_message' => 'TooFewArguments',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'classStringOfAFinalClassNewChecksTheConstructorArguments' => [
+                'code' => '<?php
+                    abstract class Base {
+                        public function __construct(public string $val) {}
+                    }
+                    final class A extends Base {}
+
+                    /**
+                     * @param class-string<A> $class
+                     */
+                    function f(string $class): A {
+                        return new $class(5);
+                    }',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'classStringNewWithTooManyArguments' => [
                 'code' => '<?php
                     /**
@@ -3935,6 +5152,142 @@ final class ClassTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'newOfTheGetClassOfAnObjectIsUnsafe' => [
+                'code' => '<?php
+                    class A {
+                        public function __construct(int $i) {}
+                    }
+
+                    function f(A $a): A {
+                        return new (get_class($a))(1);
+                    }',
+                'error_message' => 'UnsafeInstantiation - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'newOfAnObjectThatMayBeOfAChildClassIsUnsafe' => [
+                'code' => '<?php
+                    class A {
+                        public function __construct(public int $i) {}
+                    }
+
+                    function f(A $given, bool $use_given): A {
+                        $a = new A(1);
+                        if ($use_given) {
+                            $a = $given;
+                        }
+                        return new $a(2);
+                    }',
+                'error_message' => 'UnsafeInstantiation',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'privateConstantThroughStaticInAClassThatCanBeExtendedIsUnsafe' => [
+                'code' => '<?php
+                    class A {
+                        private const X = 1;
+
+                        public function f(): int {
+                            return static::X;
+                        }
+                    }',
+                'error_message' => 'Private constant A::X is used through static',
+            ],
+            'privatePropertyReadThroughStaticInAClassThatCanBeExtendedIsUnsafe' => [
+                'code' => '<?php
+                    class A {
+                        private static int $count = 0;
+
+                        public function f(): int {
+                            return self::$count + static::$count;
+                        }
+                    }',
+                'error_message' => 'Private property A::$count is used through static',
+            ],
+            'privatePropertyWrittenThroughStaticInAClassThatCanBeExtendedIsUnsafe' => [
+                'code' => '<?php
+                    class A {
+                        private static int $count = 0;
+
+                        public function f(): void {
+                            static::$count = 1;
+                        }
+                    }',
+                'error_message' => 'Private property A::$count is used through static',
+            ],
+            'privateMethodCalledThroughStaticInAClassThatCanBeExtendedIsUnsafe' => [
+                'code' => '<?php
+                    class A {
+                        public function f(): int {
+                            return static::make();
+                        }
+
+                        private static function make(): int {
+                            return 1;
+                        }
+                    }',
+                'error_message' => 'Private method A::make() is used through static',
+            ],
+            'privateInstanceMethodCalledThroughStaticInAClassThatCanBeExtendedIsUnsafe' => [
+                'code' => '<?php
+                    class A {
+                        public function f(): int {
+                            return static::make();
+                        }
+
+                        private function make(): int {
+                            return 1;
+                        }
+                    }',
+                'error_message' => 'Private method A::make() is used through static',
+            ],
+            'closureOfAPrivateMethodThroughStaticInAClassThatCanBeExtendedIsUnsafe' => [
+                'code' => '<?php
+                    class A {
+                        public function f(): Closure {
+                            return static::make(...);
+                        }
+
+                        private static function make(): int {
+                            return 1;
+                        }
+                    }',
+                'error_message' => 'Private method A::make() is used through static',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'privateMethodOfATraitThroughStaticInAClassThatCanBeExtendedIsUnsafe' => [
+                'code' => '<?php
+                    trait MakesOne {
+                        private static function one(): int {
+                            return 1;
+                        }
+
+                        public function f(): int {
+                            return static::one();
+                        }
+                    }
+
+                    class UsesMakesOne {
+                        use MakesOne;
+                    }',
+                'error_message' => 'Private method UsesMakesOne::one() is used through static',
+            ],
+            'newParentInAClosureChecksTheConstructorArguments' => [
+                'code' => '<?php
+                    class A {
+                        public function __construct(int $i) {}
+                    }
+                    class B extends A {
+                        public function f(): void {
+                            $new = fn(): A => new parent("a");
+                            $new();
+                        }
+                    }',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'consistentConstructorClassUsingATraitConstructorDoesNotTakeTheOneOfTheParent' => [
                 'code' => '<?php
                     trait HasName {
@@ -4257,11 +5610,146 @@ final class ClassTest extends TestCase
                     }',
                 'error_message' => 'DuplicateClass',
             ],
+            'classRedefinitionUnderVersionCompareAtPatchBoundary' => [
+                'code' => '<?php
+                    if (version_compare(PHP_VERSION, "8.3.5", ">=")) {
+                        final class A {
+                            public function value(): int { return 1; }
+                        }
+                    } else {
+                        final class A {}
+                    }
+
+                    echo (new A())->value();',
+                'error_message' => 'DuplicateClass',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'classRedefinitionUnderFunctionImportedAsVersionCompare' => [
+                'code' => '<?php
+                    namespace Vendor {
+                        function custom(string $left, string $right): int { return strcmp($right, $left); }
+                    }
+
+                    namespace {
+                        use function Vendor\custom as version_compare;
+
+                        if (version_compare(PHP_VERSION, "8.0") >= 0) {
+                            final class A {}
+                        } else {
+                            final class A {}
+                        }
+                    }',
+                'error_message' => 'DuplicateClass',
+            ],
+            'classRedefinitionUnderFunctionImportedAsPhpversion' => [
+                'code' => '<?php
+                    namespace Vendor {
+                        function custom(): string { return "7.4"; }
+                    }
+
+                    namespace {
+                        use function Vendor\custom as phpversion;
+
+                        if (version_compare(phpversion(), "8.0") >= 0) {
+                            final class A {}
+                        } else {
+                            final class A {}
+                        }
+                    }',
+                'error_message' => 'DuplicateClass',
+            ],
+            'classRedefinitionUnderConstantImportedAsPhpVersion' => [
+                'code' => '<?php
+                    namespace Vendor {
+                        const CUSTOM = "7.4";
+                    }
+
+                    namespace {
+                        use const Vendor\CUSTOM as PHP_VERSION;
+
+                        if (version_compare(PHP_VERSION, "8.0") >= 0) {
+                            final class A {}
+                        } else {
+                            final class A {}
+                        }
+                    }',
+                'error_message' => 'DuplicateClass',
+            ],
             'abstractClassInstantiation' => [
                 'code' => '<?php
                     abstract class A {}
                     new A();',
                 'error_message' => 'AbstractInstantiation',
+            ],
+            'staticMethodUsingNewStaticCalledOnTheAbstractClass' => [
+                'code' => '<?php
+                    abstract class Foo {
+                        final public function __construct() {}
+
+                        public static function create(): static {
+                            return new static();
+                        }
+                    }
+
+                    Foo::create();',
+                'error_message' => 'AbstractInstantiation - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:21 - Unable to instantiate an abstract class Foo: Foo::create() uses new static',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodPassingNewStaticToACallAfterOtherStatementsCalledOnTheAbstractClass' => [
+                'code' => '<?php
+                    abstract class Foo {
+                        final public function __construct() {}
+
+                        public static function name(): string {
+                            $prefix = "a";
+                            echo $prefix;
+
+                            return get_class(new static());
+                        }
+                    }
+
+                    Foo::name();',
+                'error_message' => 'AbstractInstantiation - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:21 - Unable to instantiate an abstract class Foo: Foo::name() uses new static',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodUsingNewStaticCalledOnAnAbstractSubclass' => [
+                'code' => '<?php
+                    abstract class Foo {
+                        final public function __construct() {}
+
+                        public static function create(): static {
+                            return new static();
+                        }
+                    }
+
+                    abstract class Bar extends Foo {}
+
+                    Bar::create();',
+                'error_message' => 'AbstractInstantiation - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:21 - Unable to instantiate an abstract class Bar: Bar::create() uses new static',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodUsingNewStaticCalledOnTheAbstractClassFromASubclass' => [
+                'code' => '<?php
+                    abstract class Foo {
+                        final public function __construct() {}
+
+                        public static function create(): static {
+                            return new static();
+                        }
+                    }
+
+                    final class Sub extends Foo {
+                        public static function make(): Foo {
+                            return Foo::create();
+                        }
+                    }',
+                'error_message' => 'AbstractInstantiation - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:36 - Unable to instantiate an abstract class Foo',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'abstractClassMethod' => [
                 'code' => '<?php
@@ -4515,6 +6003,17 @@ final class ClassTest extends TestCase
                 'error_message' => 'DeprecatedInterface',
                 'error_levels' => ['TypeDoesNotContainType'],
             ],
+            'interfaceAliasDeprecatedByTheDeclarationThatNeverRunsWithExtends' => [
+                'code' => '<?php
+                    if (false) {
+                        /** @deprecated */ interface OldI {}
+                    }
+                    interface NewI {}
+                    class_alias("NewI", "OldI");
+                    interface Child extends OldI {}',
+                'error_message' => 'DeprecatedInterface',
+                'error_levels' => ['TypeDoesNotContainType'],
+            ],
             'methodOfAnAliasedInterfaceNotImplemented' => [
                 'code' => '<?php
                     if (false) {
@@ -4744,6 +6243,31 @@ final class ClassTest extends TestCase
                 ',
                 'error_message' => 'MixedMethodCall',
             ],
+            'newOnObjectShapeIntersectedWithClassIsUnsafe' => [
+                'code' => '<?php
+                    class A {
+                        public function __construct(int $value) {}
+                    }
+
+                    /** @param object{a: int}&A $o */
+                    function f(object $o): void {
+                        new $o(1);
+                    }',
+                'error_message' => 'Cannot safely instantiate class A with "new $object" as',
+            ],
+            'newOnObjectShapeIntersectedWithClass' => [
+                'code' => '<?php
+                    final class A {
+                        public ?int $a = null;
+                    }
+
+                    /** @param object{a: int}&A $o */
+                    function f(object $o): int {
+                        $n = new $o();
+                        return $n->a;
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
             'forbiddenThrowableImplementation' => [
                 'code' => '<?php
                     class C implements Throwable {}
@@ -4775,6 +6299,94 @@ final class ClassTest extends TestCase
                 'error_message' => 'DirectConstructorCall',
                 'error_levels' => [],
                 'php_version' => '8.4',
+            ],
+            'directConstructorCallInATraitWhereOneClassCreatesALazyGhost' => [
+                'code' => '<?php
+                    final class Example {
+                        public function __construct(public int $prop) {}
+                    }
+
+                    final class Runner {
+                        /** @param Closure(Example): void $initializer */
+                        public function newLazyGhost(Closure $initializer): void {
+                            $initializer(new Example(1));
+                        }
+                    }
+
+                    trait T {
+                        public function run(): void {
+                            $this->maker()->newLazyGhost(function (Example $object): void {
+                                $object->__construct(2);
+                            });
+                        }
+                    }
+
+                    final class A {
+                        use T;
+
+                        /** @return ReflectionClass<Example> */
+                        private function maker(): ReflectionClass {
+                            return new ReflectionClass(Example::class);
+                        }
+                    }
+
+                    final class B {
+                        use T;
+
+                        private function maker(): Runner {
+                            return new Runner();
+                        }
+                    }',
+                'error_message' => 'DirectConstructorCall',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'directConstructorCallInAClosureGivenToALazyGhostOrToAnotherMethod' => [
+                'code' => '<?php
+                    final class Example {
+                        public function __construct(public int $prop) {}
+                    }
+
+                    final class Runner {
+                        /** @param Closure(Example): void $initializer */
+                        public function newLazyGhost(Closure $initializer): void {
+                            $initializer(new Example(1));
+                        }
+                    }
+
+                    /** @param ReflectionClass<Example> $class */
+                    function f(ReflectionClass $class, Runner $runner, bool $b): void {
+                        ($b ? $class : $runner)->newLazyGhost(function (Example $object): void {
+                            $object->__construct(2);
+                        });
+                    }',
+                'error_message' => 'DirectConstructorCall',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'directConstructorCallOnAProperty' => [
+                'code' => '<?php
+                    class A {
+                        public function __construct() {}
+                    }
+                    class B {
+                        public function __construct(public A $a) {}
+                    }
+                    (new B(new A))->a->__construct();
+                ',
+                'error_message' => 'DirectConstructorCall',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'directConstructorCallByALiteralName' => [
+                'code' => '<?php
+                    class A {
+                        public function __construct() {}
+                    }
+                    $name = "__construct";
+                    (new A)->$name();
+                ',
+                'error_message' => 'DirectConstructorCall',
             ],
             'directConstructorCallOnThis' => [
                 'code' => '<?php
@@ -4853,6 +6465,19 @@ final class ClassTest extends TestCase
                 'error_message' => 'InheritorViolation',
                 'error_levels' => [],
             ],
+            'classCannotExtendIfNotInInheritorsNamedByATypeAlias' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @psalm-type Allowed = FooClass
+                     * @psalm-inheritors Allowed
+                     */
+                    class BaseClass {}
+                    class FooClass extends BaseClass {}
+                    class BazClass extends BaseClass {}
+                    PHP,
+                'error_message' => 'InheritorViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:1',
+            ],
             'classCannotExtendIfNotInInheritorsUsingPhpstanSealed' => [
                 'code' => <<<'PHP'
                     <?php
@@ -4864,6 +6489,43 @@ final class ClassTest extends TestCase
                     PHP,
                 'error_message' => 'InheritorViolation',
                 'error_levels' => [],
+            ],
+            'classCannotExtendIfNotInInheritorsUsingUnprefixedInheritors' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @inheritors FooClass|BarClass
+                     */
+                    class BaseClass {}
+                    class BazClass extends BaseClass {} // this is an error
+                    PHP,
+                'error_message' => 'InheritorViolation',
+            ],
+            'psalmInheritorsWinOverUnprefixedInheritors' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @inheritors FooClass|BazClass
+                     * @psalm-inheritors FooClass
+                     */
+                    class BaseClass {}
+                    class FooClass extends BaseClass {}
+                    class BazClass extends BaseClass {}
+                    PHP,
+                'error_message' => 'InheritorViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:1',
+            ],
+            'phpstanSealedWinsOverUnprefixedInheritors' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @inheritors FooClass|BazClass
+                     * @phpstan-sealed FooClass
+                     */
+                    class BaseClass {}
+                    class FooClass extends BaseClass {}
+                    class BazClass extends BaseClass {}
+                    PHP,
+                'error_message' => 'InheritorViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:1',
             ],
             'classCannotImplementIfNotInInheritors' => [
                 'code' => <<<'PHP'
@@ -4983,7 +6645,7 @@ final class ClassTest extends TestCase
                     final class Tagged {}
                     (new ReflectionClass(Tagged::class))->getAttributes("TagAlias");',
                 'error_message' => 'Attribute TagAlias cannot be used on a class',
-                'error_levels' => [],
+                'error_levels' => ['ArgumentTypeCoercion'],
                 'php_version' => '8.0',
             ],
             'classAliasCallableArray' => [

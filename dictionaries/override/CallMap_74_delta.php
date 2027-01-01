@@ -42,7 +42,7 @@ return array (
     'sapi_windows_set_ctrl_handler' => 
     array (
       0 => 'bool',
-      'handler' => 'callable|null',
+      'handler' => 'callable[impure]|null',
       'add=' => 'bool',
     ),
     'sqlite3stmt::getsql' => 
@@ -1712,13 +1712,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'int<0, max>',
         'str' => 'string',
         'length=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'str' => 'string',
         'length=' => 'int',
       ),
@@ -1882,13 +1882,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'int<0, max>',
         'str' => 'string',
         'length=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'str' => 'string',
         'length=' => 'int',
       ),

@@ -24,7 +24,8 @@ final class ClassLikeNameOptions
         public bool $from_attribute = false,
         /**
          * The branch the reference is analysed in, whose guards (see
-         * Codebase::getGuardedPhpVersionId()) can make a newer native class available.
+         * Codebase::getGuardedPhpVersionId()) can make a newer native class available, if it is not the context
+         * given to checkFullyQualifiedClassLikeName().
          */
         public ?Context $context = null,
         /**
@@ -32,6 +33,10 @@ final class ClassLikeNameOptions
          * unlike `::class`, `instanceof`, `catch` and type declarations
          */
         public bool $required_at_runtime = false,
+        /**
+         * Whether it is the class of a value: the class exists where there is one
+         */
+        public bool $of_a_value = false,
     ) {
     }
 }

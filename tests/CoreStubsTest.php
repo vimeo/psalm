@@ -143,6 +143,73 @@ final class CoreStubsTest extends TestCase
 
             new RecursiveArrayIterator([], RecursiveArrayIterator::CHILD_ARRAYS_ONLY);',
         ];
+        yield 'ReflectionEnum is generic like ReflectionClass' => [
+            'code' => '<?php
+            enum Suit: string
+            {
+                case Hearts = "H";
+            }
+
+            /**
+             * @template T of UnitEnum
+             * @param ReflectionEnum<T> $enum
+             * @return class-string<T>
+             */
+            function enumName(ReflectionEnum $enum): string
+            {
+                return $enum->getName();
+            }
+
+            $name = enumName(new ReflectionEnum(Suit::class));',
+            'assertions' => ['$name===' => 'class-string<Suit>'],
+            'ignored_issues' => [],
+            'php_version' => '8.1',
+        ];
+        yield 'ReflectionEnum subclass with @extends ReflectionEnum<Suit> is a ReflectionClass of the enum' => [
+            'code' => '<?php
+            enum Suit: string
+            {
+                case Hearts = "H";
+            }
+
+            /**
+             * @extends ReflectionEnum<Suit>
+             * @psalm-immutable
+             */
+            final class SuitReflection extends ReflectionEnum
+            {
+                public function __construct()
+                {
+                    parent::__construct(Suit::class);
+                }
+            }
+
+            /** @param ReflectionClass<UnitEnum> $class */
+            function takesClass(ReflectionClass $class): string
+            {
+                return $class->getName();
+            }
+
+            $name = (new SuitReflection())->getName();
+            $same = takesClass(new SuitReflection());',
+            'assertions' => ['$name===' => 'class-string<Suit>'],
+            'ignored_issues' => [],
+            'php_version' => '8.1',
+        ];
+        yield 'ReflectionEnum takes a string, also one checked with enum_exists' => [
+            'code' => '<?php
+            function f(string $name): bool
+            {
+                if (enum_exists($name)) {
+                    return (new ReflectionEnum($name))->isBacked();
+                }
+
+                return (new ReflectionEnum($name))->isBacked();
+            }',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.1',
+        ];
         yield 'RegexIterator and RecursiveRegexIterator accept INVERT_MATCH as a flag' => [
             'code' => '<?php
             $regex = new RegexIterator(new ArrayIterator(["a"]), "/a/", RegexIterator::GET_MATCH, RegexIterator::INVERT_MATCH);
@@ -272,6 +339,43 @@ final class CoreStubsTest extends TestCase
                 '$dt' => 'DateTime|null',
             ],
             'ignored_issues' => ['DeprecatedMethod'],
+            'php_version' => '8.0',
+        ];
+        yield 'DatePeriod has no end with a number of recurrences, and no current date before the iteration' => [
+            'code' => '<?php
+            $period = new DatePeriod(new DateTimeImmutable("2026-01-01"), new DateInterval("P1D"), 3);
+            $end = $period->end;
+            $current = $period->current;
+            ',
+            'assertions' => [
+                '$end' => 'DateTimeInterface|null',
+                '$current' => 'DateTimeInterface|null',
+            ],
+        ];
+        yield 'ReflectionClassConstant::getValue() of an enum case' => [
+            'code' => '<?php
+            enum Status { case Active; }
+            $value = (new ReflectionClassConstant(Status::class, "Active"))->getValue();
+            if ($value instanceof Status) {
+                echo $value->name;
+            }
+            ',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.1',
+        ];
+        yield 'DOMElement::getAttributeNodeNS() of an attribute that is not there' => [
+            'code' => '<?php
+            function hasLang(DOMElement $element): bool {
+                return $element->getAttributeNodeNS("urn:x", "lang") !== null;
+            }
+
+            function appendsNodes(DOMDocument $document, DOMElement $element): void {
+                $document->append($element);
+            }
+            ',
+            'assertions' => [],
+            'ignored_issues' => [],
             'php_version' => '8.0',
         ];
         yield 'DatePeriod implements only Traversable on PHP 7' => [
@@ -838,6 +942,16 @@ final class CoreStubsTest extends TestCase
                 takesList(glob( '' ));
                 PHP,
         ];
+        yield 'realpath() returns a path that is never falsy' => [
+            'code' => <<<'PHP'
+                <?php
+                $path = realpath('.');
+                $found = $path ? 'found' : 'missing';
+                PHP,
+            'assertions' => [
+                '$path===' => 'false|non-falsy-string',
+            ],
+        ];
         yield 'glob accepts GLOB_BRACE' => [
             'code' => <<<'PHP'
                 <?php
@@ -889,6 +1003,16 @@ final class CoreStubsTest extends TestCase
     #[Override]
     public static function providerInvalidCodeParse(): iterable
     {
+        yield 'ReflectionEnum of a class that is not an enum' => [
+            'code' => '<?php
+            class NotAnEnum {}
+
+            /** @param ReflectionEnum<NotAnEnum> $enum */
+            function f(ReflectionEnum $enum): void {}',
+            'error_message' => 'InvalidTemplateParam',
+            'error_levels' => [],
+            'php_version' => '8.1',
+        ];
         yield 'MultipleIterator is no iterator of the keys and the values of its iterators' => [
             'code' => '<?php
             /** @param Iterator<string, int> $iterator */

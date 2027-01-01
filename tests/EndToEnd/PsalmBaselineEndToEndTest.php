@@ -148,4 +148,34 @@ final class PsalmBaselineEndToEndTest extends PsalmEndToEndTestCase
             $process->getErrorOutput(),
         );
     }
+
+    public function testABaselineWithAMergeConflictIsReportedAndCreatedAgain(): void
+    {
+        $this->runPsalmInit(1);
+        $this->runPsalm(['--set-baseline'], self::$tmpDir, true);
+
+        $baseline = (string) file_get_contents(self::$tmpDir . '/psalm-baseline.xml');
+        file_put_contents(
+            self::$tmpDir . '/psalm-baseline.xml',
+            str_replace('</files>', "<<<<<<< HEAD\n=======\n>>>>>>> other\n</files>", $baseline),
+        );
+
+        $update = self::newProcess(
+            [PHP_BINARY, $this->psalm, '-c=' . self::$tmpDir . '/psalm.xml', '--update-baseline'],
+            null,
+            self::agentEnvVarsToUnset(),
+        );
+        $update->run();
+
+        $this->assertSame(1, $update->getExitCode());
+        $this->assertMatchesRegularExpression(
+            '/^Could not update the baseline: \S*psalm-baseline\.xml is not valid XML: .+ on line \d+\. '
+                . 'Fix it, or create it again with --set-baseline=/m',
+            $update->getErrorOutput(),
+        );
+        $this->assertStringNotContainsString('Uncaught', $update->getErrorOutput());
+
+        $this->runPsalm(['--set-baseline'], self::$tmpDir);
+        $this->assertSame($baseline, file_get_contents(self::$tmpDir . '/psalm-baseline.xml'));
+    }
 }

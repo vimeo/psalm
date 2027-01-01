@@ -41,3 +41,15 @@ class A {
     }
 }
 ```
+
+or written again in a constructor that has already initialised it:
+
+```php
+<?php
+
+class A {
+    public function __construct(public readonly int $id) {
+        $this->id = $id; // InaccessibleProperty: A::$id is readonly and already initialised
+    }
+}
+```

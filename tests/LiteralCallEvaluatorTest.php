@@ -70,7 +70,7 @@ final class LiteralCallEvaluatorTest extends TestCase
 
         yield 'invalidArgumentsAreNotEvaluated' => [
             'code' => '<?php
-                $div = intdiv(1, 0);
+                $div = intdiv(PHP_INT_MIN, -1);
                 $root = sqrt(-1);
                 $zero = ceil(-0.5);
                 $negative = str_repeat("a", -1);',
@@ -92,7 +92,7 @@ final class LiteralCallEvaluatorTest extends TestCase
                 $named = str_pad(string: "7", length: 3, pad_type: STR_PAD_LEFT);',
             'assertions' => [
                 '$sprintf===' => 'non-empty-string',
-                '$union===' => 'string',
+                '$union===' => 'non-falsy-string',
                 '$unpacked===' => 'string',
                 '$named===' => 'non-empty-string',
             ],
@@ -110,7 +110,7 @@ final class LiteralCallEvaluatorTest extends TestCase
             'assertions' => [
                 '$repeat===' => 'non-empty-string',
                 '$pad===' => 'non-empty-string',
-                '$width===' => 'string',
+                '$width===' => 'non-empty-string',
                 '$custom===' => 'non-empty-string',
                 '$argument===' => 'string',
             ],
@@ -184,7 +184,7 @@ final class LiteralCallEvaluatorTest extends TestCase
                 $other = ucfirst("\xe9abc");',
             'assertions' => [
                 '$ascii===' => "'Abc'",
-                '$other===' => 'string',
+                '$other===' => 'non-falsy-string',
             ],
             'ignored_issues' => [],
             'php_version' => '8.1',
@@ -250,7 +250,7 @@ final class LiteralCallEvaluatorTest extends TestCase
                     }
                 }',
             'assertions' => [
-                '$reversed===' => 'string',
+                '$reversed===' => 'non-falsy-string',
                 '$repeated===' => 'non-empty-string',
                 '$n===' => 'int',
             ],

@@ -244,6 +244,56 @@ function search(DOMXPath $xpath): void {
 > **Tip:** In PCRE, `$` matches before a trailing newline as well as the end of the string — and a newline can split a
 > shell command. Add the `D` modifier or end the pattern with `\z` to forbid trailing newlines.
 
+`ctype_digit()`, `ctype_alpha()`, `ctype_alnum()`, `ctype_lower()`, `ctype_upper()`, `ctype_xdigit()`, `ctype_graph()` and
+`ctype_print()` work the same way:
+
+```php
+<?php
+$page = (string) ($_GET['page'] ?? '');
+if (ctype_digit($page)) {
+    exec('convert page' . $page . '.png'); // no issue
+}
+
+if (ctype_print($page)) {
+    header('X-Page: ' . $page); // no issue: no newline
+    echo $page; // TaintedHtml
+}
+```
+
+Refusing characters, or replacing them, says which ones are left. So do a few other checks:
+
+```php
+<?php
+$name = (string) $_GET['name'];
+final class File { public const TYPES = ['csv' => 'text/csv', 'pdf' => 'application/pdf']; }
+
+if (!preg_match('/[^a-z0-9]/', $name)) {
+    echo $name; // no issue, TaintedHtml before PHP 8: preg_match() returned false for an array
+}
+if (!preg_match('/[^a-z0-9]/u', $name)) {
+    echo $name; // TaintedHtml: preg_match() returns false for invalid UTF-8, compare it to 0
+}
+if (preg_match('/id-(\w+)/', $name, $matches)) {
+    echo $matches[1]; // no issue
+}
+if (in_array($name, ['asc', 'desc'])) {
+    echo $name; // no issue
+}
+if (isset(File::TYPES[$name])) {
+    echo $name; // no issue
+}
+if (filter_var($name, FILTER_VALIDATE_IP)) {
+    echo $name; // no issue
+    file_get_contents('http://' . $name); // TaintedFile, TaintedSSRF
+}
+
+unlink('/data/' . preg_replace('/[^a-z0-9]/', '', $name)); // no issue
+unlink('/data/' . preg_replace('/[^a-z0-9.]/', '', $name)); // TaintedFile
+echo str_replace(['<', '>', '"', "'", '`', '(', '=', '&'], '', $name); // no issue
+echo str_replace(['<', '>', '"', "'", '`'], '', $name); // TaintedHtml: `alert(1)` in a script
+echo str_replace('<script>', '', $name); // TaintedHtml
+```
+
 A dot can make a `..` segment of a URL path (`url_path`), and so can `%` (`%2e%2e`). A pattern allowing dots still
 removes `url_path` when it allows no other characters than ASCII letters, digits, `_`, `~`, `-` and dots, and every
 match holds one of these other than a dot, outside any group: such a string is no `.` or `..` segment, nor makes one
@@ -361,6 +411,30 @@ function stripMarkup(string $str): string {
 
 echo stripMarkup((string) $_GET['text']); // no issue
 echo (string) $_GET['text']; // TaintedHtml
+```
+
+On an interface or abstract method the annotation only escapes what the method's own `@psalm-flow` or taint source
+(or that of a method it overrides) brings to its return value; a call through it runs an implementation that may escape
+nothing:
+
+```php
+<?php
+interface Escaper {
+    /** @psalm-taint-escape html */
+    public function clean(string $s): string; // InvalidDocblock: put it on the implementations
+}
+
+interface FlowEscaper {
+    /**
+     * @psalm-flow ($s) -> return
+     * @psalm-taint-escape html
+     */
+    public function clean(string $s): string; // no issue
+}
+
+function show(FlowEscaper $e): void {
+    echo $e->clean((string) $_GET['text']); // no TaintedHtml
+}
 ```
 
 Use a conditional type when escaping depends on an argument:

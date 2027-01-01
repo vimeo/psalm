@@ -94,8 +94,8 @@ echo $b->a; // works
 
 The members of the class, of its parent classes and of its interfaces, their `@method`s and `@property`s included,
 come first. A member the class lacks is looked up in its mixins in declaration order, then in those of its traits,
-then in those of its parent class, and so on. The mixins of a mixin are looked up right after it, and the first mixin
-with the member wins:
+then in those of its parent class, and so on. An interface has the mixins of the interfaces it extends after its own. The
+mixins of a mixin are looked up right after it, and the first mixin with the member wins:
 
 ```php
 class Deep { public function a(): int { return 1; } }
@@ -128,6 +128,31 @@ $child->d(); // null: the class's own `@method` comes first
 
 A mixin's `@method`s are only used through a `__call()`, and its `@property`s through a `__get()`: those of the class,
 or of the mixin when the class is an interface.
+
+A `@mixin T` has the members of each class of the intersection `T` is bound to, and those of the bound of a template:
+
+```php
+class Reader { public function read(): int { return 1; } }
+interface Tagged { public function tag(): string; }
+
+/**
+ * @template T of object
+ * @mixin T
+ */
+class Host { public function __call(string $name, array $args): mixed { return null; } }
+
+/**
+ * @template U of Reader
+ * @param Host<Reader&Tagged> $a
+ * @param Host<U> $b
+ */
+function f(Host $a, Host $b): void {
+    $a->read(); // int
+    $a->tag();  // string
+    $b->read(); // int
+    $b->tag();  // UndefinedMagicMethod
+}
+```
 
 
 ## Psalm-specific tags
@@ -218,7 +243,7 @@ foreach ($times as $time) {
 
 ### `@psalm-suppress SomeIssueName`
 
-This annotation is used to suppress issues. It can be used in function docblocks, class docblocks and also inline, applying to the following statement.
+This annotation is used to suppress issues. It can be used in function docblocks, class docblocks, on the `use` statement of a trait and also inline, applying to the following statement.
 
 Function docblock example:
 
@@ -767,6 +792,35 @@ class Phone {
 }
 ```
 
+An alias can have templates, given in the same way as to a class, except that an alias takes no `*` argument and
+`covariant` changes nothing. A template without an argument is its bound, or `mixed`:
+
+```php
+<?php
+/**
+ * @psalm-type Pair<T> = array{T, T}
+ * @psalm-type Dictionary<K of array-key, V> = array<K, V>
+ */
+class Types {
+    /** @return Pair<int> */
+    public static function point(): array {
+        return [1, "2"]; // InvalidReturnStatement: list{int, int} expected
+    }
+
+    /** @return Dictionary<string, Pair<float>> */
+    public static function points(): array {
+        return ["origin" => [0.0, 0.0]]; // no issue
+    }
+
+    /** @return Dictionary */
+    public static function anything(): array {
+        return [1 => true]; // no issue: array<array-key, mixed>
+    }
+}
+```
+
+An argument outside the bound of its template is an `InvalidTemplateParam`. Only an alias of a class can have templates, and an alias with templates can't refer to itself.
+
 ### `@psalm-import-type`
 
 You can use this annotation to import a type defined with [`@psalm-type`](#psalm-type) if it was defined somewhere else.
@@ -803,6 +857,16 @@ class User {
 }
 ```
 
+You can also import a type from a class that imports it, under the name that class gives it:
+
+```php
+<?php
+/**
+ * @psalm-import-type MyPhoneTypeAlias from User
+ */
+class Company {}
+```
+
 ### `@psalm-require-extends`
 
 The `@psalm-require-extends` annotation allows you to define the requirements that a trait imposes on the using class.
@@ -831,6 +895,30 @@ class MyModel extends DatabaseModel {
 class NormalClass {
   // triggers an error
   use SoftDeletingTrait;
+}
+```
+
+On an interface, it requires each implementing class to extend the class, and an object of the interface has the public properties and instance methods of that class:
+
+```php
+<?php
+abstract class DatabaseModel {
+  public function save(): bool {
+    return true;
+  }
+}
+
+/**
+ * @psalm-require-extends DatabaseModel
+ */
+interface SoftDeletes {}
+
+class Post extends DatabaseModel implements SoftDeletes {} // valid
+
+class Comment implements SoftDeletes {} // ExtensionRequirementViolation
+
+function delete(SoftDeletes $model): bool {
+  return $model->save(); // no issue
 }
 ```
 
@@ -960,9 +1048,25 @@ function decode(): Generator {
     return json_decode($data);
 }
 ```
-Psalm only reads the types: at runtime a coroutine runner (for instance the one of amphp or Revolt) has to resume the generator with the value of the yielded object.
+The parts of a yielded union without `@psalm-yield` are sent back as they are, unless the declared `Generator` has a send type:
 
-This annotation supports only generic types, meaning that e.g. `@psalm-yield string` would be ignored.
+```php
+<?php
+/** @param Promise<int>|null $promise */
+function f($promise): iterable {
+    $a = yield $promise; // int|null
+}
+
+/**
+ * @param Promise<int>|null $promise
+ * @return Generator<int, Promise<int>|null, int, void>
+ */
+function g($promise): Generator {
+    $a = yield $promise; // int
+}
+```
+
+Psalm only reads the types: at runtime a coroutine runner (for instance the one of amphp or Revolt) has to resume the generator with the value of the yielded object.
 
 ### `@api`, `@psalm-api`
 
@@ -1029,7 +1133,7 @@ class BarClass extends BaseClass {}
 class BazClass extends BaseClass {} // this is an error
 ```
 
-Psalm also reads the `@phpstan-sealed` spelling. When a docblock has both, only the `@psalm-inheritors` tags are used.
+Psalm also reads the `@inheritors` and `@phpstan-sealed` spellings. When a docblock has several, `@psalm-inheritors` wins over `@phpstan-sealed`, which wins over `@inheritors`.
 
 ## Type Syntax
 

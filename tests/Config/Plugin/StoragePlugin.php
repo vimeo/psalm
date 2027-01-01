@@ -10,7 +10,6 @@ use Psalm\Plugin\RegistrationInterface;
 use Psalm\Tests\Config\Plugin\Hook\CustomArrayMapFunctionStorageProvider;
 use SimpleXMLElement;
 
-/** @psalm-suppress UnusedClass */
 final class StoragePlugin implements PluginEntryPointInterface
 {
     #[Override]

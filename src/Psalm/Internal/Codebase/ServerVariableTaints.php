@@ -10,6 +10,7 @@ use PhpParser\Node\Expr\NullsafeMethodCall;
 use PhpParser\Node\Identifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\TaintKind;
 
 use function in_array;
 use function str_starts_with;
@@ -57,11 +58,33 @@ final class ServerVariableTaints
      */
     public static function isUserControlled(string $key): bool
     {
+        $key = self::withoutRedirectPrefix($key);
+
+        return str_starts_with($key, 'HTTP_') || in_array($key, self::USER_CONTROLLED_KEYS, true);
+    }
+
+    /**
+     * The taints the entry can't carry as long as it stays whole (see TaintShadows): `PHP_SELF` starts with the path of
+     * the script, but `substr($_SERVER['PHP_SELF'], 11)` can start with `javascript:`. `REQUEST_URI` and `PATH_INFO`
+     * can start with `//`, which chooses the host of a URL.
+     *
+     * @psalm-pure
+     */
+    public static function getTaintsRemovedWhileWhole(string $key): int
+    {
+        return self::withoutRedirectPrefix($key) === 'PHP_SELF' ? TaintKind::INPUT_URL_SCHEME : 0;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function withoutRedirectPrefix(string $key): string
+    {
         while ($key !== 'REDIRECT_URL' && str_starts_with($key, 'REDIRECT_')) {
             $key = substr($key, 9);
         }
 
-        return str_starts_with($key, 'HTTP_') || in_array($key, self::USER_CONTROLLED_KEYS, true);
+        return $key;
     }
 
     /**
@@ -79,7 +102,7 @@ final class ServerVariableTaints
             return false;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         foreach ($statements_analyzer->node_data->getType($expr->var)?->getAtomicTypes() ?? [] as $atomic) {
             if ($atomic instanceof TNamedObject

@@ -30,6 +30,7 @@ use function passthru;
 use function printf;
 use function readline;
 use function str_repeat;
+use function str_starts_with;
 use function strlen;
 use function strncasecmp;
 use function strpos;
@@ -104,19 +105,21 @@ final class Review
 
         /** @psalm-suppress RiskyTruthyFalsyComparison */
         $mode = match ($modeKey) {
-            IdeDetector::IDE_VS_CODE_SERVER => static fn(string $file, int $line, int $column) => 'code-server -r ' .
+            IdeDetector::IDE_VS_CODE_SERVER => static fn(string $file, int $line, int $column): string
+                => 'code-server -r ' .
                     escapeshellarg($file) . ':' .
                     escapeshellarg((string)$line) . ':' .
                     escapeshellarg((string)$column),
 
-            IdeDetector::IDE_PHPSTORM => static fn(string $file, int $line, int $column) => (PHP_OS_FAMILY === 'Darwin'
+            IdeDetector::IDE_PHPSTORM => static fn(string $file, int $line, int $column): string
+                => (PHP_OS_FAMILY === 'Darwin'
                 ? (($phpstormPath = getenv('PHPSTORM'))
                     ? 'open -na ' . escapeshellarg($phpstormPath) . ' --args'
                     : 'open -nb com.jetbrains.PhpStorm --args')
                 : escapeshellarg(getenv('PHPSTORM') ?: 'phpstorm')
                 ). ' --line ' . escapeshellarg((string) $line) . " --column {$column} " . escapeshellarg($file),
 
-            IdeDetector::IDE_VS_CODE, 'vscode' => static fn(string $file, int $line, int $column)
+            IdeDetector::IDE_VS_CODE, 'vscode' => static fn(string $file, int $line, int $column): string
                  => 'code --goto ' . escapeshellarg($file) . ':' .
                  escapeshellarg((string) $line) . ':' .
                  escapeshellarg((string) $column),
@@ -136,13 +139,13 @@ final class Review
         /** @var list<array{type: string, message: string, snippet: string, selected_text: string, line_from: int, column_from: int, file_name: string}> */
         $issues = json_decode($issues, true, flags: JSON_THROW_ON_ERROR);
         foreach ($args as $issue) {
-            if ($issue[0] === '~' || $issue[0] === '-') {
+            if (str_starts_with($issue, '~') || str_starts_with($issue, '-')) {
                 $issue = substr($issue, 1);
-                $issues = array_filter($issues, static fn(array $i) => $i['type'] !== $issue);
+                $issues = array_filter($issues, static fn(array $i): bool => $i['type'] !== $issue);
             } elseif ($issue === 'inv' || $issue === 'rev') {
                 $issues = array_reverse($issues);
             } else {
-                $issues = array_filter($issues, static fn(array $i) => $i['type'] === $issue);
+                $issues = array_filter($issues, static fn(array $i): bool => $i['type'] === $issue);
             }
         }
 

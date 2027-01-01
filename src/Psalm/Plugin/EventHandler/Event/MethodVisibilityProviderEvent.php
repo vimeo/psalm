@@ -12,18 +12,18 @@ use Psalm\StatementsSource;
  * @psalm-immutable
  * @api
  */
-final class MethodVisibilityProviderEvent
+final readonly class MethodVisibilityProviderEvent
 {
     /**
      * @internal
      * @psalm-mutation-free
      */
     public function __construct(
-        private readonly StatementsSource $source,
-        private readonly string $fq_classlike_name,
-        private readonly string $method_name_lowercase,
-        private readonly Context $context,
-        private readonly ?CodeLocation $code_location = null,
+        private StatementsSource $source,
+        private string $fq_classlike_name,
+        private string $method_name_lowercase,
+        private Context $context,
+        private ?CodeLocation $code_location = null,
     ) {
     }
 

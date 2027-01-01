@@ -27,6 +27,17 @@ setcookie('authtoken', $_GET['value'], time() + (86400 * 30), '/');
 
 If this is required functionality, limit the cookie setting to values and not the name. (e.g. `authtoken` in the example)
 
+Check the value against the format you expect, or an allowlist:
+
+```php
+<?php
+
+$lang = $_GET['lang'] ?? '';
+if (in_array($lang, ['en', 'fr'], true)) {
+    setcookie('lang', $lang, ['secure' => true, 'httponly' => true]); // no issue
+}
+```
+
 Make sure to change session tokens after authentication attempts.
 
 ## Further resources

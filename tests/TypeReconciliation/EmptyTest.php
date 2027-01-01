@@ -125,6 +125,27 @@ final class EmptyTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'nonEmptyOffsetOfAGenericArrayIsAKeyOfTheArray' => [
+                'code' => '<?php
+                    /** @param array{id: int, ...} $row */
+                    function getId(array $row): int {
+                        return $row["id"];
+                    }
+
+                    /** @param array<string, int> $a */
+                    function f(array $a): int {
+                        return !empty($a["id"]) ? getId($a) : 0;
+                    }
+
+                    /** @var array<string, int> $a */
+                    $a = [];
+
+                    $checked = !empty($a["id"]) ? $a : null;',
+                'assertions' => [
+                    '$checked===' => 'array{id: int, ...<string, int>}|null',
+                ],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
             'emptyOfAPossiblyUndefinedTemplateBoundedByANeverEmptyTypeIsPossible' => [
                 'code' => '<?php
                     /**
@@ -175,6 +196,36 @@ final class EmptyTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'nonEmptyNestedOffsetOfGenericArraysIsAKeyOfBoth' => [
+                'code' => '<?php
+                    /** @var array<string, array<string, int>> $a */
+                    $a = [];
+
+                    $checked = !empty($a["x"]["y"]) ? $a : null;',
+                'assertions' => [
+                    '$checked===' => 'array{x: array{y: int, ...<string, int>}, ...<string, array<string, int>>}|null',
+                ],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'truthyOffsetOfAListKeepsTheList' => [
+                'code' => '<?php
+                    /** @var list<int> $l */
+                    $l = [];
+
+                    /** @var array<string, int> $a */
+                    $a = [];
+
+                    /** @var string $k */
+                    $k = "";
+
+                    $checked_list = $l[0] ? $l : null;
+                    $checked_variable_offset = $a[$k] ? $a : null;',
+                'assertions' => [
+                    '$checked_list===' => 'list<int>|null',
+                    '$checked_variable_offset===' => 'array<string, int>|null',
+                ],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison', 'PossiblyUndefinedArrayOffset', 'PossiblyUndefinedIntArrayOffset'],
             ],
             'whileLeftOnceAnOffsetOfAMixedVariableIsSetLeavesTheVariableSet' => [
                 'code' => '<?php
@@ -472,6 +523,33 @@ final class EmptyTest extends TestCase
                     /** @param array{foo: string} $arg */
                     function foo(array $arg): bool {
                         return empty($arg["foo"]);
+                    }',
+            ],
+            'emptyOnRequiredKeyOfAnUnsealedShape' => [
+                'code' => '<?php
+                    /** @param array{foo: array, ...} $arg */
+                    function anyRest(array $arg): bool {
+                        return empty($arg["foo"]);
+                    }
+
+                    /** @param array{foo: array, ...<string, int>} $arg */
+                    function typedRest(array $arg): bool {
+                        return empty($arg["foo"]);
+                    }
+
+                    /** @param array{1: array, ...} $arg */
+                    function numericStringKey(array $arg): bool {
+                        return empty($arg["1"]);
+                    }
+
+                    /** @param array{foo: array{bar: string, ...}, ...} $arg */
+                    function nested(array $arg): bool {
+                        return empty($arg["foo"]["bar"]);
+                    }
+
+                    /** @param non-empty-list<string> $arg */
+                    function firstOfANonEmptyList(array $arg): bool {
+                        return empty($arg[0]);
                     }',
             ],
             'nonEmptyMixedMayStillBeAnyTruthyValue' => [
@@ -955,6 +1033,28 @@ final class EmptyTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'falsyArrayKey' => [
+                'code' => '<?php
+                    /** @param array-key $key */
+                    function check($key): void {
+                        if (!$key) {
+                            /** @psalm-check-type-exact $key = \'\'|\'0\'|0 */;
+                        }
+                    }',
+                'assertions' => [],
+            ],
+            'countBelowTheOneOfAGenericArray' => [
+                'code' => '<?php
+                    /** @param array<string, int> $array */
+                    function check(array $array): void {
+                        if (count($array) < 1) {
+                            /** @psalm-check-type-exact $array = array<never, never> */;
+                        } elseif (count($array) < 2) {
+                            /** @psalm-check-type-exact $array = non-empty-array<string, int> */;
+                        }
+                    }',
+                'assertions' => [],
             ],
             'reconcileEmptyTwiceWithoutReturn' => [
                 'code' => '<?php
@@ -1708,6 +1808,42 @@ final class EmptyTest extends TestCase
                         }
                     }',
             ],
+            'emptyOfANestedOffsetKeepsWhatAnObjectGivesForItsArray' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, mixed> */
+                    final class Bag implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool { return true; }
+                        public function offsetGet(mixed $offset): mixed { return "x"; }
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    /** @param array{k: array{j: int}}|Bag $a */
+                    function notEmpty(array|Bag $a): void {
+                        if (!empty($a["k"]["j"])) {
+                            echo is_string($a["k"]) ? "string" : "array";
+                        }
+                    }
+
+                    /** @param array{k: array{j: int}}|Bag $a */
+                    function isEmpty(array|Bag $a): void {
+                        if (empty($a["k"]["j"])) {
+                            echo is_string($a["k"]) ? "string" : "array";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess'],
+                'php_version' => '8.0',
+            ],
+            'nonEmptyNestedOffsetLeavesOutAnAlternativeThatHasNoOffset' => [
+                'code' => '<?php
+                    /** @param array{k: array{j: int}}|int $a */
+                    function f($a): int {
+                        return !empty($a["k"]["j"]) ? $a["k"]["j"] : 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess', 'RiskyTruthyFalsyComparison'],
+            ],
             'unsealedShapeWithOnlyOptionalKeysIsNonEmptyWhenCountedOrTruthy' => [
                 'code' => '<?php
                     /** @return array{a?: int, ...<string, string>} */
@@ -1931,6 +2067,26 @@ final class EmptyTest extends TestCase
                     }',
                 'error_message' => 'TypeDoesNotContainType',
             ],
+            'nonEmptyArrayNeverHasLessThanOneItem' => [
+                'code' => '<?php
+                    /** @param non-empty-array<string, int> $array */
+                    function check(array $array): void {
+                        if (count($array) < 1) {
+                            echo "empty";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
+            ],
+            'arrayOfAtLeastThreeItemsNeverHasLess' => [
+                'code' => '<?php
+                    /** @param array<string, int> $array */
+                    function check(array $array): void {
+                        if (count($array) >= 3 && count($array) < 3) {
+                            echo "impossible";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
+            ],
             'emptyArrayComparedToANonEmptyShapeWithAClassConstantIsImpossible' => [
                 'code' => '<?php
                     final class A {
@@ -2020,6 +2176,30 @@ final class EmptyTest extends TestCase
                     }',
                 'error_message' => 'RiskyTruthyFalsyComparison',
             ],
+            'emptyOnOptionalKeyOfAnUnsealedShapeIsRisky' => [
+                'code' => '<?php
+                    /** @param array{foo?: array, ...} $arg */
+                    function foo(array $arg): bool {
+                        return empty($arg["foo"]);
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison',
+            ],
+            'emptyOnFirstItemOfAListIsRisky' => [
+                'code' => '<?php
+                    /** @param list<string> $arg */
+                    function foo(array $arg): bool {
+                        return empty($arg[0]);
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison',
+            ],
+            'emptyOnUndeclaredKeyOfAnUnsealedShapeIsRisky' => [
+                'code' => '<?php
+                    /** @param array{bar: string, ...<string, string>} $arg */
+                    function foo(array $arg): bool {
+                        return empty($arg["foo"]);
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison',
+            ],
             'nonEmptyMixedIsNeverFalse' => [
                 'code' => '<?php
                     /** @var mixed $foo */
@@ -2083,6 +2263,17 @@ final class EmptyTest extends TestCase
                         echo "empty";
                     }',
                 'error_message' => 'TypeDoesNotContainType',
+            ],
+            'emptyOfANestedOffsetKeepsTheInvalidAlternativeOfItsArray' => [
+                'code' => '<?php
+                    /** @param array{x: array{y: int}}|int $a */
+                    function f($a): void {
+                        if (empty($a["x"]["y"])) {
+                            echo count($a["x"]);
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:40',
+                'error_levels' => ['RiskyTruthyFalsyComparison'],
             ],
             'emptyOnKeyOfAShapeUnderAnOffsetThatIsSet' => [
                 'code' => '<?php
@@ -2207,6 +2398,7 @@ final class EmptyTest extends TestCase
                         return strlen($str) > -1 ? $str : "string";
                     }',
                 'error_message' => 'LessSpecificReturnStatement',
+                'error_levels' => ['RedundantConditionGivenDocblockType'],
             ],
             'preventRighthandStrlenGreaterMinusOne' => [
                 'code' => '<?php
@@ -2215,6 +2407,7 @@ final class EmptyTest extends TestCase
                         return -1 < strlen($str) ? $str : "string";
                     }',
                 'error_message' => 'LessSpecificReturnStatement',
+                'error_levels' => ['RedundantConditionGivenDocblockType'],
             ],
             'preventStrlenGreaterEqualsZero' => [
                 'code' => '<?php
@@ -2223,6 +2416,7 @@ final class EmptyTest extends TestCase
                         return strlen($str) >= 0 ? $str : "string";
                     }',
                 'error_message' => 'LessSpecificReturnStatement',
+                'error_levels' => ['RedundantConditionGivenDocblockType'],
             ],
             'preventStrlenEqualsZero' => [
                 'code' => '<?php

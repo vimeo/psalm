@@ -51,9 +51,9 @@ use Psalm\Type\Union;
 
 final class ReconcilerTest extends TestCase
 {
-    protected FileAnalyzer $file_analyzer;
+    private FileAnalyzer $file_analyzer;
 
-    protected StatementsAnalyzer $statements_analyzer;
+    private StatementsAnalyzer $statements_analyzer;
 
     #[Override]
     public function setUp(): void
