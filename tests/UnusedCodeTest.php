@@ -3968,6 +3968,23 @@ final class UnusedCodeTest extends TestCase
                     }',
                 'ignored_issues' => ['MixedMethodCall'],
             ],
+            'staticMethodThatOnlyTheConstructorAnApiClassInheritsFromAnotherClassCalls' => [
+                'code' => '<?php
+                    abstract class Provider {
+                        protected string $name;
+                        public function __construct() {
+                            $this->name = "a";
+                            if (method_exists($this, "label")) { echo (string) static::label(); }
+                        }
+                        public function name(): string { return $this->name; }
+                    }
+                    /** @psalm-api */
+                    final class Child extends Provider {
+                        protected static function label(): string { return "l"; }
+                    }
+                    function show(Child $child): void { echo $child->name(); }',
+                'ignored_issues' => ['MixedMethodCall'],
+            ],
             'methodOfAChildThatOnlyTheConstructorOfItsParentGivesAsACallable' => [
                 'code' => '<?php
                     abstract class Provider {
@@ -6087,6 +6104,32 @@ final class UnusedCodeTest extends TestCase
                 'code' => '<?php
                     final class A { }',
                 'error_message' => 'UnusedClass',
+            ],
+            'unusedClassThatOnlyTheConstructorOfATraitOfAClassNeverCreatedUses' => [
+                'code' => '<?php
+                    final class Tool { public function run(): void { echo 1; } }
+                    trait Creates {
+                        private string $name;
+                        public function __construct() { $this->name = "a"; (new Tool())->run(); }
+                        public function name(): string { return $this->name; }
+                    }
+                    final class User { use Creates; public static function stat(): int { return 1; } }
+                    echo User::stat();',
+                'error_message' => 'UnusedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:33',
+                'error_levels' => ['PossiblyUnusedMethod', 'PossiblyUnusedProperty'],
+            ],
+            'unusedClassThatOnlyTheInheritedConstructorOfAClassNeverCreatedUses' => [
+                'code' => '<?php
+                    final class Tool { public function run(): void { echo 1; } }
+                    abstract class Provider {
+                        protected string $name;
+                        public function __construct() { $this->name = "a"; (new Tool())->run(); }
+                        public function name(): string { return $this->name; }
+                    }
+                    final class User extends Provider { public static function stat(): int { return 1; } }
+                    echo User::stat();',
+                'error_message' => 'UnusedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:33',
+                'error_levels' => ['PossiblyUnusedMethod', 'PossiblyUnusedProperty'],
             ],
             'unusedClassWhoseStaticMethodTheConstructorOfItsParentCalls' => [
                 'code' => '<?php

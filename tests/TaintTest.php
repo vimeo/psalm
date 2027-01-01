@@ -22985,6 +22985,34 @@ final class TaintTest extends TestCase
                         }
                     }',
             ],
+            'privateHelperThatOnlyAChildNamesPrintsToATerminal' => [
+                'code' => '<?php
+                    abstract class Base {
+                        /** @psalm-cli-only */
+                        public function run(): void {
+                            $name = $this->getName();
+                            $this->$name();
+                        }
+
+                        abstract protected function getName(): string;
+
+                        private function show(): void {
+                            echo (string) $_GET["a"];
+                        }
+                    }
+
+                    final class Child extends Base {
+                        /** @return "show" */
+                        protected function getName(): string {
+                            return "show";
+                        }
+                    }
+
+                    /** @psalm-cli-only */
+                    function runChild(Child $child): void {
+                        $child->run();
+                    }',
+            ],
             'privateHelpersOfACliOnlyMethodInANonFinalClassUsingATraitPrintToATerminal' => [
                 'code' => '<?php
                     trait Logs {
