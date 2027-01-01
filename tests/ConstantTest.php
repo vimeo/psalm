@@ -2790,6 +2790,41 @@ final class ConstantTest extends TestCase
                         if ($s === "Hello") {}
                     }',
             ],
+            'issetOfAConstantOffsetKeepsWhatMayBeCastToAKey' => [
+                'code' => '<?php
+                    final class Map {
+                        public const INTS = [1 => "a", 5 => "b"];
+                    }
+
+                    const INTS = [1 => "a", 5 => "b"];
+
+                    function floatOrString(float|string $x): void {
+                        if (isset(Map::INTS[$x])) {
+                            if (is_string($x)) {
+                                echo $x;
+                            }
+                        }
+                    }
+
+                    function intOrFloat(int|float $x): void {
+                        if (isset(INTS[$x])) {
+                            if (is_int($x)) {
+                                echo $x;
+                            }
+                        }
+                    }
+
+                    function coalesce(int|float $x): void {
+                        if ((Map::INTS[$x] ?? null) !== null) {
+                            if (is_int($x)) {
+                                echo $x;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'noExceptionsOnMixedArrayKey' => [
                 'code' => '<?php
                     function finder(string $id) : ?object {
@@ -8121,6 +8156,20 @@ final class ConstantTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidArrayOffset',
+            ],
+            'issetOfAConstantOffsetRemovesWhatCannotBeAKey' => [
+                'code' => '<?php
+                    final class Map {
+                        public const INTS = [1 => "a", 5 => "b"];
+                    }
+
+                    /** @param "a"|"1" $x */
+                    function f(string $x): void {
+                        if (isset(Map::INTS[$x])) {
+                            if ($x === "a") {}
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'objectLikeConstArrays' => [
                 'code' => '<?php
