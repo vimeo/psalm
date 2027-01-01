@@ -492,6 +492,28 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingParamType'],
                 'safe_types' => false,
             ],
+            'addMissingParamTypeOfARecursiveType' => [
+                'input' => '<?php
+                    final class A {
+                        public function change($values): void {}
+                    }
+
+                    (new A())->change($_REQUEST["new"]);',
+                'output' => '<?php
+                    final class A {
+                        /**
+                         * @param mixed[]|string $values
+                         *
+                         * @psalm-param array<int|non-empty-string, mixed>|string $values
+                         */
+                        public function change(array|string $values): void {}
+                    }
+
+                    (new A())->change($_REQUEST["new"]);',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => true,
+            ],
             'noParamTypeWhenAMixedConditionalParamIsPassed' => [
                 'input' => '<?php
                     class C {

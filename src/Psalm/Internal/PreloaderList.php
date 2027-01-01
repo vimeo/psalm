@@ -1236,6 +1236,7 @@ final class PreloaderList {
         \Psalm\Internal\TypeVisitor\ConditionTypeCollector::class,
         \Psalm\Internal\TypeVisitor\ConditionalSubjectReplacer::class,
         \Psalm\Internal\TypeVisitor\ConditionalTemplateVisitor::class,
+        \Psalm\Internal\TypeVisitor\ContainsCallableVisitor::class,
         \Psalm\Internal\TypeVisitor\ContainsClassLikeVisitor::class,
         \Psalm\Internal\TypeVisitor\ContainsConditionalVisitor::class,
         \Psalm\Internal\TypeVisitor\ContainsDisjointShapesVisitor::class,

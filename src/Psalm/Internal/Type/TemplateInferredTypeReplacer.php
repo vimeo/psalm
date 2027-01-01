@@ -11,6 +11,7 @@ use Psalm\Internal\Type\Comparator\ClassLikeStringComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\TypeVisitor\ConditionalSubjectReplacer;
+use Psalm\Internal\TypeVisitor\ContainsCallableVisitor;
 use Psalm\Internal\TypeVisitor\ContainsConditionalVisitor;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
 use Psalm\Internal\TypeVisitor\DecidedConditionalReplacer;
@@ -215,6 +216,18 @@ final class TemplateInferredTypeReplacer
             $writable_type = $type;
         } elseif (!UnionTypeComparator::isContainedBy($codebase, $type, $writable_type)) {
             return null;
+        }
+
+        // a recursive type has no name here, but the types it stands for do. What they hold of it is written as mixed,
+        // which is not wider for the param of a callable or the template of a class: these keep having no name
+        if ($writable_type->getRecursiveParts() !== null) {
+            $unfolded_type = TypeExpander::unfoldRecursive($writable_type);
+
+            if (!(new ContainsCallableVisitor())->isIn($unfolded_type)
+                && !$unfolded_type->canContainObjectType($codebase)
+            ) {
+                $writable_type = $unfolded_type;
+            }
         }
 
         // a template generated for a mixed parameter is no mixed type before it is replaced
