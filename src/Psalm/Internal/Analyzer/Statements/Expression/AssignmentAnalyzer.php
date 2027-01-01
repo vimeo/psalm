@@ -3617,7 +3617,14 @@ final class AssignmentAnalyzer
             return $native_item_type;
         }
 
-        $parts = [$object->setIntersectionTypes([]), ...array_values($object->getIntersectionTypes())];
+        $parts = [$object->setIntersectionTypes([])];
+
+        // getDestructurableObject() leaves only named objects in the intersection
+        foreach ($object->getIntersectionTypes() as $part) {
+            if ($part instanceof TNamedObject) {
+                $parts[] = $part;
+            }
+        }
 
         // an item of a SimpleXMLElement is an element or an attribute, or null when there is none
         foreach ($parts as $part) {
