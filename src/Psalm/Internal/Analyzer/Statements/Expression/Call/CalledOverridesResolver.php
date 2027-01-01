@@ -10,7 +10,6 @@ use Psalm\Internal\MethodIdentifier;
 use Psalm\Storage\MethodStorage;
 use WeakMap;
 
-use function array_any;
 use function array_pop;
 use function array_values;
 use function explode;
@@ -184,17 +183,27 @@ final class CalledOverridesResolver
      */
     private static function usesTrait(Codebase $codebase, string $class_name, string $trait_name): bool
     {
-        if (!$codebase->classlike_storage_provider->has($class_name)) {
-            return false;
+        $seen = [];
+        $queue = [$class_name];
+
+        while ($queue) {
+            $user_name = strtolower(array_pop($queue));
+
+            if (isset($seen[$user_name]) || !$codebase->classlike_storage_provider->has($user_name)) {
+                continue;
+            }
+
+            $seen[$user_name] = true;
+            $used_traits = $codebase->classlike_storage_provider->get($user_name)->used_traits;
+
+            if (isset($used_traits[$trait_name])) {
+                return true;
+            }
+
+            $queue = [...$queue, ...array_values($used_traits)];
         }
 
-        $used_traits = $codebase->classlike_storage_provider->get($class_name)->used_traits;
-
-        return isset($used_traits[$trait_name])
-            || array_any(
-                $used_traits,
-                static fn(string $used_trait): bool => self::usesTrait($codebase, $used_trait, $trait_name),
-            );
+        return false;
     }
 
     /**

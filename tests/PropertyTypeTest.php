@@ -6923,6 +6923,78 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'callOfAnInheritedTraitMethodOnAClassUsingTraitsThatUseEachOther' => [
+                'code' => '<?php
+                    trait X {
+                        use Y;
+                    }
+
+                    trait Y {
+                        use X;
+                    }
+
+                    trait Sells {
+                        public function finish(): void {
+                            self::afterSale();
+                        }
+
+                        protected function afterSale(): void {}
+                    }
+
+                    abstract class Machine {
+                        use Sells;
+                    }
+
+                    final class CoffeeMachine extends Machine {
+                        use X;
+                    }
+
+                    function sell(CoffeeMachine $machine): void {
+                        $machine->finish();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['CircularReference'],
+                'php_version' => '8.3',
+            ],
+            'privatePropertyIsKeptAfterAnInheritedMethodPassesThisToAnOverrideThatAssignsAnotherOneOfThatName' => [
+                'code' => '<?php
+                    abstract class Base {
+                        public function run(): void {
+                            $this->hook($this);
+                        }
+
+                        protected function hook(Base $base): void {}
+                    }
+
+                    abstract class Middle extends Base {
+                        private ?string $value = null;
+
+                        #[Override]
+                        protected function hook(Base $base): void {
+                            if ($base instanceof self) {
+                                $base->value = null;
+                            }
+                        }
+
+                        public function get(): ?string {
+                            return $this->value;
+                        }
+                    }
+
+                    final class Leaf extends Middle {
+                        private ?string $value = null;
+
+                        public function name(): string {
+                            $this->value = "a";
+                            $this->run();
+
+                            return $this->value;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'propertyAssignedByAParentMethodIsForgottenInTheRestOfTheCondition' => [
                 'code' => '<?php
                     class Counter {

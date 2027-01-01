@@ -594,7 +594,8 @@ final class ParamPropertyMutationResolver
                     )[$callee_param_name] ?? [],
                 };
 
-                if ($override_name !== null) {
+                // the properties of another argument are not those of the receiver
+                if ($override_name !== null && ($arg === null || $param_name === 'this')) {
                     $written = self::withoutPrivatePropertiesOfAncestor(
                         $statements_analyzer->codebase,
                         $written,
@@ -724,7 +725,7 @@ final class ParamPropertyMutationResolver
 
             // what it writes of `$this` is in getThisPropertyMutationsOfOverrides()
             if (!$is_receiver && $run_storage !== $callee_storage) {
-                $callee_storages[] = [$run_storage, $receiver_key, null];
+                $callee_storages[] = [$run_storage, $receiver_key, explode('::', $callee_id, 2)[1] ?? null];
             }
 
             return $callee_storages;
