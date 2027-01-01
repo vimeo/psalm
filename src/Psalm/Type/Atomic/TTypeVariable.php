@@ -144,7 +144,7 @@ final class TTypeVariable extends Atomic
             )
             : $this->bounds->lower_bounds;
 
-        if ($lower_bounds) {
+        if ($lower_bounds !== []) {
             return self::widenMixedToConstraint(
                 TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds(
                     $lower_bounds,

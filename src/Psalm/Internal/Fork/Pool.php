@@ -11,13 +11,13 @@ use Amp\Parallel\Context\Context;
 use Amp\Parallel\Context\ContextFactory;
 use Amp\Parallel\Context\ForkContext;
 use Amp\Parallel\Ipc\IpcHub;
-use Amp\Parallel\Ipc\LocalIpcHub;
 use Amp\Parallel\Worker\ContextWorkerFactory;
 use Amp\Parallel\Worker\ContextWorkerPool;
 use Amp\Parallel\Worker\Execution;
 use Amp\Parallel\Worker\Task;
 use Amp\Parallel\Worker\TaskFailureThrowable;
 use Amp\Parallel\Worker\Worker;
+use Amp\Parallel\Worker\WorkerException;
 use Amp\Parallel\Worker\WorkerPool;
 use Amp\Serialization\NativeSerializer;
 use Amp\Serialization\Serializer;
@@ -108,11 +108,11 @@ final class Pool
             new ContextWorkerFactory(
                 contextFactory: new class implements ContextFactory {
                     /**
-                     * @psalm-mutation-free
+                     * @param positive-int $childConnectTimeout
                      */
                     public function __construct(
                         private readonly int $childConnectTimeout = 5,
-                        private readonly IpcHub $ipcHub = new LocalIpcHub(),
+                        private readonly IpcHub $ipcHub = new ForkIpcHub(),
                     ) {
                     }
                     #[Override]
@@ -211,12 +211,15 @@ final class Pool
                 &$failed,
                 &$killed,
             ): void {
+                $last_file = null;
+
                 try {
                     while (!$failed && $next < $total && !Deadline::passed()) {
                         $file = $files[$next++];
+                        $execution = self::submit($worker, new $main_task($file), $last_file);
 
                         try {
-                            $result = $this->runTask($worker, $main_task, $file, $message_handler);
+                            $result = $this->runTask($execution, $main_task, $file, $message_handler);
                         } catch (CancelledException) {
                             // the results the worker has not sent yet are lost with it
                             Deadline::addInFlight($file);
@@ -225,6 +228,8 @@ final class Pool
 
                             return;
                         }
+
+                        $last_file = $file;
 
                         if (++$done % 10 === 0) {
                             $percent = (int) (($done * 100) / $total);
@@ -240,7 +245,11 @@ final class Pool
                         return;
                     }
 
-                    $serialized = self::receive($worker->submit(new ChunkedResultTask($final_task)));
+                    try {
+                        $serialized = self::receive($worker->submit(new ChunkedResultTask($final_task)));
+                    } catch (ChannelException | WorkerException $e) {
+                        throw TaskCrashedException::idleWorkerLost($last_file, $e);
+                    }
                     // its whole analysis state goes before the parent unpacks the result
                     $worker->kill();
 
@@ -285,14 +294,34 @@ final class Pool
      * @template TResult
      * @template TReceive
      * @template TSend
+     * @param Task<TResult, TReceive, TSend> $task
+     * @param ?string $last_file the last file the worker finished
+     * @return Execution<TResult, TReceive, TSend>
+     */
+    private static function submit(Worker $worker, Task $task, ?string $last_file): Execution
+    {
+        try {
+            return $worker->submit($task);
+        } catch (ChannelException | WorkerException $e) {
+            throw TaskCrashedException::idleWorkerLost($last_file, $e);
+        }
+    }
+
+    /**
+     * @template TResult
+     * @template TReceive
+     * @template TSend
+     * @param Execution<TResult, TReceive, TSend> $execution
      * @param class-string<Task<TResult, TReceive, TSend>> $main_task
      * @param null|Closure(TSend):TReceive $message_handler
      * @return TResult
      */
-    private function runTask(Worker $worker, string $main_task, string $file, ?Closure $message_handler): mixed
-    {
-        $execution = $worker->submit(new $main_task($file));
-
+    private function runTask(
+        Execution $execution,
+        string $main_task,
+        string $file,
+        ?Closure $message_handler,
+    ): mixed {
         // a task that fails says which file it was given: the trace of the worker cuts the path short
         $result = $execution->getFuture()->catch(
             static function (Throwable $e) use ($file, $main_task): never {
@@ -375,7 +404,14 @@ final class Pool
      */
     public function runAll(Task $task): array
     {
-        return array_map(static fn(Worker $w): Future => $w->submit($task)->getFuture(), $this->getAllWorkers());
+        return array_map(
+            static fn(Worker $w): Future => self::submit($w, $task, null)->getFuture()->catch(
+                static fn(Throwable $e): never => throw $e instanceof TaskFailureThrowable
+                    ? $e
+                    : TaskCrashedException::idleWorkerLost(null, $e),
+            ),
+            $this->getAllWorkers(),
+        );
     }
 
     /**

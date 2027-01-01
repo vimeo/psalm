@@ -130,7 +130,7 @@ final class ArrayUniqueReturnTypeProvider implements FunctionReturnTypeProviderI
             }
         }
 
-        if (!$bad_values) {
+        if ($bad_values === []) {
             return null;
         }
 

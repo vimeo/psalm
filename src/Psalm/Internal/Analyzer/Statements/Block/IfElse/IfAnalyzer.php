@@ -30,7 +30,10 @@ use Psalm\Node\Name\VirtualFullyQualified;
 use Psalm\Node\VirtualArg;
 use Psalm\Storage\Assertion;
 use Psalm\Type;
+use Psalm\Type\Atomic\TEmptyMixed;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TMixed;
+use Psalm\Type\Atomic\TNonEmptyMixed;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
@@ -83,7 +86,7 @@ final class IfAnalyzer
             $omit_keys += array_intersect_key($cond_referenced_var_ids, $clause->possibilities);
         }
 
-        if (!$omit_keys) {
+        if ($omit_keys === []) {
             return $cond_referenced_var_ids;
         }
 
@@ -138,12 +141,15 @@ final class IfAnalyzer
         $changed_var_ids = [];
 
         // if the if has an || in the conditional, we cannot easily reason about it
-        if ($reconcilable_if_types) {
+        if ($reconcilable_if_types !== []) {
             $types_before = $if_context->vars_in_scope;
 
             [$if_context->vars_in_scope, $if_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
                 $reconcilable_if_types,
-                AndAnalyzer::removeAssertionsCheckedByTheAnd($stmt->cond, $active_if_types),
+                AndAnalyzer::removeIssetOfAssignedItems(
+                    AndAnalyzer::removeAssertionsCheckedByTheAnd($stmt->cond, $active_if_types),
+                    $if_conditional_scope->assigned_in_conditional_var_ids,
+                ),
                 $if_context->vars_in_scope,
                 $if_context->references_in_scope,
                 $changed_var_ids,
@@ -165,7 +171,7 @@ final class IfAnalyzer
                 $if_context->vars_possibly_in_scope[$var_id] = true;
             }
 
-            if ($changed_var_ids) {
+            if ($changed_var_ids !== []) {
                 self::forgetWhatDependsOnReconciledVars(
                     $statements_analyzer,
                     $if_context,
@@ -302,7 +308,7 @@ final class IfAnalyzer
             array_diff_key($if_conditional_scope->assigned_in_conditional_var_ids, $outer_context->vars_in_scope),
         ));
 
-        if ($vars_to_update) {
+        if ($vars_to_update !== []) {
             // update() replaces the part of the type that enters the if, which is only known when the code skipping
             // the if cannot see the same values (unlike with `if ($b || $a === null)`). Without an else, the type
             // after the if is then the one at the end of its body or at the start of the implicit else. A mixed
@@ -352,11 +358,8 @@ final class IfAnalyzer
             }
         }
 
-        if (!$has_ending_statements) {
-            $if_scope->recordVarsPossiblyInScope($if_context, $outer_context, $has_leaving_statements);
-        }
-
         if (!$has_leaving_statements) {
+            $if_scope->recordVarsPossiblyInScope($if_context, $outer_context);
             $outer_context->mergeVariableChecks($if_context);
         }
 
@@ -436,7 +439,7 @@ final class IfAnalyzer
         $var_ids = array_diff_key($restored_var_ids, $reconciled_types);
         $var_ids = array_intersect_key($var_ids, $if_context->vars_in_scope);
 
-        if (!$var_ids) {
+        if ($var_ids === []) {
             return;
         }
 
@@ -453,7 +456,7 @@ final class IfAnalyzer
             $var_ids,
         );
 
-        if (!$truths) {
+        if ($truths === []) {
             return;
         }
 
@@ -604,7 +607,7 @@ final class IfAnalyzer
         // this filters out coercions to expected types in ArgumentAnalyzer
         $assigned_in_conditional_var_ids = array_filter($assigned_in_conditional_var_ids);
 
-        if (!$assigned_in_conditional_var_ids) {
+        if ($assigned_in_conditional_var_ids === []) {
             return;
         }
 
@@ -853,7 +856,7 @@ final class IfAnalyzer
                 : $type;
         }
 
-        $branch_range = $branch_nodes
+        $branch_range = $branch_nodes !== []
             ? [
                 $branch_nodes[array_key_first($branch_nodes)]->getStartFilePos(),
                 $branch_nodes[array_key_last($branch_nodes)]->getEndFilePos(),
@@ -980,7 +983,7 @@ final class IfAnalyzer
 
     /**
      * The type of an item first read in the statement when its branches only checked part of its mixed type: the
-     * atoms of the merged type the item already had before the statement
+     * atoms of the merged type the item already had before the statement, and those its narrowed mixed doesn't cover
      *
      * @param array<string, Union> $pre_statement_vars
      * @psalm-capabilities read-props|write-this-props|write-refs
@@ -1005,10 +1008,25 @@ final class IfAnalyzer
             return null;
         }
 
-        $types = array_intersect_key($type->getAtomicTypes(), $type_before->getAtomicTypes());
+        $atomic_types = $type->getAtomicTypes();
+        $atomic_types_before = $type_before->getAtomicTypes();
+        $types = array_intersect_key($atomic_types, $atomic_types_before);
 
-        if ($types === []) {
+        if (!isset($types['mixed'], $atomic_types_before['mixed'])) {
             return null;
+        }
+
+        $mixed = $types['mixed'];
+
+        // an empty or a non-empty mixed may not cover what the branches checked for, unless the item was only that
+        if ($mixed::class !== $atomic_types_before['mixed']::class || count($atomic_types_before) > 1) {
+            foreach (array_diff_key($atomic_types, $types) as $key => $atomic) {
+                if ($mixed instanceof TEmptyMixed && !$atomic->isFalsy()) {
+                    $types[$key] = $atomic;
+                } elseif ($mixed instanceof TNonEmptyMixed && !$atomic->isTruthy()) {
+                    $types['mixed'] = new TMixed();
+                }
+            }
         }
 
         return $type->setTypes($types);

@@ -19,7 +19,7 @@ final class IsCountable extends Assertion
      * @psalm-pure
      */
     #[Override]
-    public function getNegation(): Assertion
+    public function getNegation(): IsNotCountable
     {
         return new IsNotCountable(true);
     }

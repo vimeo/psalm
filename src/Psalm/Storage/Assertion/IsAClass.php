@@ -31,7 +31,7 @@ final class IsAClass extends Assertion
     }
 
     #[Override]
-    public function getNegation(): Assertion
+    public function getNegation(): IsNotAClass
     {
         return new IsNotAClass(
             $this->type,

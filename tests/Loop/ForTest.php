@@ -376,6 +376,55 @@ final class ForTest extends TestCase
                     }
                     PHP,
             ],
+            'forEverReturnReadsWhatThePreviousIterationLeft' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function r(): bool {
+                        return (bool) rand(0, 1);
+                    }
+
+                    function f(): ?string {
+                        $x = null;
+                        $z = null;
+                        for (;;) {
+                            if (r()) {
+                                /** @psalm-check-type-exact $z = 'a'|null */;
+                                return $z;
+                            }
+                            if (r()) {
+                                $x = 'a';
+                                continue;
+                            }
+                            $z = $x;
+                        }
+                    }
+                    PHP,
+            ],
+            'forEverBreakLeavesWhatThePreviousIterationLeft' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function r(): bool {
+                        return (bool) rand(0, 1);
+                    }
+
+                    function f(): ?string {
+                        $x = null;
+                        $z = null;
+                        for (;;) {
+                            if (r()) {
+                                break;
+                            }
+                            if (r()) {
+                                $x = 'a';
+                                continue;
+                            }
+                            $z = $x;
+                        }
+                        /** @psalm-check-type-exact $z = 'a'|null */;
+                        return $z;
+                    }
+                    PHP,
+            ],
             'forChainThroughNestedForeachValuesIsAnalysedUntilItReachesTheFirst' => [
                 'code' => <<<'PHP'
                     <?php

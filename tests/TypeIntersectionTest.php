@@ -21,7 +21,7 @@ final class TypeIntersectionTest extends TestCase
 
         foreach ([[$generic_array, $non_empty_array], [$non_empty_array, $generic_array]] as [$left, $right]) {
             $intersection = Type::intersectUnionTypes($left, $right, $this->project_analyzer->getCodebase());
-            $this->assertNotNull($intersection);
+            $this->assertInstanceOf(Union::class, $intersection);
             $array = $intersection->getSingleAtomic();
             $this->assertInstanceOf(TNonEmptyArray::class, $array);
             $this->assertSame(3, $array->count);
@@ -39,7 +39,7 @@ final class TypeIntersectionTest extends TestCase
             ['iterable[pure]<mixed, mixed>', 'iterable<string, int>'],
         ] as [$left, $right]) {
             $intersection = Type::intersectUnionTypes(Type::parseString($left), Type::parseString($right), $codebase);
-            $this->assertNotNull($intersection);
+            $this->assertInstanceOf(Union::class, $intersection);
             $this->assertSame('iterable[pure]<string, int>', $intersection->getId());
         }
 
@@ -48,7 +48,7 @@ final class TypeIntersectionTest extends TestCase
             Type::parseString('iterable<array-key, int>'),
             $codebase,
         );
-        $this->assertNotNull($intersection);
+        $this->assertInstanceOf(Union::class, $intersection);
         $this->assertSame('iterable<string, int>&Countable', $intersection->getId());
     }
 
@@ -127,13 +127,13 @@ final class TypeIntersectionTest extends TestCase
             Type::parseString("3|4|'a'|'b'|non-empty-string")->setProperties(['possibly_undefined' => true]),
             $codebase,
         );
-        $this->assertNotNull($intersection);
+        $this->assertInstanceOf(Union::class, $intersection);
         $this->assertSame("'a'|'c'|3", $intersection->getId());
         $this->assertTrue($intersection->possibly_undefined);
         $this->assertFalse($intersection->from_docblock);
 
         $intersection = Type::intersectUnionTypes($docblock, Type::parseString("1|'c'|int"), $codebase);
-        $this->assertNotNull($intersection);
+        $this->assertInstanceOf(Union::class, $intersection);
         $this->assertSame("'c'|1|3", $intersection->getId());
         $this->assertFalse($intersection->possibly_undefined);
     }
@@ -242,7 +242,7 @@ final class TypeIntersectionTest extends TestCase
 
         foreach ([[$type, Type::getMixed()], [Type::getMixed(), $type]] as [$left, $right]) {
             $intersection = Type::intersectUnionTypes($left, $right, $codebase);
-            $this->assertNotNull($intersection);
+            $this->assertInstanceOf(Union::class, $intersection);
             $this->assertSame('int|string', $intersection->getId());
             $this->assertTrue($intersection->from_docblock);
             $this->assertFalse($intersection->possibly_undefined);
@@ -262,7 +262,7 @@ final class TypeIntersectionTest extends TestCase
         $bound = Type::parseString('array<array-key, array<array-key, mixed>>');
         foreach ([[$generic_array, $bound], [$bound, $generic_array]] as [$left, $right]) {
             $intersection = Type::intersectUnionTypes($left, $right, $this->project_analyzer->getCodebase());
-            $this->assertNotNull($intersection);
+            $this->assertInstanceOf(Union::class, $intersection);
             $this->assertSame($generic_array->getId(), $intersection->getId());
         }
     }

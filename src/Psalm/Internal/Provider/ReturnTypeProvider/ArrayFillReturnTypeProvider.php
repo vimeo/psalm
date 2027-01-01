@@ -83,7 +83,7 @@ final class ArrayFillReturnTypeProvider implements FunctionReturnTypeProviderInt
                 $result[$first_arg_type++] = $third_arg_type;
                 $second_arg_type--;
             }
-            if (!$result) {
+            if ($result === []) {
                 return Type::getEmptyArray();
             }
             return new Union([TKeyedArray::make(

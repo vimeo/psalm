@@ -19,6 +19,7 @@ use SplFileInfo;
 
 use function file_exists;
 use function rmdir;
+use function str_repeat;
 use function sys_get_temp_dir;
 use function uniqid;
 use function unlink;
@@ -121,6 +122,92 @@ final class MutationStatementsCacheTest extends TestCase
         }
 
         $this->assertSame($expected_fetches, ($this->parser_cache->loads[$file_path] ?? 0) - $fetches_before);
+    }
+
+    public function testStatementsOfALargeFileAreKeptToo(): void
+    {
+        $this->useParserCache(false);
+        $this->addFile(
+            'small.php',
+            '<?php
+                class Small {
+                    public ?string $name = null;
+
+                    final public function setName(): void
+                    {
+                        $this->name = "small";
+                    }
+                }',
+        );
+        // its statements alone take more than ProjectAnalyzer::MUTATION_STATEMENTS_BUDGET
+        $this->addFile(
+            'large.php',
+            '<?php
+                class Large extends Small {
+                    public ?string $title = null;
+
+                    final public function setTitle(): void
+                    {
+                        $this->title = "large";
+                    }
+
+                    public function getNumbers(): array
+                    {
+                        return [' . str_repeat('1, ', 40_000) . '];
+                    }
+                }',
+        );
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                class Child extends Large {
+                    public function setBoth(): void {
+                        $this->setTitle();
+                        $this->setName();
+                    }
+                }',
+        );
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->scanFiles();
+
+        $loads_before = $this->parser_cache->loads;
+
+        for ($i = 0; $i < 5; $i++) {
+            $method_context = new Context();
+            $method_context->collect_initializations = true;
+            $this->project_analyzer->getMethodMutations(
+                new MethodIdentifier('Child', 'setboth'),
+                $method_context,
+                'somefile.php',
+                'somefile.php',
+            );
+
+            $this->assertSame("'large'", (string) $method_context->vars_in_scope['$this->title']);
+            $this->assertSame("'small'", (string) $method_context->vars_in_scope['$this->name']);
+        }
+
+        // each file is kept from its second fetch: the large one doesn't push the others out, nor they it
+        foreach (['large.php', 'small.php', 'somefile.php'] as $file_path) {
+            $this->assertSame(
+                2,
+                ($this->parser_cache->loads[$file_path] ?? 0) - ($loads_before[$file_path] ?? 0),
+                $file_path,
+            );
+        }
+
+        // the files may have changed
+        $codebase->reloadFiles($this->project_analyzer, []);
+        $method_context = new Context();
+        $method_context->collect_initializations = true;
+        $this->project_analyzer->getMethodMutations(
+            new MethodIdentifier('Child', 'setboth'),
+            $method_context,
+            'somefile.php',
+            'somefile.php',
+        );
+
+        $this->assertSame(3, ($this->parser_cache->loads['large.php'] ?? 0) - ($loads_before['large.php'] ?? 0));
     }
 
     public function testReloadingFilesDropsTheKeptStatements(): void

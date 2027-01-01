@@ -33,7 +33,7 @@ const IGNORED_TOKENS = [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT];
 
 /** @param list<string> $command */
 $run = static function (array $command): string {
-    exec(implode(' ', array_map('escapeshellarg', $command)) . ' 2>&1', $output, $code);
+    exec(implode(' ', array_map(escapeshellarg(...), $command)) . ' 2>&1', $output, $code);
     if ($code !== 0) {
         throw new RuntimeException(implode(' ', $command) . " failed:\n" . implode("\n", $output));
     }

@@ -8,6 +8,7 @@ use Override;
 use Psalm\Exception\ConfigException;
 use SimpleXMLElement;
 
+use function array_any;
 use function stripos;
 
 /** @internal */
@@ -73,12 +74,9 @@ final class ProjectFileFilter extends FileFilter
      */
     private static function isInOneOf(array $directories, string $file_name): bool
     {
-        foreach ($directories as $directory => $_) {
-            if (stripos($file_name, $directory) === 0) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any(
+            $directories,
+            static fn(bool $_, string $directory): bool => stripos($file_name, $directory) === 0,
+        );
     }
 }

@@ -162,7 +162,7 @@ final class ArraySliceReturnTypeProvider implements FunctionReturnTypeProviderIn
             // not an array: throws a TypeError, reported by the callmap signature
         }
 
-        if (!$return_atomic_types) {
+        if ($return_atomic_types === []) {
             return Type::getArray();
         }
 
@@ -203,7 +203,7 @@ final class ArraySliceReturnTypeProvider implements FunctionReturnTypeProviderIn
             }
         }
 
-        if (!$int_keys) {
+        if ($int_keys === []) {
             return $key_type;
         }
 
