@@ -10,8 +10,11 @@ use Psalm\Config;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\CacheMode;
 use Psalm\Internal\IncludeCollector;
+use Psalm\Internal\Incremental\Fingerprints;
+use Psalm\Internal\Incremental\ReadRecorder;
 use Psalm\Internal\Incremental\ResultCache;
 use Psalm\Internal\Incremental\StorageHasher;
+use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
 use Psalm\Internal\Provider\FakeFileProvider;
 use Psalm\Internal\Provider\FileReferenceCacheProvider;
@@ -401,6 +404,27 @@ final class ResultCacheTest extends TestCase
         $hasher = new StorageHasher();
         self::assertSame($hasher->hash($method), $hasher->hash($reordered));
         self::assertNotSame($hasher->hash($method), $hasher->hash($other));
+    }
+
+    public function testTheLookupsOfAClassRecordIt(): void
+    {
+        $this->addFile($this->base_dir . DIRECTORY_SEPARATOR . 'A.php', '<?php class A { public function f(): void {} }');
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->scanFiles();
+        $codebase->classlikes->addClassAlias('A', 'B');
+
+        ReadRecorder::start();
+        $codebase->methods->getStorage(new MethodIdentifier('A', 'f'));
+        self::assertSame([Fingerprints::CLASSLIKE . 'a'], ReadRecorder::stop());
+
+        ReadRecorder::start();
+        self::assertNotNull($codebase->classlikes->getStorageFor('B'));
+        self::assertSame([Fingerprints::CLASSLIKE . 'b', Fingerprints::CLASSLIKE . 'a'], ReadRecorder::stop());
+
+        // declaring the class changes the result
+        ReadRecorder::start();
+        self::assertNull($codebase->classlikes->getStorageFor('Missing'));
+        self::assertSame([Fingerprints::CLASSLIKE . 'missing'], ReadRecorder::stop());
     }
 
     /**

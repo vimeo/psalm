@@ -3790,16 +3790,21 @@ final class ClassLikes
 
     /**
      * @psalm-mutation-free
+     * @psalm-suppress ImpureStaticProperty Used only for caching, and to record the read (see ReadRecorder::note())
      */
     public function getStorageFor(string $fq_class_name): ?ClassLikeStorage
     {
         $fq_class_name_lc = strtolower($fq_class_name);
 
+        if (ReadRecorder::$enabled) {
+            ReadRecorder::$classlikes[$fq_class_name_lc] = true;
+        }
+
         if (isset($this->classlike_aliases_map[$fq_class_name_lc])) {
+            // records the names it follows
             $fq_class_name_lc = strtolower($this->getUnAliasedName($fq_class_name));
         }
 
-        /** @psalm-suppress ImpureStaticProperty Used only for caching */
         return ClassLikeStorageProvider::$storage[$fq_class_name_lc] ?? null;
     }
 

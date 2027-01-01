@@ -15,6 +15,7 @@ use Psalm\Internal\Analyzer\Statements\DeclareAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Incremental\ReadRecorder;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
@@ -1583,11 +1584,19 @@ final class Methods
         return $this->classlike_storage_provider->get($declaring_fq_class_name);
     }
 
-    /** @psalm-mutation-free */
+    /**
+     * @psalm-mutation-free
+     * @psalm-suppress ImpureStaticProperty Used only for caching, and to record the read (see ReadRecorder::note())
+     */
     public function getStorage(MethodIdentifier $method_id, bool $with_pseudo = false): MethodStorage
     {
-        /** @psalm-suppress ImpureStaticProperty Used only for caching */
-        $class_storage = ClassLikeStorageProvider::$storage[strtolower($method_id->fq_class_name)]
+        $fq_class_name_lc = strtolower($method_id->fq_class_name);
+
+        if (ReadRecorder::$enabled) {
+            ReadRecorder::$classlikes[$fq_class_name_lc] = true;
+        }
+
+        $class_storage = ClassLikeStorageProvider::$storage[$fq_class_name_lc]
             ?? throw new UnexpectedValueException('Could not get class storage for ' . $method_id->fq_class_name);
 
         $method_name = $method_id->method_name;

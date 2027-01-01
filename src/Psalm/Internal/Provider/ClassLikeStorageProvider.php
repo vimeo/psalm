@@ -24,6 +24,7 @@ final class ClassLikeStorageProvider
      * Storing this statically is much faster (at least in PHP 7.2.1)
      *
      * Only this class may write it: the lookups done for each call read it without calling get().
+     * They must record the read in ReadRecorder::$classlikes, or `--diff` reuses results that the class changed.
      *
      * @var array<string, ClassLikeStorage>
      */
