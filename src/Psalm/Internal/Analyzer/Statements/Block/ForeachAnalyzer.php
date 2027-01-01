@@ -31,6 +31,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
@@ -542,6 +543,7 @@ final class ForeachAnalyzer
                 $comment_type = $comment_type->setProperties([
                     'parent_nodes' => $existing_var_type->parent_nodes,
                     'by_ref' => $existing_var_type->by_ref,
+                    'from_global_state' => $existing_var_type->from_global_state,
                 ]);
             }
 
@@ -653,6 +655,14 @@ final class ForeachAnalyzer
                     && str_starts_with($reference_id, $array_var_id . '['),
             ));
         $foreach_context->forgetReferencesPossiblyBound($value_var_id);
+
+        if (isset($foreach_context->vars_in_scope[$value_var_id])) {
+            $foreach_context->vars_in_scope[$value_var_id] = GlobalStateAnalyzer::propagateToItem(
+                $foreach_context->vars_in_scope[$value_var_id],
+                $statements_analyzer->node_data->getType($stmt->expr),
+                true,
+            );
+        }
 
         // what is written to the value is written to an item of the property
         $item_type = $array_var_id !== null
@@ -2061,8 +2071,18 @@ final class ForeachAnalyzer
             );
         }
 
-        $key_type = $key_type ? TypeVariableResolver::resolveTopLevel($key_type, $codebase) : null;
-        $value_type = $value_type ? TypeVariableResolver::resolveTopLevel($value_type, $codebase) : null;
+        $key_type = $key_type
+            ? GlobalStateAnalyzer::propagateToItem(
+                TypeVariableResolver::resolveTopLevel($key_type, $codebase),
+                $iterator_type,
+            )
+            : null;
+        $value_type = $value_type
+            ? GlobalStateAnalyzer::propagateToItem(
+                TypeVariableResolver::resolveTopLevel($value_type, $codebase),
+                $iterator_type,
+            )
+            : null;
 
         return null;
     }
