@@ -935,6 +935,10 @@ final class NewAnalyzer extends CallAnalyzer
         $keeps_no_reference = true;
         $method_storage = null;
 
+        if (!$can_extend && $codebase->methods->getDeclaringMethodId($method_id) === null) {
+            self::addCalleeCapabilities($stmt, Capabilities::NONE);
+        }
+
         if ($codebase->methodExists(
             $method_id,
             $context->calling_method_id,

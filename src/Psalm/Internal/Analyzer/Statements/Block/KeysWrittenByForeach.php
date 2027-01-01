@@ -15,6 +15,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnal
 use Psalm\Internal\Analyzer\Statements\Expression\Call\NewAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Scope\LoopScope;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Storage\Capabilities;
@@ -54,6 +55,7 @@ use const ARRAY_FILTER_USE_KEY;
  * every item of an array and writes `$data[$k]` in each iteration sets them all: after
  * `foreach (['a', 'b'] as $k) { $data[$k] = 1; }`, `$data` is `array{a: 1, b: 1}`.
  *
+ * @psalm-import-type CapabilitySet from Capabilities
  * @internal
  */
 final class KeysWrittenByForeach
@@ -192,7 +194,7 @@ final class KeysWrittenByForeach
                 $depth,
                 $has_other_writes,
                 $iterations,
-                self::mayBeChangedByACall($stmt->stmts, $root_id) ? [] : $keys_of_every_iteration,
+                self::mayBeChangedByACall($statements_analyzer, $stmt->stmts, $root_id) ? [] : $keys_of_every_iteration,
                 $inner_loop_context,
                 $context,
             );
@@ -218,25 +220,58 @@ final class KeysWrittenByForeach
      *
      * @param array<PhpParser\Node> $stmts
      */
-    private static function mayBeChangedByACall(array $stmts, string $root_id): bool
-    {
+    private static function mayBeChangedByACall(
+        StatementsAnalyzer $statements_analyzer,
+        array $stmts,
+        string $root_id,
+    ): bool {
         $is_property = str_contains($root_id, '->');
         $is_static = str_contains($root_id, '::');
 
         return ($is_property || $is_static) && (new NodeFinder())->findFirst(
             $stmts,
-            static function (PhpParser\Node $node) use ($is_property, $is_static): bool {
+            static function (PhpParser\Node $node) use ($statements_analyzer, $is_property, $is_static): bool {
                 if (!$node instanceof PhpParser\Node\Expr\CallLike) {
                     return $node instanceof PhpParser\Node\Expr\Yield_
                         || $node instanceof PhpParser\Node\Expr\YieldFrom;
                 }
 
-                $capabilities = NewAnalyzer::getCalleeCapabilities($node) ?? Capabilities::ALL;
+                $capabilities = NewAnalyzer::getCalleeCapabilities($node)
+                    ?? self::getCapabilitiesOfBuiltin($statements_analyzer, $node);
 
                 return ($is_property && Capabilities::mayWriteProperties($capabilities))
                     || ($is_static && ($capabilities & Capabilities::WRITE_GLOBALS) !== 0);
             },
         ) !== null;
+    }
+
+    /**
+     * Those of a builtin function, which are only recorded on its call where purity matters; all for any other call
+     *
+     * @return CapabilitySet
+     */
+    private static function getCapabilitiesOfBuiltin(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\CallLike $call,
+    ): int {
+        if (!$call instanceof PhpParser\Node\Expr\FuncCall
+            || !$call->name instanceof PhpParser\Node\Name
+            || $call->isFirstClassCallable()
+        ) {
+            return Capabilities::ALL;
+        }
+
+        $codebase = $statements_analyzer->codebase;
+        $function_id = $codebase->functions->getCalledFunctionName($call->name, $statements_analyzer);
+
+        return InternalCallMapHandler::inCallMap($function_id)
+            ? $codebase->functions->getCallMapFunctionCapabilities(
+                $statements_analyzer,
+                $codebase,
+                $function_id,
+                $call->getArgs(),
+            )
+            : Capabilities::ALL;
     }
 
     /**

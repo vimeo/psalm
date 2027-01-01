@@ -5385,6 +5385,26 @@ final class ArrayAssignmentTest extends TestCase
                             return $this->items["a"];
                         }
 
+                        public function one(): int {
+                            return 1;
+                        }
+
+                        public function methodThatChangesNothing(): int {
+                            foreach (["a", "b"] as $k) {
+                                $this->items[$k . ""] = $this->one();
+                            }
+
+                            return $this->items["a"];
+                        }
+
+                        public function newWithoutConstructor(): int {
+                            foreach (["a", "b"] as $k) {
+                                $this->items[$k . ""] = (new One())->value;
+                            }
+
+                            return $this->items["a"];
+                        }
+
                         public function nullsafeMethodWithoutMutation(?self $other): int {
                             foreach (["a", "b"] as $k) {
                                 $this->items[$k . ""] = $other?->get($k) ?? 1;
@@ -5420,7 +5440,24 @@ final class ArrayAssignmentTest extends TestCase
 
                             return $this->items["a"];
                         }
-                    }',
+                    }
+
+                    final class One {
+                        public int $value = 1;
+                    }
+
+                    $holder = new C();
+                    foreach (["a", "b"] as $k) {
+                        $holder->items[$k . ""] = strlen($k);
+                    }
+                    echo $holder->items["a"];
+
+                    foreach (["a", "b"] as $k) {
+                        $holder->items[$k . ""] = 1;
+                        array_map(static function (int $_) use ($holder): void { $holder->items = []; }, [1]);
+                    }
+                    $items = $holder->items;
+                    echo isset($items["a"]) ? "a" : "no a";',
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment', 'MixedMethodCall'],
                 'php_version' => '8.0',
