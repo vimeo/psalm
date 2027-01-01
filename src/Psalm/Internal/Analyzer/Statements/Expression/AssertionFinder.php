@@ -2789,16 +2789,6 @@ final class AssertionFinder
     }
 
     /**
-     * The array a count() or sizeof() call counts the items of, if $expr is one
-     */
-    public static function getCountedArray(PhpParser\Node\Expr $expr, FileSource $source): ?PhpParser\Node\Expr
-    {
-        $args = self::getBuiltinCall($expr, $source, self::COUNT_FUNCTIONS)[1] ?? null;
-
-        return $args !== null && self::isTopLevelCount($args, $source) ? $args[0]->value : null;
-    }
-
-    /**
      * Whether a count() call counts the items of an array, and not those of the arrays nested in it too
      * (`COUNT_RECURSIVE`): either says whether the array has items, only it says how many
      *
