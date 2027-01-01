@@ -54,6 +54,56 @@ final class PropertyTypeInvarianceTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'getOnlyAbstractPropertyOfAParentClassMayBeNarrowed' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    abstract class A {
+                        abstract public Animal $pet { get; }
+                    }
+
+                    abstract class B extends A {
+                        abstract public Dog $pet { get; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'docblockTypeOfAGetOnlyAbstractPropertyOfAParentClassMayBeNarrowed' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    abstract class DocblockA {
+                        /** @var Animal */
+                        abstract public object $pet { get; }
+                    }
+
+                    abstract class DocblockB extends DocblockA {
+                        /** @var Dog */
+                        abstract public object $pet { get; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'virtualGetOnlyPropertyOfAParentClassMayBeNarrowed' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    class V {
+                        public Animal $pet { get => new Animal(); }
+                    }
+
+                    final class W extends V {
+                        public Dog $pet { get => new Dog(); }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'importedTypeAliasIsTheTypeItStandsFor' => [
                 'code' => '<?php
                     /**
@@ -713,6 +763,54 @@ final class PropertyTypeInvarianceTest extends TestCase
                 'code' => '<?php
                     final class E extends Exception {
                         protected string $message = "";
+                    }',
+                'error_message' => 'NonInvariantPropertyType',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'backedPropertyWithOnlyAGetHookOfAParentClassIsInvariant' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    class V {
+                        public Animal $pet { get => $this->pet; }
+                    }
+
+                    final class W extends V {
+                        public Dog $pet { get => $this->pet; }
+                    }',
+                'error_message' => 'NonInvariantPropertyType',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'getOnlyAbstractPropertyOfAParentClassCannotBeWidened' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    abstract class A {
+                        abstract public Dog $pet { get; }
+                    }
+
+                    abstract class B extends A {
+                        abstract public Animal $pet { get; }
+                    }',
+                'error_message' => 'NonInvariantPropertyType',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'abstractPropertyWithASetHookOfAParentClassIsInvariant' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    abstract class A {
+                        abstract public Animal $pet { get; set; }
+                    }
+
+                    abstract class B extends A {
+                        abstract public Dog $pet { get; set; }
                     }',
                 'error_message' => 'NonInvariantPropertyType',
                 'error_levels' => [],

@@ -1676,6 +1676,11 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             );
         }
 
+        // a property that only has a get hook and stores no value can't be written, so it may be narrowed
+        $is_get_only = $guide_property_storage->hook_get !== null
+            && $guide_property_storage->hook_set === null
+            && ($guide_property_storage->is_abstract || $guide_property_storage->is_virtual);
+
         // a native type the running PHP declares for a property of a builtin class is not known when
         // the analysed PHP version is older
         if ((($property_storage->signature_type
@@ -1686,7 +1691,13 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     && $guide_property_storage->signature_type
                     && !$property_storage->signature_type->equals(
                         $guide_property_storage->signature_type,
-                    )))
+                    )
+                    && !($is_get_only
+                        && UnionTypeComparator::isContainedBy(
+                            $codebase,
+                            $property_storage->signature_type,
+                            $guide_property_storage->signature_type,
+                        ))))
             && $property_storage->location
         ) {
             IssueBuffer::maybeAdd(
@@ -1788,7 +1799,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         );
         $property_type = TypeExpander::expandUnion($codebase, $property_type, null, null, null);
 
-        if ($guide_property_storage->readonly
+        if (($guide_property_storage->readonly || $is_get_only)
             && UnionTypeComparator::isContainedBy(
                 $codebase,
                 $property_type,
@@ -1799,7 +1810,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 false,
                 false,
             )) {
-            // if the original property is readonly, it cannot be written
+            // if the original property is readonly or get-only, it cannot be written
             // therefore invariance is not a problem, if the parent type contains the child type
         } elseif (!$property_type->equals($guide_property_type, false)
             // callables differing only in the names of their templates are the same
