@@ -22,7 +22,7 @@ Updating code is inherently risky, doing so automatically is even more so. I've 
 
 - To see what changes Psalter will make ahead of time, you can run it with `--dry-run`.
 - You can target particular versions of PHP via `--php-version`, so that (for example) you don't add nullable typehints to PHP 7.0 code, or any typehints at all to PHP 5.6 code. `--php-version` defaults to `phpVersion` in `psalm.xml`, else to `require.php` in `composer.json`, else to the PHP version Psalm runs on.
-- it has a `--safe-types` mode that will only update PHP 7 return typehints with information Psalm has gathered from non-docblock sources of type information (e.g. typehinted params, `instanceof` checks, other return typehints etc.)
+- it has a `--safe-types` mode that will only update PHP 7 return typehints with information Psalm has gathered from non-docblock sources of type information (e.g. typehinted params, `instanceof` checks, other return typehints etc.). [LooseEqualityComparison](#looseequalitycomparison) keeps the comparisons of docblock types by default: use `--safe-types=false` to replace them too
 - using `--allow-backwards-incompatible-changes=false` you can make sure to not create backwards incompatible changes
 
 
@@ -269,7 +269,7 @@ class A {
      * @var array<int, int>|null
      * @psalm-var non-empty-list<int>|null
      */
-    public $baz;
+    public ?array $baz = null;
 
     public function __construct()
     {
@@ -287,6 +287,40 @@ class A {
     }
 }
 ```
+
+A property only gets a docblock type if a parent class, an interface, a child class or a trait of its class declares it too, if it has hooks, if its class writes it through a reference or under an unknown name, or if code outside its class may write it. A property that is only set to `true` or `false` gets the type `bool`. A native type can still be too narrow for a write in code that Psalm does not analyse, or for a write under an unknown name on an object of an unknown class.
+
+### UndefinedThisPropertyAssignment and UndefinedThisPropertyFetch
+
+Running `vendor/bin/psalter --issues=UndefinedThisPropertyAssignment,UndefinedThisPropertyFetch` on
+
+```php
+<?php
+class Test {
+    function fun1(): void {
+        $this->intProps = 123;
+        $this->objectProps = new Test();
+    }
+}
+```
+
+gives
+
+```php
+<?php
+class Test {
+    public $intProps;
+
+    public $objectProps;
+
+    function fun1(): void {
+        $this->intProps = 123;
+        $this->objectProps = new Test();
+    }
+}
+```
+
+and running `vendor/bin/psalter --issues=MissingPropertyType` then gives them types. Properties used in traits and readonly classes, properties a subclass declares, and those of a class that it or a subclass gives `__get()` or `__set()`, are left as they are.
 
 ### MismatchingDocblockParamType
 
@@ -447,7 +481,8 @@ new A();
 
 ### PossiblyUnusedMethod
 
-This removes protected/public unused methods.
+This removes protected/public unused methods, except constructors and the methods that the code it keeps calls,
+overrides or has to implement.
 
 Running `vendor/bin/psalter --issues=PossiblyUnusedMethod` on
 
@@ -474,7 +509,7 @@ new A();
 
 ### UnusedProperty
 
-This removes private unused properties.
+This removes private unused properties, except properties that are still written.
 
 Running `vendor/bin/psalter --issues=UnusedProperty` on
 
@@ -501,7 +536,8 @@ new A();
 
 ### PossiblyUnusedProperty
 
-This removes protected/public unused properties.
+This removes protected/public unused properties, except properties that the code it keeps reads, writes,
+overrides or has to implement.
 
 Running `vendor/bin/psalter --issues=PossiblyUnusedProperty` on
 
@@ -581,6 +617,42 @@ function foo() : string {
 $a = foo();
 ```
 
+### UnusedPsalmSuppress
+
+This removes the issues a `@psalm-suppress` annotation suppresses in vain, the annotation once it suppresses none, and
+the docblock once it is empty
+
+Running `vendor/bin/psalter --issues=UnusedPsalmSuppress` on
+
+```php
+<?php
+/** @psalm-suppress MixedAssignment */
+$a = 5;
+
+function f(mixed $m): void {
+    /**
+     * @psalm-suppress MixedAssignment, InvalidArgument
+     */
+    $b = $m;
+    echo (string) $b;
+}
+```
+
+gives
+
+```php
+<?php
+$a = 5;
+
+function f(mixed $m): void {
+    /**
+     * @psalm-suppress MixedAssignment
+     */
+    $b = $m;
+    echo (string) $b;
+}
+```
+
 ### ParamNameMismatch
 
 This aligns child class param names with their parent.
@@ -646,5 +718,30 @@ gives
  */
 function none(array $ids): array {
     return ['a' => $ids];
+}
+```
+
+### LooseEqualityComparison
+
+This replaces `==` with `===`, and `!=` and `<>` with `!==`, when they give the same result for every value of the
+compared types.
+
+Running `vendor/bin/psalter --issues=LooseEqualityComparison --php-version=8.0` on
+
+```php
+<?php
+
+function f(int $i, string $s, string $t, float $f): bool {
+    return $i == 0 || $s <> 'abc' || $t == '10' || $f == 1.0;
+}
+```
+
+gives
+
+```php
+<?php
+
+function f(int $i, string $s, string $t, float $f): bool {
+    return $i === 0 || $s !== 'abc' || $t == '10' || $f == 1.0;
 }
 ```

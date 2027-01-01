@@ -17,6 +17,16 @@ final class Value extends ParseTree
     public bool $is_this = false;
 
     /**
+     * The constant the name is if no class has it, imported with `use const`
+     */
+    public ?string $imported_constant = null;
+
+    /**
+     * The scalar a name like `Boolean` is if no class has it
+     */
+    public ?string $scalar = null;
+
+    /**
      * @psalm-mutation-free
      */
     public function __construct(

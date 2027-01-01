@@ -31,7 +31,7 @@ $dlt2 = microtime(true);
 
 echo 'Partial parsing: cloning: ' . number_format($dlt2 - $dlt, 4) . "\n";
 
-Psalm\Internal\Provider\StatementsProvider::parseStatements($b, '7.4', null, $a, $a_stmts_copy, $file_changes);
+Psalm\Internal\Provider\StatementsProvider::parseStatements($b, '7.4', null, $a_stmts_copy, $file_changes);
 
 $diff_1 = microtime(true) - $time;
 

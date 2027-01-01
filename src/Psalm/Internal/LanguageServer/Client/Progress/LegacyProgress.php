@@ -6,19 +6,13 @@ namespace Psalm\Internal\LanguageServer\Client\Progress;
 
 use LanguageServerProtocol\LogMessage;
 use LanguageServerProtocol\MessageType;
-use LogicException;
 use Override;
 use Psalm\Internal\LanguageServer\ClientHandler;
 
 /** @internal */
-final class LegacyProgress implements ProgressInterface
+final class LegacyProgress extends AbstractProgress
 {
-    private const STATUS_INACTIVE = 'inactive';
-    private const STATUS_ACTIVE = 'active';
-    private const STATUS_FINISHED = 'finished';
-
-    private string $status = self::STATUS_INACTIVE;
-    private ?string $title = null;
+    private string $title = '';
 
     /**
      * @psalm-mutation-free
@@ -29,62 +23,26 @@ final class LegacyProgress implements ProgressInterface
     }
 
     #[Override]
-    public function begin(string $title, ?string $message = null, ?int $percentage = null): void
+    protected function notifyBegin(string $title, string $message): void
     {
-
-        if ($this->status === self::STATUS_ACTIVE) {
-            throw new LogicException('Progress has already been started');
-        }
-
-        if ($this->status === self::STATUS_FINISHED) {
-            throw new LogicException('Progress has already been finished');
-        }
-
         $this->title = $title;
-
-        $this->notify($message);
-
-        $this->status = self::STATUS_ACTIVE;
-    }
-
-    #[Override]
-    public function update(?string $message = null, ?int $percentage = null): void
-    {
-        if ($this->status === self::STATUS_FINISHED) {
-            throw new LogicException('Progress has already been finished');
-        }
-
-        if ($this->status === self::STATUS_INACTIVE) {
-            throw new LogicException('Progress has not been started yet');
-        }
-
         $this->notify($message);
     }
 
     #[Override]
-    public function end(?string $message = null): void
+    protected function notifyUpdate(string $message): void
     {
-        if ($this->status === self::STATUS_FINISHED) {
-            throw new LogicException('Progress has already been finished');
-        }
-
-        if ($this->status === self::STATUS_INACTIVE) {
-            throw new LogicException('Progress has not been started yet');
-        }
-
         $this->notify($message);
-
-        $this->status = self::STATUS_FINISHED;
     }
 
-    private function notify(?string $message): void
+    #[Override]
+    protected function notifyEnd(string $message): void
     {
-        $this->handler->notify(
-            'telemetry/event',
-            new LogMessage(
-                MessageType::INFO,
-                $this->title . (empty($message) ? '' : (': ' . $message)),
-            ),
-        );
+        $this->notify($message);
+    }
+
+    private function notify(string $message): void
+    {
+        $this->handler->notify('telemetry/event', new LogMessage(MessageType::INFO, "$this->title: $message"));
     }
 }

@@ -4,27 +4,39 @@ declare(strict_types=1);
 
 namespace Psalm\Tests\Config\Plugin\EventHandler\RemoveTaints;
 
+use LogicException;
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\IncludeCollector;
+use Psalm\Internal\Perf\Collector;
+use Psalm\Internal\Provider\AddRemoveTaints\HtmlFunctionTainter;
+use Psalm\Internal\Provider\AddRemoveTaints\JsonFunctionTainter;
 use Psalm\Internal\Provider\Providers;
+use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
+use Psalm\Plugin\EventHandler\RemoveTaintsInterface;
 use Psalm\Report\ReportOptions;
+use Psalm\Tests\Config\InitializesFilePluginsTrait;
 use Psalm\Tests\DeferredAnalyzerTestCase;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use Psalm\Tests\TestConfig;
 
+use function array_column;
 use function define;
 use function defined;
 use function dirname;
 use function getcwd;
+use function sort;
 
 use const DIRECTORY_SEPARATOR;
 
 final class RemoveTaintsInterfaceTest extends DeferredAnalyzerTestCase
 {
+    use InitializesFilePluginsTrait;
+
     #[Override]
     public static function setUpBeforeClass(): void
     {
@@ -78,7 +90,7 @@ final class RemoveTaintsInterfaceTest extends DeferredAnalyzerTestCase
             ),
         );
 
-        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -120,7 +132,7 @@ final class RemoveTaintsInterfaceTest extends DeferredAnalyzerTestCase
             ),
         );
 
-        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -174,6 +186,145 @@ final class RemoveTaintsInterfaceTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, new Context());
     }
 
+    public function testHandlersAreNotCalledWithoutTaintAnalysis(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 5) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="8"
+                    runTaintAnalysis="false"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                </psalm>',
+            ),
+        );
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->reportUnusedVariables();
+        $codebase->config->eventDispatcher->registerClass((new class implements RemoveTaintsInterface {
+            #[Override]
+            public static function removeTaints(AddRemoveTaintsEvent $event): int
+            {
+                throw new LogicException('Called for ' . $event->getExpr()->getType());
+            }
+        })::class);
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+            final class A {
+                public string $name = "";
+                public static string $last = "";
+
+                public function get(string $s): string {
+                    return $s;
+                }
+
+                public static function make(string $s): string {
+                    return $s;
+                }
+            }
+
+            /** @psalm-taint-specialize */
+            final class B {
+                public string $name;
+
+                public function __construct(string $name) {
+                    $this->name = $name;
+                }
+            }
+
+            /** @param array<int, string> $pair */
+            function show(A $a, B $b, array $pair, string $s): string {
+                [$first, $second] = $pair;
+                $a->name = $s;
+                A::$last = $s;
+                $concat = $first . $second;
+
+                return "$concat " . strtolower($a->get($s)) . A::make($pair[0]) . $b->name;
+            }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+        $this->addToAssertionCount(1);
+    }
+
+    /**
+     * @return iterable<string, array{string, list<class-string>}>
+     * @psalm-pure
+     */
+    public static function providerCallsAndTheHandlersOfPsalmAskedAboutThem(): iterable
+    {
+        yield 'another function' => ['echo strlen((string) $_GET["x"]);', []];
+        yield 'a function given by a variable' => ['$f = "strlen"; echo $f((string) $_GET["x"]);', []];
+        yield 'htmlspecialchars()' => [
+            'echo htmlspecialchars((string) $_GET["x"], ENT_QUOTES);',
+            [HtmlFunctionTainter::class, JsonFunctionTainter::class],
+        ];
+        yield 'an import of htmlentities()' => [
+            'use function htmlentities as e; echo e((string) $_GET["x"], ENT_QUOTES);',
+            [HtmlFunctionTainter::class, JsonFunctionTainter::class],
+        ];
+        yield 'json_encode()' => [
+            'echo json_encode((string) $_GET["x"], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_HEX_APOS);',
+            [HtmlFunctionTainter::class, JsonFunctionTainter::class],
+        ];
+    }
+
+    /**
+     * @param list<class-string> $expected_handlers
+     */
+    #[DataProvider('providerCallsAndTheHandlersOfPsalmAskedAboutThem')]
+    public function testHandlersOfPsalmAreOnlyAskedAboutTheFunctionsTheyKnow(
+        string $code,
+        array $expected_handlers,
+    ): void {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 5) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="8"
+                    runTaintAnalysis="true"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                </psalm>',
+            ),
+        );
+
+        // without the plugins installed, whose handlers may take any expression
+        $config = $this->project_analyzer->getCodebase()->config;
+        $config->eventDispatcher->registerClass(HtmlFunctionTainter::class);
+        $config->eventDispatcher->registerClass(JsonFunctionTainter::class);
+        $config->throw_exception = false;
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+        $this->addFile($file_path, '<?php ' . $code);
+        $this->project_analyzer->trackTaintedInputs();
+
+        Collector::start(null, []);
+
+        try {
+            $this->analyzeFile($file_path, new Context(), false);
+            $result = Collector::finish(0, 0);
+        } finally {
+            Collector::reset();
+        }
+
+        $this->assertNotNull($result);
+        $handlers = array_column($result['hooks'], 'handler');
+        sort($handlers);
+        $this->assertSame($expected_handlers, $handlers);
+    }
+
     private function analyzeWithSafeVariablePlugin(string $code): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
@@ -194,7 +345,7 @@ final class RemoveTaintsInterfaceTest extends DeferredAnalyzerTestCase
             ),
         );
 
-        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+        self::initializeFilePlugins($this->project_analyzer);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 

@@ -14,15 +14,15 @@ use Psalm\Type\Union;
 /**
  * @api
  */
-final class ArgTypeInferer
+final readonly class ArgTypeInferer
 {
     /**
      * @internal
      * @psalm-mutation-free
      */
     public function __construct(
-        private readonly Context $context,
-        private readonly StatementsAnalyzer $statements_analyzer,
+        private Context $context,
+        private StatementsAnalyzer $statements_analyzer,
     ) {
     }
 

@@ -23,6 +23,7 @@ use function array_combine;
 use function array_reverse;
 use function array_slice;
 use function count;
+use function in_array;
 use function is_int;
 use function ksort;
 use function strtolower;
@@ -109,11 +110,16 @@ final class RekeyedArrayTaints
         }
 
         $args = $stmt->getArgs();
-        $location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+        $rekeys_returned = isset(self::RETURNS[$function_id])
+            && !self::keepsKeys($statements_analyzer, $function_id, $args);
 
-        if (isset(self::RETURNS[$function_id])
-            && !self::keepsKeys($statements_analyzer, $function_id, $args)
-        ) {
+        if (!$rekeys_returned && !isset(self::CHANGES[$function_id])) {
+            return $stmt_type;
+        }
+
+        $location = new CodeLocation($statements_analyzer, $stmt);
+
+        if ($rekeys_returned) {
             $args_by_param = self::getArgsByParam($function_id, $args);
             $positions = $args_by_param === null
                 ? null
@@ -238,10 +244,9 @@ final class RekeyedArrayTaints
             || $expr instanceof PhpParser\Node\Expr\StaticPropertyFetch
         ) {
             // the call reports what is wrong with the property
-            IssueBuffer::startRecording();
+            $edits_before = IssueBuffer::startDiscardedRecording();
             AssignmentAnalyzer::assignByRefParam($statements_analyzer, $expr, $type, $type, $context);
-            IssueBuffer::clearRecordingLevel();
-            IssueBuffer::stopRecording();
+            IssueBuffer::stopDiscardedRecording($edits_before);
         }
     }
 
@@ -271,7 +276,7 @@ final class RekeyedArrayTaints
                 [0, null, [self::VALUES, self::AS_VALUES_UNDER_INTEGERS, self::AS_VALUES_UNDER_INTEGERS]],
             ],
             $args,
-            new CodeLocation($statements_analyzer->getSource(), $stmt),
+            new CodeLocation($statements_analyzer, $stmt),
         );
     }
 
@@ -284,6 +289,34 @@ final class RekeyedArrayTaints
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Arg $arg,
     ): array {
+        return self::getNodesOfUnpacked($statements_analyzer, $arg, [self::VALUES, self::VALUES]);
+    }
+
+    /**
+     * The nodes of an array of the values of the arrays of an unpacked argument, which any parameter may take
+     *
+     * @return array<string, DataFlowNode>
+     */
+    public static function getArgumentNodesOfUnpacked(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Arg $arg,
+    ): array {
+        return self::getNodesOfUnpacked(
+            $statements_analyzer,
+            $arg,
+            [self::VALUES, self::VALUES, self::AS_VALUES_UNDER_INTEGERS],
+        );
+    }
+
+    /**
+     * @param list<string> $path_types
+     * @return array<string, DataFlowNode>
+     */
+    private static function getNodesOfUnpacked(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Arg $arg,
+        array $path_types,
+    ): array {
         if (!$graph = $statements_analyzer->getTaintFlowGraphWithSuppressed()) {
             return [];
         }
@@ -292,8 +325,8 @@ final class RekeyedArrayTaints
             $graph,
             'array_map element of an unpacked array',
             $statements_analyzer->node_data->getType($arg->value)->parent_nodes ?? [],
-            [self::VALUES, self::VALUES],
-            new CodeLocation($statements_analyzer->getSource(), $arg),
+            $path_types,
+            new CodeLocation($statements_analyzer, $arg),
         );
     }
 
@@ -437,7 +470,7 @@ final class RekeyedArrayTaints
         string $function_id,
         array $args,
     ): ?array {
-        if ($function_id !== 'array_values' && $function_id !== 'array_reverse' && $function_id !== 'array_merge') {
+        if (!in_array($function_id, ['array_values', 'array_reverse', 'array_merge'], true)) {
             return $function_id === 'array_combine'
                 ? self::getPositionsOfCombine($statements_analyzer, $args)
                 : null;

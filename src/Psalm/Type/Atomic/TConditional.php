@@ -31,6 +31,11 @@ final class TConditional extends Atomic
         bool $from_docblock = false,
         /** The type the condition is on, when it isn't the template, as `value-of<T>` in `value-of<T> is string` */
         public ?Union $subject_type = null,
+        /**
+         * Whether a value of the condition may still be of the else branch: the condition is wider than the value it
+         * stands for, as `string` for a `static::NAME` a subclass may override
+         */
+        public bool $is_condition_widened = false,
     ) {
         parent::__construct($from_docblock);
     }
@@ -58,6 +63,16 @@ final class TConditional extends Atomic
         $cloned->conditional_type = $conditional_type;
         $cloned->if_type = $if_type;
         $cloned->else_type = $else_type;
+        return $cloned;
+    }
+
+    public function setIsConditionWidened(): self
+    {
+        if ($this->is_condition_widened) {
+            return $this;
+        }
+        $cloned = clone $this;
+        $cloned->is_condition_widened = true;
         return $cloned;
     }
 
@@ -92,21 +107,6 @@ final class TConditional extends Atomic
             . ' ? ' . $this->if_type->getId($exact)
             . ' : ' . $this->else_type->getId($exact)
             . ')';
-    }
-
-    /**
-     * @param array<lowercase-string, string> $aliased_classes
-     * @return null
-     * @psalm-pure
-     */
-    #[Override]
-    public function toPhpString(
-        ?string $namespace,
-        array $aliased_classes,
-        ?string $this_class,
-        int $analysis_php_version_id,
-    ): ?string {
-        return null;
     }
 
     /**
@@ -147,23 +147,11 @@ final class TConditional extends Atomic
         return ['subject_type', 'conditional_type', 'if_type', 'else_type'];
     }
 
-    /**
-     * @psalm-pure
-     */
-    #[Override]
-    public function canBeFullyExpressedInPhp(int $analysis_php_version_id): bool
-    {
-        return false;
-    }
-
-    /**
-     * @return static
-     */
     #[Override]
     public function replaceTemplateTypesWithArgTypes(
         TemplateResult $template_result,
         ?Codebase $codebase,
-    ): self {
+    ): static {
         $conditional = TemplateInferredTypeReplacer::replace(
             $this->conditional_type,
             $template_result,
@@ -172,7 +160,7 @@ final class TConditional extends Atomic
         if ($conditional === $this->conditional_type) {
             return $this;
         }
-        return new static(
+        return new self(
             $this->param_name,
             $this->defining_class,
             $this->as_type,
@@ -181,6 +169,7 @@ final class TConditional extends Atomic
             $this->else_type,
             $this->from_docblock,
             $this->subject_type,
+            $this->is_condition_widened,
         );
     }
 }

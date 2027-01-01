@@ -7,6 +7,7 @@ namespace Psalm\Tests\Storage;
 use Closure;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
+use PhpParser\Node\Expr\BinaryOp\Plus;
 use Psalm\CodeLocation;
 use Psalm\CodeLocation\Raw;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
@@ -15,7 +16,7 @@ use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Scanner\UnresolvedConstant\ClassConstant;
 use Psalm\Internal\Scanner\UnresolvedConstant\ScalarValue;
-use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedAdditionOp;
+use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedBinaryOp;
 use Psalm\Internal\Type\TypeAlias\LinkableTypeAlias;
 use Psalm\Issue\InvalidDocblock;
 use Psalm\Issue\TaintedHtml;
@@ -44,6 +45,7 @@ use function is_object;
 use function memory_get_usage;
 use function range;
 use function serialize;
+use function str_repeat;
 use function unserialize;
 
 final class SerializationTest extends TestCase
@@ -67,6 +69,18 @@ final class SerializationTest extends TestCase
             $storage->setParams([new FunctionLikeParameter('a', true)]);
             return $storage;
         }];
+        yield 'FunctionLikeParameter without default values' => [static fn(): object => new FunctionLikeParameter(
+            'a',
+            true,
+            new Union([new TString()]),
+            new Union([new TString()]),
+            is_optional: false,
+            is_nullable: true,
+            is_variadic: true,
+            default_type: new Union([new TInt()]),
+            out_type: new Union([new TInt()]),
+            closure_this_type: new Union([new TNamedObject('Foo')]),
+        )];
         yield 'ClassLikeStorage' => [static function (): object {
             $storage = new ClassLikeStorage('Foo');
             $storage->parent_class = 'bar';
@@ -81,9 +95,10 @@ final class SerializationTest extends TestCase
             return $storage;
         }];
         yield 'CodeLocation' => [self::location(...)];
-        yield 'unresolved constant' => [static fn(): object => new UnresolvedAdditionOp(
+        yield 'unresolved constant' => [static fn(): object => new UnresolvedBinaryOp(
             new ScalarValue(1),
             new ClassConstant('Foo', 'BAR'),
+            Plus::class,
         )];
         yield 'type alias' => [static fn(): object => new LinkableTypeAlias('Foo', 'Bar', 1, 2, 3)];
         yield 'docblock issue' => [static fn(): object => new InvalidDocblock('message', self::location())];
@@ -218,6 +233,7 @@ final class SerializationTest extends TestCase
     {
         $this->assertSame(["\0" . Union::class . "\0types"], array_keys((new Union([new TString()]))->__serialize()));
         $this->assertSame(['name'], array_keys((new ClassLikeStorage('Foo'))->__serialize()));
+        $this->assertSame(['name'], array_keys((new FunctionLikeParameter('foo', false))->__serialize()));
 
         $fixture_keys = array_keys((new SerializationFixtureDefaults())->__serialize());
         $this->assertContains("\0*\0protected", $fixture_keys);
@@ -268,6 +284,51 @@ final class SerializationTest extends TestCase
         $this->assertCount(1_000, $unserialized);
         // the strings unserialize() makes are not shared like the literals of the factory; a property table triples it
         $this->assertLessThan($made_size * 3, $unserialized_size);
+    }
+
+    /**
+     * The main process unserializes the locations and issues each worker sends: they share the path of their file
+     * instead of each holding a copy
+     *
+     * @param Closure(string): object $factory
+     */
+    #[DataProvider('providerFileObjects')]
+    public function testUnserializedObjectsShareTheirFilePath(Closure $factory): void
+    {
+        $serialized = serialize($factory(str_repeat('a', 10_000) . '.php'));
+
+        $before = memory_get_usage();
+        $unserialized = array_map(static fn(int $_i): mixed => unserialize($serialized), range(1, 100));
+        $size = memory_get_usage() - $before;
+
+        $this->assertCount(100, $unserialized);
+        $this->assertLessThan(100 * 10_000, $size);
+    }
+
+    /**
+     * @return iterable<string, array{Closure(string): object}>
+     * @psalm-pure
+     */
+    public static function providerFileObjects(): iterable
+    {
+        yield 'location' => [static fn(string $file_path): object => new Raw('text', $file_path, 'a.php', 0, 4)];
+        yield 'issue data' => [static fn(string $file_path): object => new IssueData(
+            IssueData::SEVERITY_ERROR,
+            1,
+            1,
+            'TaintedHtml',
+            'message',
+            'a.php',
+            $file_path,
+            'snippet',
+            'selected',
+            0,
+            4,
+            0,
+            4,
+            1,
+            5,
+        )];
     }
 
     /**

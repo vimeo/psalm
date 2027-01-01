@@ -79,6 +79,18 @@ final class OverrideTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.5',
             ],
+            'invalidOverrideOfAPropertySuppressedOnItsClass' => [
+                'code' => '<?php
+                    /** @psalm-suppress InvalidOverride */
+                    final class Child {
+                        #[Override]
+                        public int $b = 2;
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.5',
+            ],
             'constructor' => [
                 'code' => '<?php
                     /**
@@ -175,6 +187,17 @@ final class OverrideTest extends TestCase
                     }
                 ',
             ],
+            'ignoreImplicitStringableWrittenInAnotherCase' => [
+                'code' => '<?php
+                    class A {
+                        public function __tostring(): string {
+                            return "";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'traitPublicMethodDemotedToPrivateIsNotAnOverride' => [
                 'code' => '<?php
                     trait T {
@@ -187,6 +210,74 @@ final class OverrideTest extends TestCase
 
                     class B extends A {
                         public function f(): void {}
+                    }
+                ',
+            ],
+            'finalPrivateMethodOfATraitRedeclaredByChildIsNotAnOverride' => [
+                'code' => '<?php
+                    trait T {
+                        final private function f(): void {}
+
+                        public function bar(): void { $this->f(); }
+                    }
+
+                    class A { use T; }
+
+                    class B extends A {
+                        public function f(): void {}
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => ['PrivateFinalMethod'],
+            ],
+            'privateAliasOfATraitMethodRedeclaredByChildIsNotAnOverride' => [
+                'code' => '<?php
+                    trait T {
+                        public function f(): void {}
+                        private function g(): void {}
+                    }
+
+                    class A {
+                        use T { f as private aliasOfF; g as aliasOfG; }
+
+                        public function bar(): void {
+                            $this->aliasOfF();
+                            $this->aliasOfG();
+                        }
+                    }
+
+                    class B extends A {
+                        public function aliasOfF(): void {}
+                        public function aliasOfG(): void {}
+                    }
+
+                    class Mid extends A {}
+
+                    class C extends Mid {
+                        public function aliasOfF(): void {}
+                        public function aliasOfG(): void {}
+                    }
+                ',
+            ],
+            'traitPrivateMethodPromotedToPublicIsAnOverrideSeveralClassesBelow' => [
+                'code' => '<?php
+                    trait T {
+                        private function f(): void {}
+                        private function g(): void {}
+                    }
+
+                    class A {
+                        use T { f as public; g as public aliasOfG; }
+                    }
+
+                    class B extends A {}
+                    class C extends B {}
+
+                    class D extends C {
+                        #[Override]
+                        public function f(): void {}
+                        #[Override]
+                        public function aliasOfG(): void {}
                     }
                 ',
             ],
@@ -848,6 +939,43 @@ final class OverrideTest extends TestCase
                 'error_message' => 'InvalidOverride',
                 'error_levels' => [],
                 'php_version' => '8.6',
+            ],
+            'propertyOverrideAttributeOnPhp82' => [
+                'code' => '<?php
+                    final class C {
+                        #[\Override]
+                        public ?bool $done = null;
+                    }
+                ',
+                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:3:27 - Attribute Override cannot be used on a property',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'promotedPropertyOverrideAttributeOnPhp83' => [
+                'code' => '<?php
+                    final class C {
+                        public function __construct(#[\Override] public int $x) {}
+                    }',
+                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:3:55 - Attribute Override cannot be used on a promoted property',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'propertyOverrideAttributeBeforePhp85' => [
+                'code' => '<?php
+                    class P {
+                        public ?bool $done = null;
+                    }
+
+                    class C extends P {
+                        #[\Override]
+                        public ?bool $done = null;
+                    }
+                ',
+                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:27 - Attribute Override cannot be used on a property',
+                'error_levels' => [],
+                'php_version' => '8.4',
             ],
             'constantOverrideAttributeBeforePhp86' => [
                 'code' => '<?php

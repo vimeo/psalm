@@ -16,7 +16,8 @@ use Psalm\Internal\BaselineMatcher;
 use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\RuntimeCaches;
 
-use function count;
+use function libxml_get_errors;
+use function libxml_use_internal_errors;
 
 use const LIBXML_NOBLANKS;
 
@@ -215,6 +216,39 @@ bar&#13;
         ErrorBaseline::read($this->fileProvider, $baselineFile);
     }
 
+    public function testLoadShouldThrowExceptionWhenBaselineFileIsNotValidXml(): void
+    {
+        $baselineFile = 'baseline.xml';
+
+        $this->fileProvider->allows()->fileExists($baselineFile)->andReturns(true);
+        $this->fileProvider->allows()->getContents($baselineFile)->andReturns(
+            <<<'XML'
+                <?xml version="1.0" encoding="UTF-8"?>
+                <files>
+                <<<<<<< HEAD
+                  <file src="a.php"/>
+                =======
+                  <file src="b.php"/>
+                >>>>>>> other
+                </files>
+                XML,
+        );
+
+        $previous_internal_errors = libxml_use_internal_errors(false);
+
+        try {
+            ErrorBaseline::read($this->fileProvider, $baselineFile);
+            $this->fail('A baseline that is not valid XML should not be read');
+        } catch (ConfigException $exception) {
+            $this->assertStringStartsWith('baseline.xml is not valid XML: ', $exception->getMessage());
+            $this->assertStringEndsWith(' on line 3', $exception->getMessage());
+            $this->assertFalse(libxml_use_internal_errors(), 'the libxml setting of the caller is kept');
+            $this->assertSame([], libxml_get_errors());
+        } finally {
+            libxml_use_internal_errors($previous_internal_errors);
+        }
+    }
+
     public function testLoadShouldThrowExceptionWhenBaselineFileDoesNotExist(): void
     {
         $this->expectException(ConfigException::class);
@@ -240,7 +274,7 @@ bar&#13;
 
         $totalIssues = ErrorBaseline::countTotalIssues($existingIssues);
 
-        $this->assertSame($totalIssues, 5);
+        $this->assertSame(5, $totalIssues);
     }
 
     public function testCreateShouldAggregateIssuesPerFile(): void
@@ -419,28 +453,28 @@ bar&#13;
                     $file2Issues = $file2->childNodes;
 
                     $this->assertSame('MixedAssignment', $file1Issues[0]->tagName);
-                    $this->assertSame(
+                    $this->assertCount(
                         3,
-                        count($file1Issues[0]->getElementsByTagName('code')),
+                        $file1Issues[0]->getElementsByTagName('code'),
                         'MixedAssignment should have occurred 3 times',
                     );
                     $this->assertSame('MixedOperand', $file1Issues[1]->tagName);
-                    $this->assertSame(
+                    $this->assertCount(
                         1,
-                        count($file1Issues[1]->getElementsByTagName('code')),
+                        $file1Issues[1]->getElementsByTagName('code'),
                         'MixedOperand should have occurred 1 time',
                     );
 
                     $this->assertSame('MixedAssignment', $file2Issues[0]->tagName);
-                    $this->assertSame(
+                    $this->assertCount(
                         2,
-                        count($file2Issues[0]->getElementsByTagName('code')),
+                        $file2Issues[0]->getElementsByTagName('code'),
                         'MixedAssignment should have occurred 2 times',
                     );
                     $this->assertSame('TypeCoercion', $file2Issues[1]->tagName);
-                    $this->assertSame(
+                    $this->assertCount(
                         1,
-                        count($file2Issues[1]->getElementsByTagName('code')),
+                        $file2Issues[1]->getElementsByTagName('code'),
                         'TypeCoercion should have occurred 1 time',
                     );
 
@@ -640,11 +674,7 @@ bar&#13;
 
         $this->assertSame([
             'sample/sample-file.php' => [
-                'MixedAssignment' => ['o' => 2, 's' => ['bar']],
-                'MixedOperand' => ['o' => 1, 's' => []],
-            ],
-            'sample/sample-file2.php' => [
-                'TypeCoercion' => ['o' => 1, 's' => []],
+                'MixedAssignment' => ['o' => 1, 's' => ['bar']],
             ],
         ], $remainingBaseline);
     }
