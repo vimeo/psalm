@@ -905,6 +905,155 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['LessSpecificReturnType'],
                 'safe_types' => false,
             ],
+            'dontAddAReturnTypeToAPropertyHook' => [
+                'input' => '<?php
+                    function resolve(string $class): string
+                    {
+                        return $class;
+                    }
+
+                    final class Thumb
+                    {
+                        public string $id = "a";
+
+                        public ?string $url {
+                            get => strtoupper(resolve($this->id));
+                        }
+                    }
+
+                    echo (new Thumb())->url;',
+                'output' => '<?php
+                    function resolve(string $class): string
+                    {
+                        return $class;
+                    }
+
+                    final class Thumb
+                    {
+                        public string $id = "a";
+
+                        public ?string $url {
+                            get => strtoupper(resolve($this->id));
+                        }
+                    }
+
+                    echo (new Thumb())->url;',
+                'php_version' => '8.4',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => false,
+            ],
+            'dontAddAReturnTypeToAPropertyHookWithABlock' => [
+                'input' => '<?php
+                    final class Thumb
+                    {
+                        public ?string $url {
+                            get {
+                                return "a";
+                            }
+                        }
+                    }
+
+                    echo (new Thumb())->url;',
+                'output' => '<?php
+                    final class Thumb
+                    {
+                        public ?string $url {
+                            get {
+                                return "a";
+                            }
+                        }
+                    }
+
+                    echo (new Thumb())->url;',
+                'php_version' => '8.4',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => false,
+            ],
+            'dontAddAReturnTypeToTheHookOfAPromotedProperty' => [
+                'input' => '<?php
+                    final class Thumb
+                    {
+                        public function __construct(
+                            public ?string $url {
+                                get => strtoupper("a");
+                            },
+                        ) {}
+                    }
+
+                    echo (new Thumb("b"))->url;',
+                'output' => '<?php
+                    final class Thumb
+                    {
+                        public function __construct(
+                            public ?string $url {
+                                get => strtoupper("a");
+                            },
+                        ) {}
+                    }
+
+                    echo (new Thumb("b"))->url;',
+                'php_version' => '8.4',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => false,
+            ],
+            'dontFixTheInvalidReturnTypesOfPropertyHooks' => [
+                'input' => '<?php
+                    final class Thumb
+                    {
+                        public string $invalid {
+                            get => strlen("a");
+                        }
+
+                        public string $nullable {
+                            get => rand(0, 1) ? "a" : null;
+                        }
+
+                        public string $falsable {
+                            get => rand(0, 1) ? "a" : false;
+                        }
+                    }
+
+                    echo (new Thumb())->invalid;',
+                'output' => '<?php
+                    final class Thumb
+                    {
+                        public string $invalid {
+                            get => strlen("a");
+                        }
+
+                        public string $nullable {
+                            get => rand(0, 1) ? "a" : null;
+                        }
+
+                        public string $falsable {
+                            get => rand(0, 1) ? "a" : false;
+                        }
+                    }
+
+                    echo (new Thumb())->invalid;',
+                'php_version' => '8.4',
+                'issues_to_fix' => ['InvalidReturnType', 'InvalidNullableReturnType', 'InvalidFalsableReturnType'],
+                'safe_types' => false,
+            ],
+            'fixTheReturnTypeOfAClosureInAPropertyHook' => [
+                'input' => '<?php
+                    final class Thumb
+                    {
+                        public ?string $url {
+                            get => (fn(): ?string => "a")();
+                        }
+                    }',
+                'output' => '<?php
+                    final class Thumb
+                    {
+                        public ?string $url {
+                            get => (fn(): string => "a")();
+                        }
+                    }',
+                'php_version' => '8.4',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => false,
+            ],
             'fixLessSpecificReturnTypeKeepsOneLineDocblock' => [
                 'input' => '<?php
                     /** @param list<int> $items */

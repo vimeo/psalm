@@ -51,13 +51,11 @@ use UnexpectedValueException;
 
 use function array_any;
 use function array_diff_key;
-use function array_fill_keys;
 use function array_filter;
 use function array_intersect_key;
 use function array_key_last;
-use function array_keys;
-use function array_merge;
 use function array_pop;
+use function array_replace;
 use function array_search;
 use function array_slice;
 use function array_unshift;
@@ -80,12 +78,6 @@ use function trim;
 
 /**
  * @internal
- * @psalm-type FileReferences = array{
- *     array<lowercase-string, string>,
- *     array<lowercase-string, string>,
- *     array<lowercase-string, string>,
- *     array<lowercase-string, string>,
- * }
  */
 final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements FileSource
 {
@@ -220,16 +212,22 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     private array $callables_of_variables = [];
 
     /**
-     * The outermost function-like whose body is being scanned, with the references the file had before it
+     * The $referenced_classlikes, $required_classes, $required_interfaces and $required_file_paths of the file up to
+     * the last call of collectReferences()
      *
-     * @var ?array{PhpParser\Node\FunctionLike, FileReferences}
+     * @var array{
+     *     array<lowercase-string, string>,
+     *     array<lowercase-string, string>,
+     *     array<lowercase-string, string>,
+     *     array<lowercase-string, string>,
+     * }
      */
-    private ?array $outermost_body = null;
+    private array $references = [[], [], [], []];
 
     /**
-     * @var FileReferences
+     * @var array<lowercase-string, true>
      */
-    private array $references_of_bodies = [[], [], [], []];
+    private array $references_outside_bodies = [];
 
     /**
      * $conditional_depth where each function-like being scanned starts, by its depth
@@ -357,10 +355,10 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
                 return self::DONT_TRAVERSE_CHILDREN;
             }
 
-            if ($this->outermost_body === null) {
-                $this->outermost_body = [$node, $this->exchangeReferences([[], [], [], []])];
+            if (count($this->functionlike_node_scanners) === 1) {
+                $this->collectReferences(false);
             } elseif ($node instanceof PhpParser\Node\Stmt\Function_) {
-                $this->file_storage->has_function_like_declarations = true;
+                $this->file_storage->has_declarations_in_bodies = true;
             }
         } elseif (($closure = self::getDirectClosure($node)) !== null) {
             // the closure is scanned when it is reached: the target of an assignment belongs to the enclosing
@@ -502,6 +500,10 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         }
 
         $storage = $classlike_node_scanner->storage;
+
+        if ($node->name !== null && $this->functionlike_node_scanners) {
+            $this->file_storage->has_declarations_in_bodies = true;
+        }
 
         if ($storage) {
             $name_lc = strtolower($storage->name);
@@ -1459,16 +1461,11 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
                 $this->leaveClassLike($node);
             }
         } elseif ($node instanceof PhpParser\Node\FunctionLike) {
-            if ($this->outermost_body !== null && $this->outermost_body[0] === $node) {
-                $references = $this->exchangeReferences($this->outermost_body[1]);
-                $this->outermost_body = null;
-
-                foreach ($references as $i => $of_body) {
-                    $this->references_of_bodies[$i] += $of_body;
-                }
-            }
-
             if (!$this->isSkippedDeclaration($node)) {
+                if ($this->scan_deep && count($this->functionlike_node_scanners) === 1) {
+                    $this->collectReferences(true);
+                }
+
                 $this->leaveFunctionLike($node);
             }
         } elseif ($node instanceof PhpParser\Node\Stmt\If_) {
@@ -1736,40 +1733,50 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     {
         $this->file_storage->type_aliases = $this->type_aliases;
 
-        $references = $this->exchangeReferences([[], [], [], []]);
-        $this->file_storage->references_of_bodies = array_fill_keys(
-            array_keys(array_diff_key(array_merge(...$this->references_of_bodies), ...$references)),
-            true,
-        );
+        $this->collectReferences(false);
 
-        foreach ($this->references_of_bodies as $i => $of_bodies) {
-            $references[$i] += $of_bodies;
-        }
-
-        $this->exchangeReferences($references);
-
-        return null;
-    }
-
-    /**
-     * @param FileReferences $references
-     * @return FileReferences those the file had
-     */
-    private function exchangeReferences(array $references): array
-    {
-        $previous_references = [
-            $this->file_storage->referenced_classlikes,
-            $this->file_storage->required_classes,
-            $this->file_storage->required_interfaces,
-            $this->file_storage->required_file_paths,
-        ];
         [
             $this->file_storage->referenced_classlikes,
             $this->file_storage->required_classes,
             $this->file_storage->required_interfaces,
             $this->file_storage->required_file_paths,
-        ] = $references;
+        ] = $this->references;
+        $this->file_storage->references_of_bodies = array_diff_key(
+            array_replace(...$this->references),
+            $this->references_outside_bodies,
+        );
 
-        return $previous_references;
+        return null;
+    }
+
+    /**
+     * Moves the references found since the last call out of the storage of the file, to tell those of the bodies of
+     * function-likes from the others
+     *
+     * @param bool $in_body whether the body of a function-like gives them
+     */
+    private function collectReferences(bool $in_body): void
+    {
+        $found_references = [
+            $this->file_storage->referenced_classlikes,
+            $this->file_storage->required_classes,
+            $this->file_storage->required_interfaces,
+            $this->file_storage->required_file_paths,
+        ];
+
+        foreach ($found_references as $i => $references) {
+            foreach ($references as $key => $name) {
+                $this->references[$i][$key] = $name;
+
+                if (!$in_body) {
+                    $this->references_outside_bodies[$key] = true;
+                }
+            }
+        }
+
+        $this->file_storage->referenced_classlikes = [];
+        $this->file_storage->required_classes = [];
+        $this->file_storage->required_interfaces = [];
+        $this->file_storage->required_file_paths = [];
     }
 }
