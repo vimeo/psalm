@@ -20,9 +20,9 @@ use Psalm\SourceControl\Git\GitInfo;
  * @author Kitamura Satoshi <with.no.parachute@gmail.com>
  * @internal
  */
-final class BuildInfoCollector
+final readonly class BuildInfoCollector
 {
-    private readonly Env $env;
+    private Env $env;
 
     /**
      * The first provider that matches the environment wins. The known CI services come first and the generic
@@ -31,7 +31,7 @@ final class BuildInfoCollector
      *
      * @var list<CiProvider>
      */
-    private readonly array $providers;
+    private array $providers;
 
     /**
      * @param array<array-key, mixed> $env environment variables

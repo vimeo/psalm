@@ -69,7 +69,8 @@ function compareAll(array $plan, string $inDir, bool $depsChanged): array
  */
 function totalWallDelta(array $projects): ?float
 {
-    $base = $head = 0.0;
+    $base = 0.0;
+    $head = 0.0;
     foreach ($projects as $p) {
         if ($p['base']['status'] === 'ok' && $p['head']['status'] === 'ok') {
             $base += (float) $p['base']['wall'];
@@ -101,6 +102,7 @@ const RESULT_FIELD_TYPES = [
     'reason' => '?string',
     'memory_crash' => '?bool',
     'psalm_mb' => '?number',
+    'max_rss_kb' => '?number',
     'wall' => '?number',
     'cpu' => '?number',
     'exit_code' => '?int',
@@ -159,7 +161,8 @@ function invalidField(array $r): ?string
  */
 function slim(array $r): array
 {
-    $keys = ['status', 'reason', 'memory_crash', 'psalm_mb', 'wall', 'cpu', 'exit_code', 'issue_count', 'log_tail'];
+    $keys = ['status', 'reason', 'memory_crash', 'psalm_mb', 'max_rss_kb', 'wall', 'cpu', 'exit_code', 'issue_count',
+        'log_tail'];
 
     return array_intersect_key($r, array_flip($keys)) + ['runs' => count($r['runs'] ?? [])];
 }

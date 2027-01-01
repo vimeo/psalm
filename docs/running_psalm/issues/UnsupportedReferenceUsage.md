@@ -17,7 +17,7 @@ This can sometimes be fixed by using a temporary variable:
 
 /** @var array<string, int> */
 $bar = [];
-$baz = 'key';
+$baz = (string) getenv('KEY');
 
 $foo = &$bar[strrev($baz)];
 ```
@@ -29,7 +29,7 @@ can be turned into
 
 /** @var array<string, int> */
 $bar = [];
-$baz = 'key';
+$baz = (string) getenv('KEY');
 
 $offset = strrev($baz);
 $foo = &$bar[$offset];

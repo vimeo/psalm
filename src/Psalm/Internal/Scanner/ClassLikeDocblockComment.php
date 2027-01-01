@@ -4,10 +4,9 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Scanner;
 
-use PhpParser\Node\Stmt\ClassMethod;
+use Psalm\Exception\DocblockParseException;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\NamedArguments;
-use Psalm\Storage\TemplateVariance;
 
 /**
  * @internal
@@ -16,18 +15,16 @@ use Psalm\Storage\TemplateVariance;
 final class ClassLikeDocblockComment
 {
     /**
+     * What is wrong with the tags that can't be read
+     *
+     * @var list<DocblockParseException>
+     */
+    public array $errors = [];
+
+    /**
      * Whether or not the class is deprecated
      */
     public bool $deprecated = false;
-
-    /**
-     * The PHP major/minor version that introduced this class, parsed from an `@since x.y` tag in a
-     * stub file. Zero when absent. Used to report the class as undefined when analysing an older
-     * PHP version without a polyfill.
-     */
-    public int $since_php_major_version = 0;
-
-    public int $since_php_minor_version = 0;
 
     /**
      * Whether or not the class is internal
@@ -52,16 +49,9 @@ final class ClassLikeDocblockComment
     public array $mixins = [];
 
     /**
-     * @var array<int, array{string, ?string, ?string, TemplateVariance, int}>
+     * @var list<TemplateTag>
      */
     public array $templates = [];
-
-    /**
-     * The default of each type template that has one (`@template T of Bound = Default`), and its line.
-     *
-     * @var array<string, array{type: string, line_number: int}>
-     */
-    public array $template_defaults = [];
 
     /**
      * The names of the templates declared with `@psalm-purity-template`, whose values are
@@ -106,18 +96,26 @@ final class ClassLikeDocblockComment
     public ?string $yield = null;
 
     /**
-     * @var array<int, array{end?: int, line_number: int, name: string, start?: int, tag: string, type: string}>
+     * @var list<array{name: string, type: string, tag: 'property'|'property-read'|'property-write'}>
      */
     public array $properties = [];
 
     /**
-     * @var array<int, ClassMethod>
+     * The `@method` tags as written, by position in the file: reading them takes the type aliases of the class
+     *
+     * @var list<array{entry: string, offset: int, psalm_tag: bool}>
      */
     public array $methods = [];
 
     public ?bool $sealed_properties = null;
 
+    /** Whether $sealed_properties comes from `@seal-properties` or `@psalm-seal-properties` */
+    public bool $explicitly_sealed_properties = false;
+
     public ?bool $sealed_methods = null;
+
+    /** Whether $sealed_methods comes from `@seal-methods` or `@psalm-seal-methods` */
+    public bool $explicitly_sealed_methods = false;
 
     public bool $override_property_visibility = false;
 
@@ -172,6 +170,9 @@ final class ClassLikeDocblockComment
      */
     public array $implementation_requirements = [];
 
+    /**
+     * @var non-falsy-string|null
+     */
     public ?string $description = null;
 
     public bool $public_api = false;

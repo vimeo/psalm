@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Type;
 
+use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArrayKey;
 use Psalm\Type\Atomic\TCallableObject;
@@ -36,6 +37,14 @@ final class TypeCombination
     /** @var array<string, TNamedObject>|null */
     public ?array $named_object_types = [];
 
+    /**
+     * The generic objects that have nothing but the widest of their purity arguments (`Stringable[impure]`): every
+     * subtype of one of them is one of them
+     *
+     * @var array<string, true>
+     */
+    public array $widest_generic_objects = [];
+
     /** @var list<Union> */
     public array $array_type_params = [];
 
@@ -56,17 +65,14 @@ final class TypeCombination
      */
     public array $object_member_counts = [];
 
-    /** @var array<string, array<int, int>> */
-    public array $object_omitted_counts = [];
+    /** @var array<string, array<int, array<string, int>>> how many types have each projection that isn't unknown */
+    public array $object_known_counts = [];
 
     /** @var array<string, bool> */
     public array $object_static = [];
 
     /** @var array<string, bool> */
     public array $object_static_resolved = [];
-
-    /** @var array<int, bool>|null */
-    public ?array $array_counts = [];
 
     /** @var array<int, bool>|null */
     public ?array $array_min_counts = [];
@@ -86,10 +92,16 @@ final class TypeCombination
      */
     public array $objectlike_entry_literals = [];
 
+    /**
+     * The parent nodes of the entries of objectlike_entries that have many, as combining them once per array would
+     * go through all of them each time. The type of such an entry holds none.
+     *
+     * @var array<string|int, array<string, DataFlowNode>>
+     */
+    public array $objectlike_entry_parent_nodes = [];
+
     /** @var array<string, bool> */
     public array $objectlike_class_string_keys = [];
-
-    public bool $objectlike_sealed = true;
 
     /**
      * The keyed arrays that were combined, or null when they cannot be kept apart.
@@ -143,6 +155,9 @@ final class TypeCombination
 
     public ?bool $mixed_from_loop_isset = null;
 
+    /** Whether every mixed type combined is a number */
+    public bool $mixed_is_number = true;
+
     /** @var array<string, TLiteralString>|null */
     public ?array $strings = [];
 
@@ -159,8 +174,8 @@ final class TypeCombination
     /** @var array<string, TLiteralFloat>|null */
     public ?array $floats = [];
 
-    /** @var array<string, TNamedObject|TObject>|null */
-    public ?array $class_string_types = [];
+    /** @var array<string, TNamedObject|TObject> */
+    public array $class_string_types = [];
 
     /**
      * [is_interface, is_enum] shared by every class-string merged into the same `class_string_types` key.
@@ -170,10 +185,8 @@ final class TypeCombination
      */
     public array $class_string_kinds = [];
 
-    /**
-     * @var array<string, TNamedObject|TTemplateParam|TIterable|TObject>
-     */
-    public array $extra_types = [];
+    /** Whether one of the types combined is an intersection */
+    public bool $has_extra_types = false;
 
     /**
      * What the generic objects and the iterables combined under a key are intersected with: only what all of them are
@@ -210,7 +223,9 @@ final class TypeCombination
         foreach ($this->objectlike_key_type->getAtomicTypes() as $t) {
             if ($t instanceof TArrayKey) {
                 return true;
-            } elseif ($t instanceof TLiteralInt || $t instanceof TLiteralString) {
+            }
+
+            if ($t instanceof TLiteralInt || $t instanceof TLiteralString) {
                 if ($t->value === $k) {
                     return true;
                 }
@@ -241,7 +256,9 @@ final class TypeCombination
         foreach ($this->objectlike_key_type->getAtomicTypes() as $t) {
             if ($t::class === TArrayKey::class) {
                 return true;
-            } elseif ($t instanceof TLiteralInt || $t instanceof TLiteralString) {
+            }
+
+            if ($t instanceof TLiteralInt || $t instanceof TLiteralString) {
                 if ($t->value === $k) {
                     return true;
                 }
@@ -261,8 +278,8 @@ final class TypeCombination
     }
 
     /**
-     * The projections of the generic object combined under a key: an argument left out stays so only when every
-     * object combined under the key left it out
+     * The projections of the generic object combined under a key: an argument left out, or inferred, stays so only
+     * when it is in every object combined under the key
      *
      * @return array<int, TypeArgumentProjection>
      * @psalm-mutation-free
@@ -272,9 +289,9 @@ final class TypeCombination
         $projections = $this->object_projections[$key] ?? [];
 
         foreach ($projections as $offset => $projection) {
-            if ($projection === TypeArgumentProjection::Omitted
-                && ($this->object_omitted_counts[$key][$offset] ?? 0) !== ($this->object_member_counts[$key] ?? 0)
-            ) {
+            $count = $this->object_known_counts[$key][$offset][$projection->name] ?? 0;
+
+            if (!$projection->isUnknown() && $count !== ($this->object_member_counts[$key] ?? 0)) {
                 unset($projections[$offset]);
             }
         }

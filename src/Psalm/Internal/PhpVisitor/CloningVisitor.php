@@ -9,9 +9,7 @@ use PhpParser\Node;
 use PhpParser\NodeVisitorAbstract;
 
 /**
- * Visitor cloning all nodes and linking to the original nodes using an attribute.
- *
- * This visitor is required to perform format-preserving pretty prints.
+ * Clones every node and its comments, so that changing the copy leaves the original untouched
  *
  * @internal
  */

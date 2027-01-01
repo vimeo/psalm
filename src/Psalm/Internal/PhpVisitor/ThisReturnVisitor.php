@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\PhpVisitor;
 
+use Closure;
 use Override;
 use PhpParser;
 use PhpParser\Node\Expr\Variable;
@@ -21,11 +22,20 @@ final class ThisReturnVisitor extends PhpParser\NodeVisitorAbstract
     private bool $returns_only_this = true;
 
     /**
-     * @param array<PhpParser\Node\Stmt> $stmts
+     * @param ?Closure(PhpParser\Node\Expr): bool $is_this
      */
-    public static function returnsOnlyThis(array $stmts): bool
+    private function __construct(private readonly ?Closure $is_this)
     {
-        $visitor = new self();
+    }
+
+    /**
+     * @param array<PhpParser\Node\Stmt> $stmts
+     * @param ?Closure(PhpParser\Node\Expr): bool $is_this tells which returned expressions are `$this`, by default
+     *     only `$this` itself
+     */
+    public static function returnsOnlyThis(array $stmts, ?Closure $is_this = null): bool
+    {
+        $visitor = new self($is_this);
 
         $traverser = new PhpParser\NodeTraverser();
         $traverser->addVisitor($visitor);
@@ -34,9 +44,6 @@ final class ThisReturnVisitor extends PhpParser\NodeVisitorAbstract
         return $visitor->has_return && $visitor->returns_only_this;
     }
 
-    /**
-     * @psalm-external-mutation-free
-     */
     #[Override]
     public function enterNode(PhpParser\Node $node): ?int
     {
@@ -54,7 +61,11 @@ final class ThisReturnVisitor extends PhpParser\NodeVisitorAbstract
         if ($node instanceof PhpParser\Node\Stmt\Return_) {
             $this->has_return = true;
 
-            if (!$node->expr instanceof Variable || $node->expr->name !== 'this') {
+            if ($node->expr === null
+                || ($this->is_this === null
+                    ? !$node->expr instanceof Variable || $node->expr->name !== 'this'
+                    : !($this->is_this)($node->expr))
+            ) {
                 $this->returns_only_this = false;
 
                 return self::STOP_TRAVERSAL;

@@ -48,7 +48,7 @@ final class PurityWildcardInference
      * from the parameter's type to the expression's type (`e` into an element, `r` into what a
      * closure returns), if the function-like may give the parameter the `_`.
      *
-     * @return array{FunctionLikeAnalyzer, string, string}|null
+     * @return array{FunctionLikeAnalyzer<*>, string, string}|null
      */
     public static function getParamPath(StatementsAnalyzer $statements_analyzer, Expr $expr): ?array
     {
@@ -68,6 +68,8 @@ final class PurityWildcardInference
 
     /**
      * Records that the parameter would take the `_` at the path, if it can be written there.
+     *
+     * @param FunctionLikeAnalyzer<*> $source
      */
     public static function record(FunctionLikeAnalyzer $source, string $param_name, string $path): bool
     {
@@ -296,6 +298,7 @@ final class PurityWildcardInference
     }
 
     /**
+     * @param FunctionLikeAnalyzer<*> $source
      * @return array{string, string}|null
      */
     private static function findParamPath(FunctionLikeAnalyzer $source, Expr $expr, int $depth): ?array
