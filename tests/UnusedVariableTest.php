@@ -5486,6 +5486,19 @@ final class UnusedVariableTest extends TestCase
                     echo $a;',
                 'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:21',
             ],
+            'doWhileOverwrittenBeforeABreakAndABodyThatThrows' => [
+                'code' => '<?php
+                    $a = 5;
+                    do {
+                        if (rand(0, 1)) {
+                            $a = 6;
+                            break;
+                        }
+                        throw new Exception();
+                    } while (rand(0, 1));
+                    echo $a;',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:21',
+            ],
             'loopAssignmentAfterReferenceWithBreak' => [
                 'code' => '<?php
                     $a = 0;

@@ -84,6 +84,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
@@ -1439,7 +1440,26 @@ final class ClassLikeNodeScanner
             );
         }
 
-        $classlike_storage->type_aliases = $converted_aliases + $classlike_storage->type_aliases;
+        $imports = [];
+
+        foreach ($this->type_aliases as $alias_name => $type_alias) {
+            // a recursive alias of the class itself is no import, and has no line
+            if ($type_alias instanceof LinkableTypeAlias && $type_alias->line_number !== 0) {
+                $this->file_storage->type_imports[$fq_classlike_name][] = $type_alias;
+
+                $import = new TTypeAlias($type_alias->declaring_fq_classlike_name, $type_alias->alias_name);
+                $imports[$alias_name] = new ClassTypeAlias([$import], import: $import);
+
+                // the class uses the import instead of its own alias of this name, if that one is refused
+                if (isset($this->classlike_type_aliases[$alias_name])
+                    && self::isRefusedTypeAlias($this->classlike_type_aliases[$alias_name])
+                ) {
+                    unset($converted_aliases[$alias_name]);
+                }
+            }
+        }
+
+        $classlike_storage->type_aliases = $converted_aliases + $imports + $classlike_storage->type_aliases;
 
         return $classlike_storage;
     }
