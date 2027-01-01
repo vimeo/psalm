@@ -182,6 +182,9 @@ final class InheritedMethodTaints
         );
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private static function tellsMoreOfProperty(
         Codebase $codebase,
         ClassLikeStorage $class,
@@ -243,7 +246,7 @@ final class InheritedMethodTaints
     }
 
     /**
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function isUnknown(?Union $type): bool
     {
@@ -275,7 +278,7 @@ final class InheritedMethodTaints
         preg_match_all('/(?:\$this\s*\??->|\b(?:static|self)\s*::)\s*(\w+)|\$this\b(?!\s*\??->)/i', $code, $matches);
         $names = [];
 
-        foreach ($matches[1] as $name) {
+        foreach ($matches[1] ?? [] as $name) {
             // the object itself may be called, or cast to a string
             foreach ($name === '' ? ['__toString', '__invoke'] : [$name, '__get', '__call'] as $member) {
                 $names[$member] = true;
