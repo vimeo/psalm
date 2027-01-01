@@ -815,7 +815,10 @@ final class BinaryOpAnalyzer
             // start when the left operand is a literal), the right operand can't choose it. What the right operand's
             // own start fixed holds only if nothing is put before it (see TaintShadows).
             $right_position_removed_taints = ConcatAnalyzer::getTaintsRemovedAfterUrlOrigins($literal_prefixes)
-                | $left_context->getPositionRemovedTaints();
+                | $left_context->getPositionRemovedTaints()
+                | (ConcatAnalyzer::isEncodedQuery($statements_analyzer, $stmt->left, $stmt->right)
+                    ? TaintKind::INPUT_SSRF | TaintKind::INPUT_FILE
+                    : 0);
             $right_restored_taints = TaintShadows::restoredBy(
                 ConcatAnalyzer::getLiteralPrefixes($statements_analyzer, $stmt->left),
                 $statements_analyzer->node_data->getType($stmt->left)?->allStringLiterals() ?? false,

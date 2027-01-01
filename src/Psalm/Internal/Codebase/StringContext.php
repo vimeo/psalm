@@ -301,6 +301,16 @@ final readonly class StringContext
     }
 
     /**
+     * Whether a literal `?` or `#` is before a value embedded here
+     *
+     * @psalm-mutation-free
+     */
+    public function isAfterQuery(): bool
+    {
+        return $this->after_query;
+    }
+
+    /**
      * The shadows a value embedded here gets back for its sinks (see TaintShadows): after a scheme running code, or
      * text that isn't known, a start of the value's own fixing its scheme no longer keeps it from being code
      *

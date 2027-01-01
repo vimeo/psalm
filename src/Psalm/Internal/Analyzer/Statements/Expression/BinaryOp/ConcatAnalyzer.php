@@ -256,6 +256,65 @@ final class ConcatAnalyzer
     }
 
     /**
+     * Whether $right, appended to $left, only adds values encoded by urlencode() or rawurlencode() to a query:
+     * `$url . '?q=' . urlencode($value)`. Whatever $url is, such a value can't change the server or the file: it has no
+     * `/`, `\` or `:`. Encoding leaves `..` as it is though, and a `?` is a character as any other in a file path: after
+     * `'?q=/'`, the value may be a path segment of its own.
+     */
+    public static function isEncodedQuery(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $left,
+        PhpParser\Node\Expr $right,
+    ): bool {
+        $after_query = StringContext::getForExpression($statements_analyzer, $left)->isAfterQuery();
+
+        while ($right instanceof PhpParser\Node\Expr\BinaryOp\Concat) {
+            if (!$right->right instanceof PhpParser\Node\Scalar\String_
+                && !self::isEncodedQueryValue($statements_analyzer, $right->left, $right->right, $after_query)
+            ) {
+                return false;
+            }
+
+            $right = $right->left;
+        }
+
+        return $right instanceof PhpParser\Node\Scalar\String_
+            || self::isEncodedQueryValue($statements_analyzer, $left, $right, $after_query);
+    }
+
+    private static function isEncodedQueryValue(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $left,
+        PhpParser\Node\Expr $value,
+        bool $after_query,
+    ): bool {
+        if (!$value instanceof PhpParser\Node\Expr\FuncCall
+            || !$value->name instanceof PhpParser\Node\Name
+            || $value->isFirstClassCallable()
+            || $statements_analyzer->codebase->functions->getCalledFunctionAmong(
+                $value->name,
+                $statements_analyzer,
+                ['urlencode', 'rawurlencode'],
+            ) === null
+            || (!$after_query
+                && !StringContext::getForExpression($statements_analyzer, $left)->isAfterQuery())
+        ) {
+            return false;
+        }
+
+        $text = $left instanceof PhpParser\Node\Expr\BinaryOp\Concat ? $left->right : $left;
+
+        if ($text instanceof PhpParser\Node\Scalar\InterpolatedString) {
+            $text = $text->parts[count($text->parts) - 1];
+        }
+
+        // the segment has started, with something else than dots; `zip://a.zip#` is followed by a path too
+        return ($text instanceof PhpParser\Node\Scalar\String_
+                || $text instanceof PhpParser\Node\InterpolatedStringPart)
+            && preg_match('~[^./\\\\#\s][^/\\\\#]*$~D', $text->value) === 1;
+    }
+
+    /**
      * The literal ints a small bounded int range stands for, so it concatenates like them.
      *
      * @psalm-pure

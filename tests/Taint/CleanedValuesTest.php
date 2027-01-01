@@ -186,6 +186,66 @@ final class CleanedValuesTest extends TestCase
             }
         '];
 
+        yield 'urlencode() in the query of an unknown URL' => ['<?php
+            function get(string $url, string $b): void {
+                $a = (string) $_GET["a"];
+                file_get_contents($url . "?a=" . urlencode($a));
+                file_get_contents($url . "?a=" . rawurlencode($a) . "&b=" . \urlencode($a) . "#c");
+                file_get_contents($url . "?b=" . $b . "&a=" . urlencode($a));
+                file_get_contents("$url?b=$b&a=" . urlencode($a));
+                file_get_contents($url . ("?a=" . urlencode($a) . "&b=" . urlencode($a)));
+                $appended = $url;
+                $appended .= "?a=" . urlencode($a);
+                $appended .= "&b=" . $b;
+                file_get_contents($appended);
+                $curl = curl_init();
+                curl_setopt($curl, CURLOPT_URL, $url . "?a=" . urlencode($a));
+                header("Location: " . $url . "?a=" . urlencode($a));
+            }
+        '];
+
+        yield 'urlencode() out of the query of an unknown URL' => ['<?php
+            function get(string $url, string $b): void {
+                $a = (string) $_GET["a"];
+                file_get_contents(urlencode($a)); // TaintedFile, TaintedSSRF
+                file_get_contents(urlencode($a) . "?a="); // TaintedFile, TaintedSSRF
+                file_get_contents("http://" . urlencode($a) . "?a="); // TaintedSSRF, TaintedFile
+                file_get_contents($url . urlencode($a)); // TaintedFile, TaintedSSRF
+                file_get_contents($url . "/" . urlencode($a)); // TaintedFile, TaintedSSRF
+                file_get_contents($url . "&a=" . urlencode($a)); // TaintedFile, TaintedSSRF
+                file_get_contents($a . "?a=" . urlencode($b)); // TaintedFile, TaintedSSRF
+                file_get_contents($url . "?a=" . $a); // TaintedFile, TaintedSSRF
+                file_get_contents($url . "?a=" . $a . "&b=" . urlencode($a)); // TaintedFile, TaintedSSRF
+                file_get_contents($url . ("?a=" . urlencode($a) . $a)); // TaintedFile, TaintedSSRF
+                file_get_contents($url . ($a . "?a=" . urlencode($a))); // TaintedFile, TaintedSSRF
+                $separator = $b === "" ? "?" : "&";
+                file_get_contents($url . $separator . "a=" . urlencode($a)); // TaintedFile, TaintedSSRF
+            }
+        '];
+
+        yield 'urlencode() leaves the dots of a path segment' => ['<?php
+            function get(string $url, string $b): void {
+                $a = (string) $_GET["a"];
+                file_get_contents($url . "?a=/" . urlencode($a)); // TaintedFile, TaintedSSRF
+                file_get_contents($url . "?a=\\\\" . urlencode($a)); // TaintedFile, TaintedSSRF
+                file_get_contents($url . "?a=/." . urlencode($a)); // TaintedFile, TaintedSSRF
+                file_get_contents("$url?a=$b/" . urlencode($a)); // TaintedFile, TaintedSSRF
+                file_get_contents($url . ("?a=/" . urlencode($a))); // TaintedFile, TaintedSSRF
+                file_get_contents($url . "#" . urlencode($a)); // TaintedFile, TaintedSSRF
+                file_get_contents($url . "?a=/" . urlencode($b) . urlencode($a)); // TaintedFile, TaintedSSRF
+                file_get_contents($url . "?a=" . $b . urlencode($a)); // TaintedFile, TaintedSSRF
+            }
+        '];
+
+        yield 'urlencode() in a query cut or decoded afterwards' => ['<?php
+            function get(string $url, int $length): void {
+                $query = $url . "?a=" . urlencode((string) $_GET["a"]);
+                file_get_contents(urldecode($query)); // TaintedFile, TaintedSSRF
+                file_get_contents(substr($query, $length)); // TaintedFile, TaintedSSRF
+                file_get_contents(explode("=", $query)[1] ?? ""); // TaintedFile, TaintedSSRF
+            }
+        '];
+
         yield 'in_array() without its strict argument' => ['<?php
             $a = (string) $_GET["a"];
             /** @var mixed $decoded */
