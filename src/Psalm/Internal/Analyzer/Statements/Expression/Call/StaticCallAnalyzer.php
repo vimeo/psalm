@@ -35,7 +35,6 @@ use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\NonStaticSelfCall;
 use Psalm\Issue\ParentNotFound;
 use Psalm\IssueBuffer;
-use Psalm\Plugin\EventHandler\Event\AddRemoveCallTaintsEvent;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
@@ -243,9 +242,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
                         $statements_analyzer,
                         $fq_class_name,
                         new CodeLocation($statements_analyzer, $stmt->class),
-                        !$context->collect_initializations
-                            ? $context
-                            : null,
+                        $context,
                         $statements_analyzer->getSuppressedIssues(),
                         new ClassLikeNameOptions(
                             false,
@@ -700,8 +697,12 @@ final class StaticCallAnalyzer extends CallAnalyzer
                         && (!$context_type || !$context_type->initialized)
                         && self::isPropertyOf($self_storage, $property_name, $declaring_storage)
                     ) {
+                        // the type the class sees, unless the constructor narrowed it before the call
+                        $property_type = $context_type?->from_property === true
+                            ? $context_type
+                            : $property_storage->type ?? Type::getMixed();
                         $context->vars_in_scope['$this->' . $property_name]
-                            = ($property_storage->type ?? Type::getMixed())->setProperties([
+                            = $property_type->setProperties([
                                 'initialized_class' => $construct_fq_class_name,
                                 'initialized' => true,
                             ]);
@@ -986,9 +987,8 @@ final class StaticCallAnalyzer extends CallAnalyzer
 
         $call_added_taints = 0;
         if ($taint_flow_graph) {
-            $call_event = new AddRemoveCallTaintsEvent($codebase, $cased_method_id, null, null, $node_location);
             [$call_added_taints, $call_removed_taints] = $codebase->config->eventDispatcher
-                ->dispatchAddRemoveCallTaints($call_event);
+                ->getCallTaints($codebase, $cased_method_id, null, null, $node_location);
             $added_taints |= $call_added_taints;
             $removed_taints |= $call_removed_taints;
         }

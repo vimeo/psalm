@@ -68,7 +68,7 @@ final class Worker
     public static function fork(Closure $work): self
     {
         $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
-        if ($pair === false || !isset($pair[0], $pair[1])) {
+        if ($pair === false) {
             throw new OverlayFailure(OverlayFailure::WORKER_FAILED, 'Could not create a socket pair');
         }
 

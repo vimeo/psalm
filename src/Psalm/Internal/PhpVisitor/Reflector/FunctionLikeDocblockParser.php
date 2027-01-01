@@ -16,6 +16,7 @@ use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Scanner\FunctionDocblockComment;
 use Psalm\Internal\Scanner\ParsedDocblock;
+use Psalm\Internal\Scanner\TemplateTag;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\InvalidDocblock;
 use Psalm\Issue\MissingDocblockType;
@@ -29,6 +30,7 @@ use function array_keys;
 use function array_shift;
 use function array_values;
 use function count;
+use function ctype_space;
 use function explode;
 use function implode;
 use function preg_last_error_msg;
@@ -39,6 +41,7 @@ use function str_ends_with;
 use function str_starts_with;
 use function stripos;
 use function strlen;
+use function strpos;
 use function strtolower;
 use function substr;
 use function trim;
@@ -209,7 +212,7 @@ final readonly class FunctionLikeDocblockParser
 
         if (isset($parsed_docblock->tags['psalm-purity-template'])) {
             // a purity template is a template whose values are capability sets
-            foreach ($parsed_docblock->tags['psalm-purity-template'] as $purity_template_line) {
+            foreach ($parsed_docblock->tags['psalm-purity-template'] as $offset => $purity_template_line) {
                 foreach (PurityTemplateParser::parse($purity_template_line) as $purity_template) {
                     if ($purity_template['default'] !== null || $purity_template['lower'] !== null) {
                         throw new IncorrectDocblockException(
@@ -217,23 +220,27 @@ final readonly class FunctionLikeDocblockParser
                         );
                     }
 
-                    $templates[$purity_template['name']]['psalm']
-                        = [$purity_template['name'], 'of', $purity_template['bound'], TemplateVariance::Invariant, 0];
+                    $templates[$purity_template['name']]['psalm'] = new TemplateTag(
+                        $purity_template['name'],
+                        $purity_template['bound'],
+                        null,
+                        null,
+                        TemplateVariance::Invariant,
+                        // before the type templates, wherever it is declared
+                        0,
+                        DocblockParser::getTagLineNumber($this->comment, $offset),
+                    );
                     $info->purity_templates[] = $purity_template['name'];
                 }
             }
         }
 
-        [$templates, $info->template_defaults] = TemplateTagParser::parseTags(
+        $info->templates = TemplateTagParser::parseTags(
             $parsed_docblock,
             $this->comment,
             ['template' => TemplateVariance::Invariant],
             $templates,
         );
-
-        foreach ($templates as [$template_name, $modifier, $bound]) {
-            $info->templates[] = [$template_name, $modifier, $bound, false];
-        }
 
         $info->assertions = $this->readAssertions('psalm-assert', 'phpstan-assert');
         $info->if_true_assertions = $this->readAssertions('psalm-assert-if-true', 'phpstan-assert-if-true');
@@ -458,7 +465,13 @@ final readonly class FunctionLikeDocblockParser
      */
     private static function parseAssertion(string $assertion): array
     {
-        [$type, $target] = self::sanitizeAssertionLineParts(CommentAnalyzer::splitDocLine($assertion));
+        $line_parts = CommentAnalyzer::splitDocLine($assertion);
+
+        if (isset($line_parts[1]) && str_contains($line_parts[1], '(')) {
+            $line_parts[1] = self::getCallTarget($assertion, $line_parts[1]);
+        }
+
+        [$type, $target] = self::sanitizeAssertionLineParts($line_parts);
 
         if (self::isPhpSapiAssertionTarget($target)) {
             $target = self::PHP_SAPI_ASSERTION_TARGET;
@@ -467,6 +480,45 @@ final readonly class FunctionLikeDocblockParser
         }
 
         return ['type' => $type, 'param_name' => $target];
+    }
+
+    /**
+     * The target of an assertion naming a call, which goes on to the first space outside of its parentheses and quotes
+     * (`$this->get($ns, 'my app')`): $start is its first word
+     *
+     * @psalm-pure
+     */
+    private static function getCallTarget(string $assertion, string $start): string
+    {
+        $offset = strpos($assertion, $start);
+
+        if ($offset === false) {
+            return $start;
+        }
+
+        $depth = 0;
+
+        for ($i = $offset, $l = strlen($assertion); $i < $l; ++$i) {
+            $char = $assertion[$i];
+
+            if ($char === '"' || $char === '\'') {
+                $quote_end = strpos($assertion, $char, $i + 1);
+
+                if ($quote_end === false) {
+                    break;
+                }
+
+                $i = $quote_end;
+            } elseif ($char === '(') {
+                ++$depth;
+            } elseif ($char === ')') {
+                --$depth;
+            } elseif ($depth === 0 && ctype_space($char)) {
+                break;
+            }
+        }
+
+        return substr($assertion, $offset, $i - $offset);
     }
 
     /**
@@ -599,7 +651,9 @@ final readonly class FunctionLikeDocblockParser
             foreach ($this->parsed_docblock->tags['return-taint'] ?? [] as $source) {
                 $taint_type = DocblockParser::getFirstWord($source);
 
-                if ($taint_type && $taint_type !== 'none') {
+                if ($taint_type === 'escaped') {
+                    $info->removed_taints = [...$info->removed_taints, 'html', 'has_quotes'];
+                } elseif ($taint_type && $taint_type !== 'none') {
                     $info->taint_source_types |= $this->registerTaintOfTag($taint_type) ?? 0;
                 }
             }
@@ -757,8 +811,10 @@ final readonly class FunctionLikeDocblockParser
             $param_name_parts = explode('->', $line_parts[1]);
 
             foreach ($param_name_parts as $i => $param_name_part) {
-                if (str_ends_with($param_name_part, '()')) {
-                    $param_name_parts[$i] = strtolower($param_name_part);
+                if (str_ends_with($param_name_part, ')')) {
+                    $call_start = (int) strpos($param_name_part, '(');
+                    $param_name_parts[$i] = strtolower(substr($param_name_part, 0, $call_start))
+                        . substr($param_name_part, $call_start);
                 }
             }
 

@@ -63,6 +63,68 @@ final class ThrowsAnnotationTest extends TestCase
         $this->assertSame(0, IssueBuffer::getErrorCount());
     }
 
+    public function testThrowNewUnknownClass(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /**
+                 * @template T of object
+                 * @template U of T
+                 * @param class-string $class
+                 * @param class-string<T> $parent_class
+                 * @param class-string<U> $child_class
+                 * @param array<string, mixed> $config
+                 */
+                function f(string $class, string $parent_class, string $child_class, array $config): void {
+                    if (rand(0, 1)) {
+                        throw new $class("message");
+                    }
+                    if (rand(0, 1)) {
+                        throw new $parent_class("message");
+                    }
+                    if (rand(0, 1)) {
+                        throw new $child_class("message");
+                    }
+                    throw new $config["exception"]("message");
+                }',
+        );
+
+        $this->testConfig->setCustomErrorLevel('MixedMethodCall', Config::REPORT_SUPPRESS);
+        $this->analyzeFile('somefile.php', new Context());
+        $this->assertSame(0, IssueBuffer::getErrorCount());
+    }
+
+    public function testThrowNewIntersectionWithAClassThatIsNotThrowable(): void
+    {
+        $this->expectExceptionMessage('InvalidThrow');
+        $this->expectException(CodeException::class);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /**
+                 * @template T of object
+                 * @param T&stdClass $object
+                 * @psalm-suppress MixedMethodCall
+                 */
+                function f(object $object): void {
+                    throw new $object();
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testThrowAnObject(): void
+    {
+        $this->expectExceptionMessage('InvalidThrow');
+        $this->expectException(CodeException::class);
+
+        $this->addFile('somefile.php', '<?php function f(object $o): void { throw $o; }');
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testNonThrowableClassAsThrows(): void
     {
         $this->expectExceptionMessage('InvalidThrow');
@@ -359,6 +421,93 @@ final class ThrowsAnnotationTest extends TestCase
         );
     }
 
+    public function testHttpCodeAsThrowsIsReported(): void
+    {
+        $this->assertSame(
+            ['InvalidDocblock 3: @throws expects a class, 404 given, in docblock for show'],
+            $this->analyzeThrows('<?php
+                /**
+                 * @throws 404 Not Found
+                 */
+                function show(): void {}'),
+        );
+    }
+
+    public function testHttpCodeAsThrowsInANamespaceIsReported(): void
+    {
+        $this->assertSame(
+            ['InvalidDocblock 6: @throws expects a class, 404 given, in docblock for Foo\A::show'],
+            $this->analyzeThrows('<?php
+                namespace Foo;
+
+                final class A {
+                    /**
+                     * @throws 404 Not Found
+                     */
+                    public function show(): void {}
+                }'),
+        );
+    }
+
+    public function testNumbersAsThrowsAreReported(): void
+    {
+        $this->assertSame(
+            [
+                'InvalidDocblock 2: @throws expects a class, 500 given, in docblock for union',
+                'InvalidDocblock 5: @throws expects a class, 500 given, in docblock for intersection',
+                'InvalidDocblock 8: @throws expects a class, -1 given, in docblock for negative',
+                'InvalidDocblock 11: @throws expects a class, 404 given, in docblock for fullyQualified',
+            ],
+            $this->analyzeThrows('<?php
+                /** @throws RuntimeException|500 */
+                function union(): void {}
+
+                /** @throws RuntimeException&500 */
+                function intersection(): void {}
+
+                /** @throws -1 */
+                function negative(): void {}
+
+                /** @throws \404 */
+                function fullyQualified(): void {}'),
+        );
+    }
+
+    public function testHttpCodeAsThrowsKeepsTheOtherTags(): void
+    {
+        $this->assertSame(
+            [
+                'InvalidDocblock 3: @throws expects a class, 404 given, in docblock for foo',
+                'MissingThrowsDocblock 11: LogicException is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+            ],
+            $this->analyzeThrows('<?php
+                /**
+                 * @throws 404 Not Found
+                 * @throws LogicException
+                 */
+                function foo(): void {
+                    throw new LogicException();
+                }
+
+                function bar(): void {
+                    foo();
+                }'),
+        );
+    }
+
+    public function testNumberInTheDescriptionOfThrowsIsNotReported(): void
+    {
+        $this->assertSame(
+            [],
+            $this->analyzeThrows('<?php
+                /** @throws RuntimeException 404 Not Found */
+                function foo(): void {
+                    throw new RuntimeException();
+                }'),
+        );
+    }
+
     public function testNullableAsThrowsIsTheClass(): void
     {
         $this->assertSame(
@@ -490,6 +639,44 @@ final class ThrowsAnnotationTest extends TestCase
                     }
                     throw new Other();
                 }'),
+        );
+    }
+
+    public function testClassWithAnUnknownParentAsThrows(): void
+    {
+        $this->testConfig->setCustomErrorLevel('UndefinedClass', Config::REPORT_SUPPRESS);
+        $this->testConfig->setCustomErrorLevel('MissingDependency', Config::REPORT_SUPPRESS);
+
+        $this->assertSame(
+            [
+                'InvalidThrow 13: Class supplied for @throws NotThrowable does not implement Throwable',
+                'InvalidThrow 20: Class supplied for @throws NotThrowable&Failure does not implement Throwable',
+            ],
+            $this->analyzeThrows('<?php
+                class EngineException extends Vendor\BuildException {}
+
+                class NotThrowable implements Vendor\Failure {}
+
+                /** @throws EngineException */
+                function build(): void {}
+
+                /** @throws EngineException&Countable */
+                function buildAll(): void {}
+
+                /**
+                 * @throws NotThrowable
+                 */
+                function run(): void {}
+
+                /** @throws Marker&Vendor\Gone */
+                function runUnknown(): void {}
+
+                /** @throws NotThrowable&Failure */
+                function runAll(): void {}
+
+                interface Failure extends Vendor\Failure {}
+
+                interface Marker {}'),
         );
     }
 
@@ -703,6 +890,35 @@ final class ThrowsAnnotationTest extends TestCase
                     switch ($i) {
                         case 1:
                             throw new LogicException();
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testThrowOfAConditionInAGroupOfSwitchTrueCases(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('MissingThrowsDocblock');
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @throws RuntimeException */
+                function a(int $i): bool {
+                    return $i > 1 ? true : throw new RuntimeException();
+                }
+
+                function f(int $i): int {
+                    switch (true) {
+                        case $i === 3:
+                        case a($i):
+                        case $i === 4:
+                            return 1;
+                        default:
+                            return 2;
                     }
                 }',
         );
@@ -1165,6 +1381,107 @@ final class ThrowsAnnotationTest extends TestCase
         );
 
         $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testExceptionOfAnOperandOfAnExpressionIsReported(): void
+    {
+        $this->assertSame(
+            [
+                'MissingThrowsDocblock 7: Failure is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+                'MissingThrowsDocblock 8: Failure is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+                'MissingThrowsDocblock 9: Failure is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+                'MissingThrowsDocblock 10: Failure is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+                'MissingThrowsDocblock 11: Failure is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+                'MissingThrowsDocblock 12: Failure is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+                'MissingThrowsDocblock 13: Failure is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+                'MissingThrowsDocblock 14: Failure is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+                'MissingThrowsDocblock 15: Failure is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+                'MissingThrowsDocblock 16: Failure is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+                'MissingThrowsDocblock 18: Failure is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+                'MissingThrowsDocblock 21: Failure is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+            ],
+            $this->analyzeThrows('<?php
+                class Failure extends Exception {}
+
+                /** @throws Failure */
+                function fails(): int { throw new Failure(); }
+
+                function inTheElseOfATernary(bool $b): int { return $b ? 1 : fails(); }
+                function inTheIfOfATernary(bool $b): int { return $b ? fails() : 1; }
+                function thrownInATernary(bool $b): int { return $b ? 1 : throw new Failure(); }
+                function inAShortTernary(int $i): int { return $i ?: fails(); }
+                function inACoalesce(?int $i): int { return $i ?? fails(); }
+                function inAMatchArm(int $i): int { return match ($i) { 1 => 1, default => fails() }; }
+                function onTheLeftOfAnAnd(bool $b): bool { return fails() && $b; }
+                function onTheRightOfAnAnd(bool $b): bool { return $b && fails(); }
+                function onTheRightOfAnOr(bool $b): bool { return $b || fails(); }
+                function onTheRightOfAnAndInAnIf(bool $b): int { if ($b && fails()) { return 1; } return 2; }
+                function onTheRightOfAnAndInAnElseif(?int $i, bool $b): int {
+                    if ($i === null) { return 0; } elseif ($b && fails()) { return 1; }
+                    return 2;
+                }
+                function inANullsafeCall(?Thrower $t): ?int { return $t?->fails(); }
+
+                final class Thrower {
+                    /** @throws Failure */
+                    public function fails(): int { throw new Failure(); }
+                }
+
+                function caughtAroundATernary(bool $b): int {
+                    try { return $b ? 1 : fails(); } catch (Failure) { return 2; }
+                }
+
+                /** @throws Failure */
+                function documentedInATernary(bool $b): int { return $b ? 1 : fails(); }'),
+        );
+    }
+
+    public function testThrowOfTheDefaultOfAMatchIsReportedOnlyWhereAValueGetsToIt(): void
+    {
+        $this->assertSame(
+            [
+                'TypeDoesNotContainType 14: Type \'b\' for $s is always \'b\', so its negation can never be true',
+                'MissingThrowsDocblock 20: LogicException is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+            ],
+            $this->analyzeThrows(
+                '<?php
+                enum Suit { case Hearts; case Spades; }
+
+                function everyCase(Suit $s): int {
+                    return match ($s) {
+                        Suit::Hearts => 1,
+                        Suit::Spades => 2,
+                        default => throw new LogicException(),
+                    };
+                }
+
+                function everyLiteral(bool $b): int {
+                    $s = $b ? "a" : "b";
+                    return match ($s) { "a" => 1, "b" => 2, default => throw new LogicException() };
+                }
+
+                function aCaseLeft(Suit $s): int {
+                    return match ($s) {
+                        Suit::Hearts => 1,
+                        default => throw new LogicException(),
+                    };
+                }',
+                '8.1',
+            ),
+        );
     }
 
     public function testThrowInAFinallyIsReported(): void
@@ -1785,11 +2102,11 @@ final class ThrowsAnnotationTest extends TestCase
     /**
      * @return list<string>
      */
-    private function analyzeThrows(string $code): array
+    private function analyzeThrows(string $code, string $php_version = '8.0'): array
     {
         Config::getInstance()->check_for_throws_docblock = true;
         $this->project_analyzer->getConfig()->throw_exception = false;
-        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->project_analyzer->setPhpVersion($php_version, 'tests');
 
         $this->addFile('somefile.php', $code);
         $this->analyzeFile('somefile.php', new Context());
@@ -2764,6 +3081,8 @@ final class ThrowsAnnotationTest extends TestCase
      */
     public function testPseudoMethodThrowsNotPropagatedForFirstClassCallable(): void
     {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
         Config::getInstance()->check_for_throws_docblock = true;
 
         $this->addFile(
@@ -2794,6 +3113,8 @@ final class ThrowsAnnotationTest extends TestCase
      */
     public function testPseudoMethodThrowsNotPropagatedForFirstClassCallableWithoutMagicCall(): void
     {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
         Config::getInstance()->check_for_throws_docblock = true;
         Config::getInstance()->use_phpdoc_method_without_magic_or_parent = true;
 
@@ -2917,6 +3238,8 @@ final class ThrowsAnnotationTest extends TestCase
      */
     public function testPseudoStaticMethodThrowsNotPropagatedForFirstClassCallable(): void
     {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
         Config::getInstance()->check_for_throws_docblock = true;
 
         $this->addFile(

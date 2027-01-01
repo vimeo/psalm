@@ -886,7 +886,7 @@ final class ScopeTest extends TestCase
                         echo count($this->value) - 2;
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['MixedPropertyAssignment', 'MixedArgument'],
+                'ignored_issues' => ['MixedPropertyAssignment', 'MixedArgument', 'MixedPropertyFetch'],
             ],
             'typedStatic' => [
                 'code' => '<?php

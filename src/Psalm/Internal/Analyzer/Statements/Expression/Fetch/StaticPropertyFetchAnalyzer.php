@@ -11,7 +11,9 @@ use Psalm\Context;
 use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\NewAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
 use Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
@@ -149,18 +151,24 @@ final class StaticPropertyFetchAnalyzer
         Context $context,
     ): void {
         $codebase = $statements_analyzer->codebase;
+        [$calling_fq_class_name, $calling_method_id] = $codebase->classlikes->getCodeAroundAnonymousClasses(
+            $statements_analyzer,
+            $context->calling_method_id,
+        );
 
-        // the class of `$object::$property` is not a name in the code
+        // the class of `$object::$property` is not a name in the code, and `self`, `static` and `parent` in an
+        // anonymous class move with it (the anonymous class has no name to write)
         if ($class instanceof VirtualNode
-            || $context->calling_method_id === null
-            || !isset($codebase->methods_to_move[$context->calling_method_id])
+            || ($class->isSpecialClassName() && $calling_fq_class_name !== $statements_analyzer->getFQCLN())
+            || $calling_method_id === null
+            || !isset($codebase->methods_to_move[$calling_method_id])
         ) {
             return;
         }
 
         $codebase->classlikes->airliftClassLikeReference(
             $fq_class_name,
-            explode('::', $codebase->methods_to_move[$context->calling_method_id])[0],
+            explode('::', $codebase->methods_to_move[$calling_method_id])[0],
             $statements_analyzer->getFilePath(),
             (int) $class->getAttribute('startFilePos'),
             (int) $class->getAttribute('endFilePos') + 1,
@@ -361,6 +369,16 @@ final class StaticPropertyFetchAnalyzer
                     return false;
                 }
 
+                if ($property?->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE) {
+                    ClassLikeAnalyzer::checkPrivateMemberThroughStatic(
+                        $statements_analyzer,
+                        $context,
+                        $class,
+                        'property',
+                        '$' . $prop_name,
+                    );
+                }
+
                 if ($codebase->alter_code) {
                     self::handleMigration(
                         $statements_analyzer,
@@ -414,7 +432,12 @@ final class StaticPropertyFetchAnalyzer
             $context,
         );
 
-        $statements_analyzer->node_data->setType($stmt, $stmt_type);
+        // the value read is set: a static property with a native type throws while it isn't initialised, one with
+        // only `@var` starts as `null`; the property itself keeps its mark in scope
+        $statements_analyzer->node_data->setType(
+            $stmt,
+            $stmt_type->initialized ? $stmt_type : $stmt_type->setProperties(['initialized' => true]),
+        );
 
         if ($var_id !== null) {
             $context->vars_in_scope[$var_id] = $stmt_type;
@@ -628,11 +651,17 @@ final class StaticPropertyFetchAnalyzer
 
         $receiver_state = NullsafeChainState::of($stmt_class);
 
-        $class_name_for_message = ExpressionIdentifier::getExtendedVarId(
+        $class_name_for_message = ExpressionIdentifier::getNameForMessage(
+            NullsafeAnalyzer::getDisplayName(
+                ExpressionIdentifier::getExtendedVarId(
+                    $stmt_class,
+                    $statements_analyzer->getFQCLN(),
+                    $statements_analyzer,
+                ),
+                $statements_analyzer->getFilePath(),
+            ),
             $stmt_class,
-            $statements_analyzer->getFQCLN(),
-            $statements_analyzer,
-        ) ?? ExpressionIdentifier::getNameForMessage(null, $stmt_class);
+        );
 
         // the null of a `?->` short-circuit is added to the result below, it is not a fetch on null
         if (!$receiver_state->isNullOnlyByShortCircuit()) {
@@ -649,6 +678,8 @@ final class StaticPropertyFetchAnalyzer
             if ($class_atomic_type instanceof TNull) {
                 continue;
             }
+
+            $class_atomic_type = NewAnalyzer::getStringPart($class_atomic_type);
 
             // The literal fast-path below otherwise bypasses the strict string-class policy.
             if ($class_atomic_type::class === TLiteralString::class

@@ -69,7 +69,8 @@ function compareAll(array $plan, string $inDir, bool $depsChanged): array
  */
 function totalWallDelta(array $projects): ?float
 {
-    $base = $head = 0.0;
+    $base = 0.0;
+    $head = 0.0;
     foreach ($projects as $p) {
         if ($p['base']['status'] === 'ok' && $p['head']['status'] === 'ok') {
             $base += (float) $p['base']['wall'];

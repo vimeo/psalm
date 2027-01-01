@@ -106,7 +106,7 @@ final class FreshObjectFinder
 
         foreach ($node->getSubNodeNames() as $name) {
             /** @var mixed $sub_node */
-            $sub_node = $node->$name;
+            $sub_node = $node->{$name};
 
             if ($sub_node instanceof PhpParser\Node) {
                 $this->walk($sub_node, $node, $captured);

@@ -704,7 +704,7 @@ final class AttributeTest extends TestCase
                 ',
                 'assertions' => [],
                 'ignored_issues' => [],
-                'php_version' => '8.2',
+                'php_version' => '8.3',
             ],
             'attributeOnEnumCase' => [
                 'code' => '<?php

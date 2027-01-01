@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Codebase;
 
+use function array_any;
 use function array_key_exists;
 use function array_key_last;
 use function array_merge;
@@ -562,13 +563,7 @@ final class SqlStatement
      */
     private static function containsHole(array $tokens): bool
     {
-        foreach ($tokens as $token) {
-            if ($token[0] === 'hole') {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any($tokens, static fn(array $token): bool => $token[0] === 'hole');
     }
 
     /**

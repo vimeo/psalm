@@ -36,7 +36,7 @@ sed 's/public function foo/private function foo/' src/A.php > /tmp/A.php
 vendor/bin/psalm --overlay=src/A.php=/tmp/A.php --output-format=json
 # exit 2
 # {"protocol":0,"new_issues":[{"severity":"error","type":"InaccessibleMethod","file_name":"src/B.php","line_from":8,...}],
-#  "analyzed_files":["src/A.php","src/B.php"],"not_checked":["unused_code","taint"],"not_modelled":[]}
+#  "analyzed_files":["src/A.php","src/B.php"],"not_checked":["unused_code","taint"],"plugins_with_unknown_reads":[]}
 ```
 
 ## What counts as new
@@ -104,14 +104,14 @@ echo '{"whole_project": true, "overlays": [{"path": "src/A.php", "replacement": 
 
 `unused_code` includes `ClassMustBeFinal`. The third pass is `purity_suggestions`, for a config with `suggestPurityAnnotations="true"`.
 
-`not_modelled` names the enabled plugins that did not [declare every file they read](plugins/authoring_plugins.md#declaring-the-files-your-plugin-reads), for `whole_project` requests too. If such a plugin reads a migration, a route file or a template without declaring it, an overlay of that file can miss or misjudge what the plugin reports:
+`plugins_with_unknown_reads` names the enabled plugins that did not [declare every file they read](plugins/authoring_plugins.md#declaring-the-files-your-plugin-reads), for `whole_project` requests too. If such a plugin reads a migration, a route file or a template without declaring it, an overlay of that file can miss or misjudge what the plugin reports:
 
 ```bash
 # the overlay changes $table->string('title') to $table->integer('title') in a migration,
 # and src/Titles.php returns $post->title from a method declared string
 vendor/bin/psalm \
   --overlay=database/migrations/2026_01_01_000000_create_posts_table.php=/tmp/create_posts_table.php --output-format=json
-# exit 0, "not_modelled":["psalm/laravel"]    a normal run reports InvalidReturnStatement in src/Titles.php
+# exit 0, "plugins_with_unknown_reads":["psalm/laravel"]    a normal run reports InvalidReturnStatement in src/Titles.php
 ```
 
 Psalm refuses an overlay of a file that a plugin declared:

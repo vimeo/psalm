@@ -8,9 +8,6 @@ use Override;
 use Psalm\Tests\Config\Plugin\ExactReceiverFixer;
 use Psalm\Tests\TestConfig;
 
-/**
- * @psalm-immutable
- */
 final class UndefinedVariableManipulationTest extends FileManipulationTestCase
 {
     /**
@@ -43,6 +40,302 @@ final class UndefinedVariableManipulationTest extends FileManipulationTestCase
                         echo $a;
                     }',
                 'php_version' => '7.1',
+                'issues_to_fix' => ['PossiblyUndefinedVariable'],
+                'safe_types' => true,
+            ],
+            'possiblyUndefinedVariableInLoopOfAClosureWithAByRefUse' => [
+                'input' => '<?php
+                    function f(array $a): void {
+                        $n = 0;
+                        $c = function () use (&$n, $a): void {
+                            foreach ($a as $v) {
+                                $x = 1;
+                            }
+
+                            echo $x;
+                            ++$n;
+                        };
+                        $c();
+                    }',
+                'output' => '<?php
+                    function f(array $a): void {
+                        $n = 0;
+                        $c = function () use (&$n, $a): void {
+                            $x = null;
+                            foreach ($a as $v) {
+                                $x = 1;
+                            }
+
+                            echo $x;
+                            ++$n;
+                        };
+                        $c();
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['PossiblyUndefinedVariable'],
+                'safe_types' => true,
+            ],
+            'possiblyUndefinedVariableInIfOfAClosureWithAByRefUse' => [
+                'input' => '<?php
+                    function f(array $a): void {
+                        $n = 0;
+                        $c = function () use (&$n, $a): void {
+                            if ($a) {
+                                $x = 1;
+                            }
+
+                            echo $x;
+                            ++$n;
+                        };
+                        $c();
+                    }',
+                'output' => '<?php
+                    function f(array $a): void {
+                        $n = 0;
+                        $c = function () use (&$n, $a): void {
+                            $x = null;
+                            if ($a) {
+                                $x = 1;
+                            }
+
+                            echo $x;
+                            ++$n;
+                        };
+                        $c();
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['PossiblyUndefinedVariable'],
+                'safe_types' => true,
+            ],
+            'possiblyUndefinedVariableInLoopAfterOtherCodeOnItsLine' => [
+                'input' => '<?php
+                    function f(array $a): void {
+                        $n = 0;
+                        $c = function () use (&$n, $a): void { foreach ($a as $v) { $x = 1; } echo $x; ++$n; };
+                        $c();
+                    }',
+                'output' => '<?php
+                    function f(array $a): void {
+                        $n = 0;
+                        $c = function () use (&$n, $a): void { $x = null;
+                        foreach ($a as $v) { $x = 1; } echo $x; ++$n; };
+                        $c();
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['PossiblyUndefinedVariable'],
+                'safe_types' => true,
+            ],
+            'possiblyUndefinedVariableInAnAssignedTernary' => [
+                'input' => '<?php
+                    function f(bool $c): void {
+                        $y = $c ? ($x = 1) : 2;
+                        echo $x;
+                    }',
+                'output' => '<?php
+                    function f(bool $c): void {
+                        $x = null;
+                        $y = $c ? ($x = 1) : 2;
+                        echo $x;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['PossiblyUndefinedVariable'],
+                'safe_types' => true,
+            ],
+            'possiblyUndefinedVariableInATernaryArgument' => [
+                'input' => '<?php
+                    function f(bool $c): void {
+                        var_dump($c ? ($x = 1) : 2);
+                        echo $x;
+                    }',
+                'output' => '<?php
+                    function f(bool $c): void {
+                        $x = null;
+                        var_dump($c ? ($x = 1) : 2);
+                        echo $x;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['PossiblyUndefinedVariable'],
+                'safe_types' => true,
+            ],
+            'possiblyUndefinedVariableInAnAssignedMatch' => [
+                'input' => '<?php
+                    function f(bool $c): void {
+                        $y = match ($c) { true => ($x = 1), false => 2 };
+                        echo $x;
+                    }',
+                'output' => '<?php
+                    function f(bool $c): void {
+                        $x = null;
+                        $y = match ($c) { true => ($x = 1), false => 2 };
+                        echo $x;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['PossiblyUndefinedVariable'],
+                'safe_types' => true,
+            ],
+            'possiblyUndefinedVariableInAReturnedTernary' => [
+                'input' => '<?php
+                    function f(bool $c): int {
+                        return ($c ? ($x = 1) : 2) + $x;
+                    }',
+                'output' => '<?php
+                    function f(bool $c): int {
+                        $x = null;
+                        return ($c ? ($x = 1) : 2) + $x;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['PossiblyUndefinedVariable'],
+                'safe_types' => true,
+            ],
+            'possiblyUndefinedVariableInATernaryOfAnIfCondition' => [
+                'input' => '<?php
+                    function f(bool $c): void {
+                        if ($c ? ($x = 1) : 2) {
+                        }
+                        echo $x;
+                    }',
+                'output' => '<?php
+                    function f(bool $c): void {
+                        $x = null;
+                        if ($c ? ($x = 1) : 2) {
+                        }
+                        echo $x;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['PossiblyUndefinedVariable'],
+                'safe_types' => true,
+            ],
+            'possiblyUndefinedVariableInATernaryOfAnElseifCondition' => [
+                'input' => '<?php
+                    function f(bool $c, bool $d): void {
+                        if ($d) {
+                            echo 1;
+                        } elseif ($c ? ($x = 1) : 2) {
+                            echo 2;
+                        }
+                        echo $x;
+                    }',
+                'output' => '<?php
+                    function f(bool $c, bool $d): void {
+                        $x = null;
+                        if ($d) {
+                            echo 1;
+                        } elseif ($c ? ($x = 1) : 2) {
+                            echo 2;
+                        }
+                        echo $x;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['PossiblyUndefinedVariable'],
+                'safe_types' => true,
+            ],
+            'possiblyUndefinedVariableInATernaryAfterOtherCodeOnItsLine' => [
+                'input' => '<?php
+                    function f(bool $c): void {
+                        echo 1; $y = $c ? ($x = 1) : 2;
+                        echo $x;
+                    }',
+                'output' => '<?php
+                    function f(bool $c): void {
+                        echo 1; $x = null;
+                        $y = $c ? ($x = 1) : 2;
+                        echo $x;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['PossiblyUndefinedVariable'],
+                'safe_types' => true,
+            ],
+            'possiblyUndefinedVariableInATernaryOnTheSecondLineOfItsStatement' => [
+                'input' => '<?php
+                    function f(bool $c): void {
+                        var_dump(
+                            $c ? ($x = 1) : 2,
+                        );
+                        echo $x;
+                    }',
+                'output' => '<?php
+                    function f(bool $c): void {
+                        $x = null;
+                        var_dump(
+                            $c ? ($x = 1) : 2,
+                        );
+                        echo $x;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['PossiblyUndefinedVariable'],
+                'safe_types' => true,
+            ],
+            'possiblyUndefinedVariableInATernaryOfAnArrowFunction' => [
+                'input' => '<?php
+                    $f = fn(bool $c): int => ($c ? ($x = 1) : 2) + $x;',
+                'output' => '<?php
+                    $f = fn(bool $c): int => ($c ? ($x = 1) : 2) + $x;',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['PossiblyUndefinedVariable'],
+                'safe_types' => true,
+            ],
+            'possiblyUndefinedVariableInATernaryOfAPropertyHook' => [
+                'input' => '<?php
+                    class A {
+                        public int $p = 0 {
+                            get => ($this->q() ? ($x = 1) : 2) + $x;
+                        }
+
+                        private function q(): bool {
+                            return true;
+                        }
+                    }',
+                'output' => '<?php
+                    class A {
+                        public int $p = 0 {
+                            get => ($this->q() ? ($x = 1) : 2) + $x;
+                        }
+
+                        private function q(): bool {
+                            return true;
+                        }
+                    }',
+                'php_version' => '8.4',
+                'issues_to_fix' => ['PossiblyUndefinedVariable'],
+                'safe_types' => true,
+            ],
+            'possiblyUndefinedVariableInATernaryOfASetPropertyHook' => [
+                'input' => '<?php
+                    class A {
+                        public int $p = 0 {
+                            set => ($this->q() ? ($x = 1) : 2) + $x;
+                        }
+
+                        private function q(): bool {
+                            return true;
+                        }
+                    }',
+                'output' => '<?php
+                    class A {
+                        public int $p = 0 {
+                            set => ($this->q() ? ($x = 1) : 2) + $x;
+                        }
+
+                        private function q(): bool {
+                            return true;
+                        }
+                    }',
+                'php_version' => '8.4',
+                'issues_to_fix' => ['PossiblyUndefinedVariable'],
+                'safe_types' => true,
+            ],
+            'possiblyUndefinedVariableInATernaryOfAShortEchoTag' => [
+                'input' => '<?php
+                    function f(bool $c): void { ?>
+                        <b><?= $c ? ($x = 1) : 2 ?></b>
+                        <?php echo $x;
+                    }',
+                'output' => '<?php
+                    function f(bool $c): void { ?>
+                        <b><?= $c ? ($x = 1) : 2 ?></b>
+                        <?php echo $x;
+                    }',
+                'php_version' => '8.0',
                 'issues_to_fix' => ['PossiblyUndefinedVariable'],
                 'safe_types' => true,
             ],

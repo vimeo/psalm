@@ -13,8 +13,10 @@ vendor/bin/psalter --issues=MissingReturnType,MissingParamType --dry-run src/Foo
 
 1. Read the diff (exit code `2` means it would change files, not that it failed), then run it without `--dry-run`.
 2. Rerun Psalm on the same files.
-3. Review types taken from usage, such as `MissingParamType`: they describe how the code is called today, not the intent.
-4. Before a fix that deletes code (`UnusedMethod`, `PossiblyUnusedMethod`, …), check that the symbol has no caller
+3. `LooseEqualityComparison`: don't add `--safe-types=false`. It makes Psalter trust docblocks, and where one is wrong,
+   `===` changes what the code does.
+4. Review types taken from usage, such as `MissingParamType`: they describe how the code is called today, not the intent.
+5. Before a fix that deletes code (`UnusedMethod`, `PossiblyUnusedMethod`, …), check that the symbol has no caller
    outside the analysed code.
 
 Moving and renaming: `psalm_rename` or `psalm_move`, then `psalm_apply`, or `vendor/bin/psalm-refactor --dry-run`

@@ -160,23 +160,23 @@ final class Protocol
      * @param list<IssueArray> $new_issues
      * @param list<string> $analyzed_files
      * @param list<string> $not_checked
-     * @param list<string> $not_modelled
+     * @param list<string> $plugins_with_unknown_reads
      * @return array{protocol: int, new_issues: list<IssueArray>, analyzed_files: list<string>,
-     *     not_checked: list<string>, not_modelled: list<string>}
+     *     not_checked: list<string>, plugins_with_unknown_reads: list<string>}
      * @psalm-pure
      */
     public static function envelope(
         array $new_issues,
         array $analyzed_files,
         array $not_checked,
-        array $not_modelled,
+        array $plugins_with_unknown_reads,
     ): array {
         return [
             'protocol' => self::VERSION,
             'new_issues' => $new_issues,
             'analyzed_files' => $analyzed_files,
             'not_checked' => $not_checked,
-            'not_modelled' => $not_modelled,
+            'plugins_with_unknown_reads' => $plugins_with_unknown_reads,
         ];
     }
 

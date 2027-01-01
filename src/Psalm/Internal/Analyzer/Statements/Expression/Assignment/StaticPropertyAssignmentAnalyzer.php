@@ -17,6 +17,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAna
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\StaticPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\FileManipulation\PropertyWrites;
 use Psalm\Issue\ImpureStaticProperty;
 use Psalm\Storage\Capabilities;
 use Psalm\Type;
@@ -61,6 +62,8 @@ final class StaticPropertyAssignmentAnalyzer
 
         $class_type = $statements_analyzer->node_data->getType($stmt->class);
         $prop_name = InstancePropertyFetchAnalyzer::getPropertyName($statements_analyzer, $stmt) ?? '';
+
+        PropertyWrites::record($statements_analyzer, $context, $stmt, $assignment_value_type);
 
         if ($class_type === null || $prop_name === '') {
             return true;

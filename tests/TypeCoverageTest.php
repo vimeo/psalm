@@ -420,6 +420,7 @@ final class TypeCoverageTest extends TestCase
     private function getMixedCounts(string $code, bool $taint_analysis): array
     {
         $this->setUp();
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
 
         $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'somefile.php';
 

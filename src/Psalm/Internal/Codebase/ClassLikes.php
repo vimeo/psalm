@@ -21,6 +21,7 @@ use Psalm\Exception\UnpopulatedClasslikeException;
 use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
+use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ReturnAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -34,6 +35,7 @@ use Psalm\Internal\PhpVisitor\TraitFinder;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileReferenceProvider;
 use Psalm\Internal\Scanner\DocblockParser;
+use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
@@ -63,12 +65,14 @@ use Psalm\Storage\MethodStorage;
 use Psalm\Storage\PropertyStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 use ReflectionClass;
 use ReflectionProperty;
@@ -77,10 +81,13 @@ use UnexpectedValueException;
 use function array_any;
 use function array_diff_key;
 use function array_filter;
+use function array_intersect_key;
 use function array_key_exists;
 use function array_keys;
 use function array_map;
 use function array_merge;
+use function array_pop;
+use function array_push;
 use function array_values;
 use function count;
 use function explode;
@@ -457,6 +464,81 @@ final class ClassLikes
             $location,
             $context,
         );
+    }
+
+    /**
+     * Whether the class, or the interface, extends one that Psalm does not know, directly or not: it may be more than
+     * what is known of it
+     *
+     * @psalm-mutation-free
+     */
+    public function hasUnknownParent(string $fq_class_name): bool
+    {
+        $storage = $this->getStorageFor($fq_class_name);
+
+        return $storage !== null
+            && ($storage->is_interface
+                ? $storage->invalid_dependencies !== []
+                // a parent named by a class_alias() scanned after the class keeps the name of the alias
+                : array_any(
+                    array_keys($storage->parent_classes),
+                    fn(string $parent): bool => isset(
+                        $storage->invalid_dependencies[$this->getUnAliasedNameLc($parent)],
+                    ),
+                ));
+    }
+
+    /**
+     * Whether an object that is no Throwable for what Psalm knows of its class may still be one: not when a part of the
+     * type, or the bound of a template, is a class whose parents are all known
+     *
+     * @psalm-mutation-free
+     */
+    public function mayBeUnknownThrowable(Atomic $type): bool
+    {
+        $may_be_throwable = false;
+        $parts = [$type];
+
+        while (($part = array_pop($parts)) !== null) {
+            if ($part instanceof TTemplateParam) {
+                $parts = [...$parts, ...$part->extra_types];
+
+                if ($part->as->isSingleAtomic()) {
+                    $parts[] = $part->as->getSingleAtomic();
+                }
+            } elseif ($part instanceof TNamedObject) {
+                $parts = [...$parts, ...$part->extra_types];
+                $storage = $this->getStorageFor($part->value);
+
+                if ($storage === null || $this->hasUnknownParent($part->value)) {
+                    $may_be_throwable = true;
+                } elseif (!$storage->is_interface) {
+                    return false;
+                }
+            }
+        }
+
+        return $may_be_throwable;
+    }
+
+    /**
+     * Whether one may extend or implement the other through a parent Psalm does not know: not when both extend the same
+     * class, and an interface never extends a class
+     *
+     * @psalm-mutation-free
+     */
+    public function mayBeRelatedThroughUnknownParent(string $fq_class_name, string $other_fq_class_name): bool
+    {
+        $storage = $this->getStorageFor($fq_class_name);
+        $other_storage = $this->getStorageFor($other_fq_class_name);
+
+        return $storage !== null
+            && $other_storage !== null
+            && array_intersect_key($storage->parent_classes, $other_storage->parent_classes) === []
+            && (($this->hasUnknownParent($fq_class_name)
+                    && (!$storage->is_interface || $other_storage->is_interface))
+                || ($this->hasUnknownParent($other_fq_class_name)
+                    && (!$other_storage->is_interface || $storage->is_interface)));
     }
 
     /**
@@ -1321,6 +1403,46 @@ final class ClassLikes
                     );
                 }
             }
+
+            $constructor_id = $classlike_storage->declaring_method_ids['__construct'] ?? null;
+
+            if ($constructor_id === null) {
+                continue;
+            }
+
+            $appearing_constructor_id = $classlike_storage->appearing_method_ids['__construct'] ?? $constructor_id;
+
+            // what an inherited constructor uses of the class is recorded as used by the constructor of the class, but
+            // `new static()`, `new $class()` and the code outside of the project only call the inherited one
+            if (strtolower($appearing_constructor_id->fq_class_name) !== $fq_class_name_lc) {
+                $own_constructor_node = CodeUseGraph::functionLikeNode($fq_class_name_lc . '::__construct');
+
+                $code_use_graph->addEdge(
+                    CodeUseGraph::functionLikeNode(strtolower((string) $appearing_constructor_id)),
+                    $own_constructor_node,
+                    CodeUseGraph::EDGE_OVERRIDE,
+                );
+
+                $constructor_storage = $this->getStorageFor($constructor_id->fq_class_name)
+                    ->methods['__construct'] ?? null;
+
+                if ($constructor_storage !== null && $this->isPublicApiMember(
+                    $classlike_storage,
+                    $constructor_storage->visibility,
+                    $constructor_storage->internal,
+                )) {
+                    $code_use_graph->markAsPublicApi($own_constructor_node);
+                }
+            }
+
+            // `new $class()` with the name of a class-like, or `new static()` in it, may run that of a child
+            foreach ($classlike_storage->class_implements + $classlike_storage->parent_classes as $ancestor_lc => $_) {
+                $code_use_graph->addEdge(
+                    CodeUseGraph::childConstructorNode($ancestor_lc),
+                    CodeUseGraph::functionLikeNode(strtolower((string) $constructor_id)),
+                    CodeUseGraph::EDGE_OVERRIDE,
+                );
+            }
         }
     }
 
@@ -1904,6 +2026,48 @@ final class ClassLikes
         FileManipulationBuffer::addCodeMigrations($code_migrations);
     }
 
+    /**
+     * The class and the method whose code $source is: the code of an anonymous class, or of a closure bound to an
+     * object of one, moves with the code it is written in
+     *
+     * @param lowercase-string&non-falsy-string|null $calling_method_id
+     * @return array{?string, lowercase-string&non-falsy-string|null}
+     */
+    public function getCodeAroundAnonymousClasses(StatementsSource $source, ?string $calling_method_id): array
+    {
+        $fq_class_name = $source->getFQCLN();
+
+        if ($fq_class_name === null || !$this->isAnonymous($fq_class_name)) {
+            return [$fq_class_name, $calling_method_id];
+        }
+
+        for ($outer = $source; $outer->getSource() !== $outer; $outer = $outer->getSource()) {
+            if ($outer instanceof ClassLikeAnalyzer) {
+                $outer_fq_class_name = $outer->getFQCLN();
+
+                if (!$this->isAnonymous($outer_fq_class_name)) {
+                    return [$outer_fq_class_name, $calling_method_id];
+                }
+
+                // the method that counts is the one around the anonymous class
+                $calling_method_id = null;
+            } elseif ($outer instanceof MethodAnalyzer && $calling_method_id === null) {
+                $calling_method_id = strtolower((string) $outer->getMethodId());
+            }
+        }
+
+        return [null, $calling_method_id];
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private function isAnonymous(string $fq_class_name): bool
+    {
+        return $this->classlike_storage_provider->has($fq_class_name)
+            && $this->classlike_storage_provider->get($fq_class_name)->anonymous;
+    }
+
     public function handleClassLikeReferenceInMigration(
         Codebase $codebase,
         StatementsSource $source,
@@ -1913,11 +2077,15 @@ final class ClassLikes
         bool $force_change = false,
         bool $was_self = false,
     ): bool {
-        if ($class_name_node instanceof VirtualNode) {
+        // an anonymous class has no name to write, only `self` and `static`
+        if ($class_name_node instanceof VirtualNode || $this->isAnonymous($fq_class_name)) {
             return false;
         }
-        $calling_fq_class_name = $source->getFQCLN();
-        $calling_method_id = $context?->calling_method_id;
+        [$calling_fq_class_name, $calling_method_id] = $this->getCodeAroundAnonymousClasses(
+            $source,
+            $context?->calling_method_id,
+        );
+        $anonymous_class = $calling_fq_class_name === $source->getFQCLN() ? null : $source->getFQCLN();
         $file_path = $source->getFilePath();
         $start = (int) $class_name_node->getAttribute('startFilePos');
         $end = (int) $class_name_node->getAttribute('endFilePos') + 1;
@@ -1943,6 +2111,7 @@ final class ClassLikes
                 $end,
                 $class_name_node instanceof PhpParser\Node\Scalar\MagicConst\Class_,
                 $was_self,
+                $anonymous_class,
             );
 
             return true;
@@ -1965,7 +2134,7 @@ final class ClassLikes
                     $new_fq_class_name,
                     $source_namespace,
                     $uses_flipped,
-                    $migrated_source_fqcln,
+                    $anonymous_class ?? $migrated_source_fqcln,
                     $was_self,
                 ) . ($class_name_node instanceof PhpParser\Node\Scalar\MagicConst\Class_ ? '::class' : '');
             }
@@ -1997,6 +2166,8 @@ final class ClassLikes
                     $start,
                     $end,
                     $class_name_node instanceof PhpParser\Node\Scalar\MagicConst\Class_,
+                    false,
+                    $anonymous_class,
                 );
             }
 
@@ -2114,7 +2285,7 @@ final class ClassLikes
     }
 
     /**
-     * @param lowercase-string|null $calling_method_id
+     * @param lowercase-string&non-falsy-string|null $calling_method_id
      */
     public function handleDocblockTypeInMigration(
         Codebase $codebase,
@@ -2123,7 +2294,11 @@ final class ClassLikes
         CodeLocation $type_location,
         ?string $calling_method_id,
     ): void {
-        $calling_fq_class_name = $source->getFQCLN();
+        [$calling_fq_class_name, $calling_method_id] = $this->getCodeAroundAnonymousClasses(
+            $source,
+            $calling_method_id,
+        );
+        $anonymous_class = $calling_fq_class_name === $source->getFQCLN() ? null : $source->getFQCLN();
         $fq_class_name_lc = strtolower($calling_fq_class_name ?? '');
 
         $moved_type = false;
@@ -2144,6 +2319,7 @@ final class ClassLikes
                 $source->getFilePath(),
                 $bounds[0],
                 $bounds[1],
+                $anonymous_class,
             );
 
             $moved_type = true;
@@ -2172,7 +2348,7 @@ final class ClassLikes
                         $type->toNamespacedString(
                             $source_namespace,
                             $uses_flipped,
-                            $migrated_source_fqcln,
+                            $anonymous_class ?? $migrated_source_fqcln,
                             false,
                         ),
                     )]);
@@ -2205,6 +2381,7 @@ final class ClassLikes
                 $source->getFilePath(),
                 $bounds[0],
                 $bounds[1],
+                $anonymous_class,
             );
         }
     }
@@ -2213,7 +2390,7 @@ final class ClassLikes
      * Migrates the bounds and the defaults of the templates a docblock declares, as `Foo` and `Bar` in
      * `@template T of Foo = Bar`
      *
-     * @param lowercase-string|null $calling_method_id
+     * @param lowercase-string&non-falsy-string|null $calling_method_id
      */
     public function handleTemplatesInMigration(
         Codebase $codebase,
@@ -2248,6 +2425,53 @@ final class ClassLikes
                     }
                 } catch (DocblockParseException | TypeParseTreeException) {
                     // the scanner reports an invalid type
+                }
+            }
+        }
+    }
+
+    /**
+     * Migrates the types of the properties a docblock declares, as `Foo` and `Bar` in
+     * `@property Foo $foo` and `@property-read Bar $bar`
+     *
+     * @param lowercase-string&non-falsy-string|null $calling_method_id
+     */
+    public function handlePropertiesInMigration(
+        Codebase $codebase,
+        StatementsSource $source,
+        ?PhpParser\Comment\Doc $docblock,
+        ?string $calling_method_id,
+    ): void {
+        if ($docblock === null) {
+            return;
+        }
+
+        $tags = DocComment::parsePreservingLength($docblock, true)->tags;
+
+        foreach (['', 'psalm-'] as $prefix) {
+            foreach (['property', 'property-read', 'property-write'] as $tag) {
+                foreach ($tags[$prefix . $tag] ?? [] as $offset => $line) {
+                    try {
+                        $property = CommentAnalyzer::parseVariableDocLine($line, false);
+                        if ($property === null || $property === false) {
+                            continue;
+                        }
+
+                        $this->handleDocblockTypeInMigration(
+                            $codebase,
+                            $source,
+                            self::getWrittenType($codebase, $source, $property['type']),
+                            new DocblockTypeLocation(
+                                $source,
+                                $offset,
+                                $offset + $property['type_length'],
+                                DocblockParser::getTagLineNumber($docblock, $offset),
+                            ),
+                            $calling_method_id,
+                        );
+                    } catch (DocblockParseException | TypeParseTreeException) {
+                        // the scanner reports an invalid type
+                    }
                 }
             }
         }
@@ -2291,6 +2515,7 @@ final class ClassLikes
         int $source_end,
         bool $add_class_constant = false,
         bool $allow_self = false,
+        ?string $this_class = null,
     ): void {
         $destination_class_storage = $this->classlike_storage_provider->get($destination_fq_class_name);
 
@@ -2305,7 +2530,7 @@ final class ClassLikes
                 $fq_class_name,
                 $destination_class_storage->aliases->namespace,
                 $destination_class_storage->aliases->uses_flipped,
-                $destination_class_storage->name,
+                $this_class ?? $destination_class_storage->name,
                 $allow_self,
             ) . ($add_class_constant ? '::class' : ''),
         )]);
@@ -2320,6 +2545,7 @@ final class ClassLikes
         string $source_file_path,
         int $source_start,
         int $source_end,
+        ?string $this_class = null,
     ): void {
         $destination_class_storage = $this->classlike_storage_provider->get($destination_fq_class_name);
 
@@ -2333,7 +2559,7 @@ final class ClassLikes
             $type->toNamespacedString(
                 $destination_class_storage->aliases->namespace,
                 $destination_class_storage->aliases->uses_flipped,
-                $destination_class_storage->name,
+                $this_class ?? $destination_class_storage->name,
                 false,
             ),
         )]);
@@ -2994,10 +3220,25 @@ final class ClassLikes
                     $possible_type = $possible_type->setProperties(['from_docblock' => true]);
                 }
 
+                $param_type = TemplateInferredTypeReplacer::getWritableType($possible_type, $codebase);
+
+                if ($param_type === null) {
+                    continue;
+                }
+
+                $types = $param_type->getAtomicTypes();
+
+                // the other bool value must not be rejected, and a generated template may hold this one until here
+                if (isset($types['true']) || isset($types['false'])) {
+                    unset($types['true'], $types['false']);
+                    $types['bool'] = new TBool();
+                    $param_type = $param_type->setTypes($types);
+                }
+
                 $function_analyzer->addOrUpdateParamType(
                     $project_analyzer,
                     $param->name,
-                    $possible_type,
+                    $param_type,
                     $possible_type->from_docblock
                         && $project_analyzer->only_replace_php_types_with_non_docblock_types,
                 );
@@ -3499,13 +3740,38 @@ final class ClassLikes
      */
     public function getStorageFor(string $fq_class_name): ?ClassLikeStorage
     {
-        $fq_class_name = $this->getUnAliasedName($fq_class_name);
+        $fq_class_name_lc = strtolower($fq_class_name);
 
-        try {
-            return $this->classlike_storage_provider->get($fq_class_name);
-        } catch (InvalidArgumentException) {
-            return null;
+        if (isset($this->classlike_aliases_map[$fq_class_name_lc])) {
+            $fq_class_name_lc = strtolower($this->getUnAliasedName($fq_class_name));
         }
+
+        /** @psalm-suppress ImpureStaticProperty Used only for caching */
+        return ClassLikeStorageProvider::$storage[$fq_class_name_lc] ?? null;
+    }
+
+    /**
+     * The class-likes extending or implementing the class-like, directly or through others
+     *
+     * @return array<lowercase-string, ClassLikeStorage>
+     * @psalm-mutation-free
+     */
+    public function getDescendants(string $fq_class_name): array
+    {
+        $descendants = [];
+        $names = array_keys($this->getStorageFor($fq_class_name)->dependent_classlikes ?? []);
+
+        while ($names !== []) {
+            $name = array_pop($names);
+            $storage = isset($descendants[$name]) ? null : $this->getStorageFor($name);
+
+            if ($storage !== null) {
+                $descendants[$name] = $storage;
+                array_push($names, ...array_keys($storage->dependent_classlikes));
+            }
+        }
+
+        return $descendants;
     }
 
     /**
