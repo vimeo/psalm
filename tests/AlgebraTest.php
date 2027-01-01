@@ -52,7 +52,6 @@ use function array_map;
 use function implode;
 use function intdiv;
 use function json_encode;
-use function preg_match;
 use function range;
 use function spl_object_id;
 use function str_repeat;
@@ -72,7 +71,7 @@ final class AlgebraTest extends TestCase
             self::assertSame($string, (string) $assertion);
             self::assertNotSame($string, (string) $assertion->getNegation());
             self::assertSame($string, (string) $assertion->getNegation()->getNegation());
-            self::assertSame(1, preg_match('/^[\x20-\x7E]+$/D', $string));
+            self::assertMatchesRegularExpression('/^[\x20-\x7E]+$/D', $string);
             foreach ($strings as $previous) {
                 self::assertNotSame($previous, $string);
             }
