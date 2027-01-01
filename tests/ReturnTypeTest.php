@@ -5407,7 +5407,7 @@ final class ReturnTypeTest extends TestCase
                     function takesArrayObject(ArrayObject $o): void {}
 
                     takesArrayObject((object) ["a" => 1]);',
-                'error_message' => 'ArgumentTypeCoercion',
+                'error_message' => 'InvalidArgument',
             ],
             'methodOfAnAnonymousClassThatThrowsAfterAnotherStatementIsInvalid' => [
                 'code' => '<?php
