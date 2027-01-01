@@ -121,9 +121,6 @@ final class WorkerManipulationTest extends DeferredAnalyzerTestCase
             }
         };
         $hook::$counts = [];
-        // it analyses again the bodies that are not
-        IncludedBodies::$check = null;
-
         $this->project_analyzer = $this->createProjectAnalyzer(['MissingReturnType']);
         $this->project_analyzer->getCodebase()->config->eventDispatcher->after_expression_checks[] = $hook::class;
         $this->addFile(self::$src_dir_path . 'library.php', '<?php
@@ -252,11 +249,84 @@ final class WorkerManipulationTest extends DeferredAnalyzerTestCase
         yield 'int last' => [['int.php', 'string.php', 'other_int.php'], 'int'];
     }
 
+    public function testReturnTypeIsTheOneOfTheLastFileIncludingTheFunctionAfterItsOwnFile(): void
+    {
+        $this->project_analyzer = $this->createProjectAnalyzer(['MissingReturnType']);
+        $this->addFile(self::$src_dir_path . 'library.php', '<?php
+            function get_ids() {
+                global $id;
+
+                return [$id];
+            }');
+
+        // the scan doesn't know that they include the library
+        foreach (['first', 'second'] as $name) {
+            $this->addFile(self::$src_dir_path . $name . '.php', '<?php
+                $id = 1;
+                $library = "library.php";
+                require_once __DIR__ . "/" . $library;');
+        }
+
+        $this->analyzeFilesTogether(['first.php', 'library.php', 'second.php']);
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->analyzer->updateFile(self::$src_dir_path . 'library.php', false);
+
+        $this->assertStringContainsString(
+            '@psalm-return list{int}',
+            $codebase->getFileContents(self::$src_dir_path . 'library.php'),
+        );
+    }
+
+    /**
+     * @param list<string> $file_names
+     */
+    #[DataProvider('providerOrdersOfAFileAndItsIncluder')]
+    public function testThrowsTagsAreInTheSameOrderWhicheverFileIsAnalysedFirst(array $file_names): void
+    {
+        $this->project_analyzer = $this->createProjectAnalyzer(['MissingThrowsDocblock']);
+        $library = '<?php
+            %sfunction check(int $i): void {
+                if ($i > 1) {
+                    throw new RuntimeException();
+                }
+
+                throw new InvalidArgumentException();
+            }';
+        $this->addFile(self::$src_dir_path . 'library.php', sprintf($library, ''));
+        $this->addFile(self::$src_dir_path . 'page.php', '<?php
+            require_once __DIR__ . "/library.php";');
+
+        $this->analyzeFilesTogether($file_names);
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->analyzer->updateFile(self::$src_dir_path . 'library.php', false);
+
+        $this->assertSame(
+            sprintf($library, '/**
+             * @throws RuntimeException|InvalidArgumentException
+             */
+            '),
+            $codebase->getFileContents(self::$src_dir_path . 'library.php'),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{list<string>}>
+     * @psalm-pure
+     */
+    public static function providerOrdersOfAFileAndItsIncluder(): iterable
+    {
+        yield 'included file first' => [['library.php', 'page.php']];
+        yield 'included file last' => [['page.php', 'library.php']];
+    }
+
     /**
      * @param list<string> $file_names
      */
     private function analyzeFilesTogether(array $file_names): void
     {
+        // a test before this one may have left it: it analyses again the bodies that are not
+        IncludedBodies::$check = null;
+
         $codebase = $this->project_analyzer->getCodebase();
 
         foreach (['library.php', ...$file_names] as $file_name) {

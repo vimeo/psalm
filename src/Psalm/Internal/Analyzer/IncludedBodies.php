@@ -99,6 +99,7 @@ final class IncludedBodies
         Closure $analyze,
     ): void {
         if (self::$answers !== null || !self::isIncluded($source, $context)) {
+            self::forgetAnalysesBeforeFixes($body_id, $source);
             $analyze();
 
             return;
@@ -132,10 +133,7 @@ final class IncludedBodies
             return;
         }
 
-        // the last analysis of the body decides on its fixes: an earlier one can't stand for it
-        if ($source->getCodebase()->alter_code) {
-            unset(self::$analyses[$body_id]);
-        }
+        self::forgetAnalysesBeforeFixes($body_id, $source);
 
         // recorded issues may be discarded
         if (IssueBuffer::isRecording()) {
@@ -169,6 +167,16 @@ final class IncludedBodies
             }
         } finally {
             self::endRecording();
+        }
+    }
+
+    /**
+     * To call before each analysis of the body: the last one decides on its fixes, an earlier one can't stand for it
+     */
+    private static function forgetAnalysesBeforeFixes(string $body_id, SourceAnalyzer $source): void
+    {
+        if ($source->getCodebase()->alter_code) {
+            unset(self::$analyses[$body_id]);
         }
     }
 
