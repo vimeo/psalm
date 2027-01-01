@@ -504,6 +504,8 @@
             <xs:element name="PossiblyInvalidPropertyAssignment" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="PossiblyInvalidPropertyAssignmentValue" type="PropertyIssueHandlerType" minOccurs="0" />
             <xs:element name="PossiblyInvalidPropertyFetch" type="IssueHandlerType" minOccurs="0" />
+            <xs:element name="PossiblyInvalidReturnStatement" type="IssueHandlerType" minOccurs="0" />
+            <xs:element name="PossiblyInvalidReturnType" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="PossiblyNullArgument" type="ArgumentIssueHandlerType" minOccurs="0" />
             <xs:element name="PossiblyNullArrayAccess" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="PossiblyNullArrayAssignment" type="IssueHandlerType" minOccurs="0" />

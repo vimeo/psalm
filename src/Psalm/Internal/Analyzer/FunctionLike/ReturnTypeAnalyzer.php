@@ -59,6 +59,7 @@ use Psalm\Issue\MissingClosureReturnType;
 use Psalm\Issue\MissingReturnType;
 use Psalm\Issue\MixedReturnTypeCoercion;
 use Psalm\Issue\MoreSpecificReturnType;
+use Psalm\Issue\PossiblyInvalidReturnType;
 use Psalm\Issue\UnresolvableConstant;
 use Psalm\IssueBuffer;
 use Psalm\StatementsSource;
@@ -72,6 +73,7 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_any;
 use function array_diff;
 use function array_diff_key;
@@ -875,12 +877,23 @@ final class ReturnTypeAnalyzer
                         || ($parent_class === null && $self_fq_class_name === $source->getFQCLN())
                     )
                 ) {
+                    $may_fit = self::mayEachPartFit(
+                        $codebase,
+                        $source,
+                        $generator_type ? [$inferred_return_type] : $inferred_return_type_parts,
+                        $declared_return_type,
+                    );
+
                     if (!$is_in_trait
-                        && $codebase->shouldFixIssueType(
+                        && ($codebase->shouldFixIssueType(
                             'InvalidReturnType',
                             $source->getFilePath(),
                             $suppressed_issues,
-                        )
+                        ) || ($may_fit && $codebase->shouldFixIssueType(
+                            'PossiblyInvalidReturnType',
+                            $source->getFilePath(),
+                            $suppressed_issues,
+                        )))
                         && self::containsOverrideReturnTypes($codebase, $function_like_storage, $inferred_return_type)
                         && $write_return_type($inferred_return_type)
                     ) {
@@ -895,12 +908,13 @@ final class ReturnTypeAnalyzer
                         $declared_return_type,
                     );
 
+                    $message = $before . $inferred_return_type_id . '\'' . $explanation->lines;
+
                     if (IssueBuffer::accepts(
                         TypeMismatchReporter::explained(
-                            new InvalidReturnType(
-                                $before . $inferred_return_type_id . '\'' . $explanation->lines,
-                                $return_type_location,
-                            ),
+                            $may_fit
+                                ? new PossiblyInvalidReturnType($message, $return_type_location)
+                                : new InvalidReturnType($message, $return_type_location),
                             $explanation,
                             $before,
                             '\'',
@@ -1484,6 +1498,39 @@ final class ReturnTypeAnalyzer
                 && ($function_like_storage->inheritdoc
                     // an override may return any value of the declared type
                     || $function_like_storage->overridden_somewhere));
+    }
+
+    /**
+     * Whether no return statement gives a value that never fits the declared type (null and false have their own
+     * issues)
+     *
+     * @param list<Union> $return_type_parts the types of the return statements
+     */
+    private static function mayEachPartFit(
+        Codebase $codebase,
+        SourceAnalyzer $source,
+        array $return_type_parts,
+        Union $declared_return_type,
+    ): bool {
+        return array_all(
+            $return_type_parts,
+            static fn(Union $part): bool => $part->isNull()
+                || $part->isFalse()
+                || UnionTypeComparator::canBeContainedBy(
+                    $codebase,
+                    TypeExpander::expandUnion(
+                        $codebase,
+                        $part,
+                        $source->getFQCLN(),
+                        $source->getFQCLN(),
+                        $source->getParentFQCLN(),
+                    ),
+                    $declared_return_type,
+                    true,
+                    true,
+                    coerced_parts_match: true,
+                ),
+        );
     }
 
     /**

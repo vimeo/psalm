@@ -2694,6 +2694,17 @@ final class ReturnTypeTest extends TestCase
                         }
                     }',
             ],
+            'suppressionsOfInvalidReturnIssuesCoverThePossibleOnes' => [
+                'code' => '<?php
+                    /**
+                     * @param int|string $a
+                     * @psalm-suppress InvalidReturnType
+                     */
+                    function f($a): int {
+                        /** @psalm-suppress InvalidReturnStatement */
+                        return $a;
+                    }',
+            ],
             'allowScalarReturningFalseAndTrue' => [
                 'code' => '<?php
                     /** @return scalar */
@@ -4636,6 +4647,62 @@ final class ReturnTypeTest extends TestCase
                         return [];
                     }',
                 'error_message' => 'MixedReturnTypeCoercion',
+            ],
+            'returnedUnionOneMemberOfWhichFitsIsAPossiblyInvalidReturnStatement' => [
+                'code' => '<?php
+                    /** @param int|string $a */
+                    function f($a): int {
+                        return $a;
+                    }',
+                'error_message' => 'PossiblyInvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32',
+            ],
+            'returnedUnionsOneMemberOfWhichFitsAreAPossiblyInvalidReturnType' => [
+                'code' => '<?php
+                    /**
+                     * @param int|string $a
+                     * @param int|float|null $b
+                     */
+                    function f($a, $b): int {
+                        if ($b === null) {
+                            return 1;
+                        }
+
+                        return rand(0, 1) ? $a : $b;
+                    }',
+                'error_message' => 'PossiblyInvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:41',
+                'error_levels' => ['PossiblyInvalidReturnStatement'],
+            ],
+            'returnThatNeverFitsNextToOneThatMayFitIsAnInvalidReturnType' => [
+                'code' => '<?php
+                    /** @param int|string $a */
+                    function f($a): int {
+                        if (rand(0, 1)) {
+                            return [];
+                        }
+
+                        return $a;
+                    }',
+                'error_message' => 'InvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:37',
+                'error_levels' => ['InvalidReturnStatement'],
+            ],
+            'returnedUnionSharingOnlyNullWithTheReturnTypeIsAnInvalidReturnStatement' => [
+                'code' => '<?php
+                    final class Foo {}
+                    final class Bar {}
+                    function f(?Foo $a): ?Bar {
+                        return $a;
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:32',
+            ],
+            'returnedUnionSharingOnlyNullWithTheReturnTypeIsAnInvalidReturnType' => [
+                'code' => '<?php
+                    final class Foo {}
+                    final class Bar {}
+                    function f(?Foo $a): ?Bar {
+                        return $a;
+                    }',
+                'error_message' => 'InvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:42',
+                'error_levels' => ['InvalidReturnStatement'],
             ],
             'mixedValueCheckedToBeAnObjectIsNotTheDeclaredArray' => [
                 'code' => '<?php

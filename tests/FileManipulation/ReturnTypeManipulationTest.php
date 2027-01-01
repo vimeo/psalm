@@ -105,6 +105,52 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['InvalidReturnType'],
                 'safe_types' => true,
             ],
+            'fixPossiblyInvalidReturnType' => [
+                'input' => '<?php
+                    /**
+                     * @param int|string $a
+                     *
+                     * @return int
+                     */
+                    function foo($a) {
+                        return $a;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @param int|string $a
+                     *
+                     * @return int|string
+                     */
+                    function foo($a) {
+                        return $a;
+                    }',
+                'php_version' => '5.6',
+                'issues_to_fix' => ['PossiblyInvalidReturnType'],
+                'safe_types' => true,
+            ],
+            'fixPossiblyInvalidReturnTypeAsAnInvalidReturnType' => [
+                'input' => '<?php
+                    /**
+                     * @param int|string $a
+                     *
+                     * @return int
+                     */
+                    function foo($a) {
+                        return $a;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @param int|string $a
+                     *
+                     * @return int|string
+                     */
+                    function foo($a) {
+                        return $a;
+                    }',
+                'php_version' => '5.6',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => true,
+            ],
             'dontFixInvalidReturnTypeSuppressedByTheConfig' => [
                 'input' => '<?php
                     /**

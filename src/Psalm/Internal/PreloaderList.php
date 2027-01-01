@@ -1604,6 +1604,8 @@ final class PreloaderList {
         \Psalm\Issue\PossiblyInvalidPropertyAssignment::class,
         \Psalm\Issue\PossiblyInvalidPropertyAssignmentValue::class,
         \Psalm\Issue\PossiblyInvalidPropertyFetch::class,
+        \Psalm\Issue\PossiblyInvalidReturnStatement::class,
+        \Psalm\Issue\PossiblyInvalidReturnType::class,
         \Psalm\Issue\PossiblyNullArgument::class,
         \Psalm\Issue\PossiblyNullArrayAccess::class,
         \Psalm\Issue\PossiblyNullArrayAssignment::class,

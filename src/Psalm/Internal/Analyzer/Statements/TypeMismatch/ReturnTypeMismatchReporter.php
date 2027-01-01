@@ -18,6 +18,7 @@ use Psalm\Issue\LessSpecificReturnStatement;
 use Psalm\Issue\MixedReturnStatement;
 use Psalm\Issue\MixedReturnTypeCoercion;
 use Psalm\Issue\NullableReturnStatement;
+use Psalm\Issue\PossiblyInvalidReturnStatement;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TMixed;
@@ -34,6 +35,9 @@ use function array_values;
  */
 final class ReturnTypeMismatchReporter extends TypeMismatchReporter
 {
+    /** the type fits, but PHP refuses the callable where it is returned */
+    private bool $has_refused_callable = false;
+
     /**
      * @param Union $value_type the returned type, expanded
      * @param Union $returned_type the returned type as inferred
@@ -57,13 +61,15 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
     #[Override]
     protected function isMatchAccepted(bool $type_match_found): bool
     {
-        return $type_match_found
+        $this->has_refused_callable = $type_match_found
             && CallableTypeComparator::getNonStaticMethodsNotCallableInScope(
                 $this->statements_analyzer,
                 $this->value_type,
                 $this->expected_type,
                 $this->context,
-            ) === [];
+            ) !== [];
+
+        return $type_match_found && !$this->has_refused_callable;
     }
 
     #[Override]
@@ -122,10 +128,10 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
             . '\' for ' . $this->cased_method_id;
         $explanation = $this->explain();
 
-        $issue = new InvalidReturnStatement(
-            'The inferred type \'' . $this->getValueTypeId() . $after . $explanation->lines,
-            $this->location,
-        );
+        $message = 'The inferred type \'' . $this->getValueTypeId() . $after . $explanation->lines;
+        $issue = !$this->has_refused_callable && $this->canFit()
+            ? new PossiblyInvalidReturnStatement($message, $this->location)
+            : new InvalidReturnStatement($message, $this->location);
         return self::explained($issue, $explanation, 'The inferred type \'', $after);
     }
 
