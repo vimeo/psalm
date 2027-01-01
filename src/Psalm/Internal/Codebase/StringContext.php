@@ -15,7 +15,6 @@ use function ord;
 use function preg_match;
 use function preg_match_all;
 use function preg_split;
-use function str_contains;
 use function strcspn;
 use function strlen;
 use function strpbrk;
@@ -424,7 +423,7 @@ final readonly class StringContext
         $is_query_value = $this->is_query_value;
 
         if (preg_match('~[=&?#/\\\\@,\s](?=[^=&?#/\\\\@,\s]*+$)~D', $text, $matches) === 1) {
-            $is_query_value = $after_query && str_contains('=&?#', $matches[0]);
+            $is_query_value = $after_query && strpbrk($matches[0], '=&?#') !== false;
         }
 
         return $this->afterHtml($text, $this->afterSql($text), $after_query, $is_query_value);
