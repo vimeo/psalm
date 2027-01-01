@@ -445,6 +445,7 @@ final class IssueBufferTest extends TestCase
 
     /**
      * @return iterable<string, array{list<string>, bool}>
+     * @psalm-pure
      */
     public static function providerAnalysisOrders(): iterable
     {

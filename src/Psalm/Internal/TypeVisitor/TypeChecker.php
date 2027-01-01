@@ -421,10 +421,7 @@ final class TypeChecker extends TypeVisitor
             return;
         }
 
-        if (ReadRecorder::$enabled) {
-            // the next file reading the type has to read the classes in it too
-            ReadRecorder::$checked_types[] = $type;
-        }
+        ReadRecorder::checkedType($type);
 
         /** @psalm-suppress InaccessibleProperty Doesn't affect anything else */
         $type->checked = true;

@@ -50,9 +50,7 @@ final class FakeFileProvider extends FileProvider
     #[Override]
     public function getContents(string $file_path, bool $go_to_source = false): string
     {
-        if (ReadRecorder::$enabled) {
-            ReadRecorder::$contents[$file_path] = true;
-        }
+        ReadRecorder::contents($file_path);
 
         if (!$go_to_source) {
             if (isset($this->temp_files[$file_path])) {

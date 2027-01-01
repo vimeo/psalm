@@ -387,9 +387,7 @@ final class Scanner
      */
     public function getClassLikeFilePath(string $fq_classlike_name_lc): string
     {
-        if (ReadRecorder::$enabled) {
-            ReadRecorder::$classlikes[$fq_classlike_name_lc] = true;
-        }
+        ReadRecorder::classLike($fq_classlike_name_lc);
 
         if (!isset($this->classlike_files[$fq_classlike_name_lc])) {
             throw new UnexpectedValueException('Could not find file for ' . $fq_classlike_name_lc);

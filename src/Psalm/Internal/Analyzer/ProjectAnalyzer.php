@@ -2029,9 +2029,7 @@ final class ProjectAnalyzer
     private function getStatementsForMutations(string $file_path): array
     {
         // also when they are kept from the analysis of another file
-        if (ReadRecorder::$enabled) {
-            ReadRecorder::$contents[$file_path] = true;
-        }
+        ReadRecorder::contents($file_path);
 
         if ($this->codebase->server_mode || $this->codebase->language_server) {
             // files can change under us

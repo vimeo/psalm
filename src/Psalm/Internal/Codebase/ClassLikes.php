@@ -398,9 +398,7 @@ final class ClassLikes
     ): bool {
         $fq_class_name_lc = strtolower($fq_class_name);
 
-        if (ReadRecorder::$enabled) {
-            ReadRecorder::$classlikes[$fq_class_name_lc] = true;
-        }
+        ReadRecorder::classLike($fq_class_name_lc);
 
         $found_kinds = $this->classlike_kinds_lc[$fq_class_name_lc] ?? 0;
 
@@ -915,9 +913,7 @@ final class ClassLikes
         }
 
         if (isset($this->trait_nodes[$fq_trait_name_lc])) {
-            if (ReadRecorder::$enabled) {
-                ReadRecorder::$contents[$storage->location->file_path] = true;
-            }
+            ReadRecorder::contents($storage->location->file_path);
 
             return $this->trait_nodes[$fq_trait_name_lc];
         }
@@ -988,9 +984,7 @@ final class ClassLikes
      */
     public function isReplacedByAlias(string $name): bool
     {
-        if (ReadRecorder::$enabled) {
-            ReadRecorder::$classlikes[strtolower($name)] = true;
-        }
+        ReadRecorder::classLike(strtolower($name));
 
         return isset($this->never_declared_classlikes[strtolower($name)]) && $this->getUnAliasedName($name) !== $name;
     }
@@ -1014,9 +1008,7 @@ final class ClassLikes
      */
     public function isClassAlias(string $name): bool
     {
-        if (ReadRecorder::$enabled) {
-            ReadRecorder::$classlikes[strtolower($name)] = true;
-        }
+        ReadRecorder::classLike(strtolower($name));
 
         return isset($this->classlike_aliases_map[strtolower($name)]);
     }
@@ -1024,9 +1016,7 @@ final class ClassLikes
     /** @psalm-mutation-free */
     public function getUnAliasedName(string $alias_name): string
     {
-        if (ReadRecorder::$enabled) {
-            ReadRecorder::$classlikes[strtolower($alias_name)] = true;
-        }
+        ReadRecorder::classLike(strtolower($alias_name));
 
         // a name that is no alias is its own: the loop below would return it too
         if ($this->classlike_aliases_map === [] || !isset($this->classlike_aliases_map[strtolower($alias_name)])) {
@@ -1040,9 +1030,7 @@ final class ClassLikes
         do {
             $name_lc = strtolower($name);
 
-            if (ReadRecorder::$enabled) {
-                ReadRecorder::$classlikes[$name_lc] = true;
-            }
+            ReadRecorder::classLike($name_lc);
 
             if ($this->existing_classlikes_lc[$name_lc] ?? false) {
                 if (!isset($this->never_declared_classlikes[$name_lc])) {
@@ -1079,9 +1067,7 @@ final class ClassLikes
     {
         $alias_name_lc = strtolower($alias_name);
 
-        if (ReadRecorder::$enabled) {
-            ReadRecorder::$classlikes[$alias_name_lc] = true;
-        }
+        ReadRecorder::classLike($alias_name_lc);
 
         return isset($this->classlike_aliases_map[$alias_name_lc])
             ? strtolower($this->getUnAliasedName($alias_name))
@@ -3684,9 +3670,7 @@ final class ClassLikes
      */
     public function isMissingClassLike(string $fq_classlike_name_lc): bool
     {
-        if (ReadRecorder::$enabled) {
-            ReadRecorder::$classlikes[$fq_classlike_name_lc] = true;
-        }
+        ReadRecorder::classLike($fq_classlike_name_lc);
 
         return isset($this->existing_classlikes_lc[$fq_classlike_name_lc])
             && $this->existing_classlikes_lc[$fq_classlike_name_lc] === false;
@@ -3698,9 +3682,7 @@ final class ClassLikes
      */
     public function doesClassLikeExist(string $fq_classlike_name_lc): bool
     {
-        if (ReadRecorder::$enabled) {
-            ReadRecorder::$classlikes[$fq_classlike_name_lc] = true;
-        }
+        ReadRecorder::classLike($fq_classlike_name_lc);
 
         return isset($this->existing_classlikes_lc[$fq_classlike_name_lc])
             && $this->existing_classlikes_lc[$fq_classlike_name_lc];

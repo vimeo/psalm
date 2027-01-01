@@ -13,10 +13,11 @@ use RuntimeException;
 use UnexpectedValueException;
 
 use function array_keys;
-use function explode;
 use function hash;
 use function ksort;
 use function str_contains;
+use function strpos;
+use function strtolower;
 use function substr;
 
 use const DIRECTORY_SEPARATOR;
@@ -53,6 +54,7 @@ final class Fingerprints
     /** @var array<string, string> */
     private array $fingerprints = [];
 
+    /** @psalm-capabilities read-props */
     public function __construct(private readonly Codebase $codebase)
     {
         $this->hasher = new StorageHasher();
@@ -60,7 +62,7 @@ final class Fingerprints
 
     public function get(string $key): string
     {
-        return $this->fingerprints[$key] ??= $this->compute($key[0], substr($key, 1));
+        return $this->fingerprints[$key] ??= $this->compute(substr($key, 0, 1), substr($key, 1));
     }
 
     private function compute(string $kind, string $name): string
@@ -73,7 +75,7 @@ final class Fingerprints
                     ? $codebase->classlike_storage_provider->get($name)
                     : null;
 
-                return $this->hasher->hash([$storage, $codebase->classlikes->getNameFacts($name)]);
+                return $this->hasher->hash([$storage, $codebase->classlikes->getNameFacts(strtolower($name))]);
 
             case self::CASING:
                 return $this->hasher->hash($codebase->classlikes->getCasingFacts($name));
@@ -148,9 +150,12 @@ final class Fingerprints
                     return $codebase->type_template_lower_bounds->isEmpty() ? '' : '1';
                 }
 
-                [$defining_id, $template_name] = explode(' ', $name, 2);
+                $separator = (int) strpos($name, ' ');
 
-                return $this->hasher->hash($codebase->type_template_lower_bounds->get($defining_id, $template_name));
+                return $this->hasher->hash($codebase->type_template_lower_bounds->get(
+                    substr($name, 0, $separator),
+                    substr($name, $separator + 1),
+                ));
 
             case self::COMPOSER_PACKAGE:
                 $file_path = $name . DIRECTORY_SEPARATOR . 'composer.json';

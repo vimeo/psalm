@@ -47,9 +47,7 @@ final class FileStorageProvider
     {
         $file_path_lc = strtolower($file_path);
 
-        if (ReadRecorder::$enabled) {
-            ReadRecorder::$file_storages[$file_path_lc] = true;
-        }
+        ReadRecorder::fileStorage($file_path_lc);
 
         return self::$storage[$file_path_lc]
             ?? throw new InvalidArgumentException('Could not get file storage for ' . $file_path);
@@ -65,9 +63,7 @@ final class FileStorageProvider
     {
         $file_path_lc = strtolower($file_path);
 
-        if (ReadRecorder::$enabled) {
-            ReadRecorder::$file_storages[$file_path_lc] = true;
-        }
+        ReadRecorder::fileStorage($file_path_lc);
 
         return self::$storage[$file_path_lc] ?? null;
     }
@@ -88,9 +84,7 @@ final class FileStorageProvider
         $original_file_path = $file_path;
         $file_path = strtolower($file_path);
 
-        if (ReadRecorder::$enabled) {
-            ReadRecorder::$file_storages[$file_path] = true;
-        }
+        ReadRecorder::fileStorage($file_path);
 
         if (isset(self::$storage[$file_path])) {
             return true;

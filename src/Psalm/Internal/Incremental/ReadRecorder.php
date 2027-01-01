@@ -29,32 +29,33 @@ final class ReadRecorder
     public static bool $enabled = false;
 
     /**
-     * The class-likes whose storage was read, or that were looked up by name
+     * The class-likes whose storage was read, or that were looked up by name, in lowercase: use classLike(), except
+     * where a call would cost too much
      *
-     * @var array<lowercase-string, true>
+     * @var array<string, true>
      */
     public static array $classlikes = [];
 
     /**
      * The files whose storage was read, by their path in lowercase
      *
-     * @var array<lowercase-string, true>
+     * @var array<string, true>
      */
-    public static array $file_storages = [];
+    private static array $file_storages = [];
 
     /**
      * The files whose contents or statements were read
      *
      * @var array<string, true>
      */
-    public static array $contents = [];
+    private static array $contents = [];
 
     /**
      * The types of storages the analysis of the file marked as checked
      *
      * @var list<Atomic|MutableUnion|Union>
      */
-    public static array $checked_types = [];
+    private static array $checked_types = [];
 
     /** @var array<string, true> */
     private static array $others = [];
@@ -71,7 +72,8 @@ final class ReadRecorder
 
     /**
      * @return list<string> the keys of what was read (see Fingerprints)
-     * @psalm-capabilities read-globals|write-globals
+     * @psalm-capabilities write-props|read-globals|write-globals
+     * @psalm-suppress InaccessibleProperty `checked` only memoises the check
      */
     public static function stop(): array
     {
@@ -105,7 +107,13 @@ final class ReadRecorder
         return $keys;
     }
 
-    /** @psalm-capabilities read-globals|write-globals */
+    /**
+     * Recording a read changes no result, so this and the methods below are typed as writing no more than references,
+     * which code of any purity may call.
+     *
+     * @psalm-capabilities write-refs
+     * @psalm-suppress ImpureStaticProperty
+     */
     private static function note(string $key): void
     {
         if (self::$enabled) {
@@ -114,9 +122,59 @@ final class ReadRecorder
     }
 
     /**
+     * The storage of the class-like, or what is known of its name
+     *
+     * @psalm-capabilities write-refs
+     * @psalm-suppress ImpureStaticProperty see note()
+     */
+    public static function classLike(string $name_lc): void
+    {
+        if (self::$enabled) {
+            self::$classlikes[$name_lc] = true;
+        }
+    }
+
+    /**
+     * @psalm-capabilities write-refs
+     * @psalm-suppress ImpureStaticProperty see note()
+     */
+    public static function fileStorage(string $file_path_lc): void
+    {
+        if (self::$enabled) {
+            self::$file_storages[$file_path_lc] = true;
+        }
+    }
+
+    /**
+     * The contents or the statements of the file
+     *
+     * @psalm-capabilities write-refs
+     * @psalm-suppress ImpureStaticProperty see note()
+     */
+    public static function contents(string $file_path): void
+    {
+        if (self::$enabled) {
+            self::$contents[$file_path] = true;
+        }
+    }
+
+    /**
+     * The type was marked as checked: the next file reading it has to read the classes in it too
+     *
+     * @psalm-capabilities write-refs
+     * @psalm-suppress ImpureStaticProperty see note()
+     */
+    public static function checkedType(Atomic|MutableUnion|Union $type): void
+    {
+        if (self::$enabled) {
+            self::$checked_types[] = $type;
+        }
+    }
+
+    /**
      * The casing of the name is checked against the declaration
      *
-     * @psalm-capabilities read-globals|write-globals
+     * @psalm-capabilities write-refs
      */
     public static function casing(string $name): void
     {
@@ -126,7 +184,7 @@ final class ReadRecorder
     /**
      * The class-likes that extend, implement or use this one
      *
-     * @psalm-capabilities read-globals|write-globals
+     * @psalm-capabilities write-refs
      */
     public static function descendants(string $class): void
     {
@@ -136,7 +194,7 @@ final class ReadRecorder
     /**
      * Whether any file declares a global constant of this name
      *
-     * @psalm-capabilities read-globals|write-globals
+     * @psalm-capabilities write-refs
      */
     public static function constantName(string $name): void
     {
@@ -146,7 +204,7 @@ final class ReadRecorder
     /**
      * What the code scanned gives the constructor of the class
      *
-     * @psalm-capabilities read-globals|write-globals
+     * @psalm-capabilities write-refs
      */
     public static function constructorCalls(string $class): void
     {
@@ -156,7 +214,7 @@ final class ReadRecorder
     /**
      * How the methods of the class start the strings they return or give (see StringStartScanner)
      *
-     * @psalm-capabilities read-globals|write-globals
+     * @psalm-capabilities write-refs
      */
     public static function stringStarts(string $class): void
     {
@@ -166,7 +224,7 @@ final class ReadRecorder
     /**
      * A function known in every file
      *
-     * @psalm-capabilities read-globals|write-globals
+     * @psalm-capabilities write-refs
      */
     public static function globalFunction(string $function_id): void
     {
@@ -176,14 +234,14 @@ final class ReadRecorder
     /**
      * A constant known in every file
      *
-     * @psalm-capabilities read-globals|write-globals
+     * @psalm-capabilities write-refs
      */
     public static function globalConstant(string $const_name): void
     {
         self::note(Fingerprints::GLOBAL_CONSTANT . CodeUseGraph::constantMemberId($const_name));
     }
 
-    /** @psalm-capabilities read-globals|write-globals */
+    /** @psalm-capabilities write-refs */
     public static function allGlobalConstants(): void
     {
         self::note(Fingerprints::ALL_GLOBAL_CONSTANTS);
@@ -192,7 +250,7 @@ final class ReadRecorder
     /**
      * The files including this one
      *
-     * @psalm-capabilities read-globals|write-globals
+     * @psalm-capabilities write-refs
      */
     public static function includers(string $file_path): void
     {
@@ -202,7 +260,7 @@ final class ReadRecorder
     /**
      * Whether something is at the path
      *
-     * @psalm-capabilities read-globals|write-globals
+     * @psalm-capabilities write-refs
      */
     public static function path(string $path): void
     {
@@ -212,7 +270,7 @@ final class ReadRecorder
     /**
      * The lower bound of a type template
      *
-     * @psalm-capabilities read-globals|write-globals
+     * @psalm-capabilities write-refs
      */
     public static function templateLowerBound(string $defining_id, string $template_name): void
     {
@@ -222,7 +280,7 @@ final class ReadRecorder
     /**
      * What the composer.json of the package the file belongs to declares
      *
-     * @psalm-capabilities read-globals|write-globals
+     * @psalm-capabilities write-refs
      */
     public static function composerPackage(string $file_path): void
     {
@@ -232,14 +290,14 @@ final class ReadRecorder
     /**
      * What every file declares: its functions, constants, class aliases and global variables
      *
-     * @psalm-capabilities read-globals|write-globals
+     * @psalm-capabilities write-refs
      */
     public static function allFiles(): void
     {
         self::note(Fingerprints::ALL_FILES);
     }
 
-    /** @psalm-capabilities read-globals|write-globals */
+    /** @psalm-capabilities write-refs */
     public static function allClassLikes(): void
     {
         self::note(Fingerprints::ALL_CLASSLIKES);

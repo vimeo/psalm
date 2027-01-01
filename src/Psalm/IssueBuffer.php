@@ -601,7 +601,7 @@ final class IssueBuffer
      * The analyses of several files may find an issue, as one of a trait they use, with other messages or traces: the
      * one of the first file is reported, whichever order they are analysed in.
      *
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
      */
     private static function isOfEarlierFile(string $emitted_key, ?string $analyzed_file): bool
     {
@@ -618,7 +618,7 @@ final class IssueBuffer
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
      */
     private static function replaceIssueData(string $file_path, IssueData $issue): void
     {
@@ -1239,7 +1239,7 @@ final class IssueBuffer
 
     /**
      * @param array<string, list<IssueData>> $issues_data
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
      */
     public static function addIssues(array $issues_data): void
     {
@@ -1934,7 +1934,7 @@ final class IssueBuffer
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
      */
     public static function alreadyEmitted(string $message): bool
     {
@@ -1942,7 +1942,7 @@ final class IssueBuffer
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
      */
     private static function isEmitted(string $message, ?string $analyzed_file): bool
     {
@@ -1993,7 +1993,7 @@ final class IssueBuffer
      * Forgets all that the analysis of a file adds
      *
      * @internal
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
      */
     public static function clearResults(): void
     {

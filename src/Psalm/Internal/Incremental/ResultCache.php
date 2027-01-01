@@ -197,6 +197,8 @@ final class ResultCache
             $reads = ReadRecorder::stop();
         }
 
+        // the serialized copy would lose the keys the data is under, and taint all of it with what any part holds
+        /** @psalm-taint-escape input */
         $data = Pool::createSerializer()->serialize($this->takeData());
 
         // the result has positions in these files, which move with their contents
@@ -370,7 +372,7 @@ final class ResultCache
 
         $file_paths = [];
 
-        foreach (array_unique($matches[0]) as $file_path) {
+        foreach (array_unique($matches[0] ?? []) as $file_path) {
             if ($this->codebase->file_storage_provider->has($file_path) || file_exists($file_path)) {
                 $file_paths[] = $file_path;
             }

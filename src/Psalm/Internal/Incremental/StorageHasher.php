@@ -16,6 +16,7 @@ use Psalm\Type\Union;
 use UnitEnum;
 use WeakMap;
 
+use function array_filter;
 use function array_values;
 use function count;
 use function hash;
@@ -29,6 +30,8 @@ use function serialize;
 use function spl_object_id;
 use function str_contains;
 use function strlen;
+
+use const ARRAY_FILTER_USE_KEY;
 
 /**
  * Hashes what the storages say, but where it is said: a declaration that only moved in its file has the same hash.
@@ -115,6 +118,7 @@ final class StorageHasher
     /** @var array<int, int>|null the objects already met, by id, when each is read once */
     private ?array $met = null;
 
+    /** @psalm-capabilities read-props */
     public function __construct()
     {
         /** @var WeakMap<object, string> */
@@ -276,17 +280,12 @@ final class StorageHasher
      */
     private static function withoutClosures(mixed $functions): array
     {
-        $named = [];
-
-        if (is_array($functions)) {
-            /** @var mixed $function */
-            foreach ($functions as $function_id => $function) {
-                if (!str_contains((string) $function_id, ':')) {
-                    $named[$function_id] = $function;
-                }
-            }
-        }
-
-        return $named;
+        return is_array($functions)
+            ? array_filter(
+                $functions,
+                static fn(int|string $function_id): bool => !str_contains((string) $function_id, ':'),
+                ARRAY_FILTER_USE_KEY,
+            )
+            : [];
     }
 }

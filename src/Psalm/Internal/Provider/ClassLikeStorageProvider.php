@@ -41,6 +41,7 @@ final class ClassLikeStorageProvider
 
     /**
      * @psalm-mutation-free
+     * @psalm-suppress ImpureStaticProperty Used only for caching, and to record the read (see ReadRecorder::note())
      * @throws InvalidArgumentException when class does not exist
      */
     public function get(string $fq_classlike_name): ClassLikeStorage
@@ -51,13 +52,13 @@ final class ClassLikeStorageProvider
             ReadRecorder::$classlikes[$fq_classlike_name_lc] = true;
         }
 
-        /** @psalm-suppress ImpureStaticProperty Used only for caching */
         return self::$storage[$fq_classlike_name_lc]
             ?? throw new InvalidArgumentException('Could not get class storage for ' . $fq_classlike_name);
     }
 
     /**
      * @psalm-mutation-free
+     * @psalm-suppress ImpureStaticProperty Used only for caching, and to record the read (see ReadRecorder::note())
      */
     public function has(string $fq_classlike_name): bool
     {
@@ -67,7 +68,6 @@ final class ClassLikeStorageProvider
             ReadRecorder::$classlikes[$fq_classlike_name_lc] = true;
         }
 
-        /** @psalm-suppress ImpureStaticProperty Used only for caching */
         return isset(self::$storage[$fq_classlike_name_lc]);
     }
 

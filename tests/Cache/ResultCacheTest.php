@@ -41,6 +41,8 @@ use const DIRECTORY_SEPARATOR;
  */
 final class ResultCacheTest extends TestCase
 {
+    private static string $temporary_directory;
+
     private string $cache_directory;
 
     private string $base_dir = __DIR__ . DIRECTORY_SEPARATOR . 'test_base_dir';
@@ -53,6 +55,20 @@ final class ResultCacheTest extends TestCase
         // hack to isolate Psalm from PHPUnit cli arguments
         global $argv;
         $argv = [];
+
+        self::$temporary_directory = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'psalm-results-' . uniqid('', true);
+    }
+
+    #[Override]
+    public static function tearDownAfterClass(): void
+    {
+        RuntimeCaches::clearAll();
+        // the caches of the last run lock their directories as long as they exist
+        new ProjectAnalyzer(new TestConfig(), new Providers(new FakeFileProvider()));
+        gc_collect_cycles();
+        Config::removeCacheDirectory(self::$temporary_directory);
+
+        parent::tearDownAfterClass();
     }
 
     #[Override]
@@ -60,17 +76,13 @@ final class ResultCacheTest extends TestCase
     {
         parent::setUp();
 
-        $this->cache_directory = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'psalm-results-' . uniqid('', true);
+        $this->cache_directory = self::$temporary_directory . DIRECTORY_SEPARATOR . uniqid('', true);
     }
 
     #[Override]
     public function tearDown(): void
     {
         RuntimeCaches::clearAll();
-        // the caches of the last run lock their directories as long as they exist
-        $this->project_analyzer = new ProjectAnalyzer(new TestConfig(), new Providers(new FakeFileProvider()));
-        gc_collect_cycles();
-        Config::removeCacheDirectory($this->cache_directory);
 
         parent::tearDown();
     }
@@ -148,6 +160,12 @@ final class ResultCacheTest extends TestCase
             ['A.php' => '<?php class A {}', 'B.php' => '<?php new A();', 'C.php' => $unrelated],
             ['A.php' => null],
             ['B.php'],
+        ];
+
+        yield 'missingFunctionAdded' => [
+            ['B.php' => '<?php require_once __DIR__ . "/A.php"; echo f();', 'C.php' => $unrelated],
+            ['A.php' => '<?php function f(): string { return ""; }'],
+            ['A.php', 'B.php'],
         ];
 
         yield 'signatureOfAnIncludedFunction' => [
@@ -314,7 +332,7 @@ final class ResultCacheTest extends TestCase
         $config = $this->loadConfig('');
         $hash = (new StorageHasher())->hashGraph($config);
         $file_path = $config->base_dir . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php';
-        $config->isInProjectDirs($file_path);
+        self::assertTrue($config->isInProjectDirs($file_path));
         $config->getLowestComposerPhpVersionIdOf($file_path);
 
         self::assertSame($hash, (new StorageHasher())->hashGraph($config));
@@ -323,7 +341,7 @@ final class ResultCacheTest extends TestCase
 
     public function testChangeOfTheComposerJsonOfAPackage(): void
     {
-        $this->base_dir = $this->cache_directory . '-project';
+        $this->base_dir = self::$temporary_directory . DIRECTORY_SEPARATOR . 'project';
         $package_dir = $this->base_dir . DIRECTORY_SEPARATOR . 'src';
         mkdir($package_dir, 0777, true);
         file_put_contents($this->base_dir . DIRECTORY_SEPARATOR . 'composer.json', '{"require": {"php": "^8.3"}}');
@@ -333,22 +351,18 @@ final class ResultCacheTest extends TestCase
             'B.php' => '<?php function b(): int { return "a"; }',
         ];
 
-        try {
-            file_put_contents($composer_json, '{"require": {"ext-mbstring": "*"}}');
-            [$analyzed_files, $first] = $this->runPsalm($files, '', true);
-            self::assertSame(['A.php', 'B.php'], $analyzed_files);
-            [$analyzed_files] = $this->runPsalm($files, '', true);
-            self::assertSame([], $analyzed_files);
+        file_put_contents($composer_json, '{"require": {"ext-mbstring": "*"}}');
+        [$analyzed_files, $first] = $this->runPsalm($files, '', true);
+        self::assertSame(['A.php', 'B.php'], $analyzed_files);
+        [$analyzed_files] = $this->runPsalm($files, '', true);
+        self::assertSame([], $analyzed_files);
 
-            file_put_contents($composer_json, '{"require": {}}');
-            [, $expected] = $this->runPsalm($files, '', false);
-            [$analyzed_files, $issues] = $this->runPsalm($files, '', true);
-            self::assertSame($expected, $issues);
-            self::assertSame(['A.php'], $analyzed_files);
-            self::assertNotSame($first, $issues);
-        } finally {
-            Config::removeCacheDirectory($this->base_dir);
-        }
+        file_put_contents($composer_json, '{"require": {}}');
+        [, $expected] = $this->runPsalm($files, '', false);
+        [$analyzed_files, $issues] = $this->runPsalm($files, '', true);
+        self::assertSame($expected, $issues);
+        self::assertSame(['A.php'], $analyzed_files);
+        self::assertNotSame($first, $issues);
     }
 
     private function loadConfig(string $attributes): Config
