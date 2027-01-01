@@ -438,7 +438,7 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
         );
 
         // the int that the key read may be is not one the array holds beside its strings
-        return ($read_key_type->from_array_key || ($cast_strings && $read_key_type !== $key_type))
+        return ($read_key_type->from_array_key || $read_key_type !== $key_type)
             && $narrowed_type->hasInt()
             ? $key_type
             : $narrowed_type;

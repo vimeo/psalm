@@ -491,6 +491,32 @@ function printNames(array $scores): void {
 }
 ```
 
+An int offset may then be read, and a list is still no array with string keys. A template bound to the keys (`@return list<TKey>`) takes them as `string`:
+
+```php
+<?php
+/**
+ * @template TKey of array-key
+ * @param array<TKey, mixed> $a
+ * @return list<TKey>
+ */
+function keys(array $a): array { return array_keys($a); }
+
+/** @param array<string, int> $scores */
+function printNames(array $scores): void {}
+
+/**
+ * @param array<string, int> $scores
+ * @param list<int> $list
+ */
+function check(array $scores, array $list): void {
+    $fifth = $scores[5] ?? 0; // no issue
+    printNames($list); // InvalidArgument
+    $keys = array_keys($scores); // list<int|non-decimal-int-string>
+    $templated = keys($scores); // list<string>
+}
+```
+
 #### ensureStringOffsetsExist
 ```xml
 <psalm

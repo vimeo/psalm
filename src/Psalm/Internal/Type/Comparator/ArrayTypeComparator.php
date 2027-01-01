@@ -427,8 +427,9 @@ final class ArrayTypeComparator
                 continue;
             }
 
-            // a string key is held as an int when it is a decimal int string
-            if ($i === 0) {
+            // a string key is held as an int when it is a decimal int string: a key read from such an array, with a
+            // string part beside its int, may be given for it, but a key that is only an int may not
+            if ($i === 0 && $input_param->hasString()) {
                 $container_param = ArrayAnalyzer::getHeldKeyType($codebase, $container_param);
             }
 

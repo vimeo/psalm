@@ -1952,12 +1952,7 @@ final class ForeachAnalyzer
                 // an iterable may be an array, which casts its keys, or a Traversable, which yields them as they are
                 $key_type = Type::combineUnionTypes(
                     $key_type,
-                    $codebase->config->report_unsafe_array_string_key_casting
-                        ? Type::combineUnionTypes(
-                            $intersection_key_type,
-                            ArrayAnalyzer::getReadKeyType($intersection_key_type, true),
-                        )
-                        : ArrayAnalyzer::getReadKeyType($intersection_key_type),
+                    ArrayAnalyzer::getReadKeyType(ArrayAnalyzer::getHeldKeyType($codebase, $intersection_key_type)),
                 );
 
                 ArrayFetchAnalyzer::taintArrayFetch(

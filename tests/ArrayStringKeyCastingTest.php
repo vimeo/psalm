@@ -10,6 +10,8 @@ use Psalm\Context;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use const DIRECTORY_SEPARATOR;
+
 final class ArrayStringKeyCastingTest extends TestCase
 {
     use ValidCodeAnalysisTestTrait;
@@ -170,6 +172,22 @@ final class ArrayStringKeyCastingTest extends TestCase
                     }
                     PHP,
             ],
+            'intOffsetOfAnArrayWithStringKeysIsReadWithoutAnInvalidArrayOffset' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, int> $scores */
+                    function score(array $scores, int|string $key): int {
+                        $fifth = $scores[5] ?? 0;
+                        if (is_int($key)) {
+                            return $fifth + ($scores[$key] ?? 0);
+                        }
+                        return $fifth;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'keyReadFromAnArrayWithStringKeysIsAKeyOfIt' => [
                 'code' => <<<'PHP'
                     <?php
@@ -287,6 +305,42 @@ final class ArrayStringKeyCastingTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'PossiblyInvalidArgument',
+            ],
+            'listGivenForAnArrayWithStringKeys' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, int> $scores */
+                    function printNames(array $scores): void {}
+
+                    /** @param list<int> $list */
+                    function f(array $list): void {
+                        printNames($list);
+                    }
+                    PHP,
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:16',
+            ],
+            'arrayWithADecimalIntStringKeyGivenForAnArrayWithStringKeys' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, int> $scores */
+                    function printNames(array $scores): void {}
+
+                    printNames(['12' => 1]);
+                    PHP,
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:12',
+            ],
+            'listReturnedAsAnArrayWithStringKeys' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param list<int> $list
+                     * @return array<string, int>
+                     */
+                    function f(array $list): array {
+                        return $list;
+                    }
+                    PHP,
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:12',
             ],
             'keysOfAnArrayWithStringKeysReturnedAsStrings' => [
                 'code' => <<<'PHP'
