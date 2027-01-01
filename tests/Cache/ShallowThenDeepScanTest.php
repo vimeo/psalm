@@ -299,6 +299,11 @@ final class ShallowThenDeepScanTest extends TestCase
             '<?php define("PSALM_TEST_ARCH", php_uname("m"));',
             '<?php function psalm_test_arch(): string { return PSALM_TEST_ARCH; }',
         ];
+        yield 'function' => [
+            'public function boot(): void { function psalm_test_helper(int $i): string { return (string) $i; } }',
+            '<?php',
+            '<?php echo psalm_test_helper(1);',
+        ];
         yield 'class' => [
             'public function get(mixed $value): bool { return $value instanceof ArrayObject; }',
             '<?php class ArrayObject { public function own(): int { return 1; } }',

@@ -345,9 +345,6 @@ final class FileScannerTest extends TestCase
         $file_storage->referenced_classlikes = [
             'globalclass' => 'GlobalClass',
         ];
-        $file_storage->references_of_bodies = [
-            'globalclass' => true,
-        ];
         $file_storage->global_variables = [
             'global' => true,
         ];

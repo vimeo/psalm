@@ -58,15 +58,6 @@ final class FileStorage
     public array $required_interfaces = [];
 
     /**
-     * The keys of $referenced_classlikes, $required_classes, $required_interfaces and $required_file_paths that only
-     * the code of functions and methods gives: a scan that skips their bodies doesn't queue them
-     *
-     * @internal
-     * @var array<lowercase-string, true>
-     */
-    public array $references_of_bodies = [];
-
-    /**
      * The classes whose constants and imported type aliases the declarations of the file use (class constants, enum
      * case values, parameter defaults, `@psalm-import-type`): a change to one of them changes those declarations where
      * they are read, so the file depends on it as on a parent
@@ -99,14 +90,6 @@ final class FileStorage
      * @var array<string, Union>
      */
     public array $registered_constants = [];
-
-    /**
-     * Whether a define() in a function or a method of the file adds to $constants, as hoistConstants makes it do: a
-     * scan that skips their bodies gives other constants
-     *
-     * @internal
-     */
-    public bool $has_function_like_constants = false;
 
     /**
      * The constants declared here with @deprecated or #[\Deprecated]

@@ -50,13 +50,9 @@ use SplObjectStorage;
 use UnexpectedValueException;
 
 use function array_any;
-use function array_diff_key;
-use function array_fill_keys;
 use function array_filter;
 use function array_intersect_key;
 use function array_key_last;
-use function array_keys;
-use function array_merge;
 use function array_pop;
 use function array_search;
 use function array_slice;
@@ -80,12 +76,6 @@ use function trim;
 
 /**
  * @internal
- * @psalm-type FileReferences = array{
- *     array<lowercase-string, string>,
- *     array<lowercase-string, string>,
- *     array<lowercase-string, string>,
- *     array<lowercase-string, string>,
- * }
  */
 final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements FileSource
 {
@@ -220,18 +210,6 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     private array $callables_of_variables = [];
 
     /**
-     * The outermost function-like whose body is being scanned, with the references the file had before it
-     *
-     * @var ?array{PhpParser\Node\FunctionLike, FileReferences}
-     */
-    private ?array $outermost_body = null;
-
-    /**
-     * @var FileReferences
-     */
-    private array $references_of_bodies = [[], [], [], []];
-
-    /**
      * $conditional_depth where each function-like being scanned starts, by its depth
      *
      * @var array<int, int>
@@ -355,10 +333,6 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
             if (!$this->scan_deep) {
                 return self::DONT_TRAVERSE_CHILDREN;
-            }
-
-            if ($this->outermost_body === null) {
-                $this->outermost_body = [$node, $this->exchangeReferences([[], [], [], []])];
             }
         } elseif (($closure = self::getDirectClosure($node)) !== null) {
             // the closure is scanned when it is reached: the target of an assignment belongs to the enclosing
@@ -1452,15 +1426,6 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
                 $this->leaveClassLike($node);
             }
         } elseif ($node instanceof PhpParser\Node\FunctionLike) {
-            if ($this->outermost_body !== null && $this->outermost_body[0] === $node) {
-                $references = $this->exchangeReferences($this->outermost_body[1]);
-                $this->outermost_body = null;
-
-                foreach ($references as $i => $of_body) {
-                    $this->references_of_bodies[$i] += $of_body;
-                }
-            }
-
             if (!$this->isSkippedDeclaration($node)) {
                 $this->leaveFunctionLike($node);
             }
@@ -1729,40 +1694,6 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     {
         $this->file_storage->type_aliases = $this->type_aliases;
 
-        $references = $this->exchangeReferences([[], [], [], []]);
-        $this->file_storage->references_of_bodies = array_fill_keys(
-            array_keys(array_diff_key(array_merge(...$this->references_of_bodies), ...$references)),
-            true,
-        );
-
-        foreach ($this->references_of_bodies as $i => $of_bodies) {
-            $references[$i] += $of_bodies;
-        }
-
-        $this->exchangeReferences($references);
-
         return null;
-    }
-
-    /**
-     * @param FileReferences $references
-     * @return FileReferences those the file had
-     */
-    private function exchangeReferences(array $references): array
-    {
-        $previous_references = [
-            $this->file_storage->referenced_classlikes,
-            $this->file_storage->required_classes,
-            $this->file_storage->required_interfaces,
-            $this->file_storage->required_file_paths,
-        ];
-        [
-            $this->file_storage->referenced_classlikes,
-            $this->file_storage->required_classes,
-            $this->file_storage->required_interfaces,
-            $this->file_storage->required_file_paths,
-        ] = $references;
-
-        return $previous_references;
     }
 }
