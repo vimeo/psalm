@@ -48,7 +48,9 @@ use function defined;
 use function explode;
 use function implode;
 use function in_array;
+use function is_numeric;
 use function is_string;
+use function ltrim;
 use function preg_match;
 use function str_contains;
 use function str_starts_with;
@@ -992,14 +994,14 @@ final class ExpressionScanner
                 $statement_doc_comment,
             );
         } elseif ($function_id === 'array_map') {
-            self::queueClassOfCallback($codebase, $file_scanner, $args[0]->value ?? null);
+            self::queueClassOfCallback($codebase, $file_storage, $file_scanner, $args[0]->value ?? null);
         } elseif (in_array($function_id, ArgumentsAnalyzer::ARRAY_FILTERLIKE, true)) {
-            self::queueClassOfCallback($codebase, $file_scanner, $args[1]->value ?? null);
+            self::queueClassOfCallback($codebase, $file_storage, $file_scanner, $args[1]->value ?? null);
         } elseif ($function_id === 'is_a' || $function_id === 'is_subclass_of') {
             $class = $args[1]->value ?? null;
 
             if ($class instanceof PhpParser\Node\Scalar\String_) {
-                $codebase->scanner->queueClassLikeForScanning($class->value);
+                self::queueClassNamedByString($codebase, $file_storage, $class->value);
             }
         } elseif ($function_id === 'class_alias') {
             $class_name = isset($args[0]) ? AssertionFinder::getLiteralClassName($args[0]->value) : null;
@@ -1121,6 +1123,7 @@ final class ExpressionScanner
      */
     private static function queueClassOfCallback(
         Codebase $codebase,
+        FileStorage $file_storage,
         FileScanner $file_scanner,
         ?PhpParser\Node\Expr $callback,
     ): void {
@@ -1137,9 +1140,25 @@ final class ExpressionScanner
             if ($method_name !== null
                 && !in_array(strtolower($fq_class_name), ['self', 'parent', 'static'], true)
             ) {
-                $codebase->scanner->queueClassLikeForScanning($fq_class_name);
+                self::queueClassNamedByString($codebase, $file_storage, $fq_class_name);
             }
         }
+    }
+
+    private static function queueClassNamedByString(
+        Codebase $codebase,
+        FileStorage $file_storage,
+        string $fq_class_name,
+    ): void {
+        $fq_class_name = ltrim($fq_class_name, '\\');
+
+        // no class has such a name, and the array key would be an int: is_a($value, '123')
+        if ($fq_class_name === '' || is_numeric($fq_class_name)) {
+            return;
+        }
+
+        $codebase->scanner->queueClassLikeForScanning($fq_class_name);
+        $file_storage->referenced_classlikes[strtolower($fq_class_name)] = $fq_class_name;
     }
 
     public static function visitInclude(
@@ -1159,10 +1178,14 @@ final class ExpressionScanner
         foreach (self::getIncludablePathExprs($stmt->expr) as $path_expr) {
             $path_to_file = IncludeAnalyzer::getIncludedFilePath($path_expr, null, $file_storage->file_path, $config);
 
-            if ($path_to_file === null
-                || $file_storage->file_path === $path_to_file
-                || !$codebase->fileExists($path_to_file)
-            ) {
+            if ($path_to_file === null || $file_storage->file_path === $path_to_file) {
+                continue;
+            }
+
+            if (!$codebase->fileExists($path_to_file)) {
+                // the include has to be found once the file is there
+                $codebase->scanner->doNotCacheCurrentFile();
+
                 continue;
             }
 

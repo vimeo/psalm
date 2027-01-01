@@ -71,6 +71,7 @@ final class BreakAnalyzer
                     $statements_analyzer,
                     $context,
                     $target_scope->loop_parent_context->finally_scope,
+                    $target_scope,
                 );
             }
         }
@@ -83,13 +84,22 @@ final class BreakAnalyzer
      * way, but the code after the target may throw, where the variables the try defines are not all known
      *
      * @param ?FinallyScope $finally_scope_of_target the finally the loop or switch the jump targets is in
+     * @param ?LoopScope $target_loop the loop the jump lands in, which gets what the finally assigns (a switch case
+     *     gets it through FinallyScope::$case_scopes)
+     * @param bool $continues whether the jump goes on to the next iteration of $target_loop
      */
     public static function addVarsToFinally(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         ?FinallyScope $finally_scope_of_target,
+        ?LoopScope $target_loop = null,
+        bool $continues = false,
     ): void {
         $finally_scope = $context->finally_scope;
+
+        if ($target_loop !== null && $finally_scope !== null && $finally_scope !== $finally_scope_of_target) {
+            $finally_scope->jump_targets[] = [$target_loop, $continues];
+        }
 
         $finally_scope?->addVarsAtExit(
             $finally_scope === $finally_scope_of_target

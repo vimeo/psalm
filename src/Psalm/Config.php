@@ -2960,7 +2960,11 @@ final class Config
         }
     }
 
-    private function loadPlugin(?ProjectAnalyzer $projectAnalyzer, string $pluginClassName): PluginInterface
+    /**
+     * @internal
+     * @throws ConfigException
+     */
+    public function loadPlugin(?ProjectAnalyzer $projectAnalyzer, string $pluginClassName): PluginInterface
     {
         if (isset($this->plugins[$pluginClassName])) {
             return $this->plugins[$pluginClassName];
@@ -3129,6 +3133,21 @@ final class Config
         }
 
         return true;
+    }
+
+    /**
+     * Whether finding the issues of the type is useless: the config suppresses them everywhere, and no plugin is told
+     * about them (BeforeAddIssueEvent)
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function isIssueDisabled(string $issue_type): bool
+    {
+        return isset($this->issue_handlers[$issue_type])
+            && $this->issue_handlers[$issue_type]->suppressesEverywhere()
+            && $this->isSuppressible($issue_type)
+            && !$this->eventDispatcher->hasBeforeAddIssueHandlers();
     }
 
     /**
@@ -4200,6 +4219,7 @@ final class Config
             $codebase->analysis_php_version_id,
             $codebase->diff_methods || $codebase->diff_run || $codebase->language_server,
             is_stub_file: true,
+            is_user_stub: true,
         );
         // as when the stub is scanned, an invalid import doesn't stop it
         $stmts = (new NodeTraverser(new NameResolver(new Collecting())))->traverse($stmts);
@@ -4300,14 +4320,26 @@ final class Config
     }
 
     /**
-     * Reports again the docblock issues of the stubs the config and the plugins add, which a scan of changed files
-     * doesn't visit
+     * Reports again the docblock issues and parse errors of the stubs the config and the plugins add, which a scan
+     * of changed files doesn't visit
      *
      * @internal
      */
-    public function reportUserStubDocblockIssues(Codebase $codebase): void
+    public function reportUserStubIssues(Codebase $codebase): void
     {
-        self::reportStubDocblockIssues($codebase, array_keys($this->user_stub_paths));
+        $file_paths = array_keys($this->user_stub_paths);
+
+        self::reportStubDocblockIssues($codebase, $file_paths);
+
+        foreach ($file_paths as $file_path) {
+            // a plugin may add a stub that doesn't exist, which the scan skips
+            if ($codebase->file_provider->fileExists($file_path)
+                && !$codebase->file_provider->isDirectory($file_path)
+            ) {
+                // docblock issues are stored, but parse errors are only reported while the statements are read
+                $codebase->getStatementsForFile($file_path);
+            }
+        }
     }
 
     /**
