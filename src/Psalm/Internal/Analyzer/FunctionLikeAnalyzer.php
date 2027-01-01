@@ -1321,21 +1321,23 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             }
         }
 
-        $event = new AfterFunctionLikeAnalysisEvent(
-            $this->function,
-            $storage,
-            $this,
-            $codebase,
-            [],
-            $type_provider,
-            $context,
-        );
+        if ($codebase->config->eventDispatcher->after_functionlike_checks !== []) {
+            $event = new AfterFunctionLikeAnalysisEvent(
+                $this->function,
+                $storage,
+                $this,
+                $codebase,
+                [],
+                $type_provider,
+                $context,
+            );
 
-        $stopped = $codebase->config->eventDispatcher->dispatchAfterFunctionLikeAnalysis($event) === false;
-        FileManipulationBuffer::add($this->getFilePath(), $event->getFileReplacements());
+            $stopped = $codebase->config->eventDispatcher->dispatchAfterFunctionLikeAnalysis($event) === false;
+            FileManipulationBuffer::add($this->getFilePath(), $event->getFileReplacements());
 
-        if ($stopped) {
-            return false;
+            if ($stopped) {
+                return false;
+            }
         }
 
         $t = $storage instanceof MethodStorage

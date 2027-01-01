@@ -35,7 +35,6 @@ use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\NonStaticSelfCall;
 use Psalm\Issue\ParentNotFound;
 use Psalm\IssueBuffer;
-use Psalm\Plugin\EventHandler\Event\AddRemoveCallTaintsEvent;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
@@ -988,9 +987,8 @@ final class StaticCallAnalyzer extends CallAnalyzer
 
         $call_added_taints = 0;
         if ($taint_flow_graph) {
-            $call_event = new AddRemoveCallTaintsEvent($codebase, $cased_method_id, null, null, $node_location);
             [$call_added_taints, $call_removed_taints] = $codebase->config->eventDispatcher
-                ->dispatchAddRemoveCallTaints($call_event);
+                ->getCallTaints($codebase, $cased_method_id, null, null, $node_location);
             $added_taints |= $call_added_taints;
             $removed_taints |= $call_removed_taints;
         }
