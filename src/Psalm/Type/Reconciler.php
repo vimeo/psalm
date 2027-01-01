@@ -158,6 +158,7 @@ use function strpos;
 use function strrpos;
 use function strtolower;
 use function substr;
+use function substr_count;
 
 /**
  * @api
@@ -450,16 +451,19 @@ class Reconciler
             // an offset of what may be an ArrayAccess, on the way to an offset an assertion is about, holds what
             // offsetGet() returns: something that offset can be read from, which the assertion narrows. Of a mixed
             // variable, every offset is a mixed access
+            $root_type = $existing_types[explode('[', $key, 2)[0]] ?? null;
             $is_offset_of_object_on_the_way = $result_type === null
                 && $has_object_array_access
-                && !$did_type_exist
                 && $object_offset_type !== null
                 && !self::dependsOnTheOffset($object_offset_type)
                 && self::isOnTheWayToAnAssertedOffset($key, $new_types)
-                && !self::mayBeMixed($codebase, $existing_types[explode('[', $key, 2)[0]] ?? null);
+                && !self::mayBeMixed($codebase, $root_type);
 
             if ($is_offset_of_object_on_the_way) {
-                $result_type = $object_offset_type;
+                // the offset also holds what the arrays the value may be give
+                $result_type = self::arraysMayHoldMixed($root_type, substr_count($key, '['))
+                    ? Type::getMixed()
+                    : $object_offset_type;
             }
 
             // an offset already in scope (narrowed by an earlier condition) is set where its arrays always have it
@@ -1582,6 +1586,37 @@ class Reconciler
                     && ($storage = $codebase->classlike_storage_provider->get($atomic->value))->is_interface
                     && !$storage->user_defined,
             );
+    }
+
+    /**
+     * Whether an array the value may be, or one such an array holds down to the depth of an offset, holds mixed: that
+     * offset may then hold anything, not only what offsetGet() returns
+     *
+     * @psalm-pure
+     */
+    private static function arraysMayHoldMixed(?Union $type, int $depth): bool
+    {
+        if ($type === null || $depth === 0) {
+            return false;
+        }
+
+        foreach ($type->getAtomicTypes() as $atomic) {
+            $values = match (true) {
+                $atomic instanceof TKeyedArray => [...array_values($atomic->properties), ...($atomic->fallback_params
+                    ? [$atomic->fallback_params[1]]
+                    : [])],
+                $atomic instanceof TArray => [$atomic->type_params[1]],
+                default => [],
+            };
+
+            foreach ($values as $value) {
+                if ($value->hasMixed() || self::arraysMayHoldMixed($value, $depth - 1)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**

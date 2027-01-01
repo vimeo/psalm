@@ -4211,6 +4211,18 @@ final class IssetTest extends TestCase
                         return (string) $d["a"]["b"];
                     }',
             ],
+            'nestedOffsetOfAnArrayHoldingMixedOrAnArrayAccessIsNotNarrowedToTheObject' => [
+                'code' => '<?php
+                    /** @param array<string, mixed>|ArrayAccess<string, array<string, int>> $d */
+                    function foo(array|ArrayAccess $d): void {
+                        if (isset($d["a"]["b"]) && is_string($d["a"]["b"])) {
+                            echo "the array may hold a string";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'nestedOffsetOfATypedArrayAccessCheckedByIssetIsRead' => [
                 'code' => '<?php
                     /** @param ArrayAccess<string, array<string, mixed>> $d */
@@ -7438,6 +7450,19 @@ final class IssetTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'nestedOffsetOfAnArrayHoldingMixedOrAnArrayAccessMayBeMixed' => [
+                'code' => '<?php
+                    /** @param array<string, mixed>|ArrayAccess<string, array<string, int>> $d */
+                    function bar(array|ArrayAccess $d): int {
+                        if (isset($d["a"]["b"])) {
+                            return $d["a"]["b"];
+                        }
+                        return 0;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'comparisonOfACoalesceWithTheDefaultDoesNotSayTheOffsetIsSet' => [
                 'code' => '<?php
                     /** @param array{pass?: string} $parts */
