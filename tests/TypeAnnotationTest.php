@@ -3514,6 +3514,299 @@ final class TypeAnnotationTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['UndefinedDocblockClass'],
             ],
+            'typeOfAnImportThatFailsIsNotKnown' => [
+                'code' => '<?php
+                    final class Prices {}
+
+                    /**
+                     * @psalm-import-type Price from Prices
+                     * @psalm-import-type Tax from Taxes
+                     */
+                    final class Product {
+                        /** @var Price */
+                        public array $price = [];
+
+                        /**
+                         * @param Price $price
+                         * @param Tax $tax
+                         * @param list<Tax> $taxes
+                         * @return Price
+                         */
+                        public function f(array $price, array $tax, array $taxes): array {
+                            echo count($tax), $price["amount"];
+
+                            foreach ($taxes as $other_tax) {
+                                echo $other_tax["rate"];
+                            }
+
+                            $this->price = ["amount" => 1];
+                            $this->f([], ["rate" => 1], [[]]);
+
+                            return [];
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [
+                    'InvalidTypeImport',
+                    'UndefinedDocblockClass',
+                    'MixedArgument',
+                    'MixedArrayAccess',
+                    'MixedAssignment',
+                ],
+            ],
+            'keyOfAndValueOfAnImportThatFailsAreNotKnown' => [
+                'code' => '<?php
+                    final class Prices {}
+
+                    /** @psalm-import-type Price from Prices */
+                    final class Product {
+                        /**
+                         * @param key-of<Price> $key
+                         * @param value-of<Price> $value
+                         */
+                        public function f(string $key, int $value): string {
+                            echo $value;
+
+                            return $key;
+                        }
+                    }
+
+                    $key = (new Product)->f("amount", 1);',
+                'assertions' => [],
+                'ignored_issues' => [
+                    'InvalidTypeImport',
+                    'MixedArgument',
+                    'MixedAssignment',
+                    'MixedReturnStatement',
+                ],
+            ],
+            'keysOfAnImportThatFailsInAnotherAlias' => [
+                'code' => '<?php
+                    final class Prices {}
+
+                    /**
+                     * @psalm-import-type Price from Prices
+                     * @psalm-type Wrapped = Price
+                     * @psalm-type Maybe = Price|array{amount: int}
+                     * @psalm-type Same<T> = T
+                     * @psalm-type Bound<T of Price> = T
+                     */
+                    final class Product {}
+
+                    /** @template T */
+                    interface Box {}
+
+                    /**
+                     * @psalm-import-type Price from Prices
+                     * @implements Box<key-of<Price>>
+                     */
+                    final class PriceBox implements Box {}
+
+                    /**
+                     * @psalm-import-type Wrapped from Product
+                     * @psalm-import-type Maybe from Product
+                     * @implements Box<key-of<Wrapped>>
+                     */
+                    final class WrappedBox implements Box {
+                        /** @return key-of<Maybe> */
+                        public function key(): string {
+                            return "amount";
+                        }
+                    }
+
+                    /**
+                     * @psalm-import-type Price from Prices
+                     * @psalm-import-type Same from Product
+                     * @implements Box<key-of<Same<Price>>>
+                     */
+                    final class SameBox implements Box {}
+
+                    /**
+                     * @psalm-import-type Bound from Product
+                     * @implements Box<key-of<Bound>>
+                     */
+                    final class BoundBox implements Box {}',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidTypeImport'],
+            ],
+            'typeOfAnImportThatFailsThroughOtherImportsIsNotKnown' => [
+                'code' => '<?php
+                    final class Prices {}
+
+                    /** @psalm-import-type Price from Prices */
+                    final class Importing {}
+
+                    /** @psalm-import-type Price from Second */
+                    final class First {}
+
+                    /** @psalm-import-type Price from First */
+                    final class Second {}
+
+                    /**
+                     * @psalm-type Price = array{amount: int}
+                     * @psalm-import-type Price from self as Line
+                     */
+                    final class Itself {
+                        /** @param Line $line */
+                        public function f(array $line): void {
+                            $this->f([]);
+                        }
+                    }
+
+                    /** @template T */
+                    interface Box {}
+
+                    /**
+                     * @psalm-import-type Price from Importing
+                     * @implements Box<key-of<Price>>
+                     */
+                    final class PriceBox implements Box {
+                        /**
+                         * @param Price $price
+                         * @param key-of<Price> $key
+                         */
+                        public function f(array $price, string $key): void {
+                            $this->f([], "amount");
+                        }
+                    }
+
+                    /**
+                     * @psalm-import-type Price from First
+                     * @implements Box<key-of<Price>>
+                     */
+                    final class CycleBox implements Box {
+                        /**
+                         * @param Price $price
+                         * @param key-of<Price> $key
+                         */
+                        public function f(array $price, string $key): void {
+                            $this->f([], "amount");
+                        }
+
+                        /** @psalm-assert !Price $value */
+                        public function isNot(mixed $value): void {
+                            if (is_array($value)) {
+                                throw new Exception();
+                            }
+                        }
+
+                        public function g(int|array $value): int {
+                            $this->isNot($value);
+
+                            return is_int($value) ? $value : 0;
+                        }
+                    }
+
+                    /**
+                     * @psalm-import-type Line from Itself
+                     * @implements Box<key-of<Line>>
+                     */
+                    final class LineBox implements Box {}',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidTypeImport', 'UndefinedDocblockClass'],
+                'php_version' => '8.0',
+            ],
+            'assertionsOfAnImportThatFailsSayNothing' => [
+                'code' => '<?php
+                    final class Prices {}
+
+                    /** @psalm-import-type Price from Prices */
+                    final class Checks {
+                        /** @psalm-assert !Price $value */
+                        public function isNot(mixed $value): void {
+                            if (is_array($value)) {
+                                throw new Exception();
+                            }
+                        }
+
+                        /** @psalm-assert !value-of<Price> $value */
+                        public function isNoAmount(mixed $value): void {
+                            if (is_array($value)) {
+                                throw new Exception();
+                            }
+                        }
+
+                        /**
+                         * @template T of Price
+                         * @param list<T> $prices
+                         * @psalm-assert !T $value
+                         */
+                        public function isNoneOf(mixed $value, array $prices): void {
+                            if (in_array($value, $prices, true)) {
+                                throw new Exception();
+                            }
+                        }
+
+                        /** @psalm-assert-if-true Price["amount"] $value */
+                        public function isTheAmount(mixed $value): bool {
+                            return is_array($value);
+                        }
+
+                        /** @psalm-assert-if-true Price $value */
+                        public function is(mixed $value): bool {
+                            return is_array($value);
+                        }
+
+                        /** @psalm-assert-if-true value-of<Price> $value */
+                        public function isAmount(mixed $value): bool {
+                            return is_array($value);
+                        }
+
+                        /** @psalm-assert-if-true Price|int $value */
+                        public function isPriceOrInt(mixed $value): bool {
+                            return is_array($value) || is_int($value);
+                        }
+                    }
+
+                    function f(Checks $checks, int|array $value): int {
+                        $checks->isNot($value);
+                        $checks->isNoAmount($value);
+                        $checks->isNoneOf($value, []);
+
+                        return is_int($value) ? $value : 0;
+                    }
+
+                    function g(Checks $checks, int|string $value): string {
+                        if (!$checks->is($value) || !$checks->isAmount($value)) {
+                            return (string) $value;
+                        }
+
+                        return "price";
+                    }
+
+                    function i(Checks $checks, int|string $value): int {
+                        return $checks->isTheAmount($value) ? 0 : strlen((string) $value);
+                    }
+
+                    function h(Checks $checks, int|string $value): int {
+                        if ($checks->is($value)) {
+                            return 0;
+                        }
+
+                        if ($checks->isPriceOrInt($value)) {
+                            return is_string($value) ? 1 : $value;
+                        }
+
+                        return strlen($value);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidTypeImport'],
+                'php_version' => '8.0',
+            ],
+            'inheritorsOfAnImportThatFailsAreNotKnown' => [
+                'code' => '<?php
+                    final class Prices {}
+
+                    /**
+                     * @psalm-import-type Shapes from Prices
+                     * @psalm-inheritors Shapes
+                     */
+                    interface Shape {}
+
+                    final class Square implements Shape {}',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidTypeImport'],
+            ],
             'importFromAReservedNameWithTheIssueSuppressed' => [
                 'code' => <<<'PHP'
                 <?php
@@ -4557,7 +4850,7 @@ final class TypeAnnotationTest extends TestCase
                         /** @return StageExpression */
                         abstract public function getExpression(): ?array;
                     }',
-                'error_message' => 'MismatchingDocblockReturnType',
+                'error_message' => 'InvalidTypeImport',
             ],
         ];
     }
