@@ -80,7 +80,7 @@ final class FileScannerTest extends TestCase
             ['only\body' => 'Only\Body', 'both' => 'both', 'last' => 'Last', 'atfilelevel' => 'AtFileLevel'],
             $file_storage->referenced_classlikes,
         );
-        self::assertSame(['only\body' => true, 'last' => true], $file_storage->references_of_bodies);
+        self::assertSame(['only\body' => 'Only\Body', 'last' => 'Last'], $file_storage->references_of_bodies);
     }
 
     public function testGlobalDocblockClassesAreQueuedForScanning(): void
@@ -381,7 +381,7 @@ final class FileScannerTest extends TestCase
             'globalclass' => 'GlobalClass',
         ];
         $file_storage->references_of_bodies = [
-            'globalclass' => true,
+            'globalclass' => 'GlobalClass',
         ];
         $file_storage->global_variables = [
             'global' => true,

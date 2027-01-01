@@ -342,6 +342,12 @@ final class ShallowThenDeepScanTest extends TestCase
             '<?php',
             '<?php function psalm_test_usage(): int { return psalm_test_nested(); }',
         ];
+        yield 'alias of a class another file declares after the first run' => [
+            'public function boot(): void { class_alias(PsalmTestApp::class, "PsalmTestLegacy"); }',
+            '<?php final class PsalmTestChild extends PsalmTestLegacy { public function c(): int { return $this->own(); } }',
+            '<?php class PsalmTestLegacy { public function own(): int { return 1; } }',
+            true,
+        ];
         yield 'class another file declares after the first run' => [
             'public function boot(): void { class PsalmTestExtra { public function other(): int { return 2; } } }',
             '<?php class PsalmTestExtra { public function own(): int { return 1; } }',

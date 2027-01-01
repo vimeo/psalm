@@ -58,11 +58,11 @@ final class FileStorage
     public array $required_interfaces = [];
 
     /**
-     * The keys of $referenced_classlikes, $required_classes, $required_interfaces and $required_file_paths that only
-     * the bodies of functions and methods give: a scan that skips them doesn't queue those
+     * The $referenced_classlikes, $required_classes, $required_interfaces and $required_file_paths that only the bodies
+     * of functions and methods give: a scan that skips them doesn't queue those
      *
      * @internal
-     * @var array<lowercase-string, true>
+     * @var array<lowercase-string, string>
      */
     public array $references_of_bodies = [];
 
@@ -101,8 +101,8 @@ final class FileStorage
     public array $registered_constants = [];
 
     /**
-     * Whether a function or a method of the file declares a function, a class or, with hoistConstants, a constant: a
-     * scan that skips their bodies gives other storages
+     * Whether a function or a method of the file declares a function, a class, an alias of one or, with
+     * hoistConstants, a constant: a scan that skips their bodies gives other storages
      *
      * @internal
      */
