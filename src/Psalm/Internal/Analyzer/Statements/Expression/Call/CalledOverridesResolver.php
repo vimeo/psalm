@@ -5,13 +5,12 @@ declare(strict_types=1);
 namespace Psalm\Internal\Analyzer\Statements\Expression\Call;
 
 use Psalm\Codebase;
-use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\MethodComparator;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Storage\MethodStorage;
 use WeakMap;
 
 use function array_pop;
-use function array_values;
 use function explode;
 use function str_starts_with;
 use function strtolower;
@@ -141,69 +140,18 @@ final class CalledOverridesResolver
                 : null;
         }
 
-        $is_virtual = isset($caller_storage->virtual_calls[$method_name]);
-
-        if ($caller_class_storage->is_trait) {
-            return self::getMethodStorage(
+        $self_class = $caller_class_storage->is_trait
+            ? MethodComparator::getClassUsingTrait(
                 $codebase,
-                $is_virtual ? $class_name : self::getClassUsingTrait($codebase, $caller_class, $class_name),
-                $method_name,
-            );
-        }
+                $codebase->classlike_storage_provider->get($class_name),
+                $caller_class_storage,
+            ) ?? $class_name
+            : $called_class;
 
-        $called_storage = self::getMethodStorage($codebase, $called_class, $method_name);
+        $runs_override = isset($caller_storage->virtual_calls[$method_name])
+            && !$codebase->methods->isPrivateMethodOfScope($class_name, $method_name, $self_class);
 
-        return $is_virtual && $called_storage?->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE
-            ? self::getMethodStorage($codebase, $class_name, $method_name)
-            : $called_storage;
-    }
-
-    /**
-     * What `self` is in a trait, for a method of it called on $class_name
-     *
-     * @psalm-capabilities read-props
-     */
-    private static function getClassUsingTrait(Codebase $codebase, string $trait_name, string $class_name): string
-    {
-        $parent_classes = $codebase->classlike_storage_provider->get($class_name)->parent_classes;
-
-        foreach ([$class_name, ...array_values($parent_classes)] as $using_class) {
-            if (self::usesTrait($codebase, $using_class, $trait_name)) {
-                return $using_class;
-            }
-        }
-
-        return $class_name;
-    }
-
-    /**
-     * Whether the class or trait uses the trait, itself or through another trait
-     *
-     * @psalm-capabilities read-props
-     */
-    private static function usesTrait(Codebase $codebase, string $class_name, string $trait_name): bool
-    {
-        $seen = [];
-        $queue = [$class_name];
-
-        while ($queue) {
-            $user_name = strtolower(array_pop($queue));
-
-            if (isset($seen[$user_name]) || !$codebase->classlike_storage_provider->has($user_name)) {
-                continue;
-            }
-
-            $seen[$user_name] = true;
-            $used_traits = $codebase->classlike_storage_provider->get($user_name)->used_traits;
-
-            if (isset($used_traits[$trait_name])) {
-                return true;
-            }
-
-            $queue = [...$queue, ...array_values($used_traits)];
-        }
-
-        return false;
+        return self::getMethodStorage($codebase, $runs_override ? $class_name : $self_class, $method_name);
     }
 
     /**

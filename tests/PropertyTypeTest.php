@@ -6923,6 +6923,78 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'propertyAssignedByAPrivateMethodNamedAsThePrivateOneThatATraitOfTheParentCallsIsKept' => [
+                'code' => '<?php
+                    trait Sells {
+                        public function finish(): void {
+                            $this->afterSale();
+                        }
+
+                        private function afterSale(): void {}
+                    }
+
+                    abstract class Machine {
+                        use Sells;
+
+                        protected ?string $name = null;
+                    }
+
+                    final class CoffeeMachine extends Machine {
+                        public function sell(): string {
+                            $this->name = "a";
+                            $this->finish();
+
+                            return $this->name;
+                        }
+
+                        public function reset(): void {
+                            $this->afterSale();
+                        }
+
+                        private function afterSale(): void {
+                            $this->name = null;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'propertyAssignedByAnOverrideOfAPrivateTraitMethodTheParentMakesProtectedIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    trait Sells {
+                        public function finish(): void {
+                            $this->afterSale();
+                        }
+
+                        private function afterSale(): void {}
+                    }
+
+                    abstract class Machine {
+                        use Sells { afterSale as protected; }
+
+                        protected int $coins = 0;
+                    }
+
+                    final class CoffeeMachine extends Machine {
+                        public function sell(): string {
+                            $this->coins = 2;
+                            $this->finish();
+
+                            return $this->coins === 0 ? "empty" : "not empty";
+                        }
+
+                        public function reset(): void {
+                            $this->afterSale();
+                        }
+
+                        protected function afterSale(): void {
+                            $this->coins = 0;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'callOfAnInheritedTraitMethodOnAClassUsingTraitsThatUseEachOther' => [
                 'code' => '<?php
                     trait X {
@@ -22787,6 +22859,42 @@ final class PropertyTypeTest extends TestCase
                         }
 
                         private function afterSale(): void {}
+                    }
+
+                    final class CoffeeMachine extends Machine {
+                        public function sell(): string {
+                            $this->coins = 2;
+                            $this->finish();
+
+                            return $this->coins === 0 ? "empty" : "not empty";
+                        }
+
+                        public function reset(): void {
+                            $this->afterSale();
+                        }
+
+                        private function afterSale(): void {
+                            $this->coins = 0;
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'propertyAssignedByAPrivateMethodNamedAsThePrivateOneThatATraitMethodCallsStillReportsTheComparison' => [
+                'code' => '<?php
+                    trait Sells {
+                        public function finish(): void {
+                            $this->afterSale();
+                        }
+
+                        private function afterSale(): void {}
+                    }
+
+                    abstract class Machine {
+                        use Sells;
+
+                        protected int $coins = 0;
                     }
 
                     final class CoffeeMachine extends Machine {

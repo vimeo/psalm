@@ -2035,7 +2035,7 @@ final class MethodComparator
      *
      * @psalm-capabilities read-props
      */
-    private static function getClassUsingTrait(
+    public static function getClassUsingTrait(
         Codebase $codebase,
         ClassLikeStorage $implementer,
         ClassLikeStorage $guide,
