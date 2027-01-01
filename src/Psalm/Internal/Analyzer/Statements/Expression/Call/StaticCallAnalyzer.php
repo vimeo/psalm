@@ -243,9 +243,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
                         $statements_analyzer,
                         $fq_class_name,
                         new CodeLocation($statements_analyzer, $stmt->class),
-                        !$context->collect_initializations
-                            ? $context
-                            : null,
+                        $context,
                         $statements_analyzer->getSuppressedIssues(),
                         new ClassLikeNameOptions(
                             false,

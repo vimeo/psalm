@@ -11,6 +11,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ConcatAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\DataFlowGraph;
@@ -735,6 +736,10 @@ final class ArrayAnalyzer
 
         [$item_key_value, $key_type, $item_is_list_item] = $item_key;
 
+        if ($item->byRef && $item->value instanceof PhpParser\Node\Expr\PropertyFetch) {
+            $item->value->setAttribute(InstancePropertyFetchAnalyzer::REFERENCE_TO_NULL_ATTRIBUTE, true);
+        }
+
         // an item whose analysis failed, as one using a constant of an unknown class, is still an item
         ExpressionAnalyzer::analyze($statements_analyzer, $item->value, $context);
 
@@ -932,6 +937,13 @@ final class ArrayAnalyzer
                     $key_type_without_null = $key_type->getBuilder();
                     $key_type_without_null->removeType('null');
                     $key_type = $key_type_without_null->freeze();
+                }
+
+                // likewise for the false of file_get_contents()
+                if ($key_type->ignore_falsable_issues && $key_type->isFalsable() && !$key_type->isFalse()) {
+                    $key_type_without_false = $key_type->getBuilder();
+                    $key_type_without_false->removeType('false');
+                    $key_type = $key_type_without_false->freeze();
                 }
 
                 if ($key_type->isNull()) {

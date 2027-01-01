@@ -669,7 +669,7 @@ abstract class Atomic implements TypeNode, Stringable
             || $this instanceof TClassStringMap
             || $this->hasArrayAccessInterface($codebase)
             || $this->isSimpleXmlElement($codebase)
-            || $this->hasDomCollectionReadOffset(true);
+            || $this->hasNativeReadOffset(true);
     }
 
     /**
@@ -703,22 +703,23 @@ abstract class Atomic implements TypeNode, Stringable
     {
         return $this instanceof TString
             || $this->isArrayAccessibleWithStringKey($codebase)
-            || $this->hasDomCollectionReadOffset(false);
+            || $this->hasNativeReadOffset(false);
     }
 
     /**
-     * DOM node lists have positional read offsets. DOM maps and HTML collections also have named offsets.
+     * DOM node lists have positional read offsets. DOM maps, HTML collections and ResourceBundle also have named
+     * offsets.
      *
      * @internal
      * @psalm-mutation-free
      */
-    private function hasDomCollectionReadOffset(bool $by_name): bool
+    private function hasNativeReadOffset(bool $by_name): bool
     {
         if (!$this instanceof TNamedObject) {
             return false;
         }
 
-        $accessor = $this->getDomCollectionOffsetAccessor($by_name);
+        $accessor = $this->getNativeOffsetAccessor($by_name);
 
         return $accessor !== null && (!$by_name || $accessor['method'] !== 'item');
     }

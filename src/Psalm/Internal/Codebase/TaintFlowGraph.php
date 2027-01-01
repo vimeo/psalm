@@ -179,7 +179,8 @@ final class TaintFlowGraph extends DataFlowGraph
     private const GENERATOR_SEND_STACKS = 16;
 
     /**
-     * The nodes, sources and sinks are kept as rows of $table (see NodeTable)
+     * The nodes, sources and sinks are kept as rows of $table (see NodeTable), but those addNode() adds as they are
+     * until encodeNodes(): many are added several times
      *
      * @var array<string, string|DataFlowNode>
      */
@@ -239,6 +240,9 @@ final class TaintFlowGraph extends DataFlowGraph
     private array $non_object_returns = [];
 
     private NodeTable $table;
+
+    /** @var array<string, true> the ids of the nodes added since encodeNodes() */
+    private array $added_nodes = [];
 
     /**
      * Whether the graph keeps its edges once resolved, for --dump-taint-graph to print them
@@ -579,8 +583,8 @@ final class TaintFlowGraph extends DataFlowGraph
     private array $analysed_files = [];
 
     /**
-     * In an analysis of a file analysed before, the paths it has added again, as they were before it, and null for
-     * those it was the first to add (see startFile()): from id => to id => path
+     * In an analysis of a file or of statements analysed before, the paths it has added again, as they were before it,
+     * and null for those it was the first to add (see startFile() and startOtherState()): from id => to id => path
      *
      * @var ?array<string, array<string, ?Path>>
      */
@@ -815,12 +819,13 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-external-mutation-free
      */
     #[Override]
     public function addNode(DataFlowNode $node): void
     {
-        $this->nodes[$node->id] = $this->table->encode($node);
+        $this->nodes[$node->id] = $node;
+        $this->added_nodes[$node->id] = true;
 
         if ($node->unspecialized_id !== null) {
             /** @var string $node->specialization_key */
@@ -905,7 +910,7 @@ final class TaintFlowGraph extends DataFlowGraph
      * Starts an analysis of a file, which may have been analysed before, by itself or in another file including it:
      * a path it adds again replaces one it has added itself (see addPath()), not one of an earlier analysis.
      *
-     * @return ?array<string, array<string, ?Path>> what to give to endFile()
+     * @return ?array<string, array<string, ?Path>> what to give to endAnalysis()
      * @psalm-external-mutation-free
      */
     public function startFile(string $file_path): ?array
@@ -918,13 +923,28 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
-     * Ends the analysis of a file: a flow can take the paths of any of its analyses, as those of the graphs of two
-     * workers (see mergePath())
+     * Starts another analysis of statements from a state they can also run from, as a finally entered by an exception
+     * and from the end of its try: as startFile(), it does not replace the paths of the analyses before it.
      *
-     * @param ?array<string, array<string, ?Path>> $outer_paths what startFile() returned
+     * @return ?array<string, array<string, ?Path>> what to give to endAnalysis()
+     * @psalm-external-mutation-free
+     */
+    public function startOtherState(): ?array
+    {
+        $outer_paths = $this->earlier_paths;
+        $this->earlier_paths = [];
+
+        return $outer_paths;
+    }
+
+    /**
+     * Ends the analysis of a file, or from another state: a flow can take the paths of any of the analyses, as those
+     * of the graphs of two workers (see mergePath())
+     *
+     * @param ?array<string, array<string, ?Path>> $outer_paths what startFile() or startOtherState() returned
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
-    public function endFile(?array $outer_paths): void
+    public function endAnalysis(?array $outer_paths): void
     {
         $earlier_paths = $this->earlier_paths ?? [];
         $this->earlier_paths = $outer_paths;
@@ -938,6 +958,24 @@ final class TaintFlowGraph extends DataFlowGraph
                 }
             }
         }
+
+        $this->encodeNodes();
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private function encodeNodes(): void
+    {
+        foreach ($this->added_nodes as $id => $_) {
+            $node = $this->nodes[$id] ?? null;
+
+            if ($node instanceof DataFlowNode) {
+                $this->nodes[$id] = $this->table->encode($node);
+            }
+        }
+
+        $this->added_nodes = [];
     }
 
     /**
@@ -979,7 +1017,7 @@ final class TaintFlowGraph extends DataFlowGraph
      * already, from another file: then a flow can take either. Whichever came first, so that the resolution doesn't
      * depend on the order the workers' graphs are merged in. (The analysis of a file adds a path again to replace
      * it, e.g. with the taints a call escapes: see addPath(). An earlier analysis of the file is as another worker:
-     * see endFile().)
+     * see endAnalysis().)
      *
      * Two paths of the same type are merged into one: a flow keeps the taints either keeps, and gets those
      * either adds or gives back. Two paths of different types aren't: they handle open assignments differently (see
@@ -1276,7 +1314,7 @@ final class TaintFlowGraph extends DataFlowGraph
      * its narrowings get their flows from a copy of its nodes with the paths from the other arguments only. The same
      * for the variables assigned a call, and what the function-like called returns that is no object.
      *
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-external-mutation-free
      */
     private function separateObjectArguments(): void
     {
@@ -1416,7 +1454,7 @@ final class TaintFlowGraph extends DataFlowGraph
      * @param array<string, true> $variables the nodes of the variables narrowed
      * @param array<string, string> $object_ids the ids of the copies, by those of the unspecialized nodes
      * @param-out array<string, string> $object_ids
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-external-mutation-free
      */
     private function getObjectNode(
         string $id,
@@ -2403,13 +2441,16 @@ final class TaintFlowGraph extends DataFlowGraph
      * sink with the row of the node of its id is written as null.
      *
      * @return array<string, mixed>
-     * @psalm-capabilities read-props
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     public function __serialize(): array
     {
+        $this->encodeNodes();
+
         $data = get_object_vars($this);
         unset(
             $data['table'],
+            $data['added_nodes'],
             $data['nodes'],
             $data['sources'],
             $data['sinks'],
