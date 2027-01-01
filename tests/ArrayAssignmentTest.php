@@ -7139,6 +7139,78 @@ final class ArrayAssignmentTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'characterWrittenIntoAStringItemAtAnUnknownOffset' => [
+                'code' => '<?php
+                    /** @var int $i */
+                    $i = 0;
+                    /** @var array{x: string} $row */
+                    $row = ["x" => ""];
+                    $row["x"][$i] = "z";
+
+                    /** @var array{row: array{x: lowercase-string}} $nested */
+                    $nested = ["row" => ["x" => ""]];
+                    $nested["row"]["x"][$i] = "z";
+
+                    /** @var array{t: 1, x: string}|array{t: 2} $shapes */
+                    $shapes = ["t" => 2];
+                    $shapes["x"][$i] = "z";
+
+                    /** @var array{x: string} $known */
+                    $known = ["x" => ""];
+                    $k = "x";
+                    $known[$k][$i] = "z";
+
+                    /** @var array{x: string, y: string} $pair */
+                    $pair = ["x" => "", "y" => ""];
+                    /** @var "x"|"y" $either */
+                    $either = "x";
+                    $pair[$either][$i] = "z";
+
+                    /** @var array{x?: string} $optional */
+                    $optional = [];
+                    $optional["x"][$i] = "z";
+
+                    /** @var list<string> $list */
+                    $list = [];
+                    $list[0][$i] = "z";
+
+                    /** @var non-empty-list<string> $first */
+                    $first = [""];
+                    $first[0][$i] = "z";
+
+                    /** @var list<array{x: string}> $rows */
+                    $rows = [];
+                    $rows[0]["x"][$i] = "z";
+
+                    /** @var array{x: int|string} $union */
+                    $union = ["x" => ""];
+                    /** @psalm-suppress PossiblyInvalidArrayAssignment */
+                    $union["x"][$i] = "z";
+
+                    /** @var array{x: string|null} $nullable */
+                    $nullable = ["x" => null];
+                    $nullable["x"][$i] = "z";
+
+                    /** @var array<string, string> $map */
+                    $map = [];
+                    /** @var string $key */
+                    $key = "x";
+                    $map[$key][$i] = "z";',
+                'assertions' => [
+                    '$row===' => 'array{x: non-empty-string}',
+                    '$nested===' => 'array{row: array{x: non-empty-lowercase-string}}',
+                    '$shapes===' => 'array{t: 1|2, x: non-empty-array<int, \'z\'>|string}',
+                    '$known===' => 'array{x: non-empty-string}',
+                    '$pair===' => 'array{x: string, y: string}',
+                    '$optional===' => 'array{x: non-empty-array<int, \'z\'>|string}',
+                    '$list===' => 'list{non-empty-array<int, \'z\'>|string, ...<string>}',
+                    '$first===' => 'list{non-empty-string, ...<string>}',
+                    '$rows===' => 'list{array{x: non-empty-array<int, \'z\'>|string}, ...<array{x: string}>}',
+                    '$union===' => 'array{x: int|string}',
+                    '$nullable===' => 'array{x: non-empty-array<int, \'z\'>|string}',
+                    '$map===' => 'non-empty-array<string, non-empty-array<int, \'z\'>|string>',
+                ],
+            ],
             'characterWrittenIntoAStringKeepsTheLiteralAndLowercaseFlavoursItKeeps' => [
                 'code' => '<?php
                     /** @var int $i */
