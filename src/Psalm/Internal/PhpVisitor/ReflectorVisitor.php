@@ -306,7 +306,8 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             $this->hoisted_declaration = $node;
         }
 
-        if ($this->scan_deep && isset(self::BRANCH_NODES[$node::class])) {
+        // the analysis doesn't go through the declarations in skipped code either
+        if ($this->scan_deep && $this->skipped_declaration === null && isset(self::BRANCH_NODES[$node::class])) {
             $depth = count($this->functionlike_node_scanners);
             $this->branches[$depth] = ($this->branches[$depth] ?? 0) + 1;
         }

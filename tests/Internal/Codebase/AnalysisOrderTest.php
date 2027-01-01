@@ -103,6 +103,16 @@ final class AnalysisOrderTest extends TestCase
             3,
         ];
 
+        yield 'functions in skipped code do not count' => [
+            '<?php
+            if (PHP_VERSION_ID < 80000) {
+                function one(bool $a): void { if ($a) {} }
+                function two(bool $a): void { if ($a) {} }
+            }
+            function three(bool $a): void { if ($a) {} if ($a) {} }',
+            2,
+        ];
+
         yield 'closures count apart from the function they are in' => [
             '<?php
             function f(array $a): array {

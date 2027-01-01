@@ -136,6 +136,8 @@ final class FileStorage
      * Branching nodes (conditions, loops, boolean operators, ...) in the function-like with the most of them, or in
      * the file's global code if that has more; counted only by a deep scan. Used to estimate how long the file takes
      * to analyse.
+     *
+     * @internal
      */
     public int $max_function_branches = 0;
 
