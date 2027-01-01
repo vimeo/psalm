@@ -5,8 +5,15 @@ declare(strict_types=1);
 namespace Psalm\Tests\FileManipulation;
 
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Psalm\Context;
+use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\Provider\Providers;
 use Psalm\Tests\Config\Plugin\ExactReceiverFixer;
+use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use Psalm\Tests\TestConfig;
+
+use function str_repeat;
 
 final class UndefinedVariableManipulationTest extends FileManipulationTestCase
 {
@@ -742,6 +749,138 @@ final class UndefinedVariableManipulationTest extends FileManipulationTestCase
                 'php_version' => '7.4',
                 'issues_to_fix' => [],
                 'safe_types' => true,
+            ],
+        ];
+    }
+
+    #[DataProvider('providerIncludedFiles')]
+    public function testVariableOfAnIncludedFile(
+        string $page,
+        string $view,
+        string $expected_page,
+        string $expected_view,
+        string $issue_to_fix = 'PossiblyUndefinedGlobalVariable',
+    ): void {
+        $this->project_analyzer = new ProjectAnalyzer(
+            new TestConfig(),
+            new Providers($this->file_provider, new FakeParserCacheProvider()),
+        );
+        $this->project_analyzer->setPhpVersion('7.4', 'tests');
+        $this->project_analyzer->setIssuesToFix([$issue_to_fix => true]);
+        $this->project_analyzer->alterCodeAfterCompletion();
+
+        $page_path = self::$src_dir_path . 'page.php';
+        $view_path = self::$src_dir_path . 'view.php';
+        $this->addFile($page_path, $page);
+        $this->addFile($view_path, $view);
+
+        $this->analyzeFile($page_path, new Context());
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->analyzer->updateFile($page_path, false);
+        $codebase->analyzer->updateFile($view_path, false);
+
+        $this->assertSame($expected_page, $codebase->getFileContents($page_path));
+        $this->assertSame($expected_view, $codebase->getFileContents($view_path));
+    }
+
+    /**
+     * @return array<string, array{0: string, 1: string, 2: string, 3: string, 4?: string}>
+     * @psalm-pure
+     */
+    public static function providerIncludedFiles(): array
+    {
+        $view = '<?php
+use ArrayObject as Values;
+
+$values = new Values([1, 2]);
+
+if (count($values) > 5) {
+    $title = "many";
+}
+
+echo $title;
+';
+        $fixed_view = '<?php
+use ArrayObject as Values;
+
+$values = new Values([1, 2]);
+
+$title = null;
+if (count($values) > 5) {
+    $title = "many";
+}
+
+echo $title;
+';
+        $in_if = '<?php
+
+if (rand(0, 1)) {
+    include __DIR__ . "/view.php";
+}
+';
+        $in_if_of_longer_file = '<?php
+' . str_repeat("// a comment\n", 30) . '
+if (rand(0, 1)) {
+    include __DIR__ . "/view.php";
+}
+';
+        $in_loop = '<?php
+foreach ([1, 2] as $_) {
+    include __DIR__ . "/view.php";
+}
+';
+        $in_ternary = '<?php
+$included = rand(0, 1) ? include __DIR__ . "/view.php" : null;
+';
+        $in_function = '<?php
+function show(): void {
+    if (rand(0, 1)) {
+        include __DIR__ . "/view.php";
+    }
+}
+show();
+';
+        $in_arrow_function = '<?php
+$show = fn() => include __DIR__ . "/view.php";
+$show();
+';
+
+        return [
+            'includedInIf' => [$in_if, $view, $in_if, $fixed_view],
+            'includedInIfOfALongerFile' => [$in_if_of_longer_file, $view, $in_if_of_longer_file, $fixed_view],
+            'includedInLoop' => [$in_loop, $view, $in_loop, $fixed_view],
+            'includedInTernary' => [$in_ternary, $view, $in_ternary, $fixed_view],
+            'includedInFunction' => [$in_function, $view, $in_function, $fixed_view, 'PossiblyUndefinedVariable'],
+            'includedInArrowFunction' => [
+                $in_arrow_function,
+                $view,
+                $in_arrow_function,
+                $fixed_view,
+                'PossiblyUndefinedVariable',
+            ],
+            'variableOfTheIncluderAssignedAfterTheInclude' => [
+                '<?php
+if (rand(0, 1)) {
+    include __DIR__ . "/view.php";
+    $footer = "footer";
+}
+echo $footer;
+',
+                '<?php
+echo "view";
+',
+                '<?php
+$footer = null;
+if (rand(0, 1)) {
+    include __DIR__ . "/view.php";
+    $footer = "footer";
+}
+echo $footer;
+',
+                '<?php
+echo "view";
+',
             ],
         ];
     }
