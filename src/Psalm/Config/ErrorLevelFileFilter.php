@@ -26,15 +26,7 @@ final class ErrorLevelFileFilter extends FileFilter
     ): static {
         $filter = parent::loadFromArray($config, $base_dir, $inclusive);
 
-        if (isset($config['type'])) {
-            $filter->error_level = (string) $config['type'];
-
-            if (!in_array($filter->error_level, Config::$ERROR_LEVELS, true)) {
-                throw new ConfigException('Unexpected error level ' . $filter->error_level);
-            }
-        } else {
-            throw new ConfigException('<type> element expects a level');
-        }
+        $filter->setErrorLevel(isset($config['type']) ? (string) $config['type'] : null);
 
         return $filter;
     }
@@ -47,17 +39,25 @@ final class ErrorLevelFileFilter extends FileFilter
     ): static {
         $filter = parent::loadFromXMLElement($e, $base_dir, $inclusive);
 
-        if (isset($e['type'])) {
-            $filter->error_level = (string) $e['type'];
+        $filter->setErrorLevel(isset($e['type']) ? (string) $e['type'] : null);
 
-            if (!in_array($filter->error_level, Config::$ERROR_LEVELS, true)) {
-                throw new ConfigException('Unexpected error level ' . $filter->error_level);
-            }
-        } else {
+        return $filter;
+    }
+
+    /**
+     * @psalm-capabilities read-props|read-globals|write-this-props
+     */
+    private function setErrorLevel(?string $error_level): void
+    {
+        if ($error_level === null) {
             throw new ConfigException('<type> element expects a level');
         }
 
-        return $filter;
+        if (!in_array($error_level, Config::$ERROR_LEVELS, true)) {
+            throw new ConfigException('Unexpected error level ' . $error_level);
+        }
+
+        $this->error_level = $error_level;
     }
 
     public function getErrorLevel(): string

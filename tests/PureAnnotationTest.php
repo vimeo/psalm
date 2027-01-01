@@ -70,6 +70,30 @@ final class PureAnnotationTest extends TestCase
                         }
                     }',
             ],
+            'pureCallReturningNewObjectCanBeWritten' => [
+                'code' => '<?php
+                    class Counter {
+                        public int $n = 0;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @psalm-return-fresh
+                     */
+                    function make(int $n): Counter {
+                        $c = new Counter();
+                        $c->n = $n;
+
+                        return $c;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function viaMake(): int {
+                        return make(1)->n = 3;
+                    }',
+            ],
             'pureFunctionCallingBuiltinFunctions' => [
                 'code' => '<?php
                     namespace Bar;
@@ -298,6 +322,184 @@ final class PureAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'intlMutatorsOfANewObject' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function price(float $amount): string|false {
+                        $formatter = new NumberFormatter("en", NumberFormatter::CURRENCY);
+                        $formatter->setAttribute(NumberFormatter::FRACTION_DIGITS, 0);
+                        $formatter->setSymbol(NumberFormatter::CURRENCY_SYMBOL, "E");
+                        return $formatter->formatCurrency($amount, "EUR");
+                    }
+
+                    /** @psalm-pure */
+                    function number(string $number): array {
+                        $formatter = new NumberFormatter("en", NumberFormatter::DECIMAL);
+                        $offset = 0;
+                        $value = $formatter->parse($number, NumberFormatter::TYPE_DOUBLE, $offset);
+                        return [$value, $offset];
+                    }
+
+                    /**
+                     * @param list<string> $words
+                     * @psalm-pure
+                     */
+                    function sorted(array $words): array {
+                        $collator = new Collator("fr");
+                        $collator->setStrength(Collator::PRIMARY);
+                        $collator->sort($words);
+                        return $words;
+                    }
+
+                    /** @psalm-capabilities read-globals */
+                    function day(): float|false {
+                        $calendar = new IntlGregorianCalendar(2024, 0, 1);
+                        $calendar->clear();
+                        $calendar->set(2025, 1, 2);
+                        $calendar->add(IntlCalendar::FIELD_DATE, 1);
+                        $calendar->setTimeZone("UTC");
+                        return $calendar->getTime();
+                    }
+
+                    /** @psalm-capabilities time */
+                    function tomorrow(): float|false {
+                        $calendar = new IntlGregorianCalendar("UTC", "en");
+                        $calendar->setFirstDayOfWeek(IntlCalendar::DOW_MONDAY);
+                        $calendar->roll(IntlCalendar::FIELD_DATE, 1);
+                        return $calendar->getTime();
+                    }
+
+                    /** @psalm-capabilities time */
+                    function formatted(IntlCalendar $calendar, int $timestamp): string|false {
+                        $formatter = new IntlDateFormatter("en", timezone: "UTC");
+                        $formatter->setCalendar($calendar);
+                        $formatter->setPattern("yyyy");
+                        return $formatter->format($timestamp);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedMethod'],
+                'php_version' => '8.1',
+            ],
+            'intlMutatorsOnlyWriteTheObjectTheyAreGiven' => [
+                'code' => '<?php
+                    /** @psalm-capabilities write-props */
+                    function calendar(IntlCalendar $calendar): void {
+                        $calendar->setTime(1.0);
+                        $calendar->setTimeZone("UTC");
+                        $calendar->setTimeZone(null);
+                    }
+
+                    /** @psalm-capabilities write-props|read-globals */
+                    function defaultTimeZone(IntlDateFormatter $formatter): void {
+                        $formatter->setTimeZone(null);
+                    }
+
+                    /** @psalm-capabilities write-props */
+                    function formatters(NumberFormatter $number, Collator $collator): array {
+                        return [$number->format(1), $collator->compare("a", "b")];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'collatorSortChangesTheTypeOfTheArray' => [
+                'code' => '<?php
+                    $collator = new Collator("en");
+                    $sorted = ["x" => "b", "y" => "a"];
+                    $collator->sort($sorted);
+                    $ordered = ["b", "a"];
+                    $collator->asort($ordered);',
+                'assertions' => [
+                    '$sorted===' => 'array<array-key, mixed>',
+                    '$ordered===' => 'array<array-key, mixed>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'intlFactoriesReadWhatTheirArgumentsLeaveOut' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function calendar(DateTime $date): ?IntlCalendar {
+                        return IntlCalendar::fromDateTime($date, "en");
+                    }
+
+                    /** @psalm-pure */
+                    function text(DateTimeInterface $date): string|false {
+                        return IntlDateFormatter::formatObject($date, "yyyy", "en");
+                    }
+
+                    /** @psalm-capabilities time */
+                    function now(): ?IntlCalendar {
+                        return IntlCalendar::createInstance("UTC", "en");
+                    }
+
+                    /** @psalm-capabilities time */
+                    function formatter(): ?IntlDateFormatter {
+                        return IntlDateFormatter::create("en", timezone: "UTC");
+                    }
+
+                    /** @psalm-capabilities time */
+                    function formatterOfACalendar(IntlCalendar $calendar): IntlDateFormatter {
+                        return new IntlDateFormatter("en", calendar: $calendar);
+                    }
+
+                    /** @psalm-pure */
+                    function number(): ?NumberFormatter {
+                        return NumberFormatter::create("en", NumberFormatter::DECIMAL);
+                    }
+
+                    /**
+                     * @param non-empty-string $locale
+                     * @psalm-pure
+                     */
+                    function collator(string $locale): ?Collator {
+                        return Collator::create($locale);
+                    }
+
+                    /** @psalm-capabilities read-globals */
+                    function defaults(): array {
+                        return [locale_get_default(), intltz_create_default()];
+                    }
+
+                    /** @psalm-pure */
+                    function pureFunctions(DateTime $date): array {
+                        return [
+                            numfmt_create("en", NumberFormatter::DECIMAL),
+                            collator_create("fr"),
+                            intlcal_from_date_time($date, "en"),
+                            datefmt_format_object($date, "yyyy", "en"),
+                            datefmt_format_object($date, locale: "en"),
+                        ];
+                    }
+
+                    /** @psalm-capabilities time */
+                    function functionsReadingTheClock(IntlCalendar $calendar): array {
+                        return [
+                            datefmt_create("en", 0, 0, "UTC"),
+                            datefmt_create("en", calendar: $calendar),
+                            intlcal_create_instance("UTC", "en"),
+                            intlgregcal_create_instance("UTC", "en"),
+                        ];
+                    }
+
+                    /** @psalm-capabilities write-props */
+                    function setters(IntlDateFormatter $formatter, IntlGregorianCalendar $calendar): void {
+                        datefmt_set_timezone($formatter, "UTC");
+                        datefmt_set_calendar($formatter, $calendar);
+                    }
+
+                    /** @psalm-capabilities time|write-props */
+                    function changedAfterItsCreation(): ?IntlCalendar {
+                        $calendar = intlcal_create_instance("UTC", "en");
+                        if ($calendar) {
+                            intlcal_set_time($calendar, 0.0);
+                        }
+                        return $calendar;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'intlStaticMethodsReadingTheirArguments' => [
                 'code' => '<?php
                     /** @psalm-pure */
@@ -468,6 +670,36 @@ final class PureAnnotationTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'gettersOfEachVariadicArgumentAreReadAgainAfterACall' => [
+                'code' => '<?php
+                    interface Mover {
+                        /** @psalm-impure */
+                        public static function move(IntlCalendar ...$calendars): void;
+                    }
+
+                    /** @param class-string<Mover> $mover */
+                    function second(string $mover, IntlCalendar $a, IntlCalendar $b): void {
+                        if ($b->getTime() === 0.0) {
+                            $mover::move($a, $b);
+                            if ($b->getTime() === 1.0) {
+                                echo "moved";
+                            }
+                        }
+                    }
+
+                    /** @param class-string<Mover> $mover */
+                    function named(string $mover, IntlCalendar $b): void {
+                        if ($b->getTime() === 0.0) {
+                            $mover::move(b: $b);
+                            if ($b->getTime() === 1.0) {
+                                echo "moved";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'nativeSetterKeepsThePropertiesOfUserCode' => [
                 'code' => '<?php
@@ -707,6 +939,28 @@ final class PureAnnotationTest extends TestCase
 
                     echo count(getTrace(new Exception("test")));',
             ],
+            'exceptionGetTraceAlwaysHasTheFunction' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-pure
+                     *
+                     * @return list<string>
+                     */
+                    function getFunctions(Throwable $e): array {
+                        $functions = [];
+                        foreach ($e->getTrace() as $frame) {
+                            $functions[] = $frame["function"];
+                        }
+                        foreach ((new Exception("test"))->getTrace() as $frame) {
+                            $functions[] = $frame["function"];
+                        }
+                        foreach ((new Error("test"))->getTrace() as $frame) {
+                            $functions[] = $frame["function"];
+                        }
+
+                        return $functions;
+                    }',
+            ],
             'exceptionGetPrevious' => [
                 'code' => '<?php
                     /**
@@ -774,6 +1028,61 @@ final class PureAnnotationTest extends TestCase
                      */
                     function thePurest(A $countable): int {
                         return count($countable);
+                    }',
+            ],
+            'countMethodInheritedCanBePure' => [
+                'code' => '<?php
+                    class A implements Countable {
+                        /** @psalm-pure */
+                        public function count(): int {
+                            return 2;
+                        }
+                    }
+
+                    final class B extends A {}
+
+                    interface Marker {}
+
+                    /**
+                     * @template T of A
+                     * @param T $template
+                     * @param Marker&A $intersection
+                     * @psalm-pure
+                     */
+                    function thePurest(B $inherited, A $template, Marker $intersection, stdClass|array $other): int {
+                        return count($inherited) + count($template) + count($intersection)
+                            + (is_array($other) ? count($other) : 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'existenceOfAClassLikeWithoutAutoloadingIsPure' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function isLoaded(string $name): bool {
+                        return class_exists($name, false)
+                            || interface_exists($name, false)
+                            || trait_exists($name, false)
+                            || enum_exists($name, false);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callbackAfterSeveralArraysCanBePure' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $a
+                     * @param list<string> $b
+                     * @psalm-pure
+                     */
+                    function diff(array $a, array $b): array {
+                        return [
+                            array_udiff($a, $b, fn(string $x, string $y): int => $x <=> $y),
+                            array_udiff($a, $b, $a, $b, $a, "strcmp"),
+                            array_uintersect($a, $b, ["a", "b"], "strcmp"),
+                        ];
                     }',
             ],
             'mutationFreeAssertion' => [
@@ -905,6 +1214,56 @@ final class PureAnnotationTest extends TestCase
                     {
                         return Test::foo();
                     }',
+            ],
+            'magicStaticMethodThatRefinesAPureMethodDoesNotRunCallStatic' => [
+                'code' => '<?php
+                    class Base {
+                        /** @psalm-pure */
+                        public static function name(): string { return "a"; }
+
+                        public static function __callStatic(string $name, array $params)
+                        {
+                            echo $name;
+                            return null;
+                        }
+                    }
+
+                    /** @method static non-empty-string name() */
+                    class Child extends Base {}
+
+                    /** @psalm-pure */
+                    function getName(): string
+                    {
+                        return Child::name();
+                    }',
+            ],
+            'magicStaticMethodCostsWhatTheMethodItRefinesDoesWithTheArguments' => [
+                'code' => '<?php
+                    class Base {
+                        /** @psalm-capabilities ($value is scalar|null ? pure : io) */
+                        public static function show(mixed $value): string {
+                            if (is_array($value)) { echo "array"; }
+                            return "a";
+                        }
+
+                        /** @psalm-capabilities write-refs */
+                        public static function set(int &$value): string { $value = 1; return "a"; }
+                    }
+
+                    /**
+                     * @method static non-empty-string show(mixed $value)
+                     * @method static non-empty-string set(int &$value)
+                     */
+                    final class Child extends Base {}
+
+                    /** @psalm-pure */
+                    function show(): string { return Child::show(1); }
+
+                    /** @psalm-pure */
+                    function set(): string { $value = 0; return Child::set($value); }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'pureThroughCallStaticInNestedTrait' => [
                 'code' => '<?php
@@ -1063,6 +1422,42 @@ final class PureAnnotationTest extends TestCase
                         return null;
                     }',
                 'error_message' => 'ImpurePropertyAssignment',
+            ],
+            'magicStaticMethodThatRefinesAMethodRunningAnImpureClosure' => [
+                'code' => '<?php
+                    class Base {
+                        /**
+                         * @param Closure[_](): int $f
+                         * @psalm-pure
+                         */
+                        public static function run(Closure $f): int { return $f(); }
+                    }
+
+                    /** @method static positive-int run(Closure $f) */
+                    final class Child extends Base {}
+
+                    /** @psalm-pure */
+                    function run(): int
+                    {
+                        return Child::run(function (): int { echo "a"; return 1; });
+                    }',
+                'error_message' => 'ImpureMethodCall',
+            ],
+            'magicStaticMethodThatRefinesAnImpureMethod' => [
+                'code' => '<?php
+                    class Base {
+                        public static function name(): string { echo "called"; return "a"; }
+                    }
+
+                    /** @method static non-empty-string name() */
+                    class Child extends Base {}
+
+                    /** @psalm-pure */
+                    function getName(): string
+                    {
+                        return Child::name();
+                    }',
+                'error_message' => 'ImpureMethodCall',
             ],
             'conflictingParamTagsBetweenClosureVariableAndClosureAreReported' => [
                 'code' => '<?php
@@ -1472,6 +1867,151 @@ final class PureAnnotationTest extends TestCase
                     }',
                 'error_message' => 'ImpureFunctionCall',
             ],
+            'countMethodInheritedCanBeImpure' => [
+                'code' => '<?php
+                    class A implements Countable {
+                        public function count(): int {
+                            echo "oops";
+                            return 2;
+                        }
+                    }
+
+                    final class B extends A {}
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function thePurest(B $countable): int {
+                        return count($countable);
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+            ],
+            'countMethodOfAnInterfaceExtendingCountableCanBeImpure' => [
+                'code' => '<?php
+                    interface Items extends Countable {}
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function thePurest(Items $countable): int {
+                        return count($countable);
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+            ],
+            'countMethodOfATemplateCanBeImpure' => [
+                'code' => '<?php
+                    class A implements Countable {
+                        public function count(): int {
+                            echo "oops";
+                            return 2;
+                        }
+                    }
+
+                    /**
+                     * @template T of A
+                     * @param T $countable
+                     * @psalm-pure
+                     */
+                    function thePurest(A $countable): int {
+                        return count($countable);
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+            ],
+            'countMethodOfAnIntersectionCanBeImpure' => [
+                'code' => '<?php
+                    interface Marker {}
+
+                    class A implements Countable {
+                        public function count(): int {
+                            echo "oops";
+                            return 2;
+                        }
+                    }
+
+                    /**
+                     * @param Marker&A $countable
+                     * @psalm-pure
+                     */
+                    function thePurest(Marker $countable): int {
+                        return count($countable);
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+            ],
+            'countMethodOfAnObjectIntersectedWithATemplateCanBeImpure' => [
+                'code' => '<?php
+                    interface Marker {}
+
+                    class A implements Countable {
+                        public function count(): int {
+                            echo "oops";
+                            return 2;
+                        }
+                    }
+
+                    /**
+                     * @template T of A
+                     * @param Marker&T $countable
+                     * @psalm-pure
+                     */
+                    function thePurest(Marker $countable): int {
+                        return count($countable);
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+            ],
+            'callbackAfterTwoArraysCanBeImpure' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $a
+                     * @param list<string> $b
+                     * @psalm-pure
+                     */
+                    function diff(array $a, array $b): array {
+                        return array_udiff($a, $b, function (string $x, string $y): int {
+                            echo "oops";
+                            return $x <=> $y;
+                        });
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+            ],
+            'callbackAfterFiveArraysCanBeImpure' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $a
+                     * @param list<string> $b
+                     * @psalm-pure
+                     */
+                    function diff(array $a, array $b): array {
+                        return array_uintersect($a, $b, $a, $b, $a, function (string $x, string $y): int {
+                            echo "oops";
+                            return $x <=> $y;
+                        });
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+            ],
+            'existenceOfAClassRunsTheAutoloader' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function exists(string $name): bool {
+                        return class_exists($name);
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+            ],
+            'existenceOfAnInterfaceRunsTheAutoloader' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function exists(string $name): bool {
+                        return interface_exists($name);
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+            ],
+            'existenceOfATraitRunsTheAutoloader' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function exists(string $name): bool {
+                        return trait_exists($name, true);
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+            ],
             'propertyFetchIsNotPure' => [
                 'code' => '<?php
                     class A {
@@ -1483,6 +2023,65 @@ final class PureAnnotationTest extends TestCase
                         }
                     }',
                 'error_message' => 'ImpurePropertyFetch',
+            ],
+            'fetchOfAPropertyTagOfAnArrayObjectIsNotPure' => [
+                'code' => '<?php
+                    /**
+                     * @property string $name
+                     * @extends ArrayObject<string, mixed>
+                     * @psalm-capabilities read-props|write-this-props
+                     */
+                    final class Bag extends ArrayObject {}
+
+                    /** @psalm-pure */
+                    function f(Bag $bag): string {
+                        return $bag->name;
+                    }',
+                'error_message' => 'ImpurePropertyFetch',
+            ],
+            'issetOfAPropertyTagOfAnArrayObjectIsNotPure' => [
+                'code' => '<?php
+                    /**
+                     * @property string $name
+                     * @extends ArrayObject<string, mixed>
+                     * @psalm-capabilities read-props|write-this-props
+                     */
+                    final class Bag extends ArrayObject {}
+
+                    /** @psalm-pure */
+                    function f(Bag $bag): bool {
+                        return isset($bag->name);
+                    }',
+                'error_message' => 'ImpurePropertyFetch',
+            ],
+            'writeOfAPropertyTagOfAnArrayObjectIsNotPure' => [
+                'code' => '<?php
+                    /**
+                     * @property string $name
+                     * @extends ArrayObject<string, mixed>
+                     * @psalm-capabilities read-props|write-this-props
+                     */
+                    final class Bag extends ArrayObject {}
+
+                    /** @psalm-pure */
+                    function f(Bag $bag): void {
+                        $bag->name = "a";
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+            ],
+            'fetchOfAPropertyTagWithAllowDynamicPropertiesIsNotPure' => [
+                'code' => '<?php
+                    /** @property string $name */
+                    #[AllowDynamicProperties]
+                    final class Bag {}
+
+                    /** @psalm-pure */
+                    function f(Bag $bag): string {
+                        return $bag->name;
+                    }',
+                'error_message' => 'ImpurePropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.2',
             ],
             'propertySetIsNotMutationFree' => [
                 'code' => '<?php

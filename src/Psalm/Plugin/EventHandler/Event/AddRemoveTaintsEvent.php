@@ -14,19 +14,17 @@ use Psalm\StatementsSource;
  * @psalm-immutable
  * @api
  */
-final class AddRemoveTaintsEvent
+final readonly class AddRemoveTaintsEvent
 {
     /**
-     * Called after an expression has been checked
-     *
      * @internal
      * @psalm-mutation-free
      */
     public function __construct(
-        private readonly ArrayItem|Expr $expr,
-        private readonly Context $context,
-        private readonly StatementsSource $statements_source,
-        private readonly Codebase $codebase,
+        private ArrayItem|Expr $expr,
+        private Context $context,
+        private StatementsSource $statements_source,
+        private Codebase $codebase,
     ) {
     }
 

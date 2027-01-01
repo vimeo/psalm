@@ -1,5 +1,6 @@
 <?php
 
+// @psalm-package-version ^1 || ^2 || ^3
 // The taints guzzlehttp/psr7 2 passes along: a request is built to be sent to its URI, and a URI holds what it is
 // given. Loaded when the analysed code uses the package, refining its classes (see Config::visitStubFiles()).
 

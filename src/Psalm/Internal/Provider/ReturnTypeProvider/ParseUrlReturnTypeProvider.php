@@ -12,6 +12,7 @@ use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TNull;
@@ -44,13 +45,6 @@ final class ParseUrlReturnTypeProvider implements FunctionReturnTypeProviderInte
         return ['parse_url'];
     }
 
-    private static ?Union $acceptable_int_component_type = null;
-    private static ?Union $acceptable_string_component_type = null;
-    private static ?Union $nullable_falsable_int = null;
-    private static ?Union $nullable_falsable_string = null;
-    private static ?Union $nullable_string_or_int = null;
-    private static ?Union $return_type = null;
-
     #[Override]
     public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): Union
     {
@@ -62,11 +56,13 @@ final class ParseUrlReturnTypeProvider implements FunctionReturnTypeProviderInte
 
         if (isset($call_args[1])) {
             $is_default_component = false;
+            // a negative component returns all of them
+            $may_be_default_component = true;
             if ($component_type = $statements_source->node_data->getType($call_args[1]->value)) {
                 if (!$component_type->hasMixed()) {
                     $codebase = $statements_source->getCodebase();
 
-                    self::$acceptable_string_component_type ??= new Union([
+                    $acceptable_string_component_type = new Union([
                         new TLiteralInt(PHP_URL_SCHEME),
                         new TLiteralInt(PHP_URL_USER),
                         new TLiteralInt(PHP_URL_PASS),
@@ -76,16 +72,16 @@ final class ParseUrlReturnTypeProvider implements FunctionReturnTypeProviderInte
                         new TLiteralInt(PHP_URL_FRAGMENT),
                     ]);
 
-                    self::$acceptable_int_component_type ??= new Union([
+                    $acceptable_int_component_type = new Union([
                         new TLiteralInt(PHP_URL_PORT),
                     ]);
 
                     if (UnionTypeComparator::isContainedBy(
                         $codebase,
                         $component_type,
-                        self::$acceptable_string_component_type,
+                        $acceptable_string_component_type,
                     )) {
-                        self::$nullable_falsable_string ??= new Union([
+                        return new Union([
                             new TString,
                             new TFalse,
                             new TNull,
@@ -95,15 +91,14 @@ final class ParseUrlReturnTypeProvider implements FunctionReturnTypeProviderInte
                             'ignore_falsable_issues' => $statements_source->getCodebase()
                                 ->config->ignore_internal_falsable_issues,
                         ]);
-                        return self::$nullable_falsable_string;
                     }
 
                     if (UnionTypeComparator::isContainedBy(
                         $codebase,
                         $component_type,
-                        self::$acceptable_int_component_type,
+                        $acceptable_int_component_type,
                     )) {
-                        self::$nullable_falsable_int ??= new Union([
+                        return new Union([
                             new TInt,
                             new TFalse,
                             new TNull,
@@ -113,55 +108,76 @@ final class ParseUrlReturnTypeProvider implements FunctionReturnTypeProviderInte
                             'ignore_falsable_issues' => $statements_source->getCodebase()
                                 ->config->ignore_internal_falsable_issues,
                         ]);
-                        return self::$nullable_falsable_int;
                     }
 
                     if ($component_type->isSingleIntLiteral()) {
                         $component_type_type = $component_type->getSingleIntLiteral();
                         $is_default_component = $component_type_type->value <= -1;
                     }
+
+                    $may_be_default_component = !UnionTypeComparator::isContainedBy(
+                        $codebase,
+                        $component_type,
+                        new Union([new TIntRange(0, null)]),
+                    );
                 }
             }
 
             if (!$is_default_component) {
-                self::$nullable_string_or_int ??= new Union([
+                // false for a seriously malformed URL, whatever the component
+                $nullable_falsable_string_or_int = new Union([
                     new TString,
                     new TInt,
                     new TNull,
+                    new TFalse,
                 ], [
                     'ignore_nullable_issues' => $statements_source->getCodebase()
                         ->config->ignore_internal_nullable_issues,
+                    'ignore_falsable_issues' => $statements_source->getCodebase()
+                        ->config->ignore_internal_falsable_issues,
                 ]);
-                return self::$nullable_string_or_int;
+
+                if (!$may_be_default_component) {
+                    return $nullable_falsable_string_or_int;
+                }
+
+                return Type::combineUnionTypes(
+                    $nullable_falsable_string_or_int,
+                    self::getAllComponentsType($statements_source),
+                );
             }
         }
 
-        if (!self::$return_type) {
-            $component_types = array_fill_keys(
-                [
-                    'scheme',
-                    'user',
-                    'pass',
-                    'host',
-                    'path',
-                    'query',
-                    'fragment',
-                ],
-                new Union([new TString()], ['possibly_undefined' => true]),
-            );
-            $component_types['port'] = new Union([new TInt()], ['possibly_undefined' => true]);
+        return self::getAllComponentsType($statements_source);
+    }
 
-            self::$return_type = new Union([
-                TKeyedArray::make(
-                    $component_types,
-                    null,
-                ),
-                new TFalse(),
-            ], [
-                'ignore_falsable_issues' => $statements_source->getCodebase()->config->ignore_internal_falsable_issues,
-            ]);
-        }
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function getAllComponentsType(StatementsAnalyzer $statements_source): Union
+    {
+        $component_types = array_fill_keys(
+            [
+                'scheme',
+                'user',
+                'pass',
+                'host',
+                'path',
+                'query',
+                'fragment',
+            ],
+            new Union([new TString()], ['possibly_undefined' => true]),
+        );
+        $component_types['port'] = new Union([new TInt()], ['possibly_undefined' => true]);
 
-        return self::$return_type;
+        return new Union([
+            TKeyedArray::make(
+                $component_types,
+                null,
+            ),
+            new TFalse(),
+        ], [
+            'ignore_falsable_issues' => $statements_source->getCodebase()->config->ignore_internal_falsable_issues,
+        ]);
     }
 }

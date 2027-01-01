@@ -237,12 +237,12 @@ return array (
     ),
     'socket_addrinfo_bind' => 
     array (
-      0 => 'null|resource',
+      0 => 'false|resource',
       'addr' => 'resource',
     ),
     'socket_addrinfo_connect' => 
     array (
-      0 => 'resource',
+      0 => 'false|resource',
       'addr' => 'resource',
     ),
     'socket_addrinfo_explain' => 
@@ -607,7 +607,7 @@ return array (
       '&w state' => 'string',
       'string' => 'string',
       'string_3=' => 'string',
-      'long=' => 'string',
+      'long=' => 'int',
     ),
     'sodium_crypto_secretstream_xchacha20poly1305_rekey' => 
     array (

@@ -7,10 +7,11 @@ namespace Psalm\Report;
 use Override;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\DataFlowNodeData;
+use Psalm\Internal\Analyzer\IssueData;
+use Psalm\Internal\Deadline;
 use Psalm\Internal\Json\Json;
 use Psalm\Report;
 
-use function array_key_exists;
 use function file_exists;
 use function file_get_contents;
 use function max;
@@ -55,8 +56,10 @@ final class SarifReport extends Report
         'TaintedCookie' => '6.1',
         'TaintedUrlComponent' => '5.3',
         'TaintedUrlPath' => '5.3',
+        'TaintedPii' => '5.3',
         'TaintedSleep' => '5.3',
         'TaintedTimingComparison' => '5.9',
+        'TaintedHardcodedSecret' => '7.5',
         // not taint issues, but security ones all the same
         'WeakHash' => '5.3',
         'WeakCipher' => '5.9',
@@ -88,46 +91,25 @@ final class SarifReport extends Report
             ],
         ];
 
-        $rules = [];
-        // read once per issue type
-        $documentation = [];
+        if (Deadline::hasStopped()) {
+            $report['runs'][0]['invocations'] = [
+                [
+                    'executionSuccessful' => false,
+                    'toolExecutionNotifications' => [
+                        [
+                            'level' => 'error',
+                            'message' => ['text' => Deadline::getSummary(Config::getInstance())],
+                        ],
+                    ],
+                ],
+            ];
+        }
+
+        // the last issue of each type
+        $rule_issues = [];
 
         foreach ($this->issues_data as $issue_data) {
-            $tags = $issue_data->is_security ? ['security'] : ['maintainability'];
-            foreach ($issue_data->cwe_ids as $cwe_id) {
-                // the form GitHub code scanning and CodeQL use
-                $tags[] = sprintf('external/cwe/cwe-%03d', $cwe_id);
-            }
-
-            $rules[$issue_data->type] = [
-                'id' => $issue_data->type,
-                'name' => $issue_data->type,
-                'shortDescription' => [
-                    'text' => $issue_data->type,
-                ],
-                'properties' => $issue_data->is_security
-                    ? [
-                        'tags' => $tags,
-                        'security-severity' => self::SECURITY_SEVERITIES[$issue_data->type]
-                            ?? self::DEFAULT_SECURITY_SEVERITY,
-                    ]
-                    : ['tags' => $tags],
-                'helpUri' => $issue_data->link,
-            ];
-
-            if (!array_key_exists($issue_data->type, $documentation)) {
-                $markdown_documentation_path = __DIR__ . '/../../../docs/running_psalm/issues/'
-                    . $issue_data->type . '.md';
-                $documentation[$issue_data->type] = file_exists($markdown_documentation_path)
-                    ? file_get_contents($markdown_documentation_path)
-                    : null;
-            }
-
-            $markdown_documentation = $documentation[$issue_data->type];
-            if ($markdown_documentation !== null) {
-                $rules[$issue_data->type]['help']['markdown'] = $markdown_documentation;
-                $rules[$issue_data->type]['help']['text'] = $markdown_documentation;
-            }
+            $rule_issues[$issue_data->type] = $issue_data;
 
             $jsonEntry = [
                 'ruleId' => $issue_data->type,
@@ -156,7 +138,7 @@ final class SarifReport extends Report
                 ],
             ];
 
-            if ($issue_data->taint_trace != null) {
+            if ($issue_data->taint_trace !== null && $issue_data->taint_trace !== []) {
                 $jsonEntry['codeFlows'] = [
                     [
                         'message' => [
@@ -196,12 +178,46 @@ final class SarifReport extends Report
             $report['runs'][0]['results'][] = $jsonEntry;
         }
 
-        foreach ($rules as $rule) {
-            $report['runs'][0]['tool']['driver']['rules'][] = $rule;
+        foreach ($rule_issues as $issue_data) {
+            $report['runs'][0]['tool']['driver']['rules'][] = self::createRule($issue_data);
         }
 
         $options = $this->pretty ? Json::PRETTY : Json::DEFAULT;
 
         return Json::encode($report, $options) . "\n";
+    }
+
+    private static function createRule(IssueData $issue_data): array
+    {
+        $properties = ['tags' => $issue_data->is_security ? ['security'] : ['maintainability']];
+
+        foreach ($issue_data->cwe_ids as $cwe_id) {
+            // the form GitHub code scanning and CodeQL use
+            $properties['tags'][] = sprintf('external/cwe/cwe-%03d', $cwe_id);
+        }
+
+        if ($issue_data->is_security) {
+            $properties['security-severity'] = self::SECURITY_SEVERITIES[$issue_data->type]
+                ?? self::DEFAULT_SECURITY_SEVERITY;
+        }
+
+        $rule = [
+            'id' => $issue_data->type,
+            'name' => $issue_data->type,
+            'shortDescription' => [
+                'text' => $issue_data->type,
+            ],
+            'properties' => $properties,
+            'helpUri' => $issue_data->link,
+        ];
+
+        $documentation_path = __DIR__ . '/../../../docs/running_psalm/issues/' . $issue_data->type . '.md';
+
+        if (file_exists($documentation_path)) {
+            $documentation = file_get_contents($documentation_path);
+            $rule['help'] = ['markdown' => $documentation, 'text' => $documentation];
+        }
+
+        return $rule;
     }
 }

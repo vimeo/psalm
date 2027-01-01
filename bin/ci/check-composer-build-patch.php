@@ -15,7 +15,7 @@ declare(strict_types=1);
 const ALLOWED_PATHS = [
     '~^dictionaries/(autogen/|override/)?CallMap(_[0-9]+(_delta)?)?\.php$~',
     '~^dictionaries/autogen/CallMapExtensions_[0-9]+\.php$~',
-    '~^dictionaries/CallMapIntroductions\.php$~',
+    '~^dictionaries/CallMap(Extensions|Introductions)\.php$~',
     '~^src/Psalm/Internal/PreloaderList\.php$~',
     '~^docs/running_psalm/(error_levels|issues)\.md$~',
 ];
@@ -33,7 +33,7 @@ const IGNORED_TOKENS = [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT];
 
 /** @param list<string> $command */
 $run = static function (array $command): string {
-    exec(implode(' ', array_map('escapeshellarg', $command)) . ' 2>&1', $output, $code);
+    exec(implode(' ', array_map(escapeshellarg(...), $command)) . ' 2>&1', $output, $code);
     if ($code !== 0) {
         throw new RuntimeException(implode(' ', $command) . " failed:\n" . implode("\n", $output));
     }
