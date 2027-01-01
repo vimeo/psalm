@@ -237,7 +237,7 @@ final class ProjectAnalyzer
         'MissingThrowsDocblock', // reported only with checkForThrowsDocblock (#7918)
     ];
 
-    /** Bytes of parsed statements getMethodMutations() may keep per process (not a user setting, for now) */
+    /** Bytes of parsed statements getStatementsForMutations() may keep per process (not a user setting, for now) */
     private const MUTATION_STATEMENTS_BUDGET = 16 * 1_024 * 1_024;
 
     private const MUTATION_STATEMENTS_MAX_SEEN = 65_536;
@@ -2058,8 +2058,8 @@ final class ProjectAnalyzer
      * Parsed statements of files whose methods analyzeInFileOfClassLike() analyzed again, least recently used first.
      * Inlining $this->method() and parent::method() calls made by a constructor fetched the declaring file
      * every time: a full unserialize from the parser cache when arrayCache is off, and for vendor files, which
-     * StatementsProvider keeps serialized, whatever arrayCache says. getFunctionLikeAnalyzer() fetches the file of a
-     * method for each param psalter adds a type to.
+     * StatementsProvider keeps serialized, whatever arrayCache says. Psalter also fetches the file again
+     * for each param, function or class it fixes.
      *
      * @var array<string, array{list<Stmt>, int}>
      */
@@ -2096,9 +2096,12 @@ final class ProjectAnalyzer
     }
 
     /**
+     * The statements of a file that may be asked for many times
+     *
+     * @internal
      * @return list<Stmt>
      */
-    private function getStatementsForMutations(string $file_path): array
+    public function getStatementsForMutations(string $file_path): array
     {
         if ($this->codebase->server_mode || $this->codebase->language_server) {
             // files can change under us
