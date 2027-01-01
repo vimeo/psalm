@@ -120,6 +120,10 @@ final class MethodCallTest extends TestCase
                 function afterAnAssert(): void {
                     assert(!is_callable("Open::g"));
                     Open::g();
+                }
+
+                function inTheIfOfATernaryOnATernary(): string {
+                    return (!method_exists(Open::class, "h") ? true : false) ? Open::h() : "";
                 }',
         );
 
@@ -134,6 +138,7 @@ final class MethodCallTest extends TestCase
                 '27 Method Open::e does not exist',
                 '33 Method Open::f does not exist',
                 '39 Method Open::g does not exist',
+                '43 Method Open::h does not exist',
             ],
             array_map(
                 static fn(IssueData $issue): string => $issue->line_from . ' ' . $issue->message,
@@ -6250,6 +6255,10 @@ final class MethodCallTest extends TestCase
                         if (!function_exists("my_polyfill")) {
                             my_polyfill();
                         }
+                    }
+
+                    function inTheIfOfATernaryOnATernary(): string {
+                        return (!method_exists(Open::class, "g") ? false : true) ? Open::g() : "";
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['MixedReturnStatement'],

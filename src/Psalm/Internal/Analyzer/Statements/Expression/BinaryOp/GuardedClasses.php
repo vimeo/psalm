@@ -18,6 +18,7 @@ use Psalm\Type\Union;
 use function array_diff_key;
 use function array_filter;
 use function array_intersect_key;
+use function count;
 use function end;
 use function explode;
 use function in_array;
@@ -152,6 +153,32 @@ final class GuardedClasses
             return array_intersect_key($left, $right);
         }
 
+        // `c ? a : b` has the result where `c` holds and `a` has it, or where `c` doesn't and `b` has it; a branch that
+        // is the literal of the other result never has it
+        if ($expr instanceof PhpParser\Node\Expr\Ternary && $expr->if !== null) {
+            $paths = [];
+
+            foreach ([[true, $expr->if], [false, $expr->else]] as [$cond_result, $branch]) {
+                if (!self::isBoolLiteral($branch, !$result)) {
+                    $paths[] = [
+                        ...self::whenResult($statements_analyzer, $expr->cond, $cond_result, $checks),
+                        ...self::whenResult($statements_analyzer, $branch, $result, $checks),
+                    ];
+                }
+            }
+
+            if (count($paths) < 2) {
+                return $paths[0] ?? [];
+            }
+
+            // as for `a || b`
+            if ($checks === self::FUNCTION_CHECKS) {
+                return $paths[0] && $paths[1] ? [...$paths[0], ...$paths[1]] : [];
+            }
+
+            return array_intersect_key($paths[0], $paths[1]);
+        }
+
         // `class_exists(A::class) === true`, `false !== class_exists(A::class)`: the functions return a bool
         if ($expr instanceof PhpParser\Node\Expr\BinaryOp\Identical
             || $expr instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical
@@ -206,6 +233,15 @@ final class GuardedClasses
         }
 
         return [];
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isBoolLiteral(PhpParser\Node\Expr $expr, bool $value): bool
+    {
+        return $expr instanceof PhpParser\Node\Expr\ConstFetch
+            && $expr->name->toLowerString() === ($value ? 'true' : 'false');
     }
 
     /**
