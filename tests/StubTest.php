@@ -4035,6 +4035,12 @@ final class StubTest extends DeferredAnalyzerTestCase
 
     public function testStubWithoutConstructorKeepsTheInheritedConstructor(): void
     {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage(
+            'PropertyNotSetInConstructor - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:31 - Property'
+            . ' App\\MyRequest::$resolver is not defined in constructor of App\\MyRequest',
+        );
+
         $this->analyzeChildOfClassStubbedWithoutConstructor(
             '<?php
                 namespace App;
@@ -4053,6 +4059,50 @@ final class StubTest extends DeferredAnalyzerTestCase
                 namespace App;
 
                 final class MyRequest extends \Vendor\Request {}',
+        );
+    }
+
+    public function testRealConstructorOfAStubbedClassInitializesThroughAnOverriddenMethod(): void
+    {
+        $this->analyzeChildOfClassStubbedWithoutConstructor(
+            '<?php
+                namespace App;
+
+                final class MyRequest extends \Vendor\Request {
+                    private string $own;
+
+                    protected function init(): void {
+                        $this->own = "";
+                    }
+
+                    public function own(): string {
+                        return $this->own;
+                    }
+                }',
+        );
+    }
+
+    public function testParentConstructorOfAStubbedClassInitializesThroughAnOverriddenMethod(): void
+    {
+        $this->analyzeChildOfClassStubbedWithoutConstructor(
+            '<?php
+                namespace App;
+
+                final class MyRequest extends \Vendor\Request {
+                    private string $own;
+
+                    public function __construct() {
+                        parent::__construct();
+                    }
+
+                    protected function init(): void {
+                        $this->own = "";
+                    }
+
+                    public function own(): string {
+                        return $this->own;
+                    }
+                }',
         );
     }
 
@@ -4426,7 +4476,10 @@ final class StubTest extends DeferredAnalyzerTestCase
                     public function __construct() {
                         $this->real = "";
                         $this->query = "";
+                        $this->init();
                     }
+
+                    protected function init(): void {}
                 }',
         );
 

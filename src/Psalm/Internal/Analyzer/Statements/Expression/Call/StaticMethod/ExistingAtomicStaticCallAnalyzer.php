@@ -480,7 +480,10 @@ final class ExistingAtomicStaticCallAnalyzer
         CodeLocation $code_location,
     ): void {
         // a static method has no `$this` to initialise
-        if (!$class_storage->user_defined || $method_storage?->is_static) {
+        if ($method_storage?->is_static
+            || (!$class_storage->user_defined
+                && !ClassAnalyzer::keepsTheRealMethod($class_storage, $method_id->method_name))
+        ) {
             return;
         }
 

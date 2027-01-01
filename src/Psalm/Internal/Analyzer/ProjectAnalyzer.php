@@ -2183,7 +2183,12 @@ final class ProjectAnalyzer
 
         $appearing_class_storage = $this->classlike_storage_provider->get($appearing_fq_class_name);
 
-        if (!$appearing_class_storage->user_defined) {
+        // the body of a method a stub leaves out is in the file of the class the stub describes
+        $method_file_path = null;
+        if (ClassAnalyzer::keepsTheRealMethod($appearing_class_storage, $appearing_method_id->method_name)) {
+            $method_file_path = $appearing_class_storage->methods[$appearing_method_id->method_name]->location
+                ?->file_path;
+        } elseif (!$appearing_class_storage->user_defined) {
             return;
         }
 
@@ -2201,12 +2206,13 @@ final class ProjectAnalyzer
                 $file_analyzer->getMethodMutations($appearing_method_id, $this_context, true);
             },
             $calling_file_analyzer,
+            $method_file_path,
         );
     }
 
     /**
-     * Runs $analyze on an analyzer of the file declaring $fq_class_name, with the checkers of that file, as part of
-     * the analysis of $root_file_path
+     * Runs $analyze on an analyzer of the file declaring $fq_class_name (or of $file_path), with the checkers of that
+     * file, as part of the analysis of $root_file_path
      *
      * @param callable(FileAnalyzer): void $analyze
      */
@@ -2216,8 +2222,11 @@ final class ProjectAnalyzer
         string $root_file_name,
         callable $analyze,
         ?FileAnalyzer $calling_file_analyzer = null,
+        ?string $file_path = null,
     ): void {
-        $file_analyzer = $this->getFileAnalyzerForClassLike($fq_class_name);
+        $file_analyzer = $file_path === null
+            ? $this->getFileAnalyzerForClassLike($fq_class_name)
+            : new FileAnalyzer($this, $file_path, $this->config->shortenFileName($file_path));
         $file_analyzer->setRootFilePath($root_file_path, $root_file_name);
 
         // the files being analysed when the method is called: what the method's file includes of them is not

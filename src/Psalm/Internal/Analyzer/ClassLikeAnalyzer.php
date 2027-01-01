@@ -574,9 +574,29 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     ): bool {
         $stmt_location = $storage->stmt_location;
 
-        return $stmt_location === null
+        if ($stmt_location === null
             || ($stmt_location->file_path === $file_path
-                && $stmt_location->raw_file_start === (int) $stmt->getAttribute('startFilePos'));
+                && $stmt_location->raw_file_start === (int) $stmt->getAttribute('startFilePos'))
+        ) {
+            return true;
+        }
+
+        // a stub keeps the methods it leaves out from the declaration of the class it describes
+        if ($storage->stubbed) {
+            foreach ($storage->methods as $method_storage) {
+                $location = $method_storage->location;
+                if (!$method_storage->stubbed
+                    && $location !== null
+                    && $location->file_path === $file_path
+                    && $location->raw_file_start >= (int) $stmt->getAttribute('startFilePos')
+                    && $location->raw_file_end <= (int) $stmt->getAttribute('endFilePos')
+                ) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
