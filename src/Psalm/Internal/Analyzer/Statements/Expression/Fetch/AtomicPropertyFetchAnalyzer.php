@@ -81,7 +81,7 @@ use function strtolower;
 final class AtomicPropertyFetchAnalyzer
 {
     /**
-     * @param array<string> $invalid_fetch_types $invalid_fetch_types
+     * @param list<string> $invalid_fetch_types
      * @param non-falsy-string|null $var_id
      * @psalm-suppress ComplexMethod Unavoidably complex method.
      */

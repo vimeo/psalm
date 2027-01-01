@@ -310,7 +310,13 @@ final class MethodCallAnalyzer extends CallAnalyzer
         }
 
         if ($result->invalid_method_call_types) {
-            self::reportInvalidReceiver($statements_analyzer, $stmt, $result, $lhs_var_id);
+            self::reportInvalidReceiver(
+                $statements_analyzer,
+                $stmt,
+                $result,
+                $result->invalid_method_call_types[0],
+                $lhs_var_id,
+            );
         }
 
         if ($context->check_methods && !GuardedClasses::isMethodChecked($context, $stmt->name)) {
@@ -721,9 +727,10 @@ final class MethodCallAnalyzer extends CallAnalyzer
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\MethodCall $stmt,
         AtomicMethodCallAnalysisResult $result,
+        string $invalid_type,
         ?string $lhs_var_id,
     ): void {
-        $receiver = $result->invalid_method_call_types[0] . ' variable '
+        $receiver = $invalid_type . ' variable '
             . ExpressionIdentifier::getNameForMessage(
                 NullsafeAnalyzer::getDisplayName($lhs_var_id, $statements_analyzer->getFilePath()),
                 $stmt->var,

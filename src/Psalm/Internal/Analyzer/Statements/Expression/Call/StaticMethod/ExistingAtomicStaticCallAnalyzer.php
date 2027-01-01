@@ -898,7 +898,7 @@ final class ExistingAtomicStaticCallAnalyzer
             return false;
         }
 
-        [$new_fq_class_name, $new_method_name] = explode('::', substr($transformation, 0, -4));
+        [$new_fq_class_name, $new_method_name] = explode('::', substr($transformation, 0, -4)) + [1 => ''];
         $is_moved = strtolower($declaring_method_id->fq_class_name) !== strtolower($new_fq_class_name);
 
         // `$object::m()` names no class to change

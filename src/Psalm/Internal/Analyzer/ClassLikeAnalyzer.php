@@ -1183,7 +1183,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         bool $emit_issues = true,
         bool $is_write = false,
     ): ?bool {
-        [$fq_class_name, $property_name] = explode('::$', $property_id);
+        [$fq_class_name, $property_name] = explode('::$', $property_id) + [1 => ''];
 
         $codebase = $source->getCodebase();
 
