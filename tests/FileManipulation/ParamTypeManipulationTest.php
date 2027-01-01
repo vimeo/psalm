@@ -389,6 +389,119 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingParamType'],
                 'safe_types' => true,
             ],
+            'noParamTypeFromCallsThatCannotHappen' => [
+                'input' => '<?php
+                    final class Driver {
+                        /** @var mixed */
+                        public $resource;
+
+                        public function setResource($resource): void {
+                            $this->resource = $resource;
+                        }
+
+                        public static function open($name): void {
+                            echo (string) $name;
+                        }
+
+                        private function close($handle): void {
+                            echo (string) $handle;
+                        }
+
+                        public function closeIt(int $handle): void {
+                            if (!is_int($handle)) {
+                                $this->close($handle);
+                            }
+                        }
+                    }
+
+                    /** @param int $id */
+                    function open($id): void {
+                        if (!is_int($id)) {
+                            (new Driver())->setResource($id);
+                            Driver::open($id);
+                        }
+                        (new Driver())->closeIt(1);
+                    }
+
+                    open(5);',
+                'output' => '<?php
+                    final class Driver {
+                        /** @var mixed */
+                        public $resource;
+
+                        public function setResource($resource): void {
+                            $this->resource = $resource;
+                        }
+
+                        public static function open($name): void {
+                            echo (string) $name;
+                        }
+
+                        private function close($handle): void {
+                            echo (string) $handle;
+                        }
+
+                        public function closeIt(int $handle): void {
+                            if (!is_int($handle)) {
+                                $this->close($handle);
+                            }
+                        }
+                    }
+
+                    /** @param int $id */
+                    function open($id): void {
+                        if (!is_int($id)) {
+                            (new Driver())->setResource($id);
+                            Driver::open($id);
+                        }
+                        (new Driver())->closeIt(1);
+                    }
+
+                    open(5);',
+                'php_version' => '8.3',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => true,
+            ],
+            'paramTypeFromTheCallsThatCanHappen' => [
+                'input' => '<?php
+                    final class Driver {
+                        public function setName($name): void {
+                            echo (string) $name;
+                        }
+                    }
+
+                    /** @param int $id */
+                    function open($id): void {
+                        if (!is_int($id)) {
+                            (new Driver())->setName($id);
+                        }
+                        (new Driver())->setName("x");
+                    }
+
+                    open(5);',
+                'output' => '<?php
+                    final class Driver {
+                        /**
+                         * @psalm-param \'x\' $name
+                         */
+                        public function setName(string $name): void {
+                            echo (string) $name;
+                        }
+                    }
+
+                    /** @param int $id */
+                    function open($id): void {
+                        if (!is_int($id)) {
+                            (new Driver())->setName($id);
+                        }
+                        (new Driver())->setName("x");
+                    }
+
+                    open(5);',
+                'php_version' => '8.3',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => true,
+            ],
             'addMissingParamTypeWithTheBoundOfAConditionalParam' => [
                 'input' => '<?php
                     class C {

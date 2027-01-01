@@ -1829,6 +1829,11 @@ final class Analyzer
         int $offset,
         Union $type,
     ): void {
+        // the argument of a call that can't happen says nothing about the parameter
+        if ($type->isNever()) {
+            return;
+        }
+
         $method_id_lc = strtolower((string) $declaring_method_id);
 
         if (!($this->param_type_inference_targets[$method_id_lc]
