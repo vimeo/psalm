@@ -6709,6 +6709,10 @@ final class ConstantTest extends TestCase
                     final class A {
                         /** @var array<string, string> */
                         public const MAP = [READ => "a"];
+                        /** @var array<int, string> */
+                        public const KNOWN_KEY_TOO = [READ => "a", 3 => "b"];
+                        /** @var array{a: array<string, string>} */
+                        public const NESTED = ["a" => [READ => "a", "k" => "b"]];
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['MixedArrayOffset'],
@@ -8996,6 +9000,127 @@ final class ConstantTest extends TestCase
                 ',
                 'error_message' => 'InvalidClassConstantType - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:38',
                 'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'constantOfUnknownKeysIsAnArray' => [
+                'code' => '<?php
+                    /** @psalm-suppress MissingReturnType */
+                    function read() { return getenv("x"); }
+                    define("READ", read());
+
+                    final class A {
+                        /** @var int */
+                        public const X = [READ => "a"];
+                    }
+                ',
+                'error_message' => 'InvalidConstantAssignmentValue',
+                'error_levels' => ['MixedArrayOffset'],
+                'php_version' => '8.1',
+            ],
+            'constantOfUnknownKeysWithAValueOfAnotherType' => [
+                'code' => '<?php
+                    /** @psalm-suppress MissingReturnType */
+                    function read() { return getenv("x"); }
+                    define("READ", read());
+
+                    final class A {
+                        /** @var array<string, int> */
+                        public const X = [READ => "a"];
+                    }
+                ',
+                'error_message' => 'InvalidConstantAssignmentValue',
+                'error_levels' => ['MixedArrayOffset'],
+                'php_version' => '8.1',
+            ],
+            'constantWithANestedArrayOfUnknownKeys' => [
+                'code' => '<?php
+                    /** @psalm-suppress MissingReturnType */
+                    function read() { return getenv("x"); }
+                    define("READ", read());
+
+                    final class A {
+                        /** @var array{a: int} */
+                        public const X = ["a" => [READ => 1]];
+                    }
+                ',
+                'error_message' => 'InvalidConstantAssignmentValue',
+                'error_levels' => ['MixedArrayOffset'],
+                'php_version' => '8.1',
+            ],
+            'overrideWhoseValueNamesAConstantOfPhp' => [
+                'code' => '<?php
+                    final class Values {
+                        public const LIMIT = 5;
+                    }
+
+                    class Base {
+                        /** @var int */
+                        public const X = 1;
+                    }
+
+                    final class Child extends Base {
+                        public const X = Values::LIMIT === 5 ? PHP_OS : PHP_EOL;
+                    }
+                ',
+                'error_message' => 'InvalidClassConstantType',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'overrideWhoseValueCalculatesWithAConstantOfPhp' => [
+                'code' => '<?php
+                    final class Values {
+                        public const LIMIT = 5;
+                    }
+
+                    class Base {
+                        /** @var string */
+                        public const X = "";
+                    }
+
+                    final class Child extends Base {
+                        public const X = PHP_INT_SIZE * Values::LIMIT;
+                    }
+                ',
+                'error_message' => 'InvalidClassConstantType',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'overrideWhoseKeyIsAConstantOfPhp' => [
+                'code' => '<?php
+                    final class Values {
+                        public const LIMIT = 5;
+                    }
+
+                    class Base {
+                        /** @var array<int, int> */
+                        public const X = [];
+                    }
+
+                    final class Child extends Base {
+                        public const X = [PHP_OS => Values::LIMIT];
+                    }
+                ',
+                'error_message' => 'InvalidClassConstantType',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'overrideByAnArrayOfUnknownKeysWithAValueOfAnotherType' => [
+                'code' => '<?php
+                    final class Values {
+                        public const LIMIT = 5;
+                    }
+
+                    class Base {
+                        /** @var array<string, int> */
+                        public const X = [];
+                    }
+
+                    final class Child extends Base {
+                        public const X = [Missing::KEY => "a"];
+                    }
+                ',
+                'error_message' => 'InvalidClassConstantType',
+                'error_levels' => ['UndefinedClass', 'MixedArrayOffset'],
                 'php_version' => '8.1',
             ],
             'interfaceConstantOverriddenByAConstantOfAnotherType' => [
