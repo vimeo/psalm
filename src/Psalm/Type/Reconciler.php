@@ -25,7 +25,9 @@ use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ClassConstAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
@@ -512,6 +514,16 @@ class Reconciler
 
             $before_adjustment = $result_type;
 
+            $unset_property_null_check = $result_type?->initialized === false
+                && self::startsAsNull($key, $existing_types['$this'] ?? null, $statements_analyzer)
+                ? self::getNullCheck($new_type_parts)
+                : null;
+            $adds_null = $unset_property_null_check !== null && $result_type?->isNullable() === false;
+
+            if ($adds_null) {
+                $result_type = $result_type->getBuilder()->addType(new TNull())->freeze();
+            }
+
             // a magic property that is not set is still read through __get() (one that can return null is taken to)
             $not_set_reads_through_magic_getter = $has_inverted_isset
                 && $result_type
@@ -821,6 +833,23 @@ class Reconciler
                         || $before_adjustment->ignore_falsable_issues,
                     'ignore_nullable_issues' => $result_type->ignore_nullable_issues
                         || $before_adjustment->ignore_nullable_issues,
+                ]);
+            }
+
+            // isset() tells where the property is null, unlike the null check of a method before it
+            if (($has_isset || $has_inverted_isset)
+                && $before_adjustment?->initialized === false
+                && $result_type->ignore_nullable_issues
+            ) {
+                $result_type = $result_type->setProperties(['ignore_nullable_issues' => false]);
+            }
+
+            if ($unset_property_null_check !== null) {
+                $is_set = $unset_property_null_check->isNegation();
+                $result_type = $result_type->setProperties([
+                    'initialized' => $is_set,
+                    // only the callers of the method know whether the property may still be null after the check
+                    'ignore_nullable_issues' => $result_type->ignore_nullable_issues || ($adds_null && !$is_set),
                 ]);
             }
 
@@ -1231,6 +1260,18 @@ class Reconciler
                 || ($is_surely_absent && $result_type->isNever())
             ) {
                 $result_type = $result_type->setPossiblyUndefined(true);
+            } elseif ($result_type->possibly_undefined
+                && !self::missingOffsetPassesAssertions(
+                    $new_type_parts,
+                    $key,
+                    $statements_analyzer,
+                    $inside_loop,
+                    $template_type_map,
+                    $negated,
+                )
+            ) {
+                // it is defined: when it is not, it reads as null, which would fail the assertions
+                $result_type = $result_type->setPossiblyUndefined(false);
             }
 
             if (!$has_object_array_access) {
@@ -2821,6 +2862,7 @@ class Reconciler
                     $lookup_key = $lookup_keys[0];
 
                     $array_may_be_unset = $existing_keys[$base_key]->possibly_undefined
+                        || $existing_keys[$base_key]->possibly_undefined_from_try
                         || $existing_keys[$base_key]->possibly_missing_offset;
 
                     $atomic_types = AtomicParts::splitIterablesAndCallables(
@@ -2908,7 +2950,7 @@ class Reconciler
                         ) {
                             $dom_offset_type = $has_isset && !$has_inverted_isset && !$has_inverted_key_exists
                                 && $key_parts === []
-                                ? ArrayFetchAnalyzer::getDeclaredDomCollectionOffsetType(
+                                ? ArrayFetchAnalyzer::getDeclaredNativeOffsetType(
                                     $codebase,
                                     $existing_key_type_part,
                                 )
@@ -2917,6 +2959,7 @@ class Reconciler
                             // an object without a known offset may not take the key at all
                             if ($dom_offset_type === null
                                 && !$existing_key_type_part->hasArrayAccessInterface($codebase)
+                                && !$existing_key_type_part->hasUnknownClassLike($codebase)
                             ) {
                                 $has_object_array_access = true;
 
@@ -2998,9 +3041,11 @@ class Reconciler
                                 return null;
                             }
 
-                            // the offset is possibly undefined only if an assertion is about it: as the array of a
-                            // nested offset, it is what a read of it gives, like the offset of a generic array
-                            $possibly_undefined = isset($new_assertions[$new_base_key]);
+                            // the offset is possibly undefined only if an assertion is about whether it is set: as the
+                            // array of a nested offset, or checked by its value, it is what a read of it gives, like
+                            // the offset of a generic array
+                            $possibly_undefined = isset($new_assertions[$new_base_key])
+                                && ($has_isset || $has_inverted_isset || $has_inverted_key_exists);
                             $new_base_type_candidate = (isset($existing_keys[$lookup_key])
                                 ? ArrayFetchAnalyzer::getValueTypeForIntOffset(
                                     $existing_key_type_part,
@@ -3190,7 +3235,7 @@ class Reconciler
                         ) {
                             $class_property_type = Type::getMixed();
                         } elseif ($existing_key_type_part instanceof TNamedObject) {
-                            if (!$codebase->classOrInterfaceExists($existing_key_type_part->value)) {
+                            if (!$codebase->classOrInterfaceOrEnumExists($existing_key_type_part->value)) {
                                 $class_property_type = Type::getMixed();
                             } else {
                                 if (str_ends_with($property_name, ')')) {
@@ -3253,7 +3298,14 @@ class Reconciler
                                     $part_keeps_value = $property_names !== [];
 
                                     foreach ($property_names as $name) {
-                                        $name_type = self::getPropertyType(
+                                        $name_type = AtomicPropertyFetchAnalyzer::getEnumPropertyType(
+                                            $codebase,
+                                            $codebase->classlike_storage_provider->get($existing_key_type_part->value),
+                                            $existing_key_type_part instanceof TEnumCase
+                                                ? [$existing_key_type_part->case_name]
+                                                : null,
+                                            $name,
+                                        ) ?? self::getPropertyType(
                                             $codebase,
                                             $existing_key_type_part->value,
                                             $name,
@@ -4197,6 +4249,40 @@ class Reconciler
     }
 
     /**
+     * The assertion that the value is null, or is not, among those that all hold
+     *
+     * @param array<array<Assertion>> $assertions
+     * @psalm-pure
+     */
+    private static function getNullCheck(array $assertions): ?Assertion
+    {
+        foreach ($assertions as $alternatives) {
+            foreach ($alternatives as $assertion) {
+                if (count($alternatives) === 1 && $assertion->getAtomicType() instanceof TNull) {
+                    return $assertion;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Whether this is a property of `$this` that is null where the method has not set it
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function startsAsNull(
+        string $key,
+        ?Union $this_type,
+        StatementsAnalyzer $statements_analyzer,
+    ): bool {
+        return $this_type !== null
+            && preg_match('/^\$this->([\w\x80-\xff]+)$/D', $key, $matches) === 1
+            && InstancePropertyFetchAnalyzer::startsAsNull($statements_analyzer, $this_type, $matches[1]);
+    }
+
+    /**
      * A template stands for any type its bound contains, null too where the bound is mixed
      *
      * @internal
@@ -4999,7 +5085,8 @@ class Reconciler
     }
 
     /**
-     * A value assertion can narrow a DOM collection even when it says nothing about any one array key.
+     * A value assertion can narrow a DOM collection or a ResourceBundle even when it says nothing about any one
+     * array key.
      *
      * @param string[] $key_parts
      * @param array<string, Union> $existing_types
@@ -5261,7 +5348,8 @@ class Reconciler
     }
 
     /**
-     * An offset-value assertion rules out a DOM collection if its declared item type cannot satisfy it.
+     * An offset-value assertion rules out a DOM collection or a ResourceBundle if its declared item type cannot
+     * satisfy it.
      */
     private static function narrowDomCollectionsByOffset(
         Codebase $codebase,
@@ -5285,7 +5373,7 @@ class Reconciler
                     }
                 }
             } elseif ($atomic_type instanceof TNamedObject
-                && ($declared_type = ArrayFetchAnalyzer::getDeclaredDomCollectionOffsetType(
+                && ($declared_type = ArrayFetchAnalyzer::getDeclaredNativeOffsetType(
                     $codebase,
                     $atomic_type,
                 )) !== null

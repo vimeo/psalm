@@ -76,7 +76,7 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
             return null;
         }
 
-        $before = $this->argument() . ' expects ' . $this->expected_type->getId() . ', but parent type ';
+        $before = $this->argument() . ' expects ' . $this->getExpectedTypeId() . ', but parent type ';
         $explanation = $this->explain();
         $issue = new MixedArgumentTypeCoercion(
             $before . $this->getValueTypeId() . ' provided' . $explanation->lines,
@@ -94,7 +94,7 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
             return null;
         }
 
-        $before = $this->argument() . ' expects ' . $this->expected_type->getId() . ', but parent type ';
+        $before = $this->argument() . ' expects ' . $this->getExpectedTypeId() . ', but parent type ';
         $explanation = $this->explain();
         $issue = new ArgumentTypeCoercion(
             $before . $this->getValueTypeId() . ' provided' . $explanation->lines,
@@ -112,7 +112,7 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
         }
 
         return new ImplicitToStringCast(
-            $this->argument() . ' expects ' . $this->expected_type->getId()
+            $this->argument() . ' expects ' . $this->getExpectedTypeId()
                 . ', but ' . $this->getValueTypeId() . ' provided with a __toString method',
             $this->location,
         );
@@ -126,7 +126,7 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
         }
 
         $possibly = !$result->scalar_type_match_found && $this->canFit();
-        $before = $this->argument() . ' expects ' . $this->expected_type->getId()
+        $before = $this->argument() . ' expects ' . $this->getExpectedTypeId()
             . ($possibly ? ', but possibly different type ' : ', but ')
             . ($this->value_type->possibly_undefined ? 'possibly undefined ' : '');
         $explanation = $this->explain();
@@ -152,15 +152,12 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
         return !isset($this->expected_type->getAtomicTypes()['true']);
     }
 
-    /**
-     * @psalm-capabilities read-props
-     */
     #[Override]
     protected function nullIssue(): CodeIssue
     {
         return new NullArgument(
             $this->argument() . ' cannot be null, null value provided to parameter with type '
-                . $this->expected_type->getId(),
+                . $this->getExpectedTypeId(),
             $this->location,
             $this->cased_method_id,
         );
@@ -179,15 +176,12 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
         );
     }
 
-    /**
-     * @psalm-capabilities read-props
-     */
     #[Override]
     protected function falseIssue(): CodeIssue
     {
         return new InvalidArgument(
             $this->argument() . ' cannot be false, false value provided to parameter with type '
-                . $this->expected_type->getId(),
+                . $this->getExpectedTypeId(),
             $this->location,
             $this->cased_method_id,
         );

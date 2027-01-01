@@ -19,6 +19,7 @@ use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Union;
 
 use function array_column;
+use function array_keys;
 use function array_map;
 use function function_exists;
 use function implode;
@@ -180,6 +181,93 @@ final class ArrayFunctionCallTest extends TestCase
         );
 
         self::assertSame(['InvalidArgument 4:21', 'InvalidArgument 5:21', 'InvalidArgument 6:21'], $issues);
+    }
+
+    public function testArrayFilterAndArrayMapCallTheCallbackWithTheItemsOfArraysOnly(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @return ?list<string> */
+                function names(): ?array { return null; }
+
+                /**
+                 * @param array<string, mixed> $p
+                 * @param ?list<string> $names
+                 */
+                function f(array $p, ?array $names, int $never): void {
+                    $none = null;
+                    array_filter($p["x"] ?? [], is_array(...));
+                    array_map("is_array", $p["x"] ?? []);
+                    array_filter($p["x"], "strlen");
+                    array_map("strlen", $p["x"]);
+                    array_filter($none, "strlen");
+                    array_map("strlen", $none);
+                    array_filter($never, "strlen");
+                    array_map("strlen", $never);
+                    array_filter($names, "strlen");
+                    array_map("strlen", $names);
+                    array_filter(names(), "strlen");
+                    array_filter($names, "is_int");
+                    array_map("is_string", $names);
+                }
+
+                $items = rand(0, 1) ? ["a", 1] : null;
+                $ints = array_filter($items, "is_int");
+                $flags = array_map("is_int", $items);
+
+                $nothing = rand(0, 1) ? [] : null;
+                $kept = array_filter($nothing, "strlen");
+                $lengths = array_map("strlen", $nothing);
+                array_map("strcmp", $nothing, []);
+                array_map("strcmp", $nothing, ["a"]);',
+        );
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        $issues = array_map(
+            static fn(IssueData $issue): string => $issue->line_from . ':' . $issue->column_from . ' ' . $issue->type
+                . ': ' . $issue->message,
+            IssueBuffer::getIssuesDataForFile($file_path),
+        );
+        sort($issues);
+
+        self::assertSame([
+            '11:34 MixedArgument: Argument 1 of array_filter cannot be array<never, never>|mixed, expecting array<array-key, mixed>',
+            '12:43 MixedArgument: Argument 2 of array_map cannot be array<never, never>|mixed, expecting array<array-key, mixed>',
+            '13:34 MixedArgument: Argument 1 of array_filter cannot be mixed, expecting array<array-key, mixed>',
+            '13:34 MixedArgument: Argument 1 of strlen cannot be mixed, expecting string',
+            '14:41 MixedArgument: Argument 1 of strlen cannot be mixed, expecting string',
+            '14:41 MixedArgument: Argument 2 of array_map cannot be mixed, expecting array<array-key, mixed>',
+            '15:34 NullArgument: Argument 1 of array_filter cannot be null, null value provided to parameter with type array<array-key, mixed>',
+            '16:41 NullArgument: Argument 2 of array_map cannot be null, null value provided to parameter with type array<array-key, mixed>',
+            '17:34 InvalidArgument: Argument 1 of array_filter expects array<array-key, mixed>, but int provided',
+            '18:41 InvalidArgument: Argument 2 of array_map expects array<array-key, mixed>, but int provided',
+            '19:34 PossiblyNullArgument: Argument 1 of array_filter cannot be null, possibly null value provided',
+            '20:41 PossiblyNullArgument: Argument 2 of array_map cannot be null, possibly null value provided',
+            '21:34 PossiblyNullArgument: Argument 1 of array_filter cannot be null, possibly null value provided',
+            '22:34 PossiblyNullArgument: Argument 1 of array_filter cannot be null, possibly null value provided',
+            '22:42 DocblockTypeContradiction: Docblock-defined type string for an item of $names is never int',
+            '23:31 RedundantConditionGivenDocblockType: Docblock-defined type string for an item of $names is always string',
+            '23:44 PossiblyNullArgument: Argument 2 of array_map cannot be null, possibly null value provided',
+            '27:38 PossiblyNullArgument: Argument 1 of array_filter cannot be null, possibly null value provided',
+            '28:46 PossiblyNullArgument: Argument 2 of array_map cannot be null, possibly null value provided',
+            '31:38 PossiblyNullArgument: Argument 1 of array_filter cannot be null, possibly null value provided',
+            '32:48 PossiblyNullArgument: Argument 2 of array_map cannot be null, possibly null value provided',
+            '33:37 PossiblyNullArgument: Argument 2 of array_map cannot be null, possibly null value provided',
+            '34:37 NullArgument: Argument 1 of strcmp cannot be null, null value provided to parameter with type string',
+            '34:37 PossiblyNullArgument: Argument 2 of array_map cannot be null, possibly null value provided',
+        ], $issues);
+        self::assertSame('array<int<0, 1>, 1>', $context->vars_in_scope['$ints']->getId());
+        self::assertSame('array<never, never>', $context->vars_in_scope['$kept']->getId());
+        self::assertSame('array<never, never>', $context->vars_in_scope['$lengths']->getId());
+        self::assertStringNotContainsString('__fake_', implode(' ', array_keys($context->vars_in_scope)));
     }
 
     public function testSortFlagsAreCheckedWithoutReadingTheDeprecatedLocaleStringConstant(): void
@@ -2643,6 +2731,18 @@ final class ArrayFunctionCallTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedArgument'],
             ],
+            'arrayMapOfANullableArrayAnIncludedFileMayFill' => [
+                'code' => '<?php
+                    $rows = [];
+                    /** @psalm-suppress UnresolvableInclude */
+                    include (string) rand();
+                    $maybe_rows = rand(0, 1) ? $rows : null;
+                    $lengths = array_map("strlen", $maybe_rows);',
+                'assertions' => [
+                    '$lengths===' => 'array<never, int<0, max>>',
+                ],
+                'ignored_issues' => ['MixedArgument', 'PossiblyNullArgument'],
+            ],
             'appendToTheResultOfArrayMapAndFilterOfAnEmptiedArray' => [
                 'code' => '<?php
                     $emptied = [1];
@@ -2847,7 +2947,7 @@ final class ArrayFunctionCallTest extends TestCase
             ],
             'arrayFilterMixed' => [
                 'code' => '<?php
-                    /** @psalm-suppress UndefinedGlobalVariable, MixedArgument, MixedArrayAccess */
+                    /** @psalm-suppress UndefinedGlobalVariable, MixedArgument */
                     $x = array_filter($foo, "is_string");',
                 'assertions' => [
                     '$x' => 'array<array-key, string>',
@@ -8225,6 +8325,15 @@ final class ArrayFunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $list = list<Foo|int> */
                     }',
             ],
+            'classStringMapWithObjectBound' => [
+                'code' => '<?php
+                    final class Direct {
+                        /** @param class-string-map<V as object, V> $e */
+                        public function m(array $e): void {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
             'arrayPushUnpackedIntersectionWithATraversable' => [
                 'code' => '<?php
                     interface Named {}
@@ -8953,6 +9062,36 @@ final class ArrayFunctionCallTest extends TestCase
                     '$b===' => 'list{null|string, null|string, ...<string>}',
                 ],
                 'ignored_issues' => ['PossiblyFalseArgument'],
+            ],
+            'arrayPadOfAnAccumulatorInALoop' => [
+                'code' => '<?php
+                    /** @param list<list<int>> $rows */
+                    function pad(array $rows): void {
+                        $r = null;
+                        foreach ($rows as $row) {
+                            $r = $r === null ? $row : array_pad($r, 10, 0);
+                        }
+                        /** @psalm-check-type-exact $r = list<int>|null */;
+                    }',
+            ],
+            'arrayPadOfANeverLengthForAShape' => [
+                'code' => '<?php
+                    /** @param list<list{1, 2}> $lengths */
+                    function padToLength(array $lengths): void {
+                        $r = null;
+                        foreach ($lengths as $next) {
+                            $r = $r === null ? $next : array_pad([1, 2], $r[0], 0);
+                        }
+                        /** @psalm-check-type-exact $r = list{1, 2}|null */;
+                    }',
+            ],
+            'arrayPadOfANeverValueForAShape' => [
+                'code' => '<?php
+                    function padWithValue(bool $skip, string $value): void {
+                        /** @var never $value */
+                        $r = $skip ? ["fallback"] : array_pad(["a", "b"], 1, $value);
+                        /** @psalm-check-type-exact $r = list{\'fallback\'} */;
+                    }',
             ],
             'arrayChunk' => [
                 'code' => '<?php
@@ -11580,6 +11719,18 @@ final class ArrayFunctionCallTest extends TestCase
                     '$array===' => 'non-empty-list<int<0, 5>>',
                 ],
             ],
+            'arrayMergeWithANullableAccumulatorInALoop' => [
+                'code' => '<?php
+                    /** @param list<array{a: int}> $rows */
+                    function merge(array $rows): void {
+                        $r = null;
+                        foreach ($rows as $row) {
+                            $r = $r === null ? $row : array_merge($r, ["b" => "x"]);
+                        }
+                        $a = $r === null ? null : $r["a"];
+                        /** @psalm-check-type-exact $a = int|null */;
+                    }',
+            ],
             'arrayMergeAfterAnArrayOfUnknownLengthPutsTheNextElementsInTheRest' => [
                 'code' => '<?php
                     /** @param list{int, ...<string>} $list */
@@ -12176,6 +12327,52 @@ final class ArrayFunctionCallTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'arrayFilterNamesTheCallGivingTheArrayOfARedundantPredicate' => [
+                'code' => '<?php
+                    final class H {
+                        /** @return list<array<string, mixed>> */
+                        public static function rows(): array { return []; }
+                    }
+                    $a = array_filter(H::rows(), "is_array");',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:50 - Docblock-defined type array<string, mixed> for an item of H::rows() is always array',
+            ],
+            'arrayFilterNamesTheArrayOfAMethodThatAlwaysHolds' => [
+                'code' => '<?php
+                    final class Check {
+                        /** @psalm-assert-if-true string $v */
+                        public static function isString(mixed $v): bool { return is_string($v); }
+                    }
+
+                    /** @return list<string> */
+                    function names(): array { return []; }
+
+                    $a = array_filter(names(), "Check::isString");',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:48 - Docblock-defined type string for an item of names() is always string',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'arrayFilterNamesThePropertyOfAnItemACallbackAsserts' => [
+                'code' => '<?php
+                    final class Box { public string $name = ""; }
+                    final class Check {
+                        /** @psalm-assert int $box->name */
+                        public static function hasId(Box $box): bool { return (bool) $box->name; }
+                    }
+
+                    /** @return list<Box> */
+                    function boxes(): array { return []; }
+
+                    $a = array_filter(boxes(), "Check::hasId");',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:48 - Type string for ->name of an item of boxes() is never int',
+            ],
+            'arrayMapNamesTheVariableHoldingTheArrayOfARedundantCheck' => [
+                'code' => '<?php
+                    /** @param list<string> $names */
+                    function f(array $names): array {
+                        return array_map("is_string", $names);
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:42 - Docblock-defined type string for an item of $names is always string',
+            ],
             'uArrayKeyCallbackNotTakingTheKeysOfEveryArray' => [
                 'code' => '<?php
                     /**
@@ -12490,6 +12687,18 @@ final class ArrayFunctionCallTest extends TestCase
                         foo($d);
                     }',
                 'error_message' => 'InvalidArgument',
+            ],
+            'arrayPadOfWhatADocblockRulesOutIsReachable' => [
+                'code' => '<?php
+                    /** @param list<int> $list */
+                    function pad($list): void {
+                        if (!is_array($list)) {
+                            array_pad($list, 10, 0);
+                            missingFunction();
+                        }
+                    }',
+                'error_message' => 'UndefinedFunction',
+                'error_levels' => ['DocblockTypeContradiction', 'NoValueGivenDocblockType'],
             ],
             'arrayColumnIndexColumnOfAnObjectIsNotAnArrayKey' => [
                 'code' => '<?php

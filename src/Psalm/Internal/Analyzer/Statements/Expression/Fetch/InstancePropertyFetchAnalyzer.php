@@ -61,6 +61,14 @@ use function strtolower;
  */
 final class InstancePropertyFetchAnalyzer
 {
+    /** Set on a fetch that is compared to `null`, which is how to test that a property without native type is not set */
+    public const COMPARED_TO_NULL = 'psalmComparedToNull';
+
+    /**
+     * Set on a fetch that takes a reference, which reads nothing: an uninitialized property that can hold null gets it
+     */
+    public const REFERENCE_TO_NULL_ATTRIBUTE = 'psalmReferenceToNull';
+
     /**
      * The property an already analyzed fetch names: an identifier or a single string literal.
      *
@@ -671,6 +679,18 @@ final class InstancePropertyFetchAnalyzer
             $context->vars_in_scope[$var_id] = $stmt_type;
         }
 
+        $prop_name = self::getPropertyName($statements_analyzer, $stmt);
+        $stmt_var_type = $statements_analyzer->node_data->getType($stmt->var);
+
+        if ($prop_name !== null && $stmt_var_type !== null) {
+            $stmt_type = AtomicPropertyFetchAnalyzer::narrowToEnumCases(
+                $statements_analyzer->codebase,
+                $stmt_type,
+                $stmt_var_type,
+                $prop_name,
+            );
+        }
+
         $was_initialized = $stmt_type->initialized;
 
         // we don't need to check anything
@@ -679,9 +699,6 @@ final class InstancePropertyFetchAnalyzer
         $statements_analyzer->countMixed($context, false);
 
         self::addNodeType($statements_analyzer, $stmt, $context, $stmt_type);
-
-        $prop_name = self::getPropertyName($statements_analyzer, $stmt);
-        $stmt_var_type = $statements_analyzer->node_data->getType($stmt->var);
 
         if ($prop_name !== null && $stmt_var_type !== null) {
             $object_types = self::getObjects($stmt_var_type);
@@ -720,7 +737,17 @@ final class InstancePropertyFetchAnalyzer
             }
         }
 
-        $statements_analyzer->node_data->setType($stmt, $stmt_type);
+        $statements_analyzer->node_data->setType(
+            $stmt,
+            !$was_initialized
+                && $prop_name !== null
+                && $stmt_var_type !== null
+                && $stmt_var_id === '$this'
+                && $stmt->getAttribute(self::COMPARED_TO_NULL) === true
+                && self::startsAsNull($statements_analyzer, $stmt_var_type, $prop_name)
+                ? Type::combineUnionTypes($stmt_type, Type::getNull())
+                : $stmt_type,
+        );
 
         // isset() on a property doesn't initialize it where it is false: the branch where it is true does (see
         // SimpleAssertionReconciler), so the context keeps what it knew, as after the read of a property that a write
@@ -731,6 +758,34 @@ final class InstancePropertyFetchAnalyzer
                 && InstancePropertyAssignmentAnalyzer::isPossiblyInitialized($context, $prop_name, false))
             ? $stmt_type->setProperties(['initialized' => $was_initialized])
             : $stmt_type;
+    }
+
+    /**
+     * Whether a property that the method has not set may be null: it has no native type, so PHP starts it at null.
+     * A closure may run once it is set.
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function startsAsNull(
+        StatementsAnalyzer $statements_analyzer,
+        Union $object_type,
+        string $prop_name,
+    ): bool {
+        if (!$statements_analyzer->getSource() instanceof MethodAnalyzer) {
+            return false;
+        }
+
+        foreach ($object_type->getAtomicTypes() as $object) {
+            if ($object instanceof TNamedObject) {
+                $storage = $statements_analyzer->codebase->properties->findStorage(
+                    $object->value . '::$' . $prop_name,
+                );
+
+                return $storage !== null && $storage->signature_type === null && $storage->hook_get === null;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -780,13 +835,21 @@ final class InstancePropertyFetchAnalyzer
             return $stmt_type;
         }
 
+        // the null of the type in scope may only come from a check before; a child class can give a template a null
+        $declared_type = $property_storage?->type;
+        $declared_nullable = $declared_type !== null
+            && ($declared_type->isNullable() || ($declared_type->hasTemplate() && !$stmt_type->hasTemplate()));
+
+        // null accepts an item where the property accepts the array it makes
+        $written_type = $stmt_type->isNull() ? $declared_type ?? Type::getMixed() : $stmt_type;
+
         if ($context->inside_isset
             // writing an offset creates an uninitialized property that accepts an array, unless it is readonly
             || ($in_assignment
-                && ($stmt_type->hasArray() || $stmt_type->hasIterable() || $stmt_type->hasMixed())
+                && ($written_type->hasArray() || $written_type->hasIterable() || $written_type->hasMixed())
                 && $property_storage?->native_readonly === false
             )
-            || ($context->inside_assignment && $stmt_type->isNullable())
+            || ($context->inside_assignment && $stmt_type->isNullable() && $declared_nullable)
         ) {
             return $stmt_type->setProperties(['initialized' => true, 'ignore_isset' => true]);
         }
@@ -799,18 +862,26 @@ final class InstancePropertyFetchAnalyzer
             return $in_assignment ? $stmt_type : $stmt_type->setProperties(['initialized' => true]);
         }
 
-        IssueBuffer::maybeAdd(
-            new UninitializedProperty(
-                'Cannot use uninitialized property ' . $var_id,
-                new CodeLocation($statements_analyzer, $stmt),
-                $var_id,
-            ),
-            $statements_analyzer->getSuppressedIssues(),
-        );
+        $signature_type = $property_storage?->signature_type;
+        $can_hold_null = $signature_type === null || $signature_type->isNullable() || $signature_type->hasMixed();
+        $is_set_to_null = $can_hold_null && $stmt->getAttribute(self::REFERENCE_TO_NULL_ATTRIBUTE) === true;
 
         // reading a property with a native type throws, only one without starts as null
-        return $property_storage?->signature_type === null
-            ? $stmt_type->getBuilder()->addType(new TNull)->freeze()
+        $starts_as_null = $signature_type === null;
+
+        if (!$is_set_to_null && (!$starts_as_null || $stmt->getAttribute(self::COMPARED_TO_NULL) !== true)) {
+            IssueBuffer::maybeAdd(
+                new UninitializedProperty(
+                    'Cannot use uninitialized property ' . $var_id,
+                    new CodeLocation($statements_analyzer, $stmt),
+                    $var_id,
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+
+        return $starts_as_null || $is_set_to_null
+            ? $stmt_type->getBuilder()->addType(new TNull)->freeze()->setProperties(['ignore_nullable_issues' => false])
             : $stmt_type;
     }
 
@@ -952,6 +1023,18 @@ final class InstancePropertyFetchAnalyzer
             if ($getter_type) {
                 $stmt_type = $stmt_type->addParentNodes($getter_type->parent_nodes);
             }
+        } elseif ($is_read_by_getter
+            && !$in_assignment
+            && $statements_analyzer->taint_flow_graph
+            && isset($class_storage->pseudo_property_get_types['$' . $prop_name])
+        ) {
+            $stmt_type = $stmt_type->addParentNodes(AtomicPropertyFetchAnalyzer::getNodesOfDocumentedGetterCall(
+                $statements_analyzer,
+                $stmt,
+                $context,
+                $object_type,
+                $prop_name,
+            ));
         }
 
         if ($codebase->store_node_types && !$context->collect_initializations) {
@@ -1074,6 +1157,7 @@ final class InstancePropertyFetchAnalyzer
         if (($may_be_missing
                 || ($context->inside_isset
                     && ($stmt_var_type->possibly_undefined
+                        || $stmt_var_type->possibly_undefined_from_try
                         || ($may_be_null && $receiver_state === NullsafeChainState::None))))
             && $stmt_type
             && !$stmt_type->isNullable()

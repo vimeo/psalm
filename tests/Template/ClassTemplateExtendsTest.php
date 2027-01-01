@@ -10939,7 +10939,7 @@ final class ClassTemplateExtendsTest extends TestCase
                     function f(Closure $callback): void {
                         (new ListHandler($callback))->handle(["not an int"]);
                     }',
-                'error_message' => 'InvalidArgument',
+                'error_message' => 'IncompatibleTypeParameters',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

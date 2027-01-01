@@ -193,7 +193,8 @@ final class ClosureCallSearch
      */
     private function findFrom(int $number, int $context): array
     {
-        $visited = [$number << 32 | $context => true];
+        // the number of the node in the low bits, by which PHP hashes the keys: most states share a few contexts
+        $visited = [$context << 32 | $number => true];
         $queue = [[$number, $context]];
 
         for ($i = 0; isset($queue[$i]); $i++) {
@@ -205,7 +206,7 @@ final class ClosureCallSearch
                 $step = $this->steps[$j];
                 $to_context = $this->getContextAfter($context, $step);
                 $to_number = $step >> 32;
-                $state = $to_number << 32 | $to_context;
+                $state = $to_context << 32 | $to_number;
 
                 if ($to_context === -1 || isset($visited[$state])) {
                     continue;
