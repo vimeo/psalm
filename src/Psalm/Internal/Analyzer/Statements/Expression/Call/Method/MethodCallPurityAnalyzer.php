@@ -1195,6 +1195,30 @@ final class MethodCallPurityAnalyzer
             }
         }
 
+        if ($class_storage->final) {
+            return false;
+        }
+
+        // an object of an interface or of a class that is not final may be one of a class extending it
+        foreach ($codebase->classlikes->getDescendants($class_storage->name) as $name => $descendant) {
+            if (isset($visited[$name])) {
+                continue;
+            }
+
+            $visited[$name] = true;
+
+            if (!$descendant->isMutationFree()
+                || self::mayHoldMutableObjects(
+                    $codebase,
+                    $descendant,
+                    self::getTemplateResult($codebase, $descendant, new TNamedObject($descendant->name)),
+                    $visited,
+                )
+            ) {
+                return true;
+            }
+        }
+
         return false;
     }
 

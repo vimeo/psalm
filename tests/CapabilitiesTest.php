@@ -708,6 +708,32 @@ final class CapabilitiesTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'writeToAMutableObjectKeepsMemoizedResultOfAnImmutableInterfaceWhoseImplementorsHoldNone' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Baz {
+                        public string $str = "";
+                    }
+                    /** @psalm-immutable */
+                    interface HasX {
+                        public function getX(): int;
+                    }
+                    /** @psalm-immutable */
+                    final class Point implements HasX {
+                        public function __construct(public int $x) {}
+                        public function getX(): int { return $this->x; }
+                    }
+                    /** @return 1 */
+                    function f(Baz $baz, HasX $point): int {
+                        assert($point->getX() === 1);
+                        $baz->str = "baz";
+                        return $point->getX();
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'writeToAMutableObjectKeepsMemoizedResultOfATemplatedImmutableObjectHoldingNone' => [
                 'code' => <<<'PHP'
                     <?php
@@ -7999,6 +8025,32 @@ final class CapabilitiesTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:12',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'writeToAMutableObjectForgetsMemoizedResultOfAnImmutableInterfaceWhoseImplementorHoldsIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Baz {
+                        public string $str = "";
+                    }
+                    /** @psalm-immutable */
+                    interface HasStr {
+                        public function getStr(): string;
+                    }
+                    /** @psalm-immutable */
+                    final class BazView implements HasStr {
+                        public function __construct(private Baz $baz) {}
+                        public function getStr(): string { return $this->baz->str; }
+                    }
+                    /** @return "" */
+                    function f(Baz $baz, HasStr $s): string {
+                        assert($s->getStr() === "");
+                        $baz->str = "baz";
+                        return $s->getStr();
+                    }
+                    PHP,
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:12',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
