@@ -85,6 +85,51 @@ final class TypeAnnotationTest extends TestCase
         $this->analyzeFile($child_path, new Context());
     }
 
+    public function testAliasInAClosureBoundToAClassOfAnotherFileIsTheOneOfTheClassItIsWrittenIn(): void
+    {
+        $this->expectNotToPerformAssertions();
+
+        $target_path = self::$src_dir_path . 'Target.php';
+        $writer_path = self::$src_dir_path . 'Writer.php';
+
+        $this->addFile(
+            $target_path,
+            '<?php
+                /** @psalm-type Row = array{target: int} */
+                final class Target {}',
+        );
+
+        $this->addFile(
+            $writer_path,
+            '<?php
+                final class Binder {
+                    /**
+                     * @param \Closure():void $c
+                     * @param-closure-this Target $c
+                     */
+                    public static function bind(\Closure $c): void {}
+                }
+
+                /** @psalm-type Row = array{writer: int} */
+                final class Writer {
+                    /** @param Row $row */
+                    public function write(array $row): void {
+                        Binder::bind(function () use ($row): void {
+                            /** @psalm-check-type-exact $row = Row */
+                            echo 1;
+                        });
+                    }
+                }
+
+                /** @psalm-type Row = array{last: int} */
+                final class Last {}',
+        );
+
+        $this->project_analyzer->getCodebase()->addFilesToAnalyze([$target_path => $target_path]);
+
+        $this->analyzeFile($writer_path, new Context());
+    }
+
     public function testNullableReturnOfATypeAliasOfAClassScannedLaterContainsNull(): void
     {
         // files are scanned in the order of their paths
@@ -455,6 +500,30 @@ final class TypeAnnotationTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'aliasInAClosureBoundToAnotherClassIsTheOneOfTheClassItIsWrittenIn' => [
+                'code' => '<?php
+                    /** @psalm-type Row = array{target: int} */
+                    final class Target {}
+
+                    final class Binder {
+                        /**
+                         * @param \Closure():void $c
+                         * @param-closure-this Target $c
+                         */
+                        public static function bind(\Closure $c): void {}
+                    }
+
+                    /** @psalm-type Row = array{writer: int} */
+                    final class Writer {
+                        /** @param Row $row */
+                        public function write(array $row): void {
+                            Binder::bind(function () use ($row): void {
+                                /** @psalm-check-type-exact $row = Row */
+                                echo 1;
+                            });
+                        }
+                    }',
             ],
             'importedTypeAliasInAnIntersectionOfAnotherAlias' => [
                 'code' => '<?php

@@ -2536,24 +2536,24 @@ final class StatementsAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * The type aliases the docblocks of the statements see: those of the class-like the statements are in, over those
-     * of the file, which hold the aliases of all its class-likes
+     * The type aliases the docblocks of the statements see: those of the class-like the statements are written in (not
+     * the class a closure is bound to), over those of the file, which hold the aliases of all its class-likes
      *
      * @return array<string, TypeAlias>
      */
     public function getTypeAliases(): array
     {
         $file_storage = $this->codebase->file_storage_provider->get($this->getFilePath());
-        $fq_class_name = $this->getFQCLN();
+        $fq_class_name = $this->getClassLikeAnalyzer()?->getFQCLN();
+        $classlike_type_aliases = $fq_class_name !== null
+            ? $file_storage->classlike_type_aliases[strtolower($fq_class_name)] ?? []
+            : [];
 
-        if ($fq_class_name === null) {
+        if ($classlike_type_aliases === []) {
             return $file_storage->type_aliases;
         }
 
-        return [
-            ...$file_storage->type_aliases,
-            ...$file_storage->classlike_type_aliases[strtolower($fq_class_name)] ?? [],
-        ];
+        return [...$file_storage->type_aliases, ...$classlike_type_aliases];
     }
 
     /** @psalm-mutation-free */
