@@ -3615,7 +3615,7 @@ final class ClassLikes
     private function implementsInterfaceProperty(ClassLikeStorage $classlike_storage, string $property_name): bool
     {
         foreach ($classlike_storage->class_implements as $interface) {
-            if (isset($this->getStorageFor($interface)?->properties[$property_name])) {
+            if (isset($this->getStorageFor($interface)->properties[$property_name])) {
                 return true;
             }
         }
