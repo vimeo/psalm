@@ -4509,6 +4509,124 @@ final class IncludeTest extends TestCase
             'expected_issues' => [],
         ];
 
+        yield 'read by the file itself in a loop' => [
+            'files' => [
+                'inc.php' => '<?php
+                    echo $previous ?? "";
+                    $previous = "a";',
+                'main.php' => '<?php
+                    foreach ([1, 2] as $_) {
+                        require __DIR__ . "/inc.php";
+                    }',
+            ],
+            'expected_issues' => [],
+        ];
+
+        yield 'read by the file itself included twice' => [
+            'files' => [
+                'inc.php' => '<?php
+                    echo $previous ?? "";
+                    $previous = "a";',
+                'main.php' => '<?php
+                    require __DIR__ . "/inc.php";
+                    require __DIR__ . "/inc.php";',
+            ],
+            'expected_issues' => [],
+        ];
+
+        yield 'not read again by a file included once' => [
+            'files' => [
+                'inc.php' => '<?php
+                    echo $previous ?? "";
+                    $previous = "a";',
+                'main.php' => '<?php
+                    foreach ([1, 2] as $_) {
+                        require_once __DIR__ . "/inc.php";
+                    }',
+            ],
+            'expected_issues' => ['inc.php: UnusedVariable@3'],
+        ];
+
+        yield 'may be read by a missing file' => [
+            'files' => [
+                'inc.php' => '<?php
+                    $title = "a";',
+                'main.php' => '<?php
+                    require __DIR__ . "/inc.php";
+                    if (is_file(__DIR__ . "/generated.php")) {
+                        require __DIR__ . "/generated.php";
+                    }',
+            ],
+            'expected_issues' => [],
+        ];
+
+        yield 'read by a branch of a ternary include' => [
+            'files' => [
+                'inc.php' => '<?php
+                    $title = "a";
+                    $unused = "b";',
+                'main.php' => '<?php
+                    require __DIR__ . "/inc.php";
+                    require rand(0, 1) ? __DIR__ . "/a.php" : __DIR__ . "/b.php";',
+                'a.php' => '<?php
+                    echo $title;',
+                'b.php' => '<?php
+                    echo "b";',
+            ],
+            'expected_issues' => ['inc.php: UnusedVariable@3'],
+        ];
+
+        yield 'read by a function including another file' => [
+            'files' => [
+                'inc.php' => '<?php
+                    $title = "a";',
+                'main.php' => '<?php
+                    function load(): void {
+                        require __DIR__ . "/inc.php";
+                    }
+                    function render(string $title, string $file): void {
+                        echo $title;
+                        require $file;
+                    }',
+            ],
+            'expected_issues' => ['inc.php: UnusedVariable@2'],
+        ];
+
+        yield 'left by a throw' => [
+            'files' => [
+                'inc.php' => '<?php
+                    if (rand(0, 1)) {
+                        $error = "a";
+                        $unused = "b";
+                        throw new Exception();
+                    }',
+                'main.php' => '<?php
+                    try {
+                        require __DIR__ . "/inc.php";
+                    } catch (Exception) {
+                        echo $error ?? "";
+                    }',
+            ],
+            'expected_issues' => ['inc.php: UnusedVariable@4'],
+        ];
+
+        yield 'assigned by a finally after a return' => [
+            'files' => [
+                'inc.php' => '<?php
+                    try {
+                        echo "a";
+                        return;
+                    } finally {
+                        $done = "b";
+                        $unused = "c";
+                    }',
+                'main.php' => '<?php
+                    require __DIR__ . "/inc.php";
+                    echo $done;',
+            ],
+            'expected_issues' => ['inc.php: UnusedVariable@7'],
+        ];
+
         yield 'read by a file that only uses the class' => [
             'files' => [
                 'inc.php' => '<?php

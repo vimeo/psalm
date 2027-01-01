@@ -400,6 +400,10 @@ final class TryAnalyzer
         $context->has_returned = ($try_block_never_completes && $continuing_catch_contexts === [] && !$jumps_back)
             || $finally_has_returned;
 
+        if ($stmt->finally && $context->has_returned) {
+            $statements_analyzer->markVariablesLeftToIncludersUsed($context);
+        }
+
         return null;
     }
 

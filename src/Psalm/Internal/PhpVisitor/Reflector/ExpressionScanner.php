@@ -1205,7 +1205,7 @@ final class ExpressionScanner
      * @return list<PhpParser\Node\Expr>
      * @psalm-mutation-free
      */
-    private static function getIncludablePathExprs(PhpParser\Node\Expr $expr): array
+    public static function getIncludablePathExprs(PhpParser\Node\Expr $expr): array
     {
         if ($expr instanceof PhpParser\Node\Expr\Ternary) {
             return [
