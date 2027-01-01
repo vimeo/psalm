@@ -36,6 +36,7 @@ use Psalm\Progress\VoidProgress;
 use Psalm\Report;
 use Psalm\Report\ReportOptions;
 use RuntimeException;
+use Symfony\Component\Filesystem\Path;
 use UnexpectedValueException;
 
 use function array_diff_key;
@@ -57,6 +58,7 @@ use function define;
 use function dirname;
 use function error_clear_last;
 use function error_get_last;
+use function escapeshellarg;
 use function explode;
 use function extension_loaded;
 use function file_exists;
@@ -84,6 +86,7 @@ use function restore_error_handler;
 use function set_error_handler;
 use function set_include_path;
 use function str_ends_with;
+use function str_replace;
 use function str_starts_with;
 use function strcspn;
 use function stream_get_contents;
@@ -723,6 +726,34 @@ final class CliUtils
     public static function getOperands(array $args, array $short_options, array $long_options): array
     {
         return self::chosenByOperator(self::parseOptions($args, $short_options, $long_options)[3]);
+    }
+
+    /**
+     * The command that starts $script again, as a user in $cwd types it: the `psalm` of a project isn't in the PATH
+     *
+     * @param string $script how it was started, $argv[0]: a full path if the shell or Composer looked it up
+     */
+    public static function getCommand(string $script, string $cwd): string
+    {
+        if (Path::isBasePath($cwd, $script)) {
+            $script = Path::makeRelative($script, $cwd);
+        } elseif (in_array(dirname($script), explode(PATH_SEPARATOR, (string) getenv('PATH')), true)) {
+            return basename($script);
+        }
+
+        // a shell looks for a name without a directory only in the PATH
+        return (basename($script) === $script ? 'php ' : '')
+            . self::escapeArgument(str_replace('/', DIRECTORY_SEPARATOR, $script));
+    }
+
+    /**
+     * An argument for a POSIX shell or cmd.exe, in quotes only if it needs them
+     *
+     * @psalm-pure
+     */
+    public static function escapeArgument(string $argument): string
+    {
+        return preg_match('~^[\w=:,./-]+\z~', $argument) ? $argument : escapeshellarg($argument);
     }
 
     /**

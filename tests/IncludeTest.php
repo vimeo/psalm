@@ -36,6 +36,7 @@ use function array_map;
 use function basename;
 use function define;
 use function dirname;
+use function file_get_contents;
 use function file_put_contents;
 use function getcwd;
 use function implode;
@@ -1342,6 +1343,9 @@ final class IncludeTest extends TestCase
             ],
             'superglobalNarrowedToAnEmptyArrayGetsItsTypeBackAfterAnUnresolvableInclude' => [
                 'files' => [
+                    // the type of a superglobal is an alias of this stub, which these tests do not load
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'stubs' . DIRECTORY_SEPARATOR . 'RecursiveTypes.phpstub'
+                        => (string) file_get_contents(__DIR__ . '/../stubs/RecursiveTypes.phpstub'),
                     (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
                         function field(): string {
                             if (empty($_POST)) {
@@ -3141,15 +3145,16 @@ final class IncludeTest extends TestCase
     }
 
     /**
-     * A method with a parameter whose type names an unknown class is not analyzed, and it must not be the first
+     * A method with a parameter whose native type names an unknown class is not analyzed, and it must not be the first
      * analysis of it only: a class analyzed again (when another file includes it) has to be skipped the same way, or
-     * the issues depend on which files a process analyzed before. An unknown class in the return type skips nothing,
+     * the issues depend on which files a process analyzed before. An unknown class in a docblock type skips nothing,
      * in both analyses too.
      */
     #[DataProvider('providerMethodWithUnknownClassInType')]
     public function testMethodWithUnknownClassInTypeIsAnalyzedTheSameWayAgain(
         string $method_header,
         string $return,
+        string $type_issue,
         string $body_issue,
     ): void {
         $class_file = (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php';
@@ -3168,26 +3173,34 @@ final class IncludeTest extends TestCase
         ');
 
         $this->assertSame(
-            ['file1.php: UndefinedDocblockClass@3', $body_issue],
+            [$type_issue, $body_issue],
             $this->analyzeFilesInOrder(['file1.php', 'file2.php']),
         );
     }
 
     /**
-     * @return array<string, array{string, string, string}>
+     * @return array<string, array{string, string, string, string}>
      * @psalm-pure
      */
     public static function providerMethodWithUnknownClassInType(): array
     {
         return [
-            'paramType' => [
+            'nativeParamType' => [
+                'public function bar(Unknown $a): void',
+                '',
+                'file1.php: UndefinedClass@3',
+                'file1.php: UnanalyzedCode@4',
+            ],
+            'docblockParamType' => [
                 '/** @param Unknown $a */ public function bar($a): void',
                 '',
-                'file1.php: UnanalyzedCode@4',
+                'file1.php: UndefinedDocblockClass@3',
+                'file1.php: UndefinedFunction@4',
             ],
             'returnType' => [
                 '/** @return list<Unknown> */ public function bar(): array',
                 'return [];',
+                'file1.php: UndefinedDocblockClass@3',
                 'file1.php: UndefinedFunction@4',
             ],
         ];

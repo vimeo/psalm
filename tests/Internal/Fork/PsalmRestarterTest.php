@@ -13,9 +13,13 @@ use Symfony\Component\Process\Process;
 use function dirname;
 use function extension_loaded;
 use function file_get_contents;
+use function file_put_contents;
 use function is_readable;
 use function json_decode;
+use function mkdir;
 use function sys_get_temp_dir;
+use function time;
+use function touch;
 use function trim;
 use function uniqid;
 use function var_export;
@@ -174,6 +178,32 @@ final class PsalmRestarterTest extends TestCase
         $this->assertDirectoryExists($file_cache);
         // the next run with the same settings reads the code this one compiled
         $this->assertSame($file_cache, self::getFileCacheSettingsAfterRestart($directory, [])[0]);
+        (new Filesystem())->remove($directory);
+    }
+
+    public function testTheRestartedProcessSeesAFileChangedAgainWithinTheSameSecond(): void
+    {
+        if (PHP_OS_FAMILY === 'Windows') {
+            $this->markTestSkipped('Restarted processes use no file cache on Windows');
+        }
+
+        $directory = sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid('psalm-opcache-', true);
+        $file = $directory . DIRECTORY_SEPARATOR . 'plugin.php';
+        mkdir($directory);
+        $command = '[PHP_BINARY, \'-r\', ' . var_export('require ' . var_export($file, true) . ';', true) . ']';
+        $run = '(function (): void { $this->file_cache_directory = ' . var_export($directory, true) . ';'
+            . " \$this->restart($command); })->call(new \Psalm\Internal\Fork\PsalmRestarter('PSALM'))";
+        // not in the past, however slow the first run is to start
+        $modified = time() + 3600;
+
+        $outputs = [];
+        foreach (['before', 'after'] as $content) {
+            file_put_contents($file, "<?php echo '$content';");
+            touch($file, $modified);
+            $outputs[] = self::runWithOpcacheSettings([], $run);
+        }
+
+        $this->assertSame(['before', 'after'], $outputs);
         (new Filesystem())->remove($directory);
     }
 

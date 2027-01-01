@@ -51,6 +51,8 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\Perf;
 use Psalm\Internal\PhpVisitor\ReadVariablesVisitor;
+use Psalm\Internal\Provider\AddRemoveTaints\HtmlFunctionTainter;
+use Psalm\Internal\Provider\AddRemoveTaints\JsonFunctionTainter;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Provider\TypeVariableResolvingNodeTypeProvider;
 use Psalm\Internal\Scanner\DocblockParser;
@@ -122,10 +124,19 @@ use const STDERR;
 
 /**
  * @internal
+ * @psalm-import-type Edits from FileManipulationBuffer
  */
 final class StatementsAnalyzer extends SourceAnalyzer
 {
+    private const PSALM_TAINTERS_FUNCTION_IDS = [
+        ...HtmlFunctionTainter::FUNCTION_IDS,
+        ...JsonFunctionTainter::FUNCTION_IDS,
+    ];
+
     private readonly FileAnalyzer $file_analyzer;
+
+    /** @var Edits|null the edits made before the issues of code for another class using the trait were dropped */
+    private ?array $edits_before_another_user_of_the_trait = null;
 
     public readonly Codebase $codebase;
 
@@ -444,7 +455,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         $event_dispatcher = $this->codebase->config->eventDispatcher;
 
         if (!$this->taint_flow_graph
-            || (!$expr instanceof PhpParser\Node\Expr\FuncCall && !$event_dispatcher->plugins_change_taints)
+            || (!$event_dispatcher->plugins_change_taints && !$this->isCallKnownToPsalmTainters($expr))
         ) {
             return [0, 0];
         }
@@ -452,6 +463,17 @@ final class StatementsAnalyzer extends SourceAnalyzer
         $event = new AddRemoveTaintsEvent($expr, $context, $this, $this->codebase);
 
         return [$event_dispatcher->dispatchAddTaints($event), $event_dispatcher->dispatchRemoveTaints($event)];
+    }
+
+    private function isCallKnownToPsalmTainters(PhpParser\Node\ArrayItem|PhpParser\Node\Expr $expr): bool
+    {
+        return $expr instanceof PhpParser\Node\Expr\FuncCall
+            && $expr->name instanceof PhpParser\Node\Name
+            && $this->codebase->functions->getCalledFunctionAmong(
+                $expr->name,
+                $this,
+                self::PSALM_TAINTERS_FUNCTION_IDS,
+            ) !== null;
     }
 
     /**
@@ -549,6 +571,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
                     $this->markJumpsBack($stmt, array_slice($stmts, $offset + 1));
                 }
 
+                $discards_issues = $this->startDiscardingIssuesOfAnotherUserOfTheTrait($context);
+
                 try {
                     if (Perf\Collector::$enabled) {
                         $perf_start = Perf\Collector::statementStart();
@@ -575,6 +599,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 } catch (Throwable $e) {
                     CrashContext::recordStatement($e, $this, $stmt);
                     throw $e;
+                } finally {
+                    if ($discards_issues) {
+                        $this->stopDiscardingIssuesOfAnotherUserOfTheTrait();
+                    }
                 }
 
                 if ($this->outer_mixed_assignments) {
@@ -1127,7 +1155,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
     /**
      * @return array<int, string> the issues the docblocks of a statement suppress, by offset
      */
-    private static function getDocblockSuppressions(PhpParser\Node\Stmt $stmt): array
+    public static function getDocblockSuppressions(PhpParser\Node\Stmt $stmt): array
     {
         $suppressed_issues = [];
 
@@ -1170,6 +1198,56 @@ final class StatementsAnalyzer extends SourceAnalyzer
         }
 
         return $functions;
+    }
+
+    /**
+     * Starts dropping the issues raised from here when `$this` is, in code of a trait, of another class using the
+     * trait, e.g. after `$this instanceof Invoice` in a trait used by `Order` and by `Invoice`: the code is checked
+     * when the trait is analysed for that class. False when they were dropped already or aren't dropped.
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
+     */
+    public function startDiscardingIssuesOfAnotherUserOfTheTrait(Context $context): bool
+    {
+        $this_type = $context->vars_in_scope['$this'] ?? null;
+
+        if ($this_type === null
+            || $context->self === null
+            || $this->edits_before_another_user_of_the_trait !== null
+        ) {
+            return false;
+        }
+
+        foreach ($this_type->getAtomicTypes() as $this_atomic) {
+            if (!$this_atomic instanceof TNamedObject
+                || ($this_atomic->extra_types === [] && strtolower($this_atomic->value) === strtolower($context->self))
+            ) {
+                return false;
+            }
+        }
+
+        $trait_analyzer = $this->source->getSource();
+
+        if (!$trait_analyzer instanceof TraitAnalyzer
+            || !$trait_analyzer->isOfAnotherUser($this->codebase, $this_type, $context->self)
+        ) {
+            return false;
+        }
+
+        $this->edits_before_another_user_of_the_trait = IssueBuffer::startDiscardedRecording();
+
+        return true;
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
+     */
+    public function stopDiscardingIssuesOfAnotherUserOfTheTrait(): void
+    {
+        if ($this->edits_before_another_user_of_the_trait !== null) {
+            IssueBuffer::stopDiscardedRecording($this->edits_before_another_user_of_the_trait);
+            $this->edits_before_another_user_of_the_trait = null;
+        }
     }
 
     /**
@@ -1539,7 +1617,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
             return false;
         }
 
-        if ($this->getProjectAnalyzer()->debug_lines) {
+        if ($this->file_analyzer->project_analyzer->debug_lines) {
             fwrite(STDERR, $this->getFilePath() . ':' . $stmt->getLine() . "\n");
         }
 

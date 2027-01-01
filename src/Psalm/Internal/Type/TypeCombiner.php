@@ -2879,7 +2879,10 @@ final class TypeCombiner
 
             $max_bound = TIntRange::getNewHighestBound($last->max_bound, $range->max_bound);
 
-            if ($max_bound !== $last->max_bound || $range->dependent_list_key !== $last->dependent_list_key) {
+            if ($max_bound !== $last->max_bound
+                || $range->dependent_list_key !== $last->dependent_list_key
+                || $range->dependent_list_count !== $last->dependent_list_count
+            ) {
                 $last = new TIntRange(
                     $last->min_bound,
                     $max_bound,
@@ -2894,6 +2897,7 @@ final class TypeCombiner
                         $range->dependent_list_key === $last->dependent_list_key => $last->dependent_list_key,
                         default => null,
                     },
+                    $range->dependent_list_count === $last->dependent_list_count ? $last->dependent_list_count : null,
                 );
             }
         }

@@ -72,6 +72,7 @@ use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 use ReflectionClass;
 use ReflectionProperty;
@@ -80,6 +81,7 @@ use UnexpectedValueException;
 use function array_any;
 use function array_diff_key;
 use function array_filter;
+use function array_intersect_key;
 use function array_key_exists;
 use function array_keys;
 use function array_map;
@@ -462,6 +464,81 @@ final class ClassLikes
             $location,
             $context,
         );
+    }
+
+    /**
+     * Whether the class, or the interface, extends one that Psalm does not know, directly or not: it may be more than
+     * what is known of it
+     *
+     * @psalm-mutation-free
+     */
+    public function hasUnknownParent(string $fq_class_name): bool
+    {
+        $storage = $this->getStorageFor($fq_class_name);
+
+        return $storage !== null
+            && ($storage->is_interface
+                ? $storage->invalid_dependencies !== []
+                // a parent named by a class_alias() scanned after the class keeps the name of the alias
+                : array_any(
+                    array_keys($storage->parent_classes),
+                    fn(string $parent): bool => isset(
+                        $storage->invalid_dependencies[$this->getUnAliasedNameLc($parent)],
+                    ),
+                ));
+    }
+
+    /**
+     * Whether an object that is no Throwable for what Psalm knows of its class may still be one: not when a part of the
+     * type, or the bound of a template, is a class whose parents are all known
+     *
+     * @psalm-mutation-free
+     */
+    public function mayBeUnknownThrowable(Atomic $type): bool
+    {
+        $may_be_throwable = false;
+        $parts = [$type];
+
+        while (($part = array_pop($parts)) !== null) {
+            if ($part instanceof TTemplateParam) {
+                $parts = [...$parts, ...$part->extra_types];
+
+                if ($part->as->isSingleAtomic()) {
+                    $parts[] = $part->as->getSingleAtomic();
+                }
+            } elseif ($part instanceof TNamedObject) {
+                $parts = [...$parts, ...$part->extra_types];
+                $storage = $this->getStorageFor($part->value);
+
+                if ($storage === null || $this->hasUnknownParent($part->value)) {
+                    $may_be_throwable = true;
+                } elseif (!$storage->is_interface) {
+                    return false;
+                }
+            }
+        }
+
+        return $may_be_throwable;
+    }
+
+    /**
+     * Whether one may extend or implement the other through a parent Psalm does not know: not when both extend the same
+     * class, and an interface never extends a class
+     *
+     * @psalm-mutation-free
+     */
+    public function mayBeRelatedThroughUnknownParent(string $fq_class_name, string $other_fq_class_name): bool
+    {
+        $storage = $this->getStorageFor($fq_class_name);
+        $other_storage = $this->getStorageFor($other_fq_class_name);
+
+        return $storage !== null
+            && $other_storage !== null
+            && array_intersect_key($storage->parent_classes, $other_storage->parent_classes) === []
+            && (($this->hasUnknownParent($fq_class_name)
+                    && (!$storage->is_interface || $other_storage->is_interface))
+                || ($this->hasUnknownParent($other_fq_class_name)
+                    && (!$other_storage->is_interface || $storage->is_interface)));
     }
 
     /**
@@ -1331,6 +1408,31 @@ final class ClassLikes
 
             if ($constructor_id === null) {
                 continue;
+            }
+
+            $appearing_constructor_id = $classlike_storage->appearing_method_ids['__construct'] ?? $constructor_id;
+
+            // what an inherited constructor uses of the class is recorded as used by the constructor of the class, but
+            // `new static()`, `new $class()` and the code outside of the project only call the inherited one
+            if (strtolower($appearing_constructor_id->fq_class_name) !== $fq_class_name_lc) {
+                $own_constructor_node = CodeUseGraph::functionLikeNode($fq_class_name_lc . '::__construct');
+
+                $code_use_graph->addEdge(
+                    CodeUseGraph::functionLikeNode(strtolower((string) $appearing_constructor_id)),
+                    $own_constructor_node,
+                    CodeUseGraph::EDGE_OVERRIDE,
+                );
+
+                $constructor_storage = $this->getStorageFor($constructor_id->fq_class_name)
+                    ->methods['__construct'] ?? null;
+
+                if ($constructor_storage !== null && $this->isPublicApiMember(
+                    $classlike_storage,
+                    $constructor_storage->visibility,
+                    $constructor_storage->internal,
+                )) {
+                    $code_use_graph->markAsPublicApi($own_constructor_node);
+                }
             }
 
             // `new $class()` with the name of a class-like, or `new static()` in it, may run that of a child
@@ -3638,13 +3740,14 @@ final class ClassLikes
      */
     public function getStorageFor(string $fq_class_name): ?ClassLikeStorage
     {
-        $fq_class_name = $this->getUnAliasedName($fq_class_name);
+        $fq_class_name_lc = strtolower($fq_class_name);
 
-        try {
-            return $this->classlike_storage_provider->get($fq_class_name);
-        } catch (InvalidArgumentException) {
-            return null;
+        if (isset($this->classlike_aliases_map[$fq_class_name_lc])) {
+            $fq_class_name_lc = strtolower($this->getUnAliasedName($fq_class_name));
         }
+
+        /** @psalm-suppress ImpureStaticProperty Used only for caching */
+        return ClassLikeStorageProvider::$storage[$fq_class_name_lc] ?? null;
     }
 
     /**
@@ -3689,6 +3792,50 @@ final class ClassLikes
         return $atomic instanceof TLiteralInt ? new TLiteralFloat((float) $atomic->value) : new TFloat();
     }
 
+    /**
+     * Gives the constant the type of its value, when the value names other constants
+     */
+    public function resolveConstant(
+        ClassConstantStorage $constant_storage,
+        ?StatementsAnalyzer $statements_analyzer = null,
+        array $visited_constant_ids = [],
+    ): void {
+        if (!$constant_storage->unresolved_node) {
+            return;
+        }
+
+        $resolved_type = ConstantTypeResolver::resolveUnion(
+            $this,
+            $constant_storage->unresolved_node,
+            $statements_analyzer,
+            $visited_constant_ids,
+        );
+
+        if ($resolved_type->isMixed()) {
+            // PHP checks the value against the native type
+            $resolved_type = $constant_storage->signature_type ?? $resolved_type;
+        }
+
+        $resolved_atomics = [];
+        foreach ($resolved_type->getAtomicTypes() as $resolved_atomic) {
+            $resolved_atomics[] = $this->convertIntForFloatConstant(
+                $resolved_atomic,
+                $constant_storage->signature_type,
+            );
+        }
+
+        /** @psalm-suppress InaccessibleProperty Lazy resolution */
+        $constant_storage->inferred_type = new Union(
+            $resolved_atomics,
+            ['from_calculation' => $resolved_type->from_calculation],
+        );
+
+        if ($constant_storage->type === null || !$constant_storage->type->from_docblock) {
+            /** @psalm-suppress InaccessibleProperty Lazy resolution */
+            $constant_storage->type = $constant_storage->inferred_type;
+        }
+    }
+
     private function getConstantType(
         ClassLikeStorage $class_like_storage,
         string $constant_name,
@@ -3723,38 +3870,7 @@ final class ClassLikes
                 continue;
             }
 
-            if ($constant_storage->unresolved_node) {
-                $resolved_type = ConstantTypeResolver::resolveUnion(
-                    $this,
-                    $constant_storage->unresolved_node,
-                    $statements_analyzer,
-                    $visited_constant_ids,
-                );
-
-                if ($resolved_type->isMixed()) {
-                    // PHP checks the value against the native type
-                    $resolved_type = $constant_storage->signature_type ?? $resolved_type;
-                }
-
-                $resolved_atomics = [];
-                foreach ($resolved_type->getAtomicTypes() as $resolved_atomic) {
-                    $resolved_atomics[] = $this->convertIntForFloatConstant(
-                        $resolved_atomic,
-                        $constant_storage->signature_type,
-                    );
-                }
-
-                /** @psalm-suppress InaccessibleProperty Lazy resolution */
-                $constant_storage->inferred_type = new Union(
-                    $resolved_atomics,
-                    ['from_calculation' => $resolved_type->from_calculation],
-                );
-
-                if ($constant_storage->type === null || !$constant_storage->type->from_docblock) {
-                    /** @psalm-suppress InaccessibleProperty Lazy resolution */
-                    $constant_storage->type = $constant_storage->inferred_type;
-                }
-            }
+            $this->resolveConstant($constant_storage, $statements_analyzer, $visited_constant_ids);
 
             // a subclass may give the constant another value, of its docblock or native type
             $constant_type = $late_static_binding

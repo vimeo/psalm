@@ -16,6 +16,7 @@ use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ThrowAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
@@ -222,6 +223,7 @@ final class TryAnalyzer
 
         // the code after the try is reached only where the checks of the body were made unless a catch goes on
         $definitely_newly_assigned_var_ids = $newly_assigned_var_ids + $checks_of_try;
+        $defined_var_ids = $definitely_newly_assigned_var_ids;
         $continuing_catch_contexts = [];
 
         // what the catches throw runs the finally and leaves the try
@@ -321,6 +323,15 @@ final class TryAnalyzer
                     $definitely_newly_assigned_var_ids,
                 );
 
+                // the catch assigns them, or makes sure they are set: `if (!isset($x)) { $x = 3; }`
+                foreach ($defined_var_ids as $var_id => $_) {
+                    if (!isset($new_catch_assigned_var_ids[$var_id])
+                        && !self::isDefined($catch_context, $var_id)
+                    ) {
+                        unset($defined_var_ids[$var_id]);
+                    }
+                }
+
                 // an exception thrown after this try takes them to the catches around it, even from a branch that never
                 // reaches the end of their body
                 foreach (array_intersect_key(
@@ -382,7 +393,7 @@ final class TryAnalyzer
             self::setMixedAssignmentOffsets($context, $mixed_assignment_offsets);
         }
 
-        self::defineVars($context, $definitely_newly_assigned_var_ids);
+        self::defineVars($context, $defined_var_ids);
 
         $context->mergeExceptions($old_context);
 
@@ -754,6 +765,16 @@ final class TryAnalyzer
     }
 
     /**
+     * @psalm-mutation-free
+     */
+    private static function isDefined(Context $context, string $var_id): bool
+    {
+        $type = $context->vars_in_scope[$var_id] ?? null;
+
+        return $type !== null && !$type->possibly_undefined && !$type->possibly_undefined_from_try;
+    }
+
+    /**
      * A catch is entered from anywhere in the body: the variables may also hold what they held before the try
      *
      * @param array<string, int> $newly_assigned_var_ids
@@ -978,6 +999,7 @@ final class TryAnalyzer
 
             if ($codebase->classOrInterfaceExists($fq_catch_class, null, $context)
                 && !TypeExpander::isOrExtends($codebase, $fq_catch_class, 'Throwable')
+                && !$codebase->classlikes->hasUnknownParent($fq_catch_class)
             ) {
                 IssueBuffer::maybeAdd(
                     new InvalidCatch(
@@ -1196,6 +1218,7 @@ final class TryAnalyzer
 
         $try_scope->addChanges($context->parent_remove_vars);
         $finally_context->parent_remove_vars = $try_scope->parent_remove_vars;
+        $vars_possibly_in_scope_before_finally = $finally_context->vars_possibly_in_scope;
 
         // the breaks in the finally record their own state, apart from the ones that still have to go through it
         $pending_breaks = [];
@@ -1228,7 +1251,16 @@ final class TryAnalyzer
         $finally_assigned_var_ids = $finally_context->assigned_var_ids
             + $finally_context->possibly_assigned_var_ids;
 
-        if ($finally_assigned_var_ids !== []) {
+        // the finally does not know, and so does not mark as changed, a property only narrowed in the try: a call that
+        // may write it leaves another mark, unless it is static
+        if ($finally_assigned_var_ids !== []
+            || array_any(
+                $context->vars_in_scope,
+                static fn(Union $_, string $var_id): bool => isset($finally_context->parent_remove_vars[$var_id])
+                    || (!isset($finally_scope->vars_in_scope[$var_id])
+                        && ($finally_context->parent_remove_vars !== [] || str_contains($var_id, '::'))),
+            )
+        ) {
             self::analyzeFinallyAgain($statements_analyzer, $finally, $post_try_context);
         }
 
@@ -1293,11 +1325,40 @@ final class TryAnalyzer
             }
         }
 
+        // a break or a continue lands with what the finally assigned, after the finally around it if it leaves it too
+        $vars_possibly_assigned_by_finally = array_diff_key(
+            $finally_context->vars_possibly_in_scope,
+            $vars_possibly_in_scope_before_finally,
+        ) + array_intersect_key($finally_context->vars_possibly_in_scope, $finally_assigned_var_ids);
+
+        foreach ($finally_context->has_returned ? [] : $finally_scope->jump_targets as [$target_loop, $continues]) {
+            $target_loop->vars_possibly_in_scope += $vars_possibly_assigned_by_finally;
+
+            if ($continues) {
+                $target_loop->addTypesAssignedAfterContinue(
+                    array_intersect_key($finally_context->vars_in_scope, $vars_possibly_assigned_by_finally),
+                );
+            }
+
+            if ($context->finally_scope !== null
+                && $context->finally_scope !== $target_loop->loop_parent_context->finally_scope
+            ) {
+                $context->finally_scope->jump_targets[] = [$target_loop, $continues];
+            }
+        }
+
         $try_scope->types_assigned_by_finally = $finally_context->has_returned
             ? null
             : array_intersect_key($finally_context->vars_in_scope, $finally_context->assigned_var_ids);
 
-        foreach ($finally_assigned_var_ids as $var_id => $_) {
+        // a property a call in the finally may have written holds what the finally narrows it to after the call
+        $finally_changed_var_ids = array_diff_assoc(
+            $post_try_context->parent_remove_vars,
+            $context->parent_remove_vars,
+        );
+
+        foreach ($finally_assigned_var_ids
+            + array_intersect_key($finally_changed_var_ids, $post_try_context->vars_in_scope) as $var_id => $_) {
             $type_after_finally = $post_try_context->vars_in_scope[$var_id]
                 ?? $finally_context->vars_in_scope[$var_id]
                 ?? null;
@@ -1312,11 +1373,22 @@ final class TryAnalyzer
         $context->possibly_assigned_var_ids += $finally_context->possibly_assigned_var_ids;
 
         // what the finally forgot by assigning its object, array or key isn't known after the try
-        foreach ($context->getItemsForgottenIn(
-            $post_try_context,
-            $context->parent_remove_vars,
-        ) as $forgotten_var_id) {
+        $forgotten_var_ids = $context->getItemsForgottenIn($post_try_context, $context->parent_remove_vars);
+
+        // static properties, superglobals and remembered calls too
+        foreach ($finally_changed_var_ids as $var_id => $_) {
+            if (isset($context->vars_in_scope[$var_id], $post_try_context->vars_possibly_in_scope[$var_id])
+                && !isset($post_try_context->vars_in_scope[$var_id])
+                && (!ExpressionIdentifier::isPlainVarId($var_id) || VariableFetchAnalyzer::isSuperGlobal($var_id))
+            ) {
+                $forgotten_var_ids[] = $var_id;
+            }
+        }
+
+        foreach ($forgotten_var_ids as $forgotten_var_id) {
             $context->remove($forgotten_var_id, false);
+            // forgotten, not unset: the scopes around the try forget it too
+            $context->vars_possibly_in_scope[$forgotten_var_id] = true;
         }
 
         return $finally_context->has_returned;
@@ -1332,10 +1404,13 @@ final class TryAnalyzer
     ): void {
         $statements_analyzer->node_data->startTrial();
         $edits_before = IssueBuffer::startDiscardedRecording();
+        $taint_flow_graph = $statements_analyzer->codebase->taint_flow_graph;
+        $outer_paths = $taint_flow_graph?->startOtherState();
 
         try {
             $statements_analyzer->analyze($finally->stmts, $context);
         } finally {
+            $taint_flow_graph?->endAnalysis($outer_paths);
             IssueBuffer::stopDiscardedRecording($edits_before);
             $statements_analyzer->node_data->rollbackTrial();
         }

@@ -286,7 +286,6 @@ final class AtomicPropertyFetchAnalyzer
                     $codebase,
                     $stmt,
                     $context,
-                    $config,
                     $class_storage,
                     $prop_name,
                     $lhs_type_part,
@@ -508,6 +507,7 @@ final class AtomicPropertyFetchAnalyzer
             $lhs_type_part,
             $property_id,
             $has_magic_getter,
+            $getter_nodes,
             $stmt_var_id,
             $naive_property_exists,
             $override_property_visibility,
@@ -555,7 +555,6 @@ final class AtomicPropertyFetchAnalyzer
                 $codebase,
                 $stmt,
                 $context,
-                $config,
                 $class_storage,
                 $prop_name,
                 $lhs_type_part,
@@ -855,6 +854,10 @@ final class AtomicPropertyFetchAnalyzer
         return Type::getMixed()->setParentNodes([$property_node->id => $property_node]);
     }
 
+    /**
+     * @param array<string, DataFlowNode> $getter_nodes what flows out of the __get() of a property a `@property`
+     *                                                  documents, for analyze() to add to the type of the fetch
+     */
     private static function propertyFetchCanBeAnalyzed(
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
@@ -865,6 +868,7 @@ final class AtomicPropertyFetchAnalyzer
         TNamedObject $lhs_type_part,
         string $property_id,
         bool &$has_magic_getter,
+        array &$getter_nodes,
         ?string $stmt_var_id,
         bool $naive_property_exists,
         bool $override_property_visibility,
@@ -900,8 +904,22 @@ final class AtomicPropertyFetchAnalyzer
                     $declaring_property_class,
                     $property_id,
                     $in_assignment,
-                    through_magic_getter: true,
                 );
+
+                // the `@property` documents what __get() returns, which also carries what flows out of the call;
+                // through a class mixin PHP calls the getter of the class, whose nodes analyze() already has
+                if (!$in_assignment
+                    && $statements_analyzer->taint_flow_graph
+                    && $get_method_id->fq_class_name === $fq_class_name
+                ) {
+                    $getter_nodes = self::getNodesOfDocumentedGetterCall(
+                        $statements_analyzer,
+                        $stmt,
+                        $context,
+                        $lhs_type_part,
+                        $prop_name,
+                    );
+                }
 
                 $has_valid_fetch_type = true;
 
@@ -1018,12 +1036,12 @@ final class AtomicPropertyFetchAnalyzer
     }
 
     /**
-     * What flows out of the `__get()` of $lhs_type_part for a property its mixin documents. The read is checked as one
-     * of that property, not as a call: the issues and the effects of the call are dropped.
+     * What flows out of the `__get()` of $lhs_type_part for a property a `@property` of it or of its mixin documents.
+     * The read is checked as one of that property, not as a call: the issues and the effects of the call are dropped.
      *
      * @return array<string, DataFlowNode>
      */
-    private static function getNodesOfDocumentedGetterCall(
+    public static function getNodesOfDocumentedGetterCall(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\PropertyFetch $stmt,
         Context $context,
@@ -1049,7 +1067,7 @@ final class AtomicPropertyFetchAnalyzer
     }
 
     /**
-     * Whether a magic property is set is up to the object (__isset()), not to the type __get() returns
+     * Whether a magic property is set is up to the object (__isset(), or the items of an ArrayObject), not to its type
      *
      * @psalm-mutation-free
      */
@@ -1543,6 +1561,43 @@ final class AtomicPropertyFetchAnalyzer
     }
 
     /**
+     * What is known of the `value` or `name` of an enum that was narrowed to some of its cases since it was read
+     */
+    public static function narrowToEnumCases(
+        Codebase $codebase,
+        Union $type,
+        Union $stmt_var_type,
+        string $prop_name,
+    ): Union {
+        if ($prop_name !== 'value' && $prop_name !== 'name') {
+            return $type;
+        }
+
+        $case_types = [];
+
+        foreach ($stmt_var_type->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type instanceof TEnumCase) {
+                return $type;
+            }
+
+            $case = $codebase->classlike_storage_provider->get($atomic_type->value)
+                ->enum_cases[$atomic_type->case_name] ?? null;
+
+            if ($case === null) {
+                return $type;
+            }
+
+            $case_types[] = $prop_name === 'name'
+                ? Type::getAtomicStringFromLiteral($atomic_type->case_name)
+                : $case->getValueType($codebase->classlikes);
+        }
+
+        $narrowed_type = Type::intersectUnionTypes($type, new Union($case_types), $codebase);
+
+        return $narrowed_type === null ? $type : $type->setTypes($narrowed_type->getAtomicTypes());
+    }
+
+    /**
      * The type of an enum's `value` or `name` fetch is that of every part of the receiver together. A part that is
      * mixed already has its own fetch reported, and its type must not make the enum's value mixed too.
      *
@@ -1944,8 +1999,7 @@ final class AtomicPropertyFetchAnalyzer
 
             if (isset($pseudo_property_types['$' . $prop_name])
                 && (isset($class_storage->declaring_method_ids[$is_write ? '__set' : '__get'])
-                    || $codebase->config->use_phpdoc_property_without_magic_or_parent
-                    || $class_storage->hasAttributeIncludingParents('AllowDynamicProperties', $codebase))
+                    || PropertyAccessAnalyzer::hasPseudoPropertiesWithoutMagicMethod($codebase, $class_storage))
             ) {
                 return $type;
             }
@@ -2013,7 +2067,6 @@ final class AtomicPropertyFetchAnalyzer
         ?string $declaring_property_class,
         string $property_id,
         bool $in_assignment,
-        bool $through_magic_getter = false,
     ): void {
         $stmt_type = self::getPseudoPropertyReadType(
             $codebase,
@@ -2035,10 +2088,7 @@ final class AtomicPropertyFetchAnalyzer
 
         $combined_type = Type::combineUnionTypes($stmt_type, $statements_analyzer->node_data->getType($stmt));
 
-        $statements_analyzer->node_data->setType(
-            $stmt,
-            $through_magic_getter ? self::keepIssetOfMagicPropertyOpen($context, $combined_type) : $combined_type,
-        );
+        $statements_analyzer->node_data->setType($stmt, self::keepIssetOfMagicPropertyOpen($context, $combined_type));
     }
 
     /**
@@ -2049,7 +2099,6 @@ final class AtomicPropertyFetchAnalyzer
         Codebase $codebase,
         PhpParser\Node\Expr\PropertyFetch $stmt,
         Context $context,
-        Config $config,
         ClassLikeStorage $class_storage,
         string $prop_name,
         TNamedObject $lhs_type_part,
@@ -2062,10 +2111,19 @@ final class AtomicPropertyFetchAnalyzer
         bool &$has_valid_fetch_type,
         bool &$missing_in_isset,
     ): void {
-        if (($config->use_phpdoc_property_without_magic_or_parent
-            || $class_storage->hasAttributeIncludingParents('AllowDynamicProperties', $codebase))
-            && isset($class_storage->pseudo_property_get_types['$' . $prop_name])
+        if (isset($class_storage->pseudo_property_get_types['$' . $prop_name])
+            && PropertyAccessAnalyzer::hasPseudoPropertiesWithoutMagicMethod($codebase, $class_storage)
         ) {
+            self::signalFetchMutation(
+                $statements_analyzer,
+                $stmt,
+                $context,
+                $stmt_var_id,
+                $class_storage->pseudo_property_get_types['$' . $prop_name],
+                $class_storage,
+                false,
+            );
+
             self::addPseudoPropertyType(
                 $statements_analyzer,
                 $codebase,
