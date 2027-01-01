@@ -3921,10 +3921,6 @@ final class ArrayAssignmentAnalyzer
         }
 
         $key_id = '$' . $stmt->dim->name;
-        if (isset($loop->assigned_root_var_ids[$key_id])) {
-            return false;
-        }
-
         $array_id = ExpressionIdentifier::getExtendedVarId(
             $stmt->var,
             $statements_analyzer->getFQCLN(),
@@ -3937,6 +3933,7 @@ final class ArrayAssignmentAnalyzer
                         $array_id,
                         $key_id,
                         $context->parent_remove_vars['#keys ' . $array_id] ?? null,
+                        $context->parent_remove_vars[$key_id] ?? null,
                     ];
             }
             $loop = $loop->loop_parent_context->loop_scope;

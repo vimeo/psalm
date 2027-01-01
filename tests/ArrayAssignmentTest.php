@@ -5690,6 +5690,59 @@ final class ArrayAssignmentTest extends TestCase
                         return ($a["x"] ?? "") . ($a["y"] ?? "");
                     }',
             ],
+            'nestedCharacterWriteAfterReadingTheIterationKeyKeepsStringItems' => [
+                'code' => '<?php
+                    /** @param array{x?: string, y?: string} $a */
+                    function f(array $a): string {
+                        foreach ($a as $k => $_) {
+                            echo strlen($k);
+                            $a[$k][0] = "z";
+                        }
+                        return $a["x"] ?? "";
+                    }',
+            ],
+            'nestedCharacterWriteUnderACoalescedSourceKeyKeepsStringItems' => [
+                'code' => '<?php
+                    /** @param array{rows?: array{x?: string, y?: string}} $data */
+                    function f(array $data): string {
+                        foreach ($data["rows"] ?? [] as $k => $_) {
+                            $data["rows"][$k][0] = "z";
+                        }
+                        return $data["rows"]["x"] ?? "";
+                    }',
+            ],
+            'nestedWriteAfterReplacingAnIterationKeyByReferenceCanCreateTheItem' => [
+                'code' => '<?php
+                    /** @param-out "x"|"y" $key */
+                    function reassign(string &$key): void {
+                        $key = rand(0, 1) ? "x" : "y";
+                    }
+
+                    /** @param array{x?: string, y?: string} $a */
+                    function f(array $a): string {
+                        foreach ($a as $k => $_) {
+                            reassign($k);
+                            $a[$k][0] = "z";
+                        }
+                        if (isset($a["x"]) && is_array($a["x"])) {
+                            return "array";
+                        }
+                        return "no";
+                    }',
+            ],
+            'nestedWriteUnderAKeyFromANonEmptyCoalesceFallbackCanCreateTheItem' => [
+                'code' => '<?php
+                    /** @param array{rows?: array{x?: string, y?: string}} $data */
+                    function f(array $data): string {
+                        foreach ($data["rows"] ?? ["x" => "one", "y" => "two"] as $k => $_) {
+                            $data["rows"][$k][0] = "z";
+                        }
+                        if (isset($data["rows"]["x"]) && is_array($data["rows"]["x"])) {
+                            return "array";
+                        }
+                        return "no";
+                    }',
+            ],
             'nestedWriteUnderOneOfSeveralKeysIteratedFromAnotherArrayCanCreateTheItem' => [
                 'code' => '<?php
                     /**

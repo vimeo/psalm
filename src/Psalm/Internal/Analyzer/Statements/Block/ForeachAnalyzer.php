@@ -490,6 +490,7 @@ final class ForeachAnalyzer
             + ($stmt->keyVar ? AssignmentAnalyzer::getTargetVarIds($statements_analyzer, $stmt->keyVar) : []);
 
         $key_var_id = self::getPlainVarId($stmt->keyVar);
+        $var_id ??= self::getIteratedArrayId($statements_analyzer, $stmt->expr);
         if ($var_id !== null
             && $key_var_id !== null
             && $iterator_type?->isArray()
@@ -500,12 +501,33 @@ final class ForeachAnalyzer
                 $var_id,
                 $key_var_id,
                 $foreach_context->parent_remove_vars['#keys ' . $var_id] ?? null,
+                $foreach_context->parent_remove_vars[$key_var_id] ?? null,
             ];
         }
 
         $loop_scope->protected_var_ids = $context->protected_var_ids;
 
         return $loop_scope;
+    }
+
+    /**
+     * A foreach over an array or that array coalesced with [] takes its keys from the same array.
+     *
+     * @return non-falsy-string|null
+     */
+    private static function getIteratedArrayId(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+    ): ?string {
+        return ExpressionIdentifier::getExtendedVarId(
+            $expr instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
+                && $expr->right instanceof PhpParser\Node\Expr\Array_
+                && $expr->right->items === []
+                ? $expr->left
+                : $expr,
+            $statements_analyzer->getFQCLN(),
+            $statements_analyzer,
+        );
     }
 
     /**
@@ -1876,16 +1898,7 @@ final class ForeachAnalyzer
                         $always_non_empty_array = false;
                     }
 
-                    $iterated_var_id = ExpressionIdentifier::getExtendedVarId(
-                        // the keys of `$list ?? []` are those of $list
-                        $expr instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
-                            && $expr->right instanceof PhpParser\Node\Expr\Array_
-                            && $expr->right->items === []
-                            ? $expr->left
-                            : $expr,
-                        $statements_analyzer->getFQCLN(),
-                        $statements_analyzer,
-                    );
+                    $iterated_var_id = self::getIteratedArrayId($statements_analyzer, $expr);
 
                     $iterator_atomic_type = $iterator_atomic_type->getGenericArrayType($iterated_var_id);
 
