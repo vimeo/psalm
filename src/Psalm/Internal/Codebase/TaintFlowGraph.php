@@ -161,6 +161,11 @@ final class TaintFlowGraph extends DataFlowGraph
     private const MAX_CLOSURES_OF_ARGUMENT = 32;
 
     /**
+     * How many nodes the copies of a parameter are looked for in (see mayHoldCopyOf())
+     */
+    private const MAX_COPIES_FOLLOWED = 64;
+
+    /**
      * The types of paths made of alternatives of steps taken one after another (see TaintFlowAnnotation)
      */
     private const STEPS_REGEX = '/^array(?:key|value)-(?:fetch|assignment)'
@@ -904,6 +909,56 @@ final class TaintFlowGraph extends DataFlowGraph
             $position_removed_taints,
             $restored_taints,
         );
+    }
+
+    /**
+     * Whether a variable whose nodes are $parent_nodes may hold the value of $node through copies: paths `=` from it
+     * to local variables, and through either operand of a `??` (see DataFlowNode::mayHoldValueOf()). Other `=` paths,
+     * such as those to the result of calling the value or to a cast of it, don't hold the value itself.
+     *
+     * @param array<string, DataFlowNode> $parent_nodes
+     * @psalm-mutation-free
+     */
+    public function mayHoldCopyOf(array $parent_nodes, DataFlowNode $node): bool
+    {
+        if (DataFlowNode::mayHoldValueOf($parent_nodes, $node)) {
+            return true;
+        }
+
+        $targets = [];
+
+        foreach ($parent_nodes as $parent_node) {
+            $targets[$parent_node->id] = true;
+            $targets[$parent_node->getNarrowedNodeId() ?? $parent_node->id] = true;
+        }
+
+        $queue = [$node->id];
+        $seen = [$node->id => true];
+
+        for ($i = 0; isset($queue[$i]) && $i < self::MAX_COPIES_FOLLOWED; $i++) {
+            foreach ($this->forward_edges[$queue[$i]] ?? [] as $to_id => $path) {
+                if (isset($seen[$to_id])
+                    || ($path->type !== 'coalesce'
+                        && ($path->type !== '='
+                            || !isset($this->nodes[$to_id])
+                            || preg_match(
+                                '/^\$[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*$/D',
+                                $this->table->getLabel($this->nodes[$to_id]),
+                            ) !== 1))
+                ) {
+                    continue;
+                }
+
+                if (isset($targets[$to_id])) {
+                    return true;
+                }
+
+                $seen[$to_id] = true;
+                $queue[] = $to_id;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -3355,6 +3410,9 @@ final class TaintFlowGraph extends DataFlowGraph
      * Before, it reports the strings written in the code the sinks of keys $key_sinks may be given, and finds the keys
      * of MACs, with one HardcodedSecretSearch: it is built for the first, and kept only for the second.
      *
+     * Skips the search of the strings and keys if TaintedHardcodedSecret is disabled (see Config::isIssueDisabled()),
+     * and does nothing but remove the paths if TaintedTimingComparison is too.
+     *
      * @param array<string, DataFlowNode> $key_sinks
      */
     private function connectTimingComparisons(Codebase $codebase, array $key_sinks): void
@@ -3362,6 +3420,17 @@ final class TaintFlowGraph extends DataFlowGraph
         $input_taints = $codebase->getInputTaints();
         Perf\Collector::step('taint.prepare.secrets_reach');
         [$reached, $leaving_paths_of_secrets] = $this->getNodesSecretsMayReach();
+
+        $reports_hardcoded_secrets = !$codebase->config->isIssueDisabled('TaintedHardcodedSecret');
+
+        if (!$reports_hardcoded_secrets && $codebase->config->isIssueDisabled('TaintedTimingComparison')) {
+            Perf\Collector::step('taint.prepare.secret_paths');
+            $this->removePathsOfSecrets($reached, $leaving_paths_of_secrets);
+            $this->comparison_paths = [];
+            $this->hashes = [];
+
+            return;
+        }
 
         // in the same order whichever order the analysis of the files added them in
         ksort($this->comparison_paths);
@@ -3393,28 +3462,32 @@ final class TaintFlowGraph extends DataFlowGraph
         Perf\Collector::step('taint.prepare.follow_secrets');
         $compared_hashes = $operands_of_nodes === [] ? [] : $this->followSecrets($operands_of_nodes);
 
-        Perf\Collector::step('taint.hardcoded_secrets');
-        $this->reportHardcodedSecrets($key_sinks, $codebase);
-        $this->secret_search?->forgetWrittenCode();
+        if ($reports_hardcoded_secrets) {
+            Perf\Collector::step('taint.hardcoded_secrets');
+            $this->reportHardcodedSecrets($key_sinks, $codebase);
+            $this->secret_search?->forgetWrittenCode();
+        }
 
         // A plain hash compared with user input is a MAC if what it hashes has a string written in the code (see
         // HardcodedSecretSearch::findKeyOfMac()), whatever the time of the comparison
-        Perf\Collector::step('taint.prepare.mac_keys');
         $mac_keys = [];
-        foreach ($compared_hashes as $index => [$operand, $hash, $hash_id, $is_direct]) {
-            // a MAC is checked for equality, and compared itself, not as what a parameter or a property holds
-            if ($hash['data'] === null || !$is_direct || !isset($this->equality_operands[$operand])) {
-                continue;
-            }
-            $operand_node = $this->table->decode($operand, $this->comparison_operands[$operand]);
-            $found = $operand_node->code_location === null ? null : $this->getSecretSearch($codebase)->findKeyOfMac(
-                $hash_id,
-                $operand,
-                $operand_node->code_location,
-                array_keys($this->comparison_paths[$operand]),
-            );
-            if ($found !== null) {
-                $mac_keys[$index] = [$this->getFlowOfFound(...$found, to_id: $operand), $operand_node];
+        if ($reports_hardcoded_secrets) {
+            Perf\Collector::step('taint.prepare.mac_keys');
+            foreach ($compared_hashes as $index => [$operand, $hash, $hash_id, $is_direct]) {
+                // a MAC is checked for equality, and compared itself, not as what a parameter or a property holds
+                if ($hash['data'] === null || !$is_direct || !isset($this->equality_operands[$operand])) {
+                    continue;
+                }
+                $operand_node = $this->table->decode($operand, $this->comparison_operands[$operand]);
+                $found = $operand_node->code_location === null ? null : $this->getSecretSearch($codebase)->findKeyOfMac(
+                    $hash_id,
+                    $operand,
+                    $operand_node->code_location,
+                    array_keys($this->comparison_paths[$operand]),
+                );
+                if ($found !== null) {
+                    $mac_keys[$index] = [$this->getFlowOfFound(...$found, to_id: $operand), $operand_node];
+                }
             }
         }
 

@@ -496,6 +496,22 @@ final class InternalCallMapHandlerTest extends TestCase
         $this->assertSame('false|string', $php74_entries[0]->return_type?->getId());
     }
 
+    public function testCallmapFollowsThePhpVersionSwitchedBack(): void
+    {
+        $project_analyzer = new ProjectAnalyzer(
+            new TestConfig(),
+            new Providers(new FakeFileProvider(), new FakeParserCacheProvider()),
+        );
+
+        foreach (['8.0', '7.4', '8.0', '7.4'] as $php_version) {
+            $project_analyzer->setPhpVersion($php_version, 'tests');
+            $call_map = InternalCallMapHandler::getCallMap();
+
+            // added in PHP 8.0
+            self::assertSame($php_version === '8.0', isset($call_map['str_contains']), $php_version);
+        }
+    }
+
     public function testCallmapIsKeptForAnotherPatchOfTheAnalysedPhpVersion(): void
     {
         $project_analyzer = new ProjectAnalyzer(

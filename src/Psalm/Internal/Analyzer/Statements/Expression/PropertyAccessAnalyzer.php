@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Analyzer\Statements\Expression;
 
+use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\PropertyFetch;
 use PhpParser\Node\Expr\StaticPropertyFetch;
 use PhpParser\Node\VarLikeIdentifier;
@@ -336,7 +337,7 @@ final class PropertyAccessAnalyzer
      */
     public static function isInaccessibleFromOutside(
         StatementsAnalyzer $statements_analyzer,
-        PropertyFetch $stmt,
+        Expr $stmt,
         Context $context,
         string $property_id,
         string $fq_class_name,
@@ -612,14 +613,10 @@ final class PropertyAccessAnalyzer
         }
 
         // the code of a trait is analysed in the trait's file, not in the class using it: it gets no fix
-        $source = $statements_analyzer->getSource();
+        $source = $statements_analyzer->getClassLikeAnalyzer();
 
-        while (!$source instanceof ClassAnalyzer) {
-            if ($source->getSource() === $source) {
-                return;
-            }
-
-            $source = $source->getSource();
+        if (!$source instanceof ClassAnalyzer) {
+            return;
         }
 
         $parts = explode('::$', $property_id, 2);

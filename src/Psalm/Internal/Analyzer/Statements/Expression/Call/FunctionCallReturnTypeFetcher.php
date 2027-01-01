@@ -60,7 +60,6 @@ use Psalm\Node\Expr\VirtualMethodCall;
 use Psalm\Node\Expr\VirtualPipeValue;
 use Psalm\Node\Name\VirtualFullyQualified;
 use Psalm\Node\VirtualArg;
-use Psalm\Plugin\EventHandler\Event\AddRemoveCallTaintsEvent;
 use Psalm\Plugin\EventHandler\Event\AfterFunctionCallAnalysisEvent;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
@@ -1121,13 +1120,13 @@ final class FunctionCallReturnTypeFetcher
         $param_nodes = [];
 
         foreach ($storage->params as $offset => $param) {
-            if ($param->name !== $stmt->name->name || $param->location === null) {
+            if ($param->location === null) {
                 continue;
             }
 
-            // the variable may hold what the parameter was given
-            $param_node = DataFlowNode::getForAssignment($var_id, $param->location);
-            if (!DataFlowNode::mayHoldValueOf($var_type->parent_nodes, $param_node)) {
+            // the variable may hold what the parameter was given, also through a copy of it
+            $param_node = DataFlowNode::getForAssignment('$' . $param->name, $param->location);
+            if (!$graph->mayHoldCopyOf($var_type->parent_nodes, $param_node)) {
                 continue;
             }
 
@@ -2998,8 +2997,12 @@ final class FunctionCallReturnTypeFetcher
         [$added_taints, $removed_taints] = $statements_analyzer->getHandlerTaints($named_call, $context);
 
         [$call_added_taints, $call_removed_taints] = $taint_flow_graph
-            ? $codebase->config->eventDispatcher->dispatchAddRemoveCallTaints(
-                new AddRemoveCallTaintsEvent($codebase, $cased_function_id, null, null, $node_location),
+            ? $codebase->config->eventDispatcher->getCallTaints(
+                $codebase,
+                $cased_function_id,
+                null,
+                null,
+                $node_location,
             )
             : [0, 0];
 

@@ -1102,6 +1102,71 @@ final class CodeUseGraph
         return false;
     }
 
+    /**
+     * The members of $candidates that the rest of the code, including the other candidates it needs, doesn't need: it
+     * needs those it uses, writes or overrides, and those that implement its abstract methods.
+     *
+     * @template T
+     * @param array<string, T> $candidates unused members, by their node id
+     * @param Closure[_](string): bool $is_abstract whether the method of a node has to be implemented
+     * @return array<string, T>
+     * @psalm-capabilities read-props
+     */
+    public function getMembersOnlyNeededByEachOther(array $candidates, Closure $is_abstract): array
+    {
+        $unneeded = [];
+
+        foreach ($candidates as $node_id => $_) {
+            $unneeded[$node_id] = true;
+            $function_id = self::getFunctionLikeId($node_id);
+
+            if ($function_id !== null) {
+                // a call whose result is used only refers to the return value
+                $unneeded[self::functionLikeReturnNode(strtolower($function_id))] = true;
+            }
+        }
+
+        $queue = array_keys($unneeded);
+
+        while (($node_id = array_pop($queue)) !== null) {
+            if (!isset($unneeded[$node_id]) || !$this->isNeededOutside($node_id, $unneeded, $is_abstract)) {
+                continue;
+            }
+
+            unset($unneeded[$node_id]);
+
+            // the candidates next to it may be needed by this member, which stays
+            $neighbours = ($this->forward_edges[$node_id] ?? []) + ($this->backward_edges[$node_id] ?? []);
+            foreach (array_intersect_key($neighbours, $unneeded) as $neighbour => $_) {
+                $queue[] = $neighbour;
+            }
+        }
+
+        return array_intersect_key($candidates, $unneeded);
+    }
+
+    /**
+     * @param array<string, true> $unneeded
+     * @param Closure[_](string): bool $is_abstract
+     * @psalm-capabilities read-props
+     */
+    private function isNeededOutside(string $node_id, array $unneeded, Closure $is_abstract): bool
+    {
+        foreach (array_diff_key($this->backward_edges[$node_id] ?? [], $unneeded) as $source_node => $type) {
+            if ($type !== self::EDGE_OVERRIDE || $is_abstract($source_node)) {
+                return true;
+            }
+        }
+
+        foreach (array_diff_key($this->forward_edges[$node_id] ?? [], $unneeded) as $type) {
+            if ($type === self::EDGE_OVERRIDE) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     // Queries
 
     /**
