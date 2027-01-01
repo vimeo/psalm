@@ -3145,16 +3145,28 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         $global_context,
                     );
 
-                    $has_nodes_of_its_own = $codebase->taint_flow_graph !== null
-                        && TraitMethodClassDependence::dependsOnClass(
+                    $nodes_of = null;
+                    if ($codebase->taint_flow_graph !== null) {
+                        $trait_method_storage = $trait_storage->methods[strtolower($trait_stmt->name->name)] ?? null;
+
+                        if (TraitMethodClassDependence::dependsOnClass(
                             $trait_stmt,
                             $trait_node,
                             $trait_storage,
                             $storage,
-                        );
+                        )) {
+                            $nodes_of = $storage->name;
+                        } elseif ($class_context->in_cli_only_class
+                            || ($trait_method_storage !== null
+                                && CliOutput::isMethodOfCliOnlyClass($codebase, $trait_method_storage, $storage->name))
+                        ) {
+                            // what it prints is no HTML, unlike in the other classes
+                            $nodes_of = InheritedMethodTaints::CLI_ONLY_CLASSES;
+                        }
+                    }
 
-                    $trait_method_analyzer = $has_nodes_of_its_own
-                        ? InheritedMethodTaints::analyzeTraitBody($storage->name, $analyze_trait_method)
+                    $trait_method_analyzer = $nodes_of !== null
+                        ? InheritedMethodTaints::analyzeTraitBody($nodes_of, $analyze_trait_method)
                         : $analyze_trait_method();
 
                     if ($trait_stmt->name->name === '__construct') {
