@@ -718,6 +718,12 @@ final class AssertionFinder
                         $key_type,
                         $this_class_name,
                         $source,
+                    ) ?? self::getKeyOfWrittenArrayAssertion(
+                        $dim_fetch,
+                        $array_type,
+                        $key_type,
+                        $this_class_name,
+                        $source,
                     ))
                 ) {
                     $if_types[$key_var_name][] = [$key_assertion];
@@ -6336,6 +6342,110 @@ final class AssertionFinder
         }
 
         return new InArray($key_of_type, self::getOperandId($array_expr, $this_class_name, $source));
+    }
+
+    /**
+     * That a variable is found among the keys of a global constant, or of an array written in the condition: it is one
+     * of them, or a value that PHP casts to one of them. Code that Psalm doesn't follow may write any other array. The
+     * offset of a class constant has an id, so that Reconciler::narrowKeysOfConstants() does it
+     */
+    private static function getKeyOfWrittenArrayAssertion(
+        PhpParser\Node\Expr\ArrayDimFetch $dim_fetch,
+        Union $array_type,
+        Union $key_type,
+        ?string $this_class_name,
+        StatementsAnalyzer $source,
+    ): ?InArray {
+        $root = $dim_fetch->var;
+
+        while ($root instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+            $root = $root->var;
+        }
+
+        $root_type = $source->node_data->getType($root);
+
+        if (!$dim_fetch->dim instanceof PhpParser\Node\Expr\Variable
+            || (!$root instanceof PhpParser\Node\Expr\ConstFetch && !self::hasWrittenKeys($dim_fetch->var))
+            || $root_type === null
+            || $root_type->isFromTypeVariable()
+        ) {
+            return null;
+        }
+
+        $known_keys = [];
+
+        foreach ($array_type->getAtomicTypes() as $array_atomic) {
+            if ($array_atomic instanceof TNull) {
+                continue;
+            }
+
+            if (!$array_atomic instanceof TKeyedArray || $array_atomic->fallback_params !== null) {
+                return null;
+            }
+
+            foreach ($array_atomic->getGenericKeyType()->getAtomicTypes() as $known_key) {
+                $known_keys[] = $known_key;
+            }
+
+            foreach ($array_atomic->properties as $key => $_) {
+                if (is_int($key)) {
+                    $known_keys[] = TLiteralString::make((string) $key);
+                } elseif ($key === '') {
+                    $known_keys[] = new TNull();
+                }
+            }
+        }
+
+        if ($known_keys === [] || !self::findsOnlyKeysOfItsType($key_type, $known_keys)) {
+            return null;
+        }
+
+        $known_keys_type = new Union($known_keys);
+
+        // a key that is never found is reported where the offset is read
+        return SimpleAssertionReconciler::getTypeInArray($source->getCodebase(), $key_type, $known_keys_type) !== null
+            ? new InArray($known_keys_type, self::getOperandId($dim_fetch->var, $this_class_name, $source))
+            : null;
+    }
+
+    /**
+     * Whether the values of a type only find the keys they are identical to, once '1' is added to 1 and null to ''.
+     * A bool, a float or a resource finds an int key, and a class-string can be a name that no known class has
+     *
+     * @param non-empty-list<Atomic> $known_keys
+     * @psalm-pure
+     */
+    private static function findsOnlyKeysOfItsType(Union $type, array $known_keys): bool
+    {
+        $has_int_key = array_any($known_keys, static fn(Atomic $known_key): bool => $known_key instanceof TInt);
+
+        return !self::canBeClassString($type)
+            && array_all(
+                $type->getAtomicTypes(),
+                static fn(Atomic $atomic_type): bool => !$has_int_key
+                    || $atomic_type instanceof TInt
+                    || $atomic_type instanceof TString
+                    || $atomic_type instanceof TArrayKey
+                    || $atomic_type instanceof TNull
+                    || $atomic_type instanceof TArray
+                    || $atomic_type instanceof TKeyedArray
+                    || ($atomic_type instanceof TTemplateParam
+                        && self::findsOnlyKeysOfItsType($atomic_type->as, $known_keys)),
+            );
+    }
+
+    /**
+     * Whether the expression is an array whose keys are all constants or literals
+     *
+     * @psalm-mutation-free
+     */
+    private static function hasWrittenKeys(PhpParser\Node\Expr $array): bool
+    {
+        return $array instanceof PhpParser\Node\Expr\Array_ && array_all(
+            $array->items,
+            static fn(PhpParser\Node\ArrayItem $item): bool => !$item->unpack
+                && ($item->key === null || self::isConstantHaystack($item->key)),
+        );
     }
 
     /**

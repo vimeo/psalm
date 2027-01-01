@@ -250,6 +250,78 @@ final class CleanedValuesTest extends TestCase
             }
         '];
 
+        yield 'isset() on the keys of a global constant' => ['<?php
+            namespace N;
+
+            const MAP = ["asc" => 1, "desc" => 2];
+            const NESTED = ["a" => ["x" => 1], "b" => ["y" => 2]];
+            define("DEFINED", ["a" => 1]);
+
+            function check(string $a): void {
+                if (isset(MAP[$a])) { echo $a; }
+            }
+            check((string) $_GET["a"]);
+
+            $a = (string) $_GET["a"];
+            $b = (string) $_GET["b"];
+            $mixed = $_GET["c"];
+            if (isset(MAP[$a])) { echo $a; }
+            if (isset(\DEFINED[$a])) { echo $a; }
+            if (isset(MAP[$mixed])) { echo $mixed; }
+            if (isset(NESTED["a"][$a])) { echo $a; }
+            if (isset(NESTED[$a]["x"])) { echo $a; }
+            if (isset(NESTED[$a][$b])) { echo $a . $b; }
+            echo isset(MAP[$a]) ? $a : "asc";
+
+            if (!isset(MAP[$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (isset(MAP[$a]) || $b) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (isset(MAP[$a])) { echo $b; } // TaintedHtml, TaintedTextWithQuotes
+            if (isset(NESTED["a"][$a]["z"][$b])) { echo $b; } // TaintedHtml, TaintedTextWithQuotes
+            // code Psalm does not follow may write an item or a property
+            if (isset(MAP[$_GET["d"]])) { echo $_GET["d"]; } // TaintedHtml, TaintedTextWithQuotes
+            $order = MAP[$a] ?? 1;
+            echo $a . $order; // TaintedHtml, TaintedTextWithQuotes
+            if (isset(MAP[$a])) {
+                $a = $b;
+                echo $a; // TaintedHtml, TaintedTextWithQuotes
+            }
+            if (!isset(MAP[$b])) { return; }
+            echo $b;
+        '];
+
+        yield 'isset() on the keys of a global constant that Psalm does not know' => ['<?php
+            define("FROM_INPUT", [(string) $_GET["k"] => 1]);
+            define("SPREAD", ["a" => 1, ...$_GET]);
+            if (rand(0, 1)) { define("TWICE", ["a" => 1]); } else { define("TWICE", [(string) $_GET["k"] => 1]); }
+            $a = (string) $_GET["a"];
+            if (isset(TWICE[$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (isset(FROM_INPUT[$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (isset(SPREAD[$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+        '];
+
+        yield 'isset() on the keys of an array written in the condition' => ['<?php
+            const KEY = "c";
+            $a = (string) $_GET["a"];
+            $b = (string) $_GET["b"];
+            if (isset(["asc" => 1, KEY => 2][$a])) { echo $a; }
+            if (isset([1 => "a", 5 => "b"][$a])) { echo $a; }
+            if (isset(["a", "b"][$a])) { echo $a; }
+
+            if (isset(["asc" => 1, $b => 2][$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (isset(["asc" => 1, ...$_GET][$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            /**
+             * @param array{a: int} $array
+             * @param "b"|"c" $key
+             */
+            function documented(array $array, string $key): void {
+                $a = (string) $_GET["a"];
+                if (isset(["x" => $array]["x"][$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+                if (isset(["x" => 1, ...$array][$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+                if (isset(["x" => 1, $key => 1][$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            }
+            if (isset("text"[$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+        '];
+
         yield 'filter_var() in a condition' => ['<?php
             $a = (string) $_GET["a"];
             if (filter_var($a, FILTER_VALIDATE_IP)) { shell_exec("ping " . $a); }
