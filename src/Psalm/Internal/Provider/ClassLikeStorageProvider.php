@@ -22,9 +22,11 @@ final class ClassLikeStorageProvider
     /**
      * Storing this statically is much faster (at least in PHP 7.2.1)
      *
+     * Only this class may write it: the lookups done for each call read it without calling get().
+     *
      * @var array<string, ClassLikeStorage>
      */
-    private static array $storage = [];
+    public static array $storage = [];
 
     /**
      * @var array<string, ClassLikeStorage>
@@ -44,14 +46,9 @@ final class ClassLikeStorageProvider
      */
     public function get(string $fq_classlike_name): ClassLikeStorage
     {
-        $fq_classlike_name_lc = strtolower($fq_classlike_name);
         /** @psalm-suppress ImpureStaticProperty Used only for caching */
-        if (!isset(self::$storage[$fq_classlike_name_lc])) {
-            throw new InvalidArgumentException('Could not get class storage for ' . $fq_classlike_name_lc);
-        }
-
-        /** @psalm-suppress ImpureStaticProperty Used only for caching */
-        return self::$storage[$fq_classlike_name_lc];
+        return self::$storage[strtolower($fq_classlike_name)]
+            ?? throw new InvalidArgumentException('Could not get class storage for ' . $fq_classlike_name);
     }
 
     /**
@@ -106,7 +103,7 @@ final class ClassLikeStorageProvider
 
     /**
      * @return array<string, ClassLikeStorage>
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals
      */
     public function getNew(): array
     {
@@ -150,7 +147,7 @@ final class ClassLikeStorageProvider
                         // a single process keeps what it scanned before (a worker may have rescanned that file),
                         // then the declaration in the smaller path: it takes its files in path order
                         $earlier_storage = $earlier[$k] ?? null;
-                        $earlier_location = $earlier_storage?->location ?? $earlier_storage?->stmt_location;
+                        $earlier_location = $earlier_storage->location ?? $earlier_storage?->stmt_location;
                         $new_is_kept = $duplicate_location->file_path !== $earlier_location?->file_path
                             && strcmp($location->file_path, $duplicate_location->file_path) < 0;
                     }
@@ -174,13 +171,17 @@ final class ClassLikeStorageProvider
                     }
                 }
             }
+            if ($storage->stmt_location) {
+                $this->cache?->replace($storage, $storage->stmt_location->file_path);
+            }
+
             self::$new_storage[$k] = $storage;
             self::$storage[$k] = $storage;
         }
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals|write-globals
      */
     public function makeNew(string $fq_classlike_name_lc): void
     {
@@ -212,11 +213,11 @@ final class ClassLikeStorageProvider
 
         $this->cache?->evict($fq_classlike_name_lc, $file_path);
 
-        unset(self::$storage[$fq_classlike_name_lc]);
+        unset(self::$storage[$fq_classlike_name_lc], self::$new_storage[$fq_classlike_name_lc]);
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities write-globals
      */
     public static function deleteAll(): void
     {
@@ -225,7 +226,7 @@ final class ClassLikeStorageProvider
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities write-globals
      */
     public static function populated(): void
     {

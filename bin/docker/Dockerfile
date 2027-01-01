@@ -139,9 +139,6 @@ RUN set -eux; \
 		--with-readline \
 		--with-zlib \
 		\
-# in PHP 7.4+, the pecl/pear installers are officially deprecated (requiring an explicit "--with-pear")
-		--with-pear \
-		\
 		--disable-cgi \
 		--disable-phpdbg \
 		--enable-pcntl \
@@ -175,15 +172,27 @@ RUN set -eux; \
 	apt-get purge -y --auto-remove -o APT::AutoRemove::RecommendsImportant=false; \
 	rm -rf /var/lib/apt/lists/*; \
 	\
-# update pecl channel definitions https://github.com/docker-library/php/issues/443
-	pecl update-channels; \
-	rm -rf /tmp/pear ~/.pearrc; \
-	\
 # smoke test
 	php --version
 
 # Above the lines that invalidate the cache on every commit, so that the extensions aren't compiled on every build
-RUN pecl install igbinary zstd
+RUN set -eux; \
+	git clone https://github.com/igbinary/igbinary.git --depth 1 -b 3.2.16 /tmp/igbinary; \
+	cd /tmp/igbinary; \
+	phpize; \
+	./configure; \
+	make -j "$(nproc)"; \
+	make install; \
+	rm -rf /tmp/igbinary
+
+RUN set -eux; \
+	git clone https://github.com/kjdev/php-ext-zstd.git --depth 1 --recurse-submodules --shallow-submodules -b 0.19.1 /tmp/zstd; \
+	cd /tmp/zstd; \
+	phpize; \
+	./configure; \
+	make -j "$(nproc)"; \
+	make install; \
+	rm -rf /tmp/zstd
 
 COPY bin/docker/docker-php-* /usr/local/bin/
 ADD https://raw.githubusercontent.com/php/php-src/refs/heads/PHP-8.4/.gdbinit /root/.gdbinit

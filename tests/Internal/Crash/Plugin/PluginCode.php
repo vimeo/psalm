@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Tests\Internal\Crash\Plugin;
 
+use Closure;
 use LogicException;
 
 /**
@@ -20,5 +21,13 @@ final class PluginCode
     public static function fail(): never
     {
         throw new LogicException('the plugin failed');
+    }
+
+    /**
+     * @param pure-Closure(): never $code
+     */
+    public static function call(Closure $code): never
+    {
+        $code();
     }
 }

@@ -174,6 +174,40 @@ final class AsymmetricVisibilityTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'inheritAbstractPropertyImplementedWithoutItsSetHook' => [
+                'code' => '<?php
+                    abstract class A {
+                        abstract public int $foo { get; set; }
+                    }
+
+                    abstract class B extends A {
+                        public int $foo {
+                            get => 1;
+                        }
+                    }
+
+                    final class C extends B {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'implementGetOnlyAbstractPropertyWithNarrowerSetVisibility' => [
+                'code' => '<?php
+                    abstract class A {
+                        abstract public int $foo { get; }
+                    }
+
+                    final class B extends A {
+                        public protected(set) int $foo = 2;
+                    }
+
+                    final class C extends A {
+                        public private(set) int $foo = 2;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'unsetPrivateSetInsideClass' => [
                 'code' => '<?php
                     final class A {
@@ -240,6 +274,53 @@ final class AsymmetricVisibilityTest extends TestCase
                     echo A::$model ?? "";',
                 'assertions' => [],
                 'ignored_issues' => [],
+                'php_version' => '8.5',
+            ],
+            'staticPrivateSetObjectUnsetOffsetFromOutsideOnPhp85' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var ArrayObject<int, int> */
+                        public private(set) static ArrayObject $list;
+
+                        public static function init(): void {
+                            self::$list = new ArrayObject([1]);
+                        }
+                    }
+
+                    A::init();
+                    unset(A::$list[0]);
+                    echo count(A::$list);
+                    unset(A::$list[1]);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.5',
+            ],
+            'staticPrivateSetNamingWhatIsUnsetOnPhp85' => [
+                'code' => '<?php
+                    final class Items {
+                        /** @var array<int, int> */
+                        public static array $list = [1];
+                        /** @var array<int, int> */
+                        public array $own = [1];
+                    }
+
+                    final class Registry {
+                        /** @var class-string<Items> */
+                        public private(set) static string $class = Items::class;
+                        public private(set) static string $name = "list";
+                        /** @var "own" */
+                        public private(set) static string $own = "own";
+                    }
+
+                    unset(Registry::$class::$list[0]);
+                    unset(Registry::$class::$list[1]);
+                    unset(Items::${Registry::$name}[0]);
+                    unset(Items::${Registry::$name}[1]);
+                    $items = new Items();
+                    unset($items->{Registry::$own}[0]);
+                    unset($items->{Registry::$own}[1]);',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess', 'MixedArrayOffset'],
                 'php_version' => '8.5',
             ],
             'privateStaticInTraitPassedByReference' => [
@@ -368,7 +449,7 @@ final class AsymmetricVisibilityTest extends TestCase
 
                     $box = new Box(1);
                     $box->value = "two";',
-                'assertions' => ['$box===' => 'Box<`_0:1>'],
+                'assertions' => ['$box===' => 'Box<`_0:\'two\'|1>'],
                 'ignored_issues' => ['MissingConstructor', 'PropertyNotSetInConstructor'],
                 'php_version' => '8.4',
             ],
@@ -585,6 +666,49 @@ final class AsymmetricVisibilityTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.4',
             ],
+            'implementAbstractPropertyWithSetHookAsReadonly' => [
+                'code' => '<?php
+                    abstract class A {
+                        abstract public int $foo { get; set; }
+                    }
+
+                    final class B extends A {
+                        public function __construct(public readonly int $foo) {}
+                    }',
+                'error_message' => 'Property B::$foo is readonly',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'implementAbstractPropertyWithSetHookAsPublicSetReadonlyInImmutableClass' => [
+                'code' => '<?php
+                    /** @psalm-immutable */
+                    abstract class A {
+                        abstract public int $foo { get; set; }
+                    }
+
+                    /** @psalm-immutable */
+                    final class B extends A {
+                        public function __construct(public public(set) readonly int $foo) {}
+                    }',
+                'error_message' => 'Property B::$foo does not implement the set hook of A::$foo',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'implementAbstractPropertyWithoutItsSetHook' => [
+                'code' => '<?php
+                    abstract class A {
+                        abstract public int $foo { get => 1; set; }
+                    }
+
+                    final class B extends A {
+                        public int $foo {
+                            get => 2;
+                        }
+                    }',
+                'error_message' => 'Property B::$foo does not implement the set hook of A::$foo',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
             'overrideImplicitlyFinalPrivateSetProperty' => [
                 'code' => '<?php
                     class A {
@@ -685,6 +809,19 @@ final class AsymmetricVisibilityTest extends TestCase
                         public private(set) static array $list = [];
                     }
 
+                    unset(A::$list[0]);',
+                'error_message' => 'InaccessibleProperty',
+                'error_levels' => [],
+                'php_version' => '8.5',
+            ],
+            'staticPrivateSetUnsetElementFromOutsideAfterAReadOnPhp85' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var array<int, int> */
+                        public private(set) static array $list = [];
+                    }
+
+                    echo count(A::$list);
                     unset(A::$list[0]);',
                 'error_message' => 'InaccessibleProperty',
                 'error_levels' => [],

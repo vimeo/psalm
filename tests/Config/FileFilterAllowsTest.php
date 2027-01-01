@@ -85,6 +85,89 @@ final class FileFilterAllowsTest extends BaseTestCase
         $this->assertTrue($filter->allows($listed_file, true));
     }
 
+    public function testDirectoryAddedAfterACallForTheSameFile(): void
+    {
+        $ds = DIRECTORY_SEPARATOR;
+        $filter = self::createFilter(false);
+        $file = "{$ds}project{$ds}tests{$ds}A.php";
+
+        $this->assertTrue($filter->allows($file));
+        $filter->addDirectory("{$ds}project{$ds}tests");
+        $this->assertFalse($filter->allows($file));
+    }
+
+    public function testFileAddedAfterACallForTheSameFile(): void
+    {
+        $ds = DIRECTORY_SEPARATOR;
+        $filter = self::createFilter(false);
+        $file = "{$ds}project{$ds}tests{$ds}A.php";
+
+        $this->assertTrue($filter->allows($file));
+        $filter->addFile($file);
+        $this->assertFalse($filter->allows($file));
+    }
+
+    public function testDirectoryAddedToACloneAfterACall(): void
+    {
+        $ds = DIRECTORY_SEPARATOR;
+        $filter = self::createFilter(false);
+        $file = "{$ds}project{$ds}tests{$ds}A.php";
+
+        $this->assertTrue($filter->allows($file));
+        $clone = clone $filter;
+        $clone->addDirectory("{$ds}project{$ds}tests");
+        $this->assertFalse($clone->allows($file));
+        $this->assertTrue($filter->allows($file));
+    }
+
+    public function testSameFileAskedWithAndWithoutItsCase(): void
+    {
+        $ds = DIRECTORY_SEPARATOR;
+        $filter = self::createFilter(true);
+        $file = "{$ds}PROJECT{$ds}Src{$ds}A.php";
+
+        $this->assertTrue($filter->allows($file));
+        $this->assertFalse($filter->allows($file, true));
+        $this->assertTrue($filter->allows($file));
+    }
+
+    public function testFilesAskedInTurn(): void
+    {
+        $ds = DIRECTORY_SEPARATOR;
+        $filter = self::createFilter(true);
+
+        for ($i = 0; $i < 2; $i++) {
+            $this->assertTrue($filter->allows("{$ds}project{$ds}src{$ds}A.php"));
+            $this->assertTrue($filter->allows("{$ds}project{$ds}src{$ds}A.php"));
+            $this->assertFalse($filter->allows("{$ds}project{$ds}tests{$ds}A.php"));
+            $this->assertFalse($filter->allows("{$ds}project{$ds}tests{$ds}A.php"));
+        }
+    }
+
+    public function testReferencesWithALeadingBackslash(): void
+    {
+        $filter = FileFilter::loadFromArray(
+            [
+                'referencedClass' => [['name' => '\App\Foo'], ['name' => '\Lib\*']],
+                'referencedMethod' => [['name' => '\App\Foo::bar']],
+                'referencedFunction' => [['name' => '\App\baz'], ['name' => '\App\Foo::qux']],
+                'referencedProperty' => [['name' => '\App\Foo::$bar']],
+                'referencedConstant' => [['name' => '\App\Foo::BAR']],
+            ],
+            __DIR__,
+            true,
+        );
+
+        $this->assertTrue($filter->allowsClass('App\Foo'));
+        $this->assertTrue($filter->allowsClass('Lib\Foo'));
+        $this->assertFalse($filter->allowsClass('App\Lib\Foo'));
+        $this->assertTrue($filter->allowsMethod('app\foo::bar'));
+        $this->assertTrue($filter->allowsMethod('app\baz'));
+        $this->assertTrue($filter->allowsMethod('app\foo::qux'));
+        $this->assertTrue($filter->allowsProperty('App\Foo::$bar'));
+        $this->assertTrue($filter->allowsClassConstant('App\Foo::BAR'));
+    }
+
     /**
      * @psalm-pure
      */

@@ -73,7 +73,6 @@ final class RoundReturnTypeProvider implements FunctionReturnTypeProviderInterfa
             }
         }
 
-        /** @var positive-int $mode_val */
         return new Type\Union([new Type\Atomic\TLiteralFloat(round($num_type->value, $precision_val, $mode_val))]);
     }
 }

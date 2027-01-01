@@ -68,6 +68,16 @@ Some issue types allow the use of `referencedMethod`, `referencedClass` or `refe
 
 `<directory>` and `<file>` paths accept the same `*` and `**` patterns and `allowMissingFiles` attribute as [`<projectFiles>`](configuration.md#projectfiles).
 
+`referencedClass` accepts `*` wildcards, `referencedMethod` a method of any class, and `referencedMethod` and `referencedFunction` regular expressions. All of them ignore the case of names:
+
+```xml
+<referencedClass name="App\*" />            <!-- App\Foo and App\Foo\Bar, not Other\App\Foo -->
+<referencedClass name="*Exception" />       <!-- App\MyException, not App\ExceptionHandler -->
+<referencedMethod name="*::find" />         <!-- the find() method of any class -->
+<referencedMethod name="/^App\\.*::get/" /> <!-- the methods of App\ classes whose name starts with get -->
+<referencedFunction name="/^legacy_/" />    <!-- the functions whose name starts with legacy_ -->
+```
+
 ### Docblock suppression
 
 You can also use `@psalm-suppress IssueName` on a function's docblock to suppress Psalm issues e.g.
@@ -99,7 +109,7 @@ function (int $a) : string {
 
 If you wish to suppress all issues, you can use `@psalm-suppress all` instead of multiple annotations.
 
-The issues listed in [`<unsuppressibleIssues>`](configuration.md#unsuppressibleissues) can't be suppressed, neither this way nor with `<issueHandlers>` or a baseline: `<issue name="SecurityIssue" />` there keeps every security issue reported.
+The issues listed in [`<unsuppressibleIssues>`](configuration.md#unsuppressibleissues) can't be suppressed, neither this way nor with `<issueHandlers>` or a baseline: `<issue name="SecurityIssue" />` there keeps every security issue reported. `<issue name="SecurityIssue" allowBaseline="true" />` lets the baseline still hold them, and `allowSuppressions="true"` keeps them out of the baseline only.
 
 ## Using a baseline file
 
@@ -142,6 +152,8 @@ vendor/bin/psalm --update-baseline
 ```
 
 This will remove fixed issues, but will _not_ add new issues. To add new issues, use `--set-baseline=...`.
+[`allowAddBaselineEntries="false"`](configuration.md#allowaddbaselineentries) makes `--set-baseline` an error, so
+the baseline only shrinks.
 
 In case you want to run psalm without the baseline, run
 

@@ -1,5 +1,6 @@
 <?php
 
+// @psalm-package-version ^5
 // The taints phpoffice/phpspreadsheet 5 passes along: the files spreadsheets are read from and saved to are file
 // sinks, and the values of the cells read are input, as the spreadsheets read may come from anyone. Loaded when
 // the analysed code uses the package, refining its classes (see Config::visitStubFiles()).

@@ -22,7 +22,6 @@ BypassFinals::allowPaths(array_map(
         'Internal/PluginManager/PluginList',
         'Internal/PluginManager/PluginListFactory',
         'Internal/Provider/FileReferenceCacheProvider',
-        'Internal/Provider/ParserCacheProvider',
     ],
 ));
 

@@ -7,6 +7,7 @@ namespace Psalm\Tests;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PhpParser;
 use Psalm\Context;
+use Psalm\Exception\ComplicatedExpressionException;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\FileAnalyzer;
@@ -17,6 +18,7 @@ use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\Falsy;
+use Psalm\Storage\Assertion\IsEqualIsset;
 use Psalm\Storage\Assertion\IsGreaterThan;
 use Psalm\Storage\Assertion\IsGreaterThanOrEqualTo;
 use Psalm\Storage\Assertion\IsIdentical;
@@ -25,19 +27,25 @@ use Psalm\Storage\Assertion\IsLessThan;
 use Psalm\Storage\Assertion\IsLessThanOrEqualTo;
 use Psalm\Storage\Assertion\IsLooselyEqual;
 use Psalm\Storage\Assertion\IsNotIdentical;
+use Psalm\Storage\Assertion\IsNotIsset;
 use Psalm\Storage\Assertion\IsNotLooselyEqual;
 use Psalm\Storage\Assertion\IsNotType;
 use Psalm\Storage\Assertion\IsType;
 use Psalm\Storage\Assertion\NestedAssertions;
+use Psalm\Storage\Assertion\NonEmpty;
 use Psalm\Storage\Assertion\NotNestedAssertions;
 use Psalm\Storage\Assertion\Truthy;
+use Psalm\Tests\fixtures\Algebra\CountingAssertion;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TClassString;
+use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Atomic\TString;
 
 use function array_map;
@@ -236,6 +244,170 @@ final class AlgebraTest extends TestCase
         ));
     }
 
+    public function testNegateFormulaOfOneClauseKeepsContradictoryUnitClauses(): void
+    {
+        $is_int = new IsType(new TInt());
+        $is_not_int = new IsNotType(new TInt());
+
+        $formula = [
+            new Clause(['$a' => [(string)$is_int => $is_int, (string)$is_not_int => $is_not_int]], 1, 1),
+        ];
+
+        $this->assertSame(
+            ['$a is not int', '$a is int'],
+            self::clauseStrings(Algebra::negateFormula($formula)),
+        );
+    }
+
+    public function testNegateFormulaOfOneClauseDropsDuplicateNegations(): void
+    {
+        $formula = [
+            new Clause(
+                [
+                    '$a' => ['!falsy' => new Truthy(), 'truthy' => new Truthy()],
+                    '$b' => ['!falsy' => new Truthy()],
+                ],
+                1,
+                1,
+            ),
+        ];
+
+        $this->assertSame(['!$a', '!$b'], self::clauseStrings(Algebra::negateFormula($formula)));
+    }
+
+    public function testNegateFormulaOfOneClauseOfMoreThanMaxFormulaClausesUnknownPossibilities(): void
+    {
+        // simplifyCNF() returns more than MAX_FORMULA_CLAUSES clauses of unknown expressions as they are
+        $possibilities = ['*a0' => ['!falsy' => new Truthy(), 'truthy' => new Truthy()]];
+
+        foreach (range(1, Algebra::MAX_FORMULA_CLAUSES) as $i) {
+            $possibilities['*a' . $i] = ['!falsy' => new Truthy()];
+        }
+
+        $this->assertCount(
+            Algebra::MAX_FORMULA_CLAUSES + 2,
+            Algebra::negateFormula([new Clause($possibilities, 1, 1)]),
+        );
+    }
+
+    public function testNegateFormulaGivesUpBeforeNegatingEveryClause(): void
+    {
+        $clauses = [];
+
+        foreach (range(1, 20) as $i) {
+            $a = new CountingAssertion('a');
+            $b = new CountingAssertion('b');
+            $clauses[] = new Clause(['$v' . $i => ['a' => $a, 'b' => $b]], 1, $i);
+        }
+
+        CountingAssertion::resetNegations();
+
+        try {
+            Algebra::negateFormula($clauses);
+            $this->fail('2^20 combinations are too many');
+        } catch (ComplicatedExpressionException) {
+            // those of the last clause
+            $this->assertSame(2, CountingAssertion::getNegations());
+        }
+    }
+
+    public function testNegateFormulaCountsTheImpossibilitiesOfTheLastClause(): void
+    {
+        $literals = array_map(static fn(int $i): Assertion => new IsType(new TLiteralInt($i)), range(1, 100));
+        $many = self::clause(['$a' => $literals, '$b' => [new Truthy()]]);
+        // `$b === $string` can't be negated: 1 * 101 * 101 combinations, not 2 * 101 * 101
+        $half_negated = self::clause(['$b' => [new IsIdentical(new TString()), new Truthy()]]);
+
+        $negated = Algebra::negateFormula([$many, $many, $half_negated]);
+
+        $this->assertCount(2, $negated);
+        $this->assertSame('!$b', (string) $negated[0]);
+        $this->assertTrue($negated[1]->wedge);
+
+        $this->expectException(ComplicatedExpressionException::class);
+        Algebra::negateFormula([$half_negated, $many, $many]);
+    }
+
+    public function testNegateFormulaEndingWithAWedgeIsNeverTooComplicated(): void
+    {
+        $many = self::clause(['$a' => array_map(
+            static fn(int $i): Assertion => new IsType(new TLiteralInt($i)),
+            range(1, 200),
+        )]);
+
+        $negated = Algebra::negateFormula([$many, $many, $many, new Clause($many->possibilities, 1, 1, true)]);
+
+        $this->assertCount(1, $negated);
+        $this->assertTrue($negated[0]->wedge);
+    }
+
+    public function testExactNegationDoesNotCountTheClausesItLeavesOut(): void
+    {
+        $many = ['$a' => []];
+
+        foreach (range(1, 200) as $i) {
+            $assertion = new IsType(new TLiteralInt($i));
+            $many['$a'][(string) $assertion] = $assertion;
+        }
+
+        $formula = [
+            new Clause($many, 1, 1, false, false),
+            new Clause($many, 1, 2, false, false),
+            new Clause($many, 1, 3, false, false),
+            self::clause(['$b' => [new Truthy()]]),
+        ];
+
+        $this->assertSame(['!$b'], self::clauseStrings(Algebra::negateFormula($formula, true)));
+
+        $this->expectException(ComplicatedExpressionException::class);
+        Algebra::negateFormula($formula);
+    }
+
+    public function testClauseWithOnlyOtherIdsOrFlagsKeepsItsNegation(): void
+    {
+        $clause = (new Clause(['$a' => ['a' => new CountingAssertion('a')]], 1, 1))->calculateNegation();
+
+        CountingAssertion::resetNegations();
+
+        $this->assertNotNull($clause->withConditionalId(1, 2)->calculateNegation()->impossibilities);
+        $generated = $clause->asGenerated();
+        $this->assertTrue($generated->generated);
+        $this->assertFalse($clause->generated);
+        $this->assertSame($clause->hash, $generated->hash);
+        $this->assertNotNull($generated->calculateNegation()->impossibilities);
+        $this->assertSame(0, CountingAssertion::getNegations());
+    }
+
+    public function testClauseOfAnotherConditionalIsTheSameAsOneMadeForIt(): void
+    {
+        $possibilities = ['$b' => ['!falsy' => new Truthy()], '$a' => ['falsy' => new Falsy()]];
+
+        foreach ([[1, 1], [1, 3], [3, 1], [3, 3]] as [$conditional_id, $object_id]) {
+            foreach ([[false, true], [false, false], [true, true]] as [$wedge, $reconcilable]) {
+                $clause = new Clause($possibilities, $conditional_id, $object_id, $wedge, $reconcilable, true);
+                $expected = new Clause(
+                    $possibilities,
+                    $conditional_id === 1 ? 2 : 3,
+                    $object_id === 1 ? 2 : 3,
+                    $wedge,
+                    $reconcilable,
+                    true,
+                );
+
+                $this->assertEquals($expected, $clause->withConditionalId(1, 2));
+            }
+        }
+    }
+
+    public function testDistinctSyntheticConditionsUseIdsOutsideTheObjectIdRange(): void
+    {
+        $first = Algebra::negateFormula([])[0];
+        $second = Algebra::negateFormula([])[0];
+
+        $this->assertLessThan(0, $first->creating_conditional_id);
+        $this->assertNotSame($first->hash, $second->hash);
+    }
+
     public function testCombinatorialExpansion(): void
     {
         $dnf = '<?php ($b0 === true && $b4 === true && $b8 === true)
@@ -390,6 +562,39 @@ final class AlgebraTest extends TestCase
         );
     }
 
+    public function testSimplifyCNFOnlyComparesTheDistinctPossibilitiesOfAVariable(): void
+    {
+        // `($v0 is a && $v0 is b) || ($v1 is a && $v1 is b) || …`: a clause for each choice of one side of every `&&`
+        $clauses = [];
+
+        for ($i = 0; $i < 128; $i++) {
+            $possibilities = [];
+
+            for ($var = 0; $var < 7; $var++) {
+                $assertion = new CountingAssertion((($i >> $var) & 1) === 1 ? 'a' : 'b');
+                $possibilities['$v' . $var] = [(string) $assertion => $assertion];
+            }
+
+            $clauses[] = new Clause($possibilities, 1, 1);
+        }
+
+        CountingAssertion::resetComparisons();
+
+        $this->assertCount(128, Algebra::simplifyCNF($clauses));
+        // each of the 14 possibilities with the two of its variable, for each pass that looks for opposite ones
+        $this->assertLessThanOrEqual(56, CountingAssertion::getComparisons());
+    }
+
+    public function testSimplifyCNFRemovesAnUnreconcilableClauseTheSameAsAnother(): void
+    {
+        $a = new Clause(['$a' => ['!falsy' => new Truthy()]], 1, 1);
+        $unreconcilable_a = new Clause(['$a' => ['!falsy' => new Truthy()]], 1, 2, false, false);
+        $b_or_c = new Clause(['$b' => ['!falsy' => new Truthy()], '$c' => ['!falsy' => new Truthy()]], 1, 3);
+
+        $this->assertSame([$a, $b_or_c], Algebra::simplifyCNF([$a, $unreconcilable_a, $b_or_c]));
+        $this->assertSame([$a, $b_or_c], Algebra::simplifyCNF([$unreconcilable_a, $a, $b_or_c]));
+    }
+
     public function testElseifOfSixteenClassComparisonsReachesNoCap(): void
     {
         // https://psalm.dev/r/216f362ea6 used to make a formula of 2^16 clauses
@@ -472,7 +677,7 @@ final class AlgebraTest extends TestCase
 
     /**
      * @param array<string, non-empty-list<Assertion>> $assertions_by_var
-     * @psalm-capabilities read-props
+     * @psalm-pure
      */
     private static function clause(array $assertions_by_var, int $object_id = 1): Clause
     {
@@ -511,7 +716,7 @@ final class AlgebraTest extends TestCase
     /**
      * @param list<Clause> $clauses
      * @return list<string>
-     * @psalm-capabilities read-props
+     * @psalm-pure
      */
     private static function clauseStrings(array $clauses): array
     {
@@ -766,6 +971,26 @@ final class AlgebraTest extends TestCase
         $this->assertSame($expected, self::clauseStrings($simplified_formula));
     }
 
+    public function testSimplifyCNFRemovesTheNegationOfALongLiteralString(): void
+    {
+        // the id of the literal is cut short, but not the key of its assertion
+        $type = new TLiteralString(str_repeat('a', 100));
+
+        $simplified_formula = Algebra::simplifyCNF([
+            self::clause(['$a' => [new IsType($type)]], 1),
+            self::clause(['$a' => [(new IsType($type))->getNegation(), new IsType(new TInt())]], 2),
+        ]);
+
+        $this->assertSame(['$a is ' . $type->getId(), '$a is int'], self::clauseStrings($simplified_formula));
+
+        $simplified_formula = Algebra::simplifyCNF([
+            self::clause(['$a' => [new IsIdentical($type)]], 1),
+            self::clause(['$a' => [new IsNotIdentical($type), new IsType(new TInt())]], 2),
+        ]);
+
+        $this->assertSame(['$a is ' . $type->getAssertionString(), '$a is int'], self::clauseStrings($simplified_formula));
+    }
+
     /**
      * @return iterable<string, array{list<array<string, non-empty-list<Assertion>>>, list<string>}>
      * @psalm-pure
@@ -796,6 +1021,67 @@ final class AlgebraTest extends TestCase
             ['$a is int', '$b is isset'],
         ];
 
+        yield 'null removes what null is not' => [
+            [
+                ['$a' => [new IsType(new TNull())]],
+                [
+                    '$a' => [
+                        new Truthy(),
+                        new NonEmpty(),
+                        new IsIsset(),
+                        new IsEqualIsset(),
+                        new IsType(new TInt()),
+                        new IsType(new TNamedObject('Foo')),
+                        new IsIdentical(new TLiteralInt(1)),
+                    ],
+                    '$b' => [new Truthy()],
+                ],
+            ],
+            ['$a is null', '$b'],
+        ];
+
+        yield 'null keeps what null may be' => [
+            [
+                ['$a' => [new IsType(new TNull())]],
+                ['$a' => [new Falsy(), new IsNotType(new TInt())], '$b' => [new Truthy()]],
+            ],
+            ['$a is null', '((!$a) || ($a is not int)) || ($b)'],
+        ];
+
+        yield 'null keeps not being of an unknown type' => [
+            [
+                ['$a' => [new IsType(new TNull())]],
+                ['$a' => [new IsNotType(new TNull(), '#1')], '$b' => [new Truthy()]],
+            ],
+            ['$a is null', '($a is not null) || ($b)'],
+        ];
+
+        yield 'not set removes what null is not' => [
+            [
+                ['$a' => [new IsNotIsset()]],
+                ['$a' => [new Truthy(), new IsNotType(new TNull())], '$b' => [new Truthy()]],
+            ],
+            ['$a is not isset', '$b'],
+        ];
+
+        foreach ([new Truthy(), new NonEmpty(), new IsIsset(), new IsEqualIsset()] as $assertion) {
+            yield (string) $assertion . ' removes null and not set' => [
+                [
+                    ['$a' => [$assertion]],
+                    ['$a' => [new IsType(new TNull()), new IsNotIsset()], '$b' => [new Falsy()]],
+                ],
+                [self::clauseStrings([self::clause(['$a' => [$assertion]], 1)])[0], '!$b'],
+            ];
+        }
+
+        yield 'falsy keeps null' => [
+            [
+                ['$a' => [new Falsy()]],
+                ['$a' => [new IsType(new TNull())], '$b' => [new Truthy()]],
+            ],
+            ['!$a', '($a is null) || ($b)'],
+        ];
+
         yield 'identical removes its negation' => [
             [
                 ['$a' => [new IsIdentical(new TLiteralInt(1))]],
@@ -810,6 +1096,45 @@ final class AlgebraTest extends TestCase
                 ['$a' => [new IsIdentical(new TLiteralInt(1)), new IsType(new TString())]],
             ],
             ['$a is not int(1)', '$a is string'],
+        ];
+
+        yield 'not type removes its negation' => [
+            [
+                ['$a' => [new IsNotType(new TInt())]],
+                ['$a' => [new IsType(new TInt()), new IsType(new TString())]],
+            ],
+            ['$a is not int', '$a is string'],
+        ];
+
+        yield 'identical to an operand removes its negation' => [
+            [
+                ['$a' => [new IsIdentical(new TString(), '$b')]],
+                ['$a' => [new IsNotIdentical(new TString(), '$b'), new IsType(new TInt())]],
+            ],
+            ['$a is string', '$a is int'],
+        ];
+
+        yield 'not identical to an operand removes its negation' => [
+            [
+                ['$a' => [new IsNotIdentical(new TString(), '$b')]],
+                ['$a' => [new IsIdentical(new TString(), '$b'), new IsType(new TInt())]],
+            ],
+            ['$a is not string', '$a is int'],
+        ];
+
+        yield 'identical to another operand is not a negation' => [
+            [
+                ['$a' => [new IsIdentical(new TString(), '$b')]],
+                ['$a' => [new IsNotIdentical(new TString(), '$c'), new IsType(new TNumericString())]],
+            ],
+            ['$a is string', '($a is not string) || ($a is numeric-string)'],
+        ];
+
+        yield 'single clause' => [
+            [
+                ['$a' => [new IsType(new TInt())], '$b' => [new Truthy()]],
+            ],
+            ['($a is int) || ($b)'],
         ];
 
         yield 'not identical to another value is not a negation' => [
@@ -872,6 +1197,164 @@ final class AlgebraTest extends TestCase
             ['($a) || ($b)', '$c', '(!$a) || ($d)', '$e is not int(1)', '$e is not int(2)'],
         ];
 
+        yield 'resolvent of clauses that clash on one variable is redundant' => [
+            [
+                ['$a' => [new Truthy()], '$b' => [new Truthy()]],
+                ['$a' => [new Falsy()], '$c' => [new Truthy()]],
+                ['$b' => [new Truthy()], '$c' => [new Truthy()]],
+            ],
+            ['($a) || ($b)', '(!$a) || ($c)'],
+        ];
+
+        yield 'resolvents of a clause with clauses that clash on each of its variables are redundant' => [
+            [
+                ['$a' => [new Truthy()], '$b' => [new Truthy()]],
+                ['$b' => [new Falsy()], '$c' => [new Truthy()]],
+                ['$a' => [new Falsy()], '$d' => [new Truthy()]],
+                ['$a' => [new Truthy()], '$c' => [new Truthy()]],
+                ['$b' => [new Truthy()], '$d' => [new Truthy()]],
+            ],
+            ['($a) || ($b)', '(!$b) || ($c)', '(!$a) || ($d)'],
+        ];
+
+        yield 'resolvent of clauses that clash on two variables is no tautology to remove' => [
+            [
+                ['$a' => [new Truthy()], '$b' => [new Truthy()]],
+                ['$a' => [new Falsy()], '$b' => [new Falsy()]],
+                ['$c' => [new Truthy()], '$d' => [new Truthy()]],
+            ],
+            ['($a) || ($b)', '(!$a) || (!$b)', '($c) || ($d)'],
+        ];
+
+        yield 'resolution needs a single assertion on the clashing variable' => [
+            [
+                ['$a' => [new IsType(new TInt()), new IsType(new TString())], '$b' => [new Truthy()]],
+                ['$a' => [(new IsType(new TInt()))->getNegation()], '$c' => [new Truthy()]],
+                ['$b' => [new Truthy()], '$c' => [new Truthy()]],
+            ],
+            [
+                '(($a is int) || ($a is string)) || ($b)',
+                '($a is not int) || ($c)',
+                '($b) || ($c)',
+            ],
+        ];
+
+        yield 'resolution needs a single assertion on the clashing variable of the second clause' => [
+            [
+                ['$a' => [(new IsType(new TInt()))->getNegation()], '$c' => [new Truthy()]],
+                ['$a' => [new IsType(new TInt()), new IsType(new TString())], '$b' => [new Truthy()]],
+                ['$b' => [new Truthy()], '$c' => [new Truthy()]],
+            ],
+            [
+                '($a is not int) || ($c)',
+                '(($a is int) || ($a is string)) || ($b)',
+                '($b) || ($c)',
+            ],
+        ];
+
+        yield 'clauses on the same variables that clash on one of them drop it' => [
+            [
+                ['$a' => [new IsType(new TInt()), new IsType(new TString())], '$b' => [new Truthy()]],
+                ['$a' => [new IsType(new TInt()), new IsType(new TString())], '$b' => [new Falsy()]],
+            ],
+            ['($a is int) || ($a is string)'],
+        ];
+
+        yield 'clauses on the same variables with one assertion that clash on one of them drop it' => [
+            [
+                ['$a' => [new Truthy()], '$b' => [new Truthy()]],
+                ['$a' => [new Truthy()], '$b' => [new Falsy()]],
+            ],
+            ['$a'],
+        ];
+
+        yield 'contradiction with what is left of two clauses is kept for the reconciler' => [
+            [
+                ['$a' => [(new IsType(new TInt()))->getNegation()], '$c' => [(new IsType(new TInt()))->getNegation()]],
+                ['$a' => [new IsType(new TInt())], '$c' => [(new IsType(new TInt()))->getNegation()]],
+                ['$c' => [new IsType(new TInt())]],
+            ],
+            ['$c is int', '$c is not int', '$a is int'],
+        ];
+
+        yield 'clause that dropped a variable is compared again as a clause on the other ones' => [
+            [
+                ['$a' => [new Truthy()], '$b' => [new Truthy()], '$c' => [new Truthy()]],
+                ['$a' => [new Falsy()], '$b' => [new Truthy()], '$c' => [new Truthy()]],
+                ['$b' => [new Falsy()], '$c' => [new Truthy()]],
+            ],
+            ['$c'],
+        ];
+
+        yield 'clause left with one variable removes its negation in turn' => [
+            [
+                ['$b' => [new Falsy()], '$c' => [new Truthy()]],
+                ['$a' => [new Truthy()], '$b' => [new Truthy()]],
+                ['$a' => [new Falsy()]],
+            ],
+            ['!$a', '$b', '$c'],
+        ];
+
+        yield 'clause that dropped a variable removes the negation of the other one' => [
+            [
+                ['$a' => [new Truthy()], '$b' => [new Truthy()]],
+                ['$a' => [new Truthy()], '$b' => [new Falsy()]],
+                ['$a' => [new Falsy()], '$c' => [new Truthy()]],
+            ],
+            ['$a', '$c'],
+        ];
+
+        yield 'values remove those that none of them is' => [
+            [
+                ['$a' => [new IsIdentical(new TLiteralInt(1)), new IsIdentical(new TLiteralInt(2))]],
+                [
+                    '$a' => [
+                        new IsIdentical(new TLiteralInt(2)),
+                        new IsIdentical(new TLiteralInt(3)),
+                        new IsType(new TString()),
+                    ],
+                    '$b' => [new Truthy()],
+                ],
+            ],
+            ['($a is int(1)) || ($a is int(2))', '($a is int(2)) || ($b)'],
+        ];
+
+        yield 'clause that dropped its first variable is compared again by the next one' => [
+            [
+                ['$a' => [(new IsType(new TString()))->getNegation()], '$b' => [(new IsType(new TInt()))->getNegation()]],
+                ['$a' => [new IsType(new TString())], '$b' => [(new IsType(new TInt()))->getNegation()]],
+                ['$a' => [new IsType(new TInt())]],
+            ],
+            ['$a is int', '$b is not int'],
+        ];
+
+        yield 'clauses on the same variables with other assertions on one of them are kept' => [
+            [
+                ['$a' => [new IsType(new TInt()), new IsType(new TString())], '$b' => [new Truthy()]],
+                ['$a' => [new IsType(new TInt()), new IsType(new TFloat())], '$b' => [new Falsy()]],
+            ],
+            [
+                '(($a is int) || ($a is string)) || ($b)',
+                '(($a is int) || ($a is float)) || (!$b)',
+            ],
+        ];
+
+        yield 'clauses on the same variables with more assertions on one of them are kept' => [
+            [
+                ['$a' => [new IsType(new TInt())], '$b' => [new Truthy()]],
+                ['$a' => [new IsType(new TInt()), new IsType(new TString())], '$b' => [new Falsy()]],
+            ],
+            ['($a is int) || ($b)', '(($a is int) || ($a is string)) || (!$b)'],
+        ];
+
+        yield 'clauses clashing on their first variable only are kept' => [
+            [
+                ['$a' => [new Truthy()], '$b' => [new Truthy()]],
+                ['$a' => [new Falsy()], '$c' => [new Truthy()]],
+            ],
+            ['($a) || ($b)', '(!$a) || ($c)'],
+        ];
+
         yield 'chain of values a variable is not' => [
             [
                 ['$a' => [new IsNotIdentical(new TLiteralInt(1))]],
@@ -922,7 +1405,7 @@ final class AlgebraTest extends TestCase
 
     /**
      * @return list<Clause>
-     * @psalm-capabilities read-props
+     * @psalm-pure
      */
     private static function clausesOfVars(string $prefix, int $count): array
     {

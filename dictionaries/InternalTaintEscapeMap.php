@@ -12,9 +12,9 @@ declare(strict_types=1);
  */
 return [
     // letters and digits only, which may be the name of a function
-    'base_convert' => ['~secret_key|system_secret|user_secret|callable'],
-    'gmp_init' => ['~secret_key|system_secret|user_secret|callable'],
-    'gmp_strval' => ['~secret_key|system_secret|user_secret|callable'],
+    'base_convert' => ['~secret_key|system_secret|user_secret|pii|callable'],
+    'gmp_init' => ['~secret_key|system_secret|user_secret|pii|callable'],
+    'gmp_strval' => ['~secret_key|system_secret|user_secret|pii|callable'],
     // a hash can't be read back: what it is computed from can only be guessed, if it is no secret
     'crypt' => ['~secret_key'],
     'hash_hkdf' => ['~secret_key'],
