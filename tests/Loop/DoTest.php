@@ -1419,6 +1419,36 @@ final class DoTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'doWhileConditionOnAnOptionalOffsetHoldsNoMoreOnceTheLoopIsLeft' => [
+                'code' => '<?php
+                    /** @return array{items: list<int>, next?: string} */
+                    function fetchPage(int $page): array {
+                        return ["items" => [$page], "next" => "b"];
+                    }
+
+                    function import(): void {
+                        $pages = 0;
+                        do {
+                            $page = fetchPage($pages++);
+                        } while ($pages < 5 && isset($page["next"]));
+
+                        if (($page["next"] ?? null) === null) {
+                            echo "that was the last page";
+                        }
+                    }',
+            ],
+            'doWhileConditionOnAnOffsetNotSetHoldsNoMoreOnceTheLoopIsLeft' => [
+                'code' => '<?php
+                    /** @var array<string, int> */
+                    $a = [];
+                    do {
+                        echo "";
+                    } while (!isset($a["k"]) && rand(0, 1));
+                    $b = $a["k"] ?? null;',
+                'assertions' => [
+                    '$b===' => 'int|null',
+                ],
+            ],
             'doWhileBodyThatAlwaysBreaksNeverEvaluatesTheCondition' => [
                 'code' => '<?php
                     function f(string $s): void {

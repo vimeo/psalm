@@ -1314,7 +1314,8 @@ final class LoopAnalyzer
             ));
 
             self::setLoopVars(
-                $continue_context,
+                // a do-while is left where its condition is false: what it says where it is true isn't known there
+                $inner_do_context ?? $continue_context,
                 $loop_parent_context,
                 $loop_scope,
                 $always_assigned_unmodified_vars,
