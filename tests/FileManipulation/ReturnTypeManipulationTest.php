@@ -259,6 +259,31 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['InvalidFalsableReturnType'],
                 'safe_types' => true,
             ],
+            'fixInvalidFalsableReturnTypeOfDebugInfo' => [
+                'input' => '<?php
+                    final class Request
+                    {
+                        /** @return array */
+                        public function __debugInfo()
+                        {
+                            return rand(0, 1) ? get_defined_vars() : false;
+                        }
+                    }',
+                'output' => '<?php
+                    final class Request
+                    {
+                        /**
+                         * @return array|false
+                         */
+                        public function __debugInfo()
+                        {
+                            return rand(0, 1) ? get_defined_vars() : false;
+                        }
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['InvalidFalsableReturnType'],
+                'safe_types' => true,
+            ],
             'fixInvalidFalsableReturnTypeOfAUnionReturnTypeThatIsNotPhpCompatible74' => [
                 'input' => '<?php
                     class Foo {}
@@ -294,6 +319,203 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                         return rand(0, 1) ? "hello" : null;
                     }',
                 'php_version' => '7.0',
+                'issues_to_fix' => ['InvalidNullableReturnType'],
+                'safe_types' => true,
+            ],
+            'fixInvalidNullableReturnTypeOfIsset' => [
+                'input' => '<?php
+                    final class Request
+                    {
+                        /** @return bool */
+                        public function __isset(string $key)
+                        {
+                            return rand(0, 1) ? true : null;
+                        }
+                    }
+
+                    var_dump(isset((new Request())->foo));',
+                'output' => '<?php
+                    final class Request
+                    {
+                        /**
+                         * @return null|true
+                         */
+                        public function __isset(string $key)
+                        {
+                            return rand(0, 1) ? true : null;
+                        }
+                    }
+
+                    var_dump(isset((new Request())->foo));',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['InvalidNullableReturnType'],
+                'safe_types' => true,
+            ],
+            'fixInvalidNullableReturnTypeOfSleep' => [
+                'input' => '<?php
+                    final class Request
+                    {
+                        /** @return array */
+                        public function __sleep()
+                        {
+                            return rand(0, 1) ? ["key"] : null;
+                        }
+                    }',
+                'output' => '<?php
+                    final class Request
+                    {
+                        /**
+                         * @return null|string[]
+                         *
+                         * @psalm-return list{\'key\'}|null
+                         */
+                        public function __sleep()
+                        {
+                            return rand(0, 1) ? ["key"] : null;
+                        }
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['InvalidNullableReturnType'],
+                'safe_types' => true,
+            ],
+            'fixInvalidNullableReturnTypeOfIssetKeepsNativeType' => [
+                'input' => '<?php
+                    final class Request
+                    {
+                        /** @return bool */
+                        public function __isset(string $key): bool
+                        {
+                            return rand(0, 1) ? true : null;
+                        }
+                    }
+
+                    var_dump(isset((new Request())->foo));',
+                'output' => '<?php
+                    final class Request
+                    {
+                        /**
+                         * @return null|true
+                         */
+                        public function __isset(string $key): bool
+                        {
+                            return rand(0, 1) ? true : null;
+                        }
+                    }
+
+                    var_dump(isset((new Request())->foo));',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['InvalidNullableReturnType'],
+                'safe_types' => true,
+            ],
+            'guardIssetGetsNullableNativeTypeBeforePhp80' => [
+                'input' => '<?php
+                    final class Request
+                    {
+                        /** @return bool */
+                        public function __isset(string $key)
+                        {
+                            return rand(0, 1) ? true : null;
+                        }
+                    }',
+                'output' => '<?php
+                    final class Request
+                    {
+                        /**
+                         * @return null|true
+                         */
+                        public function __isset(string $key): ?bool
+                        {
+                            return rand(0, 1) ? true : null;
+                        }
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['InvalidNullableReturnType'],
+                'safe_types' => true,
+            ],
+            'guardOrdinaryMethodGetsNullableNativeType' => [
+                'input' => '<?php
+                    final class Request
+                    {
+                        /** @return bool */
+                        public function has(string $key)
+                        {
+                            return rand(0, 1) ? true : null;
+                        }
+                    }',
+                'output' => '<?php
+                    final class Request
+                    {
+                        public function has(string $key): true|null
+                        {
+                            return rand(0, 1) ? true : null;
+                        }
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['InvalidNullableReturnType'],
+                'safe_types' => true,
+            ],
+            'guardFunctionAndNestedClosureGetNullableNativeType' => [
+                'input' => '<?php
+                    /** @return bool */
+                    function __isset()
+                    {
+                        return rand(0, 1) ? true : null;
+                    }
+
+                    final class Request
+                    {
+                        public function __isset(string $key)
+                        {
+                            $check = /** @return bool */ function () {
+                                return rand(0, 1) ? true : null;
+                            };
+
+                            return $check();
+                        }
+                    }',
+                'output' => '<?php
+                    function __isset(): true|null
+                    {
+                        return rand(0, 1) ? true : null;
+                    }
+
+                    final class Request
+                    {
+                        public function __isset(string $key)
+                        {
+                            $check = function (): true|null {
+                                return rand(0, 1) ? true : null;
+                            };
+
+                            return $check();
+                        }
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['InvalidNullableReturnType'],
+                'safe_types' => true,
+            ],
+            'fixInvalidNullableReturnTypeOfSetState' => [
+                'input' => '<?php
+                    final class Request
+                    {
+                        /** @return object */
+                        public static function __set_state(array $properties)
+                        {
+                            return rand(0, 1) ? new self() : null;
+                        }
+                    }',
+                'output' => '<?php
+                    final class Request
+                    {
+                        /**
+                         * @return null|self
+                         */
+                        public static function __set_state(array $properties)
+                        {
+                            return rand(0, 1) ? new self() : null;
+                        }
+                    }',
+                'php_version' => '8.2',
                 'issues_to_fix' => ['InvalidNullableReturnType'],
                 'safe_types' => true,
             ],
@@ -698,6 +920,193 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['LessSpecificReturnType'],
                 'safe_types' => false,
             ],
+            'fixLessSpecificReturnTypeOfMixedCaseIsset' => [
+                'input' => '<?php
+                    final class Request
+                    {
+                        /** @return ?bool */
+                        public function __IsSeT(string $key)
+                        {
+                            return rand(0, 1) ? true : null;
+                        }
+                    }
+
+                    var_dump(isset((new Request())->foo));',
+                'output' => '<?php
+                    final class Request
+                    {
+                        /**
+                         * @return null|true
+                         */
+                        public function __IsSeT(string $key)
+                        {
+                            return rand(0, 1) ? true : null;
+                        }
+                    }
+
+                    var_dump(isset((new Request())->foo));',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => true,
+            ],
+            'fixLessSpecificReturnTypeOfUnset' => [
+                'input' => '<?php
+                    final class Request
+                    {
+                        /** @return bool */
+                        public function __unset(string $key)
+                        {
+                            return true;
+                        }
+                    }',
+                'output' => '<?php
+                    final class Request
+                    {
+                        /**
+                         * @return true
+                         */
+                        public function __unset(string $key)
+                        {
+                            return true;
+                        }
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => true,
+            ],
+            'fixLessSpecificReturnTypeOfClone' => [
+                'input' => '<?php
+                    final class Request
+                    {
+                        /** @return object */
+                        public function __clone()
+                        {
+                            return new self();
+                        }
+                    }',
+                'output' => '<?php
+                    final class Request
+                    {
+                        /**
+                         * @return self
+                         */
+                        public function __clone()
+                        {
+                            return new self();
+                        }
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => true,
+            ],
+            'guardIssetKeepsLegalTrueNativeType' => [
+                'input' => '<?php
+                    final class Request
+                    {
+                        /** @return ?bool */
+                        public function __isset(string $key)
+                        {
+                            return true;
+                        }
+                    }',
+                'output' => '<?php
+                    final class Request
+                    {
+                        public function __isset(string $key): true
+                        {
+                            return true;
+                        }
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => true,
+            ],
+            'fixLessSpecificReturnTypeOfSetStateUsesRequiredObjectType' => [
+                'input' => '<?php
+                    final class Request
+                    {
+                        /**
+                         * @param array{value: iterable<int, int>&Countable} $properties
+                         * @return object|null
+                         */
+                        public static function __set_state(array $properties)
+                        {
+                            return $properties["value"];
+                        }
+                    }',
+                'output' => '<?php
+                    final class Request
+                    {
+                        /**
+                         * @param array{value: iterable<int, int>&Countable} $properties
+                         *
+                         * @return iterable&Countable
+                         *
+                         * @psalm-return iterable<int, int>&Countable
+                         */
+                        public static function __set_state(array $properties): object
+                        {
+                            return $properties["value"];
+                        }
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => false,
+            ],
+            'guardDebugInfoKeepsLegalArrayNativeType' => [
+                'input' => '<?php
+                    final class Request
+                    {
+                        /** @return ?array */
+                        public function __debugInfo()
+                        {
+                            return get_defined_vars();
+                        }
+                    }',
+                'output' => '<?php
+                    final class Request
+                    {
+                        public function __debugInfo(): array
+                        {
+                            return get_defined_vars();
+                        }
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => true,
+            ],
+            'guardSetStateKeepsLegalClassUnionAndIntersection' => [
+                'input' => '<?php
+                    final class Request
+                    {
+                        /**
+                         * @param array{value: (Countable&Traversable)|self} $properties
+                         * @return object
+                         */
+                        public static function __set_state(array $properties)
+                        {
+                            return $properties["value"];
+                        }
+                    }',
+                'output' => '<?php
+                    final class Request
+                    {
+                        /**
+                         * @param array{value: (Countable&Traversable)|self} $properties
+                         *
+                         * @return Countable&Traversable|self
+                         *
+                         * @psalm-return Countable&Traversable[impure]|self
+                         */
+                        public static function __set_state(array $properties): (Countable&Traversable)|self
+                        {
+                            return $properties["value"];
+                        }
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => false,
+            ],
             'addMissingReturnTypeKeepsOneLineDocblock' => [
                 'input' => '<?php
                     /** @param list<int> $items */
@@ -1038,6 +1447,56 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                         echo "a";
                     }',
                 'php_version' => '5.6',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => true,
+            ],
+            'fixInvalidReturnTypeOfDestructor' => [
+                'input' => '<?php
+                    final class Request
+                    {
+                        /** @return int */
+                        public function __destruct()
+                        {
+                            echo "cleanup";
+                        }
+                    }',
+                'output' => '<?php
+                    final class Request
+                    {
+                        /**
+                         * @return void
+                         */
+                        public function __destruct()
+                        {
+                            echo "cleanup";
+                        }
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => true,
+            ],
+            'fixInvalidReturnTypeOfCloneBeforePhp80' => [
+                'input' => '<?php
+                    final class Request
+                    {
+                        /** @return int */
+                        public function __clone()
+                        {
+                            echo "cleanup";
+                        }
+                    }',
+                'output' => '<?php
+                    final class Request
+                    {
+                        /**
+                         * @return void
+                         */
+                        public function __clone()
+                        {
+                            echo "cleanup";
+                        }
+                    }',
+                'php_version' => '7.4',
                 'issues_to_fix' => ['InvalidReturnType'],
                 'safe_types' => true,
             ],
