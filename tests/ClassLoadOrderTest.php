@@ -226,6 +226,49 @@ final class ClassLoadOrderTest extends TestCase
                         define("PHP_EOL", "\n");
                     }',
             ],
+            'polyfillOfStringableWithoutToString' => [
+                'code' => '<?php
+                    interface Stringable {}
+
+                    class RandomException extends Exception {}',
+            ],
+            'polyfillOfStringableWithoutToStringAndClassesOverridingIt' => [
+                'code' => '<?php
+                    interface Stringable {}
+
+                    class A extends Exception {
+                        public function __toString(): string {
+                            return "a";
+                        }
+                    }
+
+                    class B extends A {
+                        public function __toString(): string {
+                            return "b";
+                        }
+                    }
+
+                    class C extends ReflectionMethod {
+                        public function __toString(): string {
+                            return "c";
+                        }
+                    }
+
+                    $string = (string) new B() . (string) new Exception("a");',
+                'assertions' => [
+                    '$string' => 'string',
+                ],
+            ],
+            'polyfillOfStringableWithoutToStringAndInterfaceExtendingThrowable' => [
+                'code' => '<?php
+                    interface Stringable {}
+
+                    interface A extends Throwable {}
+
+                    interface B extends A {
+                        public function __toString(): string;
+                    }',
+            ],
             'constSandwich' => [
                 'code' => '<?php
                     class A { const B = 42;}

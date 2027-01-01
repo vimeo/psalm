@@ -294,6 +294,10 @@ final class IncludeAnalyzer
         $includer_strict_types = $context->strict_types;
         $context->strict_types = false;
 
+        // the offset of a branch of the includer means nothing in the included file
+        $includer_branch_point = $context->branch_point;
+        $context->branch_point = null;
+
         try {
             $include_file_analyzer->analyze($context, $statements_analyzer->global_context);
 
@@ -328,6 +332,7 @@ final class IncludeAnalyzer
         }
 
         $context->strict_types = $includer_strict_types;
+        $context->branch_point = $includer_branch_point;
 
         $included_return_type = $include_file_analyzer->getReturnType();
 

@@ -1092,6 +1092,8 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
 
         $closure_analyzer = new ClosureAnalyzer($stmt, $statements_analyzer, $bound_class);
 
+        $context->reads_of_unset_properties?->addThoseOfClosure($statements_analyzer, $stmt, $context);
+
         // Apart from what it captures, a closure sees the properties as they are declared, or what a readonly one
         // holds where the closure is made: the pass that collects initialisations would analyse it as the regular
         // analysis of the method did. The type of an argument depends on the call, which gives its parameters their
