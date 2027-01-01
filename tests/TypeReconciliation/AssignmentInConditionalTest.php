@@ -2496,6 +2496,23 @@ final class AssignmentInConditionalTest extends TestCase
                         }
                     }',
             ],
+            'propertyAssignedByAnOperandNeverEvaluatedKeepsItsTypeInNegatedCondition' => [
+                'code' => '<?php
+                    final class A {
+                        public string $p = "";
+                    }
+                    function s(): string {
+                        return "s";
+                    }
+                    function f(A $a, bool $b, bool $c): void {
+                        echo strlen($a->p);
+                        if (!((($a instanceof A || ($a->p = s())) && $b) || $c) || $b) {
+                            echo strlen($a->p);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainType', 'NoValue', 'RiskyTruthyFalsyComparison'],
+            ],
             'variableCheckedByANestedOrThatExitsOtherwiseIsNarrowedInIf' => [
                 'code' => '<?php
                     function f(?string $a, bool $b): void {
