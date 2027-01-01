@@ -1478,12 +1478,17 @@ final class Scanner
         $this->classes_to_scan = array_merge($classes_to_scan, $this->classes_to_scan);
         $this->classes_to_deep_scan = array_merge($classes_to_deep_scan, $this->classes_to_deep_scan);
         $this->store_scan_failure = array_merge($store_scan_failure, $this->store_scan_failure);
-        // a class declared in several files belongs to the file whose declaration won
+        // a class declared in several files belongs to the file whose declaration won, and one that reflection gave
+        // (without a location) to none
         foreach ($classlike_files as $fq_classlike_name_lc => $file_path) {
-            if (isset($this->classlike_files[$fq_classlike_name_lc])
+            $storage = ClassLikeStorageProvider::getAll()[$fq_classlike_name_lc] ?? null;
+
+            if ($storage !== null && !$storage->location && !$storage->stmt_location) {
+                unset($classlike_files[$fq_classlike_name_lc]);
+            } elseif (isset($this->classlike_files[$fq_classlike_name_lc])
                 && $this->classlike_files[$fq_classlike_name_lc] !== $file_path
             ) {
-                $winner = ClassLikeStorageProvider::getAll()[$fq_classlike_name_lc]->location->file_path ?? null;
+                $winner = $storage->location->file_path ?? null;
 
                 if ($winner === $file_path) {
                     $this->classlike_files[$fq_classlike_name_lc] = $file_path;

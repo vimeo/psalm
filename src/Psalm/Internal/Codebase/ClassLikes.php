@@ -3792,6 +3792,50 @@ final class ClassLikes
         return $atomic instanceof TLiteralInt ? new TLiteralFloat((float) $atomic->value) : new TFloat();
     }
 
+    /**
+     * Gives the constant the type of its value, when the value names other constants
+     */
+    public function resolveConstant(
+        ClassConstantStorage $constant_storage,
+        ?StatementsAnalyzer $statements_analyzer = null,
+        array $visited_constant_ids = [],
+    ): void {
+        if (!$constant_storage->unresolved_node) {
+            return;
+        }
+
+        $resolved_type = ConstantTypeResolver::resolveUnion(
+            $this,
+            $constant_storage->unresolved_node,
+            $statements_analyzer,
+            $visited_constant_ids,
+        );
+
+        if ($resolved_type->isMixed()) {
+            // PHP checks the value against the native type
+            $resolved_type = $constant_storage->signature_type ?? $resolved_type;
+        }
+
+        $resolved_atomics = [];
+        foreach ($resolved_type->getAtomicTypes() as $resolved_atomic) {
+            $resolved_atomics[] = $this->convertIntForFloatConstant(
+                $resolved_atomic,
+                $constant_storage->signature_type,
+            );
+        }
+
+        /** @psalm-suppress InaccessibleProperty Lazy resolution */
+        $constant_storage->inferred_type = new Union(
+            $resolved_atomics,
+            ['from_calculation' => $resolved_type->from_calculation],
+        );
+
+        if ($constant_storage->type === null || !$constant_storage->type->from_docblock) {
+            /** @psalm-suppress InaccessibleProperty Lazy resolution */
+            $constant_storage->type = $constant_storage->inferred_type;
+        }
+    }
+
     private function getConstantType(
         ClassLikeStorage $class_like_storage,
         string $constant_name,
@@ -3826,38 +3870,7 @@ final class ClassLikes
                 continue;
             }
 
-            if ($constant_storage->unresolved_node) {
-                $resolved_type = ConstantTypeResolver::resolveUnion(
-                    $this,
-                    $constant_storage->unresolved_node,
-                    $statements_analyzer,
-                    $visited_constant_ids,
-                );
-
-                if ($resolved_type->isMixed()) {
-                    // PHP checks the value against the native type
-                    $resolved_type = $constant_storage->signature_type ?? $resolved_type;
-                }
-
-                $resolved_atomics = [];
-                foreach ($resolved_type->getAtomicTypes() as $resolved_atomic) {
-                    $resolved_atomics[] = $this->convertIntForFloatConstant(
-                        $resolved_atomic,
-                        $constant_storage->signature_type,
-                    );
-                }
-
-                /** @psalm-suppress InaccessibleProperty Lazy resolution */
-                $constant_storage->inferred_type = new Union(
-                    $resolved_atomics,
-                    ['from_calculation' => $resolved_type->from_calculation],
-                );
-
-                if ($constant_storage->type === null || !$constant_storage->type->from_docblock) {
-                    /** @psalm-suppress InaccessibleProperty Lazy resolution */
-                    $constant_storage->type = $constant_storage->inferred_type;
-                }
-            }
+            $this->resolveConstant($constant_storage, $statements_analyzer, $visited_constant_ids);
 
             // a subclass may give the constant another value, of its docblock or native type
             $constant_type = $late_static_binding

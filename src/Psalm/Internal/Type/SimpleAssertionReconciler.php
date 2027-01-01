@@ -2985,11 +2985,7 @@ final class SimpleAssertionReconciler extends Reconciler
                         $types []= new TIntRange($literal_type->min_bound, -1);
                     }
                     if ($literal_type->max_bound === null || $literal_type->max_bound >= 1) {
-                        $types []= new TIntRange(
-                            1,
-                            $literal_type->max_bound,
-                            dependent_list_key: $literal_type->dependent_list_key,
-                        );
+                        $types []= $literal_type->setBounds(1, $literal_type->max_bound);
                     }
                 }
             }

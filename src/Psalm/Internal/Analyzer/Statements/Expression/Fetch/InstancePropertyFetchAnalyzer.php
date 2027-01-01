@@ -679,6 +679,18 @@ final class InstancePropertyFetchAnalyzer
             $context->vars_in_scope[$var_id] = $stmt_type;
         }
 
+        $prop_name = self::getPropertyName($statements_analyzer, $stmt);
+        $stmt_var_type = $statements_analyzer->node_data->getType($stmt->var);
+
+        if ($prop_name !== null && $stmt_var_type !== null) {
+            $stmt_type = AtomicPropertyFetchAnalyzer::narrowToEnumCases(
+                $statements_analyzer->codebase,
+                $stmt_type,
+                $stmt_var_type,
+                $prop_name,
+            );
+        }
+
         $was_initialized = $stmt_type->initialized;
 
         // we don't need to check anything
@@ -687,9 +699,6 @@ final class InstancePropertyFetchAnalyzer
         $statements_analyzer->countMixed($context, false);
 
         self::addNodeType($statements_analyzer, $stmt, $context, $stmt_type);
-
-        $prop_name = self::getPropertyName($statements_analyzer, $stmt);
-        $stmt_var_type = $statements_analyzer->node_data->getType($stmt->var);
 
         if ($prop_name !== null && $stmt_var_type !== null) {
             $object_types = self::getObjects($stmt_var_type);
@@ -1014,6 +1023,18 @@ final class InstancePropertyFetchAnalyzer
             if ($getter_type) {
                 $stmt_type = $stmt_type->addParentNodes($getter_type->parent_nodes);
             }
+        } elseif ($is_read_by_getter
+            && !$in_assignment
+            && $statements_analyzer->taint_flow_graph
+            && isset($class_storage->pseudo_property_get_types['$' . $prop_name])
+        ) {
+            $stmt_type = $stmt_type->addParentNodes(AtomicPropertyFetchAnalyzer::getNodesOfDocumentedGetterCall(
+                $statements_analyzer,
+                $stmt,
+                $context,
+                $object_type,
+                $prop_name,
+            ));
         }
 
         if ($codebase->store_node_types && !$context->collect_initializations) {
