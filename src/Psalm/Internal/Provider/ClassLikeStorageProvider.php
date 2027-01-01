@@ -23,9 +23,11 @@ final class ClassLikeStorageProvider
     /**
      * Storing this statically is much faster (at least in PHP 7.2.1)
      *
+     * Only this class may write it: the lookups done for each call read it without calling get().
+     *
      * @var array<string, ClassLikeStorage>
      */
-    private static array $storage = [];
+    public static array $storage = [];
 
     /**
      * @var array<string, ClassLikeStorage>
