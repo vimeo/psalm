@@ -3558,17 +3558,14 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $source->getFQCLN(),
                 $codebase->analysis_php_version_id,
             ) : '';
-
-        if ($php_type !== '' && ReturnTypeAnalyzer::namesMissingClass(
-            $codebase,
-            ReturnTypeAnalyzer::getNativeType($codebase, $inferred_type, $source->getFQCLN()),
-        )) {
-            $php_type = '';
-        }
-
         $general_type = self::getGeneralType($inferred_type, $codebase);
 
-        if ($drops_native_type && $php_type !== '') {
+        if ($php_type !== ''
+            && ($drops_native_type || ReturnTypeAnalyzer::namesMissingClass(
+                $codebase,
+                ReturnTypeAnalyzer::getNativeType($codebase, $inferred_type, $source->getFQCLN()),
+            ))
+        ) {
             $php_type = '';
             $inferred_type = $general_type;
         }

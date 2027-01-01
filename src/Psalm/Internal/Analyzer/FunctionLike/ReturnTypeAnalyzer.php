@@ -1643,7 +1643,7 @@ final class ReturnTypeAnalyzer
 
     /**
      * @return array<lowercase-string, string>
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function getClassNames(Union $native_type): array
     {

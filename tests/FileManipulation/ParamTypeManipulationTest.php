@@ -1138,6 +1138,65 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingParamType'],
                 'safe_types' => false,
             ],
+            'addOnlyTheDocblockOfADocblockWordPassed80' => [
+                'input' => '<?php
+                    final class Pager
+                    {
+                        /** @var number */
+                        private $size = 10;
+
+                        /** @var Return */
+                        private $mode = "a";
+
+                        public function run(): int
+                        {
+                            return $this->page($this->size) + $this->mode($this->mode);
+                        }
+
+                        private function page($number): int
+                        {
+                            return (int) $number;
+                        }
+
+                        private function mode($mode): int
+                        {
+                            return strlen((string) $mode);
+                        }
+                    }',
+                'output' => '<?php
+                    final class Pager
+                    {
+                        /** @var number */
+                        private $size = 10;
+
+                        /** @var Return */
+                        private $mode = "a";
+
+                        public function run(): int
+                        {
+                            return $this->page($this->size) + $this->mode($this->mode);
+                        }
+
+                        /**
+                         * @param number $number
+                         */
+                        private function page($number): int
+                        {
+                            return (int) $number;
+                        }
+
+                        /**
+                         * @param Return $mode
+                         */
+                        private function mode($mode): int
+                        {
+                            return strlen((string) $mode);
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
             'noStringParamTypeParent' => [
                 'input' => '<?php
                     class C {
