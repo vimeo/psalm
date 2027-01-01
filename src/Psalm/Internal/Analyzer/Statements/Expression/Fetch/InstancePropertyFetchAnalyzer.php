@@ -65,6 +65,11 @@ final class InstancePropertyFetchAnalyzer
     public const COMPARED_TO_NULL = 'psalmComparedToNull';
 
     /**
+     * Set on a fetch that takes a reference, which reads nothing: an uninitialized property that can hold null gets it
+     */
+    public const REFERENCE_TO_NULL_ATTRIBUTE = 'psalmReferenceToNull';
+
+    /**
      * The property an already analyzed fetch names: an identifier or a single string literal.
      *
      * @psalm-capabilities read-props
@@ -848,10 +853,14 @@ final class InstancePropertyFetchAnalyzer
             return $in_assignment ? $stmt_type : $stmt_type->setProperties(['initialized' => true]);
         }
 
-        // reading a property with a native type throws, only one without starts as null
-        $starts_as_null = $property_storage?->signature_type === null;
+        $signature_type = $property_storage?->signature_type;
+        $can_hold_null = $signature_type === null || $signature_type->isNullable() || $signature_type->hasMixed();
+        $is_set_to_null = $can_hold_null && $stmt->getAttribute(self::REFERENCE_TO_NULL_ATTRIBUTE) === true;
 
-        if (!$starts_as_null || $stmt->getAttribute(self::COMPARED_TO_NULL) !== true) {
+        // reading a property with a native type throws, only one without starts as null
+        $starts_as_null = $signature_type === null;
+
+        if (!$is_set_to_null && (!$starts_as_null || $stmt->getAttribute(self::COMPARED_TO_NULL) !== true)) {
             IssueBuffer::maybeAdd(
                 new UninitializedProperty(
                     'Cannot use uninitialized property ' . $var_id,
@@ -862,7 +871,7 @@ final class InstancePropertyFetchAnalyzer
             );
         }
 
-        return $starts_as_null
+        return $starts_as_null || $is_set_to_null
             ? $stmt_type->getBuilder()->addType(new TNull)->freeze()->setProperties(['ignore_nullable_issues' => false])
             : $stmt_type;
     }
