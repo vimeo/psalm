@@ -186,6 +186,95 @@ final class CleanedValuesTest extends TestCase
             }
         '];
 
+        yield 'urlencode() in the query of an unknown URL' => ['<?php
+            function get(string $url, string $b): void {
+                $a = (string) $_GET["a"];
+                get_headers($url . "?a=" . urlencode($a));
+                file_get_contents($url . "?a=" . urlencode($a)); // TaintedFile
+                file_get_contents($url . "?a=" . rawurlencode($a) . "&b=" . \urlencode($a) . "#c"); // TaintedFile
+                file_get_contents($url . "?b=" . $b . "&a=" . urlencode($a)); // TaintedFile
+                file_get_contents("$url?b=$b&a=" . urlencode($a)); // TaintedFile
+                file_get_contents($url . ("?a=" . urlencode($a) . "&b=" . urlencode($a))); // TaintedFile
+                file_get_contents($url . "?a=" . $b . ("&a=" . urlencode($a))); // TaintedFile
+                file_get_contents($url . "#a-" . urlencode($a)); // TaintedFile
+                file_get_contents(sprintf("%2\$s?a=%1\$s", urlencode($a), $url)); // TaintedFile
+                file_get_contents(sprintf("%s?a=%s&b=%s", $url, urlencode($a), rawurlencode($a))); // TaintedFile
+                $appended = $url;
+                $appended .= "?a=" . urlencode($a);
+                $appended .= "&b=" . $b;
+                file_get_contents($appended); // TaintedFile
+                header("Location: " . $url . "?a=" . urlencode($a));
+            }
+        '];
+
+        yield 'urlencode() in the query of an unknown URL may choose a local file' => ['<?php
+            function get(string $url, DOMDocument $document): void {
+                $a = (string) $_GET["a"];
+                // libxml decodes `%2F..%2F`
+                $document->save($url . "?a=" . urlencode($a)); // TaintedFile
+                file_put_contents($url . "?a=" . urlencode($a), ""); // TaintedFile
+                $curl = curl_init();
+                curl_setopt($curl, CURLOPT_URL, $url . "?a=" . urlencode($a)); // TaintedFile
+            }
+        '];
+
+        yield 'urlencode() out of the query of an unknown URL' => ['<?php
+            function get(string $url, string $b): void {
+                $a = (string) $_GET["a"];
+                file_get_contents(urlencode($a)); // TaintedFile, TaintedSSRF
+                file_get_contents(urlencode($a) . "?a="); // TaintedFile, TaintedSSRF
+                file_get_contents("http://" . urlencode($a) . "?a="); // TaintedFile, TaintedSSRF
+                file_get_contents($url . urlencode($a)); // TaintedFile, TaintedSSRF
+                file_get_contents($url . "/" . urlencode($a)); // TaintedFile, TaintedSSRF
+                file_get_contents($url . "&a=" . urlencode($a)); // TaintedFile, TaintedSSRF
+                file_get_contents($a . "?a=" . urlencode($b)); // TaintedFile, TaintedSSRF
+                file_get_contents($url . "?a=" . $a); // TaintedFile, TaintedSSRF
+                file_get_contents($url . "?a=" . $a . "&b=" . urlencode($a)); // TaintedFile, TaintedSSRF
+                file_get_contents($url . ("?a=" . urlencode($a) . $a)); // TaintedFile, TaintedSSRF
+                file_get_contents($url . ($a . "?a=" . urlencode($a))); // TaintedFile, TaintedSSRF
+                file_get_contents($url . (urlencode($a) . "?a=" . urlencode($a))); // TaintedFile, TaintedSSRF
+                file_get_contents(sprintf("%s?a=%s", $url, $a)); // TaintedFile, TaintedSSRF
+                file_get_contents(sprintf("%s?a=%s", $a, urlencode($b))); // TaintedFile, TaintedSSRF
+                file_get_contents(sprintf("%s%s?a=", $url, urlencode($a))); // TaintedFile, TaintedSSRF
+                file_get_contents(sprintf("%1\$s?a=%1\$s", urlencode($a))); // TaintedFile, TaintedSSRF
+                file_get_contents(vsprintf("%s?a=%s", [$url, $a])); // TaintedFile, TaintedSSRF
+                $separator = $b === "" ? "?" : "&";
+                file_get_contents($url . $separator . "a=" . urlencode($a)); // TaintedFile, TaintedSSRF
+            }
+        '];
+
+        yield 'urlencode() as a server after an unknown URL and a query' => ['<?php
+            function get(string $url, string $b): void {
+                $a = (string) $_GET["a"];
+                get_headers("php://filter/read=string.toupper?a=b/resource=http://" . urlencode($a)); // TaintedSSRF
+                get_headers($url . "?a=b/resource=http://" . urlencode($a) . "/x"); // TaintedSSRF
+                get_headers($url . "?a=b/resource=" . "http" . ":/" . "/" . urlencode($a)); // TaintedSSRF
+                get_headers($url . ("?a=b/resource=http://" . urlencode($a))); // TaintedSSRF
+                get_headers($url . "?a=/" . urlencode($a)); // TaintedSSRF
+                get_headers($url . "?a=http://b." . urlencode($a)); // TaintedSSRF
+                get_headers($url . "?a=http://b@" . urlencode($a)); // TaintedSSRF
+                get_headers($url . "?a=" . $b . urlencode($a)); // TaintedSSRF
+                get_headers("$url?a=$b" . urlencode($a)); // TaintedSSRF
+                get_headers(sprintf("%s?a=b/resource=http://%s", $url, urlencode($a))); // TaintedSSRF
+                get_headers(sprintf("%s?a=%s%s", $url, $b, urlencode($a))); // TaintedSSRF
+                get_headers(sprintf("%s?a=b/resource=http:%\'/20s", $url, urlencode($a))); // TaintedSSRF
+                get_headers(sprintf("%s%%3F%s", $url, urlencode($a))); // TaintedSSRF
+                get_headers(sprintf($b === "" ? "%s?a=%s" : "%s/%s", $url, urlencode($a))); // TaintedSSRF
+                ldap_connect($url . "??sub ldap://" . urlencode($a)); // TaintedSSRF
+                ldap_connect($url . "??sub " . urlencode($a)); // TaintedSSRF
+            }
+        '];
+
+        yield 'urlencode() in a query cut or decoded afterwards' => ['<?php
+            function get(string $url, int $length): void {
+                $query = $url . "?a=" . urlencode((string) $_GET["a"]);
+                file_get_contents(urldecode($query)); // TaintedFile, TaintedSSRF
+                file_get_contents(substr($query, $length)); // TaintedFile, TaintedSSRF
+                file_get_contents(explode("=", $query)[1] ?? ""); // TaintedFile, TaintedSSRF
+                file_get_contents(urldecode(sprintf("%s?a=%s", $url, urlencode((string) $_GET["a"])))); // TaintedFile, TaintedSSRF
+            }
+        '];
+
         yield 'in_array() without its strict argument' => ['<?php
             $a = (string) $_GET["a"];
             /** @var mixed $decoded */
