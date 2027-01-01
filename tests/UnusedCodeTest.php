@@ -3209,6 +3209,52 @@ final class UnusedCodeTest extends TestCase
 
                     foo(new B());',
             ],
+            'propertyImplementingAnInterfacePropertyReadThroughTheInterfaceIsUsed' => [
+                'code' => '<?php
+                    interface Shape
+                    {
+                        public int $sides { get; }
+                    }
+
+                    final class Square implements Shape
+                    {
+                        public int $sides = 4;
+                    }
+
+                    function describe(Shape $shape): string
+                    {
+                        return $shape->sides . " sides";
+                    }
+
+                    echo describe(new Square());',
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'propertyImplementingAPropertyOfAParentInterfaceOfTheParentClassIsUsed' => [
+                'code' => '<?php
+                    interface Named
+                    {
+                        public string $name { get; }
+                    }
+
+                    interface Titled extends Named {}
+
+                    abstract class Item implements Titled {}
+
+                    final class Book extends Item
+                    {
+                        public string $name = "b";
+                    }
+
+                    function title(Named $n): string
+                    {
+                        return $n->name;
+                    }
+
+                    echo title(new Book());',
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'protectedPropertyOverriddenDownstream' => [
                 'code' => '<?php
 
@@ -5783,6 +5829,29 @@ final class UnusedCodeTest extends TestCase
                     echo count((new Sibling(1))->notes([new ChildRow(1, "a")]));',
                 'error_message' => 'Cannot find any references to property ChildRow::$note',
                 'php_version' => '8.0',
+            ],
+            'propertyNotDeclaredByAnInterfaceOfItsClassIsUnused' => [
+                'code' => '<?php
+                    interface Named
+                    {
+                        public string $name { get; }
+                    }
+
+                    final class Book implements Named
+                    {
+                        public string $name = "b";
+                        public string $isbn = "x";
+                    }
+
+                    function title(Named $n): string
+                    {
+                        return $n->name;
+                    }
+
+                    echo title(new Book());',
+                'error_message' => 'PossiblyUnusedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:39 - Cannot find any references to property Book::$isbn',
+                'error_levels' => [],
+                'php_version' => '8.4',
             ],
             'propertyOnlyWrittenAtAStringOffset' => [
                 'code' => '<?php
