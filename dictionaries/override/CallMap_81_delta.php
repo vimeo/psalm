@@ -455,7 +455,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'stream' => 'resource',
         'fields' => 'array<array-key, Stringable|null|scalar>',
         'separator=' => 'string',
@@ -464,7 +464,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'stream' => 'resource',
         'fields' => 'array<array-key, Stringable|null|scalar>',
         'separator=' => 'string',
@@ -6075,7 +6075,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'fields' => 'array<array-key, Stringable|null|scalar>',
         'separator=' => 'string',
         'enclosure=' => 'string',
@@ -6083,7 +6083,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'fields' => 'array<array-key, Stringable|null|scalar>',
         'separator=' => 'string',
         'enclosure=' => 'string',
@@ -6110,7 +6110,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'fields' => 'array<array-key, Stringable|null|scalar>',
         'separator=' => 'string',
         'enclosure=' => 'string',
@@ -6118,7 +6118,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'fields' => 'array<array-key, Stringable|null|scalar>',
         'separator=' => 'string',
         'enclosure=' => 'string',

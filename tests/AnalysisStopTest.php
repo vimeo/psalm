@@ -2275,6 +2275,63 @@ final class AnalysisStopTest extends TestCase
                     }',
                 ['UndefinedClass 2', 'MissingDependency 3', 'UnanalyzedCode 4'],
             ],
+            'methodWritingAPropertyOfAMissingAncestorIsCalled' => [
+                '<?php
+                    class A extends Missing {
+                        public function f(): void {
+                            $this->p = [];
+                        }
+                    }
+                    /** @psalm-suppress MissingDependency */
+                    function g(): void {
+                        $a = new A();
+                        $a->f();
+                        echo strlen([]);
+                    }',
+                ['InvalidArgument 11', 'UndefinedClass 2', 'UnanalyzedCode 3'],
+            ],
+            'staticPropertyOfATraitUsedByATraitOfAClassWithAMissingAncestorIsAssigned' => [
+                '<?php
+                    trait T {
+                        public static ?string $s = null;
+                    }
+                    trait U {
+                        use T;
+                    }
+                    class A extends Missing {
+                        use U;
+                    }
+                    class B extends A {}
+                    /** @psalm-suppress MissingDependency */
+                    function g(): void {
+                        B::$s = "a";
+                        A::$s = "b";
+                        echo strlen([]);
+                    }',
+                ['InvalidArgument 16', 'UndefinedClass 8', 'UnanalyzedCode 9', 'MissingDependency 11'],
+            ],
+            'magicPropertyOfAClassWithAMissingAncestorIsReadInATrait' => [
+                '<?php
+                    class A extends Missing {
+                        private ?string $p = null;
+                        public function __get(string $name): ?string {
+                            return $this->p;
+                        }
+                    }
+                    trait T {
+                        /** @psalm-suppress MissingDependency */
+                        public function f(A $a): void {
+                            if ($a->p !== null) {
+                                return;
+                            }
+                            echo strlen([]);
+                        }
+                    }
+                    final class B {
+                        use T;
+                    }',
+                ['UndefinedClass 2', 'UnanalyzedCode 3', 'InaccessibleProperty 11', 'InvalidArgument 14'],
+            ],
             'classWithoutAnAbstractMethodIsAnalysed' => [
                 '<?php
                     abstract class A {

@@ -21,6 +21,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\ArgumentTypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
@@ -57,7 +58,6 @@ use Psalm\Issue\PossiblyInvalidArgument;
 use Psalm\IssueBuffer;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualNode;
-use Psalm\Plugin\EventHandler\Event\AddRemoveCallTaintsEvent;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
@@ -278,7 +278,12 @@ final class ArgumentAnalyzer
                 IssueBuffer::maybeAdd(
                     new MixedArgument(
                         'Argument ' . ($argument_offset + 1) . ' of ' . $cased_method_id
-                            . ' cannot be mixed, expecting ' . $expected_type->getId(),
+                            . ' cannot be mixed, expecting '
+                            . TypeVariableResolver::resolveForMessage(
+                                $expected_type,
+                                $codebase,
+                                from_call: null,
+                            )->getId(),
                         new CodeLocation($statements_analyzer, $arg->value),
                         $cased_method_id,
                     ),
@@ -1077,6 +1082,12 @@ final class ArgumentAnalyzer
         PhpParser\Node\Arg $arg,
         bool $allow_named_args,
     ): void {
+        if ($arg_value_type->isNever()) {
+            ExpressionAnalyzer::reportNoValue($statements_analyzer, $arg_value_type, $arg->value, 'argument');
+
+            return;
+        }
+
         $codebase = $statements_analyzer->codebase;
 
         $non_iterable = false;
@@ -1634,7 +1645,7 @@ final class ArgumentAnalyzer
                 new MixedArgument(
                     'Argument ' . ($argument_offset + 1) . $method_identifier
                         . ' cannot be ' . $input_type->getId() . ', expecting '
-                        . $param_type->getId(),
+                        . TypeVariableResolver::resolveForMessage($param_type, $codebase, from_call: null)->getId(),
                     $arg_location,
                     $cased_method_id,
                     $statements_analyzer->variable_use_graph?->getOriginLocation($input_type, $arg_location),
@@ -2030,7 +2041,9 @@ final class ArgumentAnalyzer
                     }
 
                     continue;
-                } elseif ($input_type_part instanceof TLiteralString && !$fits_the_rest) {
+                }
+
+                if ($input_type_part instanceof TLiteralString && !$fits_the_rest) {
                     $potential_method_id = CallableStringResolver::getId($codebase, $input_type_part->value);
                     $is_relative = $potential_method_id instanceof MethodIdentifier
                         && in_array(
@@ -2496,7 +2509,7 @@ final class ArgumentAnalyzer
                                     $arg_location,
                                     $context,
                                     $statements_analyzer->getSuppressedIssues(),
-                                    new ClassLikeNameOptions(true),
+                                    new ClassLikeNameOptions(true, of_a_value: $is_instance),
                                 ) === false
                                 ) {
                                     return;
@@ -2789,8 +2802,12 @@ final class ArgumentAnalyzer
             return [$added_taints, $removed_taints];
         }
 
-        [$call_added_taints, $call_removed_taints] = $dispatcher->dispatchAddRemoveCallTaints(
-            new AddRemoveCallTaintsEvent($codebase, $cased_method_id, $argument_offset, $input_type, $arg_location),
+        [$call_added_taints, $call_removed_taints] = $dispatcher->getCallTaints(
+            $codebase,
+            $cased_method_id,
+            $argument_offset,
+            $input_type,
+            $arg_location,
         );
 
         // an int the code capped to a delay (min($seconds, 5)) can't make a parameter that sleeps wait for as long as

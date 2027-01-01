@@ -7,6 +7,7 @@ namespace Psalm\Internal\PhpVisitor\Reflector;
 use PhpParser;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\ConstFetch;
+use PhpParser\Node\Scalar\Int_;
 use PhpParser\Node\Stmt;
 use PhpParser\NodeFinder;
 use Psalm\Aliases;
@@ -44,6 +45,7 @@ use function explode;
 use function file_get_contents;
 use function function_exists;
 use function in_array;
+use function intdiv;
 use function interface_exists;
 use function is_array;
 use function ltrim;
@@ -54,6 +56,7 @@ use function strrpos;
 use function strtolower;
 use function substr;
 use function token_get_all;
+use function version_compare;
 
 use const T_CLASS;
 use const T_COMMENT;
@@ -235,7 +238,7 @@ final class ExpressionResolver
 
             return $const_fq_class_name === null
                 ? null
-                : new ClassConstant($const_fq_class_name, $stmt->name->name);
+                : new ClassConstant($const_fq_class_name, $stmt->name->name, $stmt->class->toString() === 'self');
         }
 
         if ($stmt instanceof PhpParser\Node\Scalar\String_
@@ -307,6 +310,53 @@ final class ExpressionResolver
         }
 
         return null;
+    }
+
+    /**
+     * The expression of a trait constant as the class using the trait evaluates it
+     *
+     * @psalm-pure
+     */
+    public static function replaceSelf(
+        UnresolvedConstantComponent $c,
+        string $fq_class_name,
+    ): UnresolvedConstantComponent {
+        if ($c instanceof ArrayValue) {
+            $entries = [];
+
+            foreach ($c->entries as $entry) {
+                $entries[] = $entry instanceof ArraySpread
+                    ? new ArraySpread(self::replaceSelf($entry->array, $fq_class_name))
+                    : new KeyValuePair(
+                        $entry->key ? self::replaceSelf($entry->key, $fq_class_name) : null,
+                        self::replaceSelf($entry->value, $fq_class_name),
+                    );
+            }
+
+            return new ArrayValue($entries);
+        }
+
+        return match (true) {
+            $c instanceof ClassConstant && $c->is_self => new ClassConstant($fq_class_name, $c->name, true),
+            $c instanceof ArrayOffsetFetch => new ArrayOffsetFetch(
+                self::replaceSelf($c->array, $fq_class_name),
+                self::replaceSelf($c->offset, $fq_class_name),
+            ),
+            $c instanceof UnresolvedBinaryOp => new UnresolvedBinaryOp(
+                self::replaceSelf($c->left, $fq_class_name),
+                self::replaceSelf($c->right, $fq_class_name),
+                $c->operator,
+            ),
+            $c instanceof UnresolvedBitwiseNot => new UnresolvedBitwiseNot(
+                self::replaceSelf($c->operand, $fq_class_name),
+            ),
+            $c instanceof UnresolvedTernary => new UnresolvedTernary(
+                self::replaceSelf($c->cond, $fq_class_name),
+                $c->if ? self::replaceSelf($c->if, $fq_class_name) : null,
+                self::replaceSelf($c->else, $fq_class_name),
+            ),
+            default => $c,
+        };
     }
 
     /** @psalm-pure */
@@ -399,23 +449,25 @@ final class ExpressionResolver
         if ($expr instanceof Expr\BinaryOp) {
             $php_version_id = $codebase->analysis_php_version_id;
 
-            if (self::isPhpVersionId($expr->left) && $expr->right instanceof PhpParser\Node\Scalar\Int_) {
-                $left = $php_version_id;
-                $right = $expr->right->value;
-            } elseif (self::isPhpVersionId($expr->right) && $expr->left instanceof PhpParser\Node\Scalar\Int_) {
-                $left = $expr->left->value;
-                $right = $php_version_id;
-            } else {
-                return null;
+            if ($expr->right instanceof Int_) {
+                if (self::isPhpVersionId($expr->left)) {
+                    return self::compareIntegers($expr, $php_version_id, $expr->right->value);
+                }
+                if ($expr->left instanceof Expr\FuncCall) {
+                    return self::evaluateVersionCompare($php_version_id, $expr->left, $expr, $expr->right->value);
+                }
             }
 
-            return match (true) {
-                $expr instanceof Expr\BinaryOp\GreaterOrEqual => $left >= $right,
-                $expr instanceof Expr\BinaryOp\Greater => $left > $right,
-                $expr instanceof Expr\BinaryOp\SmallerOrEqual => $left <= $right,
-                $expr instanceof Expr\BinaryOp\Smaller => $left < $right,
-                default => null,
-            };
+            if ($expr->left instanceof Int_) {
+                if (self::isPhpVersionId($expr->right)) {
+                    return self::compareIntegers($expr, $expr->left->value, $php_version_id);
+                }
+                if ($expr->right instanceof Expr\FuncCall) {
+                    return self::evaluateVersionCompare($php_version_id, $expr->right, $expr, $expr->left->value);
+                }
+            }
+
+            return null;
         }
 
         if (!$expr instanceof PhpParser\Node\Expr\FuncCall) {
@@ -434,6 +486,20 @@ final class ExpressionResolver
     }
 
     /**
+     * @psalm-pure
+     */
+    private static function compareIntegers(Expr\BinaryOp $expr, int $left, int $right): ?bool
+    {
+        return match (true) {
+            $expr instanceof Expr\BinaryOp\GreaterOrEqual => $left >= $right,
+            $expr instanceof Expr\BinaryOp\Greater => $left > $right,
+            $expr instanceof Expr\BinaryOp\SmallerOrEqual => $left <= $right,
+            $expr instanceof Expr\BinaryOp\Smaller => $left < $right,
+            default => null,
+        };
+    }
+
+    /**
      * @param array<lowercase-string, 'class'|'interface'|'enum'> $declared_classlikes
      */
     private static function functionEvaluatesToTrue(
@@ -446,7 +512,12 @@ final class ExpressionResolver
             return null;
         }
 
+        if (strtolower(self::getImportedName($function->name)) === 'version_compare') {
+            return self::evaluateVersionCompare($codebase->analysis_php_version_id, $function);
+        }
+
         $function_name = $function->name->toLowerString();
+
         $kind = self::EXISTS_FUNCTION_KINDS[$function_name] ?? null;
 
         if ($kind === null && $function_name !== 'function_exists' && $function_name !== 'defined') {
@@ -497,10 +568,117 @@ final class ExpressionResolver
 
         $reflection_function = new ReflectionFunction($arg->value);
 
+        if (!$reflection_function->isInternal()) {
+            $defining_file = (string) $reflection_function->getFileName();
+
+            // the autoloader loaded the function of a package: a file of the project may no longer declare its own once
+            // it is edited, and a stub describes the function it guards
+            return !$codebase->register_stub_files
+                && $defining_file !== $file_path
+                && isset($codebase->config->getPredefinedFunctions()[strtolower($reflection_function->getName())])
+                && $codebase->config->isLibraryFile($defining_file);
+        }
+
         // a native function the runtime has but the analysed PHP version does not, as
         // guarded by the polyfill of it
-        return $reflection_function->isInternal()
-            && InternalCallMapHandler::getIntroducingPhpVersionId($reflection_function->getName()) === null;
+        return InternalCallMapHandler::getIntroducingPhpVersionId($reflection_function->getName()) === null;
+    }
+
+    /**
+     * Fold the guard only if its result holds across the minor release.
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function evaluateVersionCompare(
+        int $php_version_id,
+        Expr\FuncCall $function,
+        ?Expr\BinaryOp $comparison = null,
+        int $literal = 0,
+    ): ?bool {
+        if (!$function->name instanceof PhpParser\Node\Name
+            || strtolower(self::getImportedName($function->name)) !== 'version_compare'
+            || $function->isFirstClassCallable()
+            || $function->isPartialFunctionApplication()
+        ) {
+            return null;
+        }
+
+        $args = $function->getArgs();
+        if (count($args) === 2) {
+            if ($comparison === null) {
+                return null;
+            }
+        } elseif (count($args) !== 3 || $comparison !== null) {
+            return null;
+        }
+
+        foreach ($args as $arg) {
+            if ($arg->name !== null || $arg->unpack) {
+                return null;
+            }
+        }
+
+        $operator = $args[2]->value ?? null;
+        if ($comparison === null
+            && (!$operator instanceof PhpParser\Node\Scalar\String_
+                || !in_array($operator->value, ['>=', 'ge', '>', 'gt', '<=', 'le', '<', 'lt'], true))
+        ) {
+            return null;
+        }
+
+        [$left, $right] = [$args[0]->value, $args[1]->value];
+        if ($right instanceof PhpParser\Node\Scalar\String_ && self::isPhpVersion($left)) {
+            $target = $right->value;
+            $version_on_left = true;
+        } elseif ($left instanceof PhpParser\Node\Scalar\String_ && self::isPhpVersion($right)) {
+            $target = $left->value;
+            $version_on_left = false;
+        } else {
+            return null;
+        }
+
+        $minor = intdiv($php_version_id, 10_000) . '.' . (intdiv($php_version_id, 100) % 100);
+        $result = null;
+        foreach ([$minor . '.0', $minor . '.99'] as $version) {
+            [$first, $second] = $version_on_left ? [$version, $target] : [$target, $version];
+            if ($comparison !== null) {
+                $order = version_compare($first, $second);
+                $at_patch = $comparison->left === $function
+                    ? self::compareIntegers($comparison, $order, $literal)
+                    : self::compareIntegers($comparison, $literal, $order);
+            } else {
+                $at_patch = version_compare($first, $second, $operator->value);
+            }
+
+            if ($at_patch === null || ($result !== null && $at_patch !== $result)) {
+                return null;
+            }
+            $result = $at_patch;
+        }
+
+        return $result;
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function isPhpVersion(Expr $expr): bool
+    {
+        return ($expr instanceof ConstFetch && self::getImportedName($expr->name) === 'PHP_VERSION')
+            || ($expr instanceof Expr\FuncCall
+                && $expr->name instanceof PhpParser\Node\Name
+                && strtolower(self::getImportedName($expr->name)) === 'phpversion'
+                && $expr->args === []);
+    }
+
+    /**
+     * The name a `use function` or `use const` gives, otherwise the name as written
+     *
+     * @psalm-pure
+     */
+    private static function getImportedName(PhpParser\Node\Name $name): string
+    {
+        return $name->getAttribute('resolvedName') ?? $name->toString();
     }
 
     /**

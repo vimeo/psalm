@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests\EndToEnd;
 
 use Amp\Ipc\Sync\ChannelException;
+use Amp\Ipc\Sync\ChannelledSocket;
 use Amp\Serialization\PassthroughSerializer;
 use ArrayObject;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -731,7 +732,7 @@ final class PsalmMcpLanguageServerEndToEndTest extends PsalmMcpEndToEndTestCase
             $path = SharedSession::getPath(self::$tmpDir . '/psalm.xml');
             $this->assertNotNull($path);
             $client = SharedSession::connect($path);
-            $this->assertNotNull($client);
+            $this->assertInstanceOf(ChannelledSocket::class, $client);
 
             // more than the socket holds
             for ($i = 0; $i < 20; $i++) {

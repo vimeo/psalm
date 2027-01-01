@@ -1331,7 +1331,7 @@ final class TKeyedArray extends Atomic
                     ? '"' . str_replace('*/', '*\\057', (string) preg_replace_callback(
                         '/[\x00-\x1f\x7f\\\\"$]/',
                         static function (array $match): string {
-                            $char = $match[0] ?? '';
+                            $char = $match[0];
 
                             return match ($char) {
                                 "\n" => '\n',

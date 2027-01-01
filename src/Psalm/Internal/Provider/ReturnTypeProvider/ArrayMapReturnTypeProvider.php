@@ -21,12 +21,14 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\RekeyedArrayTaints;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\StaticCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Type\ArrayType;
+use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\AtomicKind;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
@@ -45,6 +47,7 @@ use Psalm\Node\VirtualIdentifier;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Storage\Assertion;
+use Psalm\Storage\Assertion\IsType;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
@@ -59,6 +62,7 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_diff;
 use function array_fill;
 use function array_filter;
@@ -74,6 +78,7 @@ use function in_array;
 use function is_string;
 use function ltrim;
 use function max;
+use function preg_match;
 use function reset;
 use function str_contains;
 use function str_starts_with;
@@ -85,6 +90,82 @@ use function substr;
  */
 final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInterface
 {
+    /**
+     * The array arguments whose items are checked in a generated variable, by file and by the offset the variable is
+     * named after: issue messages show the code of the argument instead
+     *
+     * @var array<string, array<int, PhpParser\Node\Expr>>
+     */
+    private static array $arrays = [];
+
+    public static function recordArray(string $file_path, int $fake_var_discriminator, PhpParser\Node\Expr $array): void
+    {
+        self::$arrays[$file_path][$fake_var_discriminator] = $array;
+    }
+
+    /**
+     * Forgets the arrays of the files analysed so far, whose statements are not kept
+     */
+    public static function clearArrays(): void
+    {
+        self::$arrays = [];
+    }
+
+    /**
+     * The id of a variable as issue messages show it: the generated one of the items given to a callback is shown as
+     * an item of the array argument
+     */
+    public static function getDisplayName(string $var_id, string $file_path): string
+    {
+        if (!str_contains($var_id, '$__fake_') || !preg_match(
+            '/^(?:\$__fake_(?<array>\d+)_(?:item_var__|array_var__\[\$__fake_\d+_offset_var__\])'
+                . '|(?<array_id>.+?)\[\$__fake_\d+_offset_var__\])(?<suffix>.*)$/s',
+            $var_id,
+            $matches,
+        )) {
+            return $var_id;
+        }
+
+        if ($matches['array'] !== '') {
+            $array = self::$arrays[$file_path][(int) $matches['array']] ?? null;
+
+            if ($array === null) {
+                return $var_id;
+            }
+
+            $array_name = ExpressionIdentifier::getNameForMessage(null, $array);
+        } else {
+            $array_name = $matches['array_id'];
+        }
+
+        return ($matches['suffix'] === '' ? '' : $matches['suffix'] . ' of ') . 'an item of ' . $array_name;
+    }
+
+    /**
+     * The arrays an argument may be, as the callback is only called with the items of an array: null if it is never
+     * one, the type itself if it is always one
+     */
+    public static function getArrays(StatementsAnalyzer $statements_source, Union $type): ?Union
+    {
+        if ($type->isArray()) {
+            return $type;
+        }
+
+        $arrays = AssertionReconciler::reconcile(
+            new IsType(Type::getArrayAtomic()),
+            $type,
+            null,
+            $statements_source,
+            false,
+            [],
+        );
+
+        return $arrays->isNever() ? null : $arrays->setProperties([
+            'parent_nodes' => $type->parent_nodes,
+            'possibly_filled_by_include' => $type->possibly_filled_by_include,
+        ]);
+    }
+
     /**
      * @return array<lowercase-string>
      * @psalm-pure
@@ -125,6 +206,20 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
 
         if (!$array_arg) {
             return Type::getArray();
+        }
+
+        $first_array_type = $statements_source->node_data->getType($array_arg->value);
+
+        // the callback is not called without elements
+        if ($first_array_type !== null && array_all(
+            array_slice($call_args, 1),
+            static fn(PhpParser\Node\Arg $arg): bool => !$arg->unpack
+                && self::isKnownEmptyArray($statements_source->node_data->getType($arg->value)),
+        )) {
+            // the result for a single array is appended to at the same key as the array
+            return count($call_args) === 2
+                ? new Union([$first_array_type->getSingleAtomic()])
+                : Type::getEmptyArray();
         }
 
         [$array_arg_atomic_type, $array_arg_type, $kept_key_type] = self::getArrayArgType(
@@ -923,7 +1018,45 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
         // Derived from the call's position, so that the names of the synthetic variables (and the ids of the taint
         // graph nodes built from them) are the same across runs and threads.
         $fake_var_discriminator = $function_call_arg->getStartFilePos();
-        $offset_var_name = "__fake_{$fake_var_discriminator}_offset_var__";
+
+        // an argument that may be something other than an array is stood in for by a variable holding its arrays
+        $array_vars = [];
+        $original_array_args = $array_args;
+
+        foreach ($array_args as $i => $array_arg) {
+            $array_type = $array_arg->unpack ? null : $statements_source->node_data->getType($array_arg->value);
+            $arrays = $array_type ? self::getArrays($statements_source, $array_type) : null;
+
+            if ($arrays === $array_type) {
+                continue;
+            }
+
+            // the callback is not called on a value that is never an array
+            if ($arrays === null) {
+                return Type::getMixed();
+            }
+
+            $array_var_discriminator = $array_arg->value->getStartFilePos();
+            $array_var_name = "__fake_{$array_var_discriminator}_array_var__";
+            $array_vars['$' . $array_var_name] = $arrays;
+            self::recordArray($statements_source->getFilePath(), $array_var_discriminator, $array_arg->value);
+
+            $array_var = new VirtualVariable($array_var_name, $array_arg->value->getAttributes());
+            // createFakeCall() pads an empty array with null
+            $statements_source->node_data->setType($array_var, $arrays);
+            $array_args[$i] = new VirtualArg($array_var, false, false, $array_arg->getAttributes());
+        }
+
+        // the callback is not called without elements
+        if (array_all(
+            $array_args,
+            static fn(PhpParser\Node\Arg $arg): bool => !$arg->unpack
+                && self::isKnownEmptyArray($statements_source->node_data->getType($arg->value)),
+        )) {
+            return Type::getNever();
+        }
+
+        $context->vars_in_scope += $array_vars;
 
         // PHP evaluates the arrays once, and they are analysed already
         $evaluated_arrays = [];
@@ -957,13 +1090,13 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                 foreach ($mapping_function_id_parts as $mapping_function_id_part) {
                     $call = self::createFakeCall(
                         $statements_source,
+                        $context,
                         $mapping_function_id_part,
                         $function_call_arg,
                         $array_args,
-                        $offset_var_name,
+                        $fake_var_discriminator,
                     );
 
-                    $context->vars_in_scope['$' . $offset_var_name] = Type::getMixed();
                     $function_id_return_type = self::executeFakeCall(
                         $statements_source,
                         $call,
@@ -986,6 +1119,28 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             }
         } finally {
             $statements_source->node_data->unmarkEvaluated($evaluated_arrays);
+
+            foreach ($array_vars as $array_var_id => $_) {
+                unset($context->vars_in_scope[$array_var_id]);
+            }
+        }
+
+        // The synthetic padding variables share the original arguments' source locations.
+        $codebase = $statements_source->codebase;
+        if ($codebase->store_node_types && !$context->collect_initializations) {
+            foreach ($original_array_args as $i => $array_arg) {
+                $array_type = $statements_source->node_data->getType($array_arg->value);
+                if ($array_type !== null
+                    && !$array_arg->unpack
+                    && self::isKnownEmptyArray($statements_source->node_data->getType($array_args[$i]->value))
+                ) {
+                    $codebase->analyzer->addNodeType(
+                        $statements_source->getFilePath(),
+                        $array_arg->value,
+                        $array_type->getId(),
+                    );
+                }
+            }
         }
 
         return $mapping_return_type;
@@ -1014,32 +1169,54 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
     }
 
     /**
+     * @psalm-pure
+     * @psalm-assert-if-true !null $array_type
+     */
+    private static function isKnownEmptyArray(?Union $array_type): bool
+    {
+        return $array_type !== null && $array_type->isEmptyArray() && !$array_type->possibly_filled_by_include;
+    }
+
+    /**
      * The call array_map() makes of a function or method with an element of each array
      *
      * @param list<PhpParser\Node\Arg> $array_args
      */
     private static function createFakeCall(
         StatementsAnalyzer $statements_analyzer,
+        Context $context,
         string $function_id,
         PhpParser\Node\Arg $function_call_arg,
         array $array_args,
-        string $offset_var_name,
+        int $fake_var_discriminator,
     ): VirtualFuncCall|VirtualMethodCall|VirtualStaticCall {
+        $offset_var_name = "__fake_{$fake_var_discriminator}_offset_var__";
+        $context->vars_in_scope['$' . $offset_var_name] = Type::getMixed();
         $fake_args = [];
 
-        foreach ($array_args as $array_arg) {
+        foreach ($array_args as $i => $array_arg) {
             $attributes = $array_arg->value->getAttributes();
+
+            if ($array_arg->unpack) {
+                $value = new VirtualPipeValue(
+                    self::getElementsOfUnpackedArrays($statements_analyzer, $array_arg),
+                    $attributes,
+                );
+            } elseif (self::isKnownEmptyArray($statements_analyzer->node_data->getType($array_arg->value))) {
+                // PHP pads the shorter arrays with null
+                $null_var_name = "__fake_{$fake_var_discriminator}_null_var_{$i}__";
+                $context->vars_in_scope['$' . $null_var_name] = Type::getNull();
+                $value = new VirtualVariable($null_var_name, $attributes);
+            } else {
+                $value = new VirtualArrayDimFetch(
+                    $array_arg->value,
+                    new VirtualVariable($offset_var_name, $attributes),
+                    $attributes,
+                );
+            }
+
             $fake_args[] = new VirtualArg(
-                $array_arg->unpack
-                    ? new VirtualPipeValue(
-                        self::getElementsOfUnpackedArrays($statements_analyzer, $array_arg),
-                        $attributes,
-                    )
-                    : new VirtualArrayDimFetch(
-                        $array_arg->value,
-                        new VirtualVariable($offset_var_name, $attributes),
-                        $attributes,
-                    ),
+                $value,
                 false,
                 $array_arg->unpack,
                 $array_arg->getAttributes(),
