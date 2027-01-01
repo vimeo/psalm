@@ -223,6 +223,7 @@ final class TryAnalyzer
 
         // the code after the try is reached only where the checks of the body were made unless a catch goes on
         $definitely_newly_assigned_var_ids = $newly_assigned_var_ids + $checks_of_try;
+        $defined_var_ids = $definitely_newly_assigned_var_ids;
         $continuing_catch_contexts = [];
 
         // what the catches throw runs the finally and leaves the try
@@ -322,6 +323,15 @@ final class TryAnalyzer
                     $definitely_newly_assigned_var_ids,
                 );
 
+                // the catch assigns them, or makes sure they are set: `if (!isset($x)) { $x = 3; }`
+                foreach ($defined_var_ids as $var_id => $_) {
+                    if (!isset($new_catch_assigned_var_ids[$var_id])
+                        && !self::isDefined($catch_context, $var_id)
+                    ) {
+                        unset($defined_var_ids[$var_id]);
+                    }
+                }
+
                 // an exception thrown after this try takes them to the catches around it, even from a branch that never
                 // reaches the end of their body
                 foreach (array_intersect_key(
@@ -383,7 +393,7 @@ final class TryAnalyzer
             self::setMixedAssignmentOffsets($context, $mixed_assignment_offsets);
         }
 
-        self::defineVars($context, $definitely_newly_assigned_var_ids);
+        self::defineVars($context, $defined_var_ids);
 
         $context->mergeExceptions($old_context);
 
@@ -752,6 +762,16 @@ final class TryAnalyzer
                 }
             }
         }
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private static function isDefined(Context $context, string $var_id): bool
+    {
+        $type = $context->vars_in_scope[$var_id] ?? null;
+
+        return $type !== null && !$type->possibly_undefined && !$type->possibly_undefined_from_try;
     }
 
     /**
