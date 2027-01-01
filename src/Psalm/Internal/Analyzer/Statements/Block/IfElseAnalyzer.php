@@ -190,7 +190,7 @@ final class IfElseAnalyzer
         );
 
         // without an else, they don't hold after the if
-        $if_scope->reasonable_clauses = $stmt->else || $stmt->elseifs ? $if_context->clauses : [];
+        $if_scope->reasonable_clauses = $stmt->else ? $if_context->clauses : [];
         $if_negated_clauses = $if_scope->negated_clauses;
 
         $pre_assignment_else_redefined_vars = self::getVarsRedefinedByTheElse(

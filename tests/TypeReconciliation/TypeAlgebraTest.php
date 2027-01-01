@@ -335,6 +335,11 @@ final class TypeAlgebraTest extends TestCase
         self::assertArrayNotHasKey('elseif.too_many_clauses', $this->getCapsOfElseifChain(6, $else));
     }
 
+    public function testLongElseifChainWithoutAnElseCombinesNoClauses(): void
+    {
+        self::assertSame([], $this->getCapsOfElseifChain(12, ''));
+    }
+
     /**
      * @return array<string, int>
      */
