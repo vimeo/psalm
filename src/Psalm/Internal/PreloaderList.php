@@ -660,6 +660,7 @@ final class PreloaderList {
         \Psalm\Internal\Analyzer\NamespaceAnalyzer::class,
         \Psalm\Internal\Analyzer\ProjectAnalyzer::class,
         \Psalm\Internal\Analyzer\PurityWildcardInference::class,
+        \Psalm\Internal\Analyzer\ReadsOfUnsetProperties::class,
         \Psalm\Internal\Analyzer\ScopeAnalyzer::class,
         \Psalm\Internal\Analyzer\SourceAnalyzer::class,
         \Psalm\Internal\Analyzer\StatementsAnalyzer::class,

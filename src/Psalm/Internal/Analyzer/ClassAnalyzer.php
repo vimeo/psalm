@@ -260,18 +260,11 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     public array $inferred_property_types = [];
 
     /**
-     * The properties without a default value that are set whenever the constructor ends
+     * The properties without a default value that the constructor always sets, before anything reads them
      *
      * @var array<string, true>
      */
     private array $properties_set_by_constructor = [];
-
-    /**
-     * The properties that the constructor, or a method it calls, reads while they may not be set yet
-     *
-     * @var array<string, true>
-     */
-    public array $properties_read_before_set = [];
 
     /** From then on, the types inferred for some properties are used already */
     public bool $analyzes_properties = false;
@@ -2255,16 +2248,16 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         ?Context $global_context = null,
         ?MethodAnalyzer $constructor_analyzer = null,
     ): void {
+        // Psalter gives a default value to the properties that the constructor doesn't set
+        $fixes_property_types = $codebase->shouldFixIssueType(
+            'MissingPropertyType',
+            $this->getFilePath(),
+            $this->getSuppressedIssues(),
+        );
         $runs_initialization_pass = $config->reportIssueInFile(
             'PropertyNotSetInConstructor',
             $this->getFilePath(),
-        )
-            // Psalter gives a default value to the properties that the constructor doesn't set
-            || $codebase->shouldFixIssueType(
-                'MissingPropertyType',
-                $this->getFilePath(),
-                $this->getSuppressedIssues(),
-            );
+        ) || $fixes_property_types;
 
         if ((!$runs_initialization_pass || !isset($storage->declaring_method_ids['__construct']))
             && !$config->reportIssueInFile('MissingConstructor', $this->getFilePath())
@@ -2293,7 +2286,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             true,
         );
 
-        if ($method_already_analyzed && !$codebase->diff_methods) {
+        if ($method_already_analyzed && !$codebase->diff_methods && !$fixes_property_types) {
             // this can happen when re-analysing a class that has been include()d inside another
             return;
         }
@@ -2510,6 +2503,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $constructor_analyzer->getFunctionLikeStorage(),
             );
 
+            if ($fixes_property_types) {
+                $method_context->reads_of_unset_properties = new ReadsOfUnsetProperties();
+            }
+
             $constructor_source = $constructor_analyzer->getSource();
             if ($constructor_source instanceof TraitAnalyzer) {
                 $constructor_node = $constructor_analyzer->getFunctionLikeNode();
@@ -2624,7 +2621,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                                 ->addType(new TNull())
                                 ->freeze();
                     }
-                } elseif (!isset($this->properties_read_before_set[$property_name])) {
+                } elseif (!isset($method_context->reads_of_unset_properties->property_names[$property_name])) {
                     $this->properties_set_by_constructor[$property_name] = true;
                 }
             }

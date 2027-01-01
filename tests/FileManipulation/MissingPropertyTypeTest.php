@@ -567,6 +567,172 @@ final class MissingPropertyTypeTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingPropertyType'],
                 'safe_types' => true,
             ],
+            'addADefaultOfNullToThePropertiesAMethodOfAnotherClassLikeReadsFirst' => [
+                'input' => '<?php
+                    class Box {
+                        public function __construct() {
+                            $this->setUp();
+                        }
+
+                        protected function setUp(): void {}
+                    }
+                    final class Crate extends Box {
+                        private $depth;
+                        private $weight;
+
+                        protected function setUp(): void {
+                            $this->weight = 1;
+                            echo $this->depth === null ? "first" : $this->weight;
+                            $this->depth = 2;
+                        }
+                    }
+                    trait ReadsWidth {
+                        private function readWidth(): void {
+                            echo $this->width === null ? "first" : "";
+                        }
+                    }
+                    final class Shape {
+                        use ReadsWidth;
+
+                        private $width;
+                        private $height;
+
+                        public function __construct() {
+                            $this->height = 3;
+                            $this->readWidth();
+                            $this->width = 4;
+                        }
+                    }
+                    trait ReadsSizeInConstructor {
+                        public function __construct() {
+                            echo $this->size === null ? "first" : "";
+                            $this->setSize();
+                        }
+                    }
+                    final class Parcel {
+                        use ReadsSizeInConstructor;
+
+                        private $size;
+
+                        private function setSize(): void {
+                            $this->size = 5;
+                        }
+                    }',
+                'output' => '<?php
+                    class Box {
+                        public function __construct() {
+                            $this->setUp();
+                        }
+
+                        protected function setUp(): void {}
+                    }
+                    final class Crate extends Box {
+                        private ?int $depth = null;
+                        private int $weight;
+
+                        protected function setUp(): void {
+                            $this->weight = 1;
+                            echo $this->depth === null ? "first" : $this->weight;
+                            $this->depth = 2;
+                        }
+                    }
+                    trait ReadsWidth {
+                        private function readWidth(): void {
+                            echo $this->width === null ? "first" : "";
+                        }
+                    }
+                    final class Shape {
+                        use ReadsWidth;
+
+                        private ?int $width = null;
+                        private int $height;
+
+                        public function __construct() {
+                            $this->height = 3;
+                            $this->readWidth();
+                            $this->width = 4;
+                        }
+                    }
+                    trait ReadsSizeInConstructor {
+                        public function __construct() {
+                            echo $this->size === null ? "first" : "";
+                            $this->setSize();
+                        }
+                    }
+                    final class Parcel {
+                        use ReadsSizeInConstructor;
+
+                        private ?int $size = null;
+
+                        private function setSize(): void {
+                            $this->size = 5;
+                        }
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
+            'addADefaultOfNullToThePropertiesUnsetWhenTheConstructorRunsCodeThatMayReadThem' => [
+                'input' => '<?php
+                    class Service {
+                        private $before;
+                        private $after;
+
+                        public function __construct() {
+                            $this->before = 1;
+                            $this->setUp();
+                            $this->after = 2;
+                        }
+
+                        public function setUp(): void {
+                            echo $this->after === null ? "first" : "";
+                        }
+                    }
+                    final class Listener {
+                        private $before;
+                        private $after;
+                        private $unread;
+
+                        /** @param list<int> $items */
+                        public function __construct(array $items) {
+                            $this->before = 1;
+                            array_map(fn(int $item): bool => $this->before === $item || $this->after === null, $items);
+                            $this->after = 2;
+                            $this->unread = 3;
+                        }
+                    }',
+                'output' => '<?php
+                    class Service {
+                        private int $before;
+                        private ?int $after = null;
+
+                        public function __construct() {
+                            $this->before = 1;
+                            $this->setUp();
+                            $this->after = 2;
+                        }
+
+                        public function setUp(): void {
+                            echo $this->after === null ? "first" : "";
+                        }
+                    }
+                    final class Listener {
+                        private int $before;
+                        private ?int $after = null;
+                        private int $unread;
+
+                        /** @param list<int> $items */
+                        public function __construct(array $items) {
+                            $this->before = 1;
+                            array_map(fn(int $item): bool => $this->before === $item || $this->after === null, $items);
+                            $this->after = 2;
+                            $this->unread = 3;
+                        }
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
             'addADefaultOfNullOnlyWhereTheConstructorThatRunsLeavesThePropertyUnset' => [
                 'input' => '<?php
                     abstract class Shape {

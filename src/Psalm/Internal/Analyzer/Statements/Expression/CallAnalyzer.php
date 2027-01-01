@@ -332,6 +332,8 @@ abstract class CallAnalyzer
                 foreach ($local_vars_possibly_in_scope as $var => $_) {
                     $context->vars_possibly_in_scope[$var] = true;
                 }
+            } elseif (!$method_storage->is_static) {
+                $context->reads_of_unset_properties?->addAll($context);
             }
         }
     }

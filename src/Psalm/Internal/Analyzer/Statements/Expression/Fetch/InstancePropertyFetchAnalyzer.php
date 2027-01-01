@@ -8,7 +8,6 @@ use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
-use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
@@ -827,15 +826,12 @@ final class InstancePropertyFetchAnalyzer
             return $stmt_type->setProperties(['initialized' => true]);
         }
 
-        $class_analyzer = $statements_analyzer->getClassLikeAnalyzer();
-
-        if ($codebase->alter_code
-            && $class_analyzer instanceof ClassAnalyzer
+        if ($context->reads_of_unset_properties !== null
             && !$context->inside_isset
             && !$context->inside_unset
             && !$in_assignment
         ) {
-            $class_analyzer->properties_read_before_set[$prop_name] = true;
+            $context->reads_of_unset_properties->property_names[$prop_name] = true;
         }
 
         $source = $statements_analyzer->getSource();
