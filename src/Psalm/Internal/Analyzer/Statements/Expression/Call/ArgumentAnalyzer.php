@@ -2652,6 +2652,24 @@ final class ArgumentAnalyzer
     }
 
     /**
+     * Whether PHP throws a TypeError for the null the argument may hold: the native type of the param is checked at
+     * runtime, whatever its docblock says
+     *
+     * @param (Closure[_](): Union)|null $signature_param_type
+     * @psalm-pure
+     */
+    private static function nativeTypeRejectsNull(Union $input_type, ?Closure $signature_param_type): bool
+    {
+        if ($signature_param_type === null || !$input_type->isNullable()) {
+            return false;
+        }
+
+        $signature_type = $signature_param_type();
+
+        return !$signature_type->isNullable() && !$signature_type->hasMixed();
+    }
+
+    /**
      * @param (Closure(): Union)|null $signature_param_type
      * @param TKeyedArray|TArray|TClassStringMap|null $unpacked_array see verifyType()
      */
@@ -2720,11 +2738,11 @@ final class ArgumentAnalyzer
                 }
             }
 
-            if (!$input_type_changed) {
+            if ($input_type_changed) {
+                $input_type = new Union($types);
+            } elseif (!self::nativeTypeRejectsNull($input_type, $signature_param_type)) {
                 return;
             }
-
-            $input_type = new Union($types);
         }
 
 

@@ -1962,6 +1962,43 @@ final class ArgTest extends TestCase
 
                     var_caller("foo");',
             ],
+            'nullGivenToANativeParamWithAMorePreciseDocblockIsRemoved' => [
+                'code' => '<?php
+                    /** @param class-string|stdClass $r */
+                    function withDocblock(string|object $r): void {}
+
+                    /** @param stdClass|class-string<stdClass>|null $to */
+                    function f(mixed $to): string|object {
+                        withDocblock($to);
+                        return $to;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullArgument'],
+                'php_version' => '8.0',
+            ],
+            'nullGivenToAParamWhoseNativeTypeTakesNullIsKept' => [
+                'code' => '<?php
+                    /** @param string $s */
+                    function nullableNative(?string $s): void {}
+
+                    /** @param string $s */
+                    function noNative($s): void {}
+
+                    /** @param string $s */
+                    function mixedNative(mixed $s): void {}
+
+                    function f(?string $a, ?string $b, ?string $c): void {
+                        nullableNative($a);
+                        /** @psalm-check-type-exact $a = null|string */;
+                        noNative($b);
+                        /** @psalm-check-type-exact $b = null|string */;
+                        mixedNative($c);
+                        /** @psalm-check-type-exact $c = null|string */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullArgument'],
+                'php_version' => '8.0',
+            ],
             'mixedNullable' => [
                 'code' => '<?php
                     class A {
