@@ -26,6 +26,7 @@ use Psalm\Exception\UnpopulatedClasslikeException;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\IncludedBodies;
+use Psalm\Internal\Analyzer\IncluderReads;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\ForeachAnalyzer;
@@ -1161,6 +1162,7 @@ final class Codebase
         ObjectHandOffAnalyzer::clearCache();
         ParamPropertyMutationResolver::clearCache();
         IncludedBodies::clearCache();
+        IncluderReads::clearCache();
         TraitAnalyzer::clearCache();
         $project_analyzer->clearStatementsForMutations();
 

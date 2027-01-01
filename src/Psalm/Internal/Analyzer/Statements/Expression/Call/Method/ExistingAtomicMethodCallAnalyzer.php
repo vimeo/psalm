@@ -21,6 +21,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\OverloadSelector;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\MismatchReasonPrinter;
@@ -902,7 +903,10 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             // If `@psalm-seal-properties` is set, the property must be defined with
             // a `@property` annotation. The call made for a property fetch or assignment has no position: the issue
             // is reported there, and would only mark a suppression as used here
-            if ($stmt->getStartLine() !== -1 && $class_storage->hasSealedProperties($codebase->config)) {
+            if ($stmt->getStartLine() !== -1
+                && $class_storage->hasSealedProperties($codebase->config)
+                && !PropertyAccessAnalyzer::allowsUndeclaredProperty($codebase, $property_id)
+            ) {
                 $message = 'Magic instance property ' . $property_id . ' is not defined';
 
                 IssueBuffer::maybeAdd(

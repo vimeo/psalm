@@ -68,6 +68,7 @@ final class ThrowAnalyzer
         }
 
         $context->finally_scope?->addVarsAtExit($context->vars_in_scope, $statements_analyzer->codebase);
+        $statements_analyzer->markVariablesLeftToIncludersUsed($context);
 
         if ($context->check_classes
             && ($throw_type = $statements_analyzer->node_data->getType($stmt->expr))

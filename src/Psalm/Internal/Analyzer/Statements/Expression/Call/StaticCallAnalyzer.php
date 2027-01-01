@@ -15,6 +15,7 @@ use Psalm\Internal\Analyzer\ClassLikeNameOptions;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\StaticMethod\AtomicStaticCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
@@ -60,6 +61,7 @@ use function str_ends_with;
 use function strtolower;
 
 /**
+ * @psalm-import-type CapabilitySet from Capabilities
  * @internal
  */
 final class StaticCallAnalyzer extends CallAnalyzer
@@ -329,7 +331,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
         }
 
         if (!$stmt->isFirstClassCallable() && !$has_existing_method) {
-            return $args_analyzed || ArgumentsAnalyzer::analyze(
+            $args_analyzed = $args_analyzed || ArgumentsAnalyzer::analyze(
                 $statements_analyzer,
                 $stmt->getArgs(),
                 null,
@@ -337,6 +339,19 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 $context,
                 new TemplateResult([], []),
             ) !== false;
+
+            // without the option, a method Psalm can't resolve may write any property, as an abstract method may; a
+            // missing method of a class the code names is not called
+            if (!$codebase->config->remember_property_assignments_after_call
+                && !$context->collect_initializations
+                && !($stmt->name instanceof PhpParser\Node\Identifier
+                    && $stmt->class instanceof PhpParser\Node\Name
+                    && $stmt->class->toLowerString() !== 'static')
+            ) {
+                $context->removeMutableObjectVars(false, self::getUnresolvedCallCapabilities($codebase, $lhs_type));
+            }
+
+            return $args_analyzed;
         }
 
         // creating a first-class callable runs nothing
@@ -495,6 +510,33 @@ final class StaticCallAnalyzer extends CallAnalyzer
         }
 
         return $expanded;
+    }
+
+    /**
+     * What a static call whose method Psalm can't resolve may do: any method of the class may run, which the contract
+     * of the class caps
+     *
+     * @return CapabilitySet
+     */
+    private static function getUnresolvedCallCapabilities(Codebase $codebase, Union $lhs_type): int
+    {
+        $capabilities = Capabilities::NONE;
+
+        foreach ($lhs_type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TNull) {
+                continue;
+            }
+
+            if ($atomic instanceof TLiteralClassString) {
+                $atomic = new TNamedObject($atomic->value);
+            } elseif ($atomic instanceof TClassString && $atomic->as_type !== null) {
+                $atomic = $atomic->as_type;
+            }
+
+            $capabilities |= MethodCallPurityAnalyzer::getClassContractCapabilities($codebase, $atomic);
+        }
+
+        return $capabilities;
     }
 
     /**
