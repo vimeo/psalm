@@ -11,6 +11,7 @@ use PhpParser\Node\Expr\Variable;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\Statements\Block\ForeachAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ReturnsThisAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
@@ -49,6 +50,7 @@ use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TArrayKey;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TClassStringMap;
+use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
@@ -325,7 +327,7 @@ final class ArrayAssignmentAnalyzer
                 $current_type,
                 $key_values,
                 $write_below,
-                $context->inside_loop,
+                self::isEachOfTheKeys($context, $current_dim, $key_values),
             );
         } else {
             $new_child_type = self::updateTypeAtAnOffsetThatIsNoLiteral(
@@ -1581,7 +1583,7 @@ final class ArrayAssignmentAnalyzer
         Union $written_type,
         bool $has_several_keys,
         ?Union $rest_type,
-        bool $in_loop,
+        bool $writes_each_key,
         bool $is_list = false,
         bool $writes_each_rest_key = false,
     ): Union {
@@ -1591,7 +1593,7 @@ final class ArrayAssignmentAnalyzer
 
         if ($item_type->possibly_undefined && !$item_type->isNever()) {
             // a loop over the keys writes each of them, a list is one only with the items before
-            return $in_loop && !$is_list
+            return $writes_each_key && !$is_list
                 ? $written_type
                 : Type::combineUnionTypes($item_type, $written_type, $codebase)->setPossiblyUndefined(true);
         }
@@ -1801,9 +1803,80 @@ final class ArrayAssignmentAnalyzer
     }
 
     /**
+     * Whether the iterations of a loop around the write give the dim each of the keys: the dim is a variable a foreach
+     * over known items assigns (see Context::$items_of_every_iteration), or an item or enum value it holds
+     *
+     * @param list<TLiteralInt|TLiteralString> $key_values
+     * @psalm-capabilities read-props
+     */
+    private static function isEachOfTheKeys(Context $context, ?PhpParser\Node\Expr $dim, array $key_values): bool
+    {
+        if ($dim === null || count($key_values) < 2 || $context->items_of_every_iteration === []) {
+            return false;
+        }
+
+        if ($dim instanceof PhpParser\Node\Expr\PropertyFetch
+            && $dim->name instanceof PhpParser\Node\Identifier
+            && ($dim->name->name === 'value' || $dim->name->name === 'name')
+        ) {
+            $cases = self::getItemsOfEveryIteration($context, $dim->var);
+
+            // each case of an enum has a value and a name of its own
+            return count($key_values) <= count($cases)
+                && array_all(
+                    $cases,
+                    static fn(Union $case): bool => $case->isSingleAtomic()
+                        && $case->getSingleAtomic() instanceof TEnumCase,
+                );
+        }
+
+        $keys = [];
+
+        foreach (self::getItemsOfEveryIteration($context, $dim) as $item) {
+            $literal = $item->isSingleAtomic() ? $item->getSingleAtomic() : null;
+
+            if (!$literal instanceof TLiteralInt && !$literal instanceof TLiteralString) {
+                return false;
+            }
+
+            $keys[$literal->value] = true;
+        }
+
+        return array_all(
+            $key_values,
+            static fn(TLiteralInt|TLiteralString $key_value): bool => isset($keys[$key_value->value]),
+        );
+    }
+
+    /**
+     * What the expression is in each iteration of a foreach over known items, empty when that is not known
+     *
+     * @return list<Union>
+     * @psalm-capabilities read-props
+     */
+    private static function getItemsOfEveryIteration(Context $context, PhpParser\Node\Expr $expr): array
+    {
+        if ($expr instanceof PhpParser\Node\Expr\Variable) {
+            return is_string($expr->name) ? $context->items_of_every_iteration['$' . $expr->name] ?? [] : [];
+        }
+
+        if ($expr instanceof PhpParser\Node\Expr\ArrayDimFetch
+            && ($expr->dim instanceof PhpParser\Node\Scalar\String_ || $expr->dim instanceof PhpParser\Node\Scalar\Int_)
+        ) {
+            return ForeachAnalyzer::getItemsAt(
+                self::getItemsOfEveryIteration($context, $expr->var),
+                $expr->dim->value,
+            );
+        }
+
+        return [];
+    }
+
+    /**
      * @param non-empty-list<TLiteralInt|TLiteralString> $key_values
      * @param (Closure(Union): ?Union)|null $write_below the write below the keys of a nested write, which gives
      *     what $current_type is for the item of one key
+     * @param bool $writes_each_key whether the iterations of a loop write each of the keys
      */
     private static function updateTypeWithKeyValues(
         Codebase $codebase,
@@ -1811,7 +1884,7 @@ final class ArrayAssignmentAnalyzer
         Union $current_type,
         array $key_values,
         ?Closure $write_below = null,
-        bool $in_loop = false,
+        bool $writes_each_key = false,
         bool $item_may_be_missing = false,
     ): Union {
         foreach ($key_values as $key_value) {
@@ -1856,7 +1929,7 @@ final class ArrayAssignmentAnalyzer
                     $current_type,
                     $key_values,
                     $write_below,
-                    $in_loop,
+                    $writes_each_key,
                 ));
                 $has_matching_objectlike_property = true;
             } elseif ($type instanceof TKeyedArray && $type->disjoint_shapes !== null) {
@@ -1866,7 +1939,7 @@ final class ArrayAssignmentAnalyzer
                     $current_type,
                     $key_values,
                     $has_several_keys,
-                    $in_loop,
+                    $writes_each_key,
                 ) as $written_type) {
                     $types[$written_type->getKey()] = $written_type;
                 }
@@ -1897,10 +1970,10 @@ final class ArrayAssignmentAnalyzer
                                 : null) ?? $current_type,
                             $has_several_keys,
                             $type->fallback_params[1] ?? null,
-                            $in_loop,
+                            $writes_each_key,
                             $type->is_list,
                             // a loop over the keys writes each of them, and the rest takes back a key a pass added
-                            $in_loop && !$type->is_list && $type->fallback_params !== null,
+                            $writes_each_key && !$type->is_list && $type->fallback_params !== null,
                         );
                     }
                 }
@@ -1916,7 +1989,7 @@ final class ArrayAssignmentAnalyzer
                                 : null) ?? $current_type,
                             true,
                             $type->fallback_params[1] ?? null,
-                            $in_loop,
+                            $writes_each_key,
                         );
                         $leaves_a_gap = $leaves_a_gap || (is_int($key_value->value)
                             && $key_value->value > 0
@@ -2073,7 +2146,7 @@ final class ArrayAssignmentAnalyzer
         Union $current_type,
         array $key_values,
         bool $has_several_keys,
-        bool $in_loop,
+        bool $writes_each_key,
     ): array {
         if (!$has_several_keys) {
             $written_type = TypeCombiner::writeItemOfEachShape(
@@ -2098,7 +2171,7 @@ final class ArrayAssignmentAnalyzer
                     $current_type,
                     $has_several_keys,
                     null,
-                    $in_loop,
+                    $writes_each_key,
                 );
             }
             $written_shape = $shape->setProperties($properties);
@@ -3946,7 +4019,7 @@ final class ArrayAssignmentAnalyzer
                 $current_type,
                 $key_values,
                 $write_below,
-                $context->inside_loop,
+                self::isEachOfTheKeys($context, $current_dim, $key_values),
                 $item_may_be_missing,
             );
         }

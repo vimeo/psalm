@@ -113,6 +113,7 @@ use UnexpectedValueException;
 use function array_any;
 use function array_diff;
 use function array_filter;
+use function array_intersect;
 use function array_keys;
 use function array_map;
 use function array_pop;
@@ -124,6 +125,7 @@ use function assert;
 use function count;
 use function implode;
 use function in_array;
+use function is_int;
 use function is_string;
 use function preg_match;
 use function reset;
@@ -135,6 +137,7 @@ use function strtolower;
 use function substr;
 
 use const ARRAY_FILTER_USE_BOTH;
+use const ARRAY_FILTER_USE_KEY;
 
 /**
  * @internal
@@ -395,6 +398,12 @@ final class ForeachAnalyzer
             $foreach_marker,
             $foreach_context,
         );
+
+        $foreach_context->items_of_every_iteration = self::getItemsOfEveryIteration(
+            $statements_analyzer,
+            $stmt,
+            $foreach_context,
+        ) + $foreach_context->items_of_every_iteration;
 
         $loop_scope = new LoopScope($foreach_context, $context);
         $loop_scope->body_start = ($stmt->keyVar ?? $stmt->valueVar)->getStartFilePos();
@@ -735,6 +744,156 @@ final class ForeachAnalyzer
     }
 
     /**
+     * The iterated array when it surely has each of the items its type lists, and no other
+     */
+    private static function getArrayOfKnownItems(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Stmt\Foreach_ $stmt,
+    ): ?TKeyedArray {
+        $iterator_type = $statements_analyzer->node_data->getType($stmt->expr);
+        $array = $iterator_type?->isSingleAtomic() ? $iterator_type->getSingleAtomic() : null;
+
+        return $array instanceof TKeyedArray
+            && $array->fallback_params === null
+            && !array_any($array->properties, static fn(Union $property): bool => $property->possibly_undefined)
+                ? $array
+                : null;
+    }
+
+    /**
+     * @return array<string, non-empty-list<Union>> see Context::$items_of_every_iteration
+     */
+    private static function getItemsOfEveryIteration(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Stmt\Foreach_ $stmt,
+        Context $foreach_context,
+    ): array {
+        $array = self::getArrayOfKnownItems($statements_analyzer, $stmt);
+
+        if ($array === null) {
+            return [];
+        }
+
+        // a reference to the item may change it
+        $items = $stmt->byRef ? [] : self::getItemsOfTargets($stmt->valueVar, array_values($array->properties));
+        $key_var_id = self::getPlainVarId($stmt->keyVar);
+
+        if ($key_var_id !== null) {
+            $items[$key_var_id] = [];
+
+            foreach ($array->properties as $key => $_) {
+                $items[$key_var_id][] = is_int($key)
+                    ? Type::getInt(false, $key)
+                    : new Union([Type::getAtomicStringFromLiteral($key)]);
+            }
+        }
+
+        if ($items === []
+            || ScopeAnalyzer::containsGoto($stmt->stmts)
+            || array_intersect(
+                ScopeAnalyzer::getControlActions(
+                    $stmt->stmts,
+                    $statements_analyzer->node_data,
+                    ['loop'],
+                    is_analysed: false,
+                ),
+                // a `break` or `continue` of a loop around this one leaves this one too
+                [ScopeAnalyzer::ACTION_LEAVE_LOOP, ScopeAnalyzer::ACTION_BREAK, ScopeAnalyzer::ACTION_CONTINUE],
+            ) !== []
+            || (new NodeFinder())->findFirst($stmt->stmts, ExpressionIdentifier::mayWriteAnyVariable(...)) !== null
+        ) {
+            return [];
+        }
+
+        $written_var_ids = FormulaGenerator::getRootVarIds(
+            FormulaGenerator::getWrittenExprs($stmt->stmts, false, $statements_analyzer->node_data),
+            $statements_analyzer->getFQCLN(),
+        );
+
+        return array_filter(
+            $items,
+            static fn(string $var_id): bool => !isset($written_var_ids[$var_id])
+                && !$statements_analyzer->isCapturedByReference($var_id)
+                && !isset($foreach_context->references_in_scope[$var_id])
+                && !isset($foreach_context->references_to_external_scope[$var_id])
+                && ($foreach_context->referenced_counts[$var_id] ?? 0) === 0,
+            ARRAY_FILTER_USE_KEY,
+        );
+    }
+
+    /**
+     * What the variables of a target take from each of the items
+     *
+     * @param list<Union> $items
+     * @return array<string, non-empty-list<Union>>
+     * @psalm-capabilities read-props
+     */
+    private static function getItemsOfTargets(PhpParser\Node\Expr $target, array $items): array
+    {
+        if ($items === []) {
+            return [];
+        }
+
+        $var_id = self::getPlainVarId($target);
+
+        if ($var_id !== null) {
+            return [$var_id => $items];
+        }
+
+        if (!$target instanceof PhpParser\Node\Expr\List_ && !$target instanceof PhpParser\Node\Expr\Array_) {
+            return [];
+        }
+
+        $items_of_targets = [];
+
+        foreach ($target->items as $index => $item) {
+            if ($item === null || $item->byRef) {
+                continue;
+            }
+
+            $key = match (true) {
+                $item->key === null => $index,
+                $item->key instanceof PhpParser\Node\Scalar\String_,
+                $item->key instanceof PhpParser\Node\Scalar\Int_ => $item->key->value,
+                default => null,
+            };
+
+            if ($key !== null) {
+                // a variable assigned twice ends with the last item
+                $items_of_targets = self::getItemsOfTargets($item->value, self::getItemsAt($items, $key))
+                    + $items_of_targets;
+            }
+        }
+
+        return $items_of_targets;
+    }
+
+    /**
+     * What each of the items holds under the key, empty when one may not have it
+     *
+     * @param list<Union> $items
+     * @return list<Union>
+     * @psalm-capabilities read-props
+     */
+    public static function getItemsAt(array $items, int|string $key): array
+    {
+        $items_at_key = [];
+
+        foreach ($items as $item) {
+            $array = $item->isSingleAtomic() ? $item->getSingleAtomic() : null;
+            $item_at_key = $array instanceof TKeyedArray ? $array->properties[$key] ?? null : null;
+
+            if ($item_at_key === null || $item_at_key->possibly_undefined) {
+                return [];
+            }
+
+            $items_at_key[] = $item_at_key;
+        }
+
+        return $items_at_key;
+    }
+
+    /**
      * A loop over a literal array that is not left early runs its body with each of its keys and values: what every
      * iteration leaves in the offset of an array at the key or value variable, it leaves at each literal offset. After
      * `foreach (['a', 'b'] as $k)` whose iterations end with `$data[$k]` a string, `$data['a']` and `$data['b']` are.
@@ -745,21 +904,9 @@ final class ForeachAnalyzer
         Context $inner_loop_context,
         LoopScope $loop_scope,
     ): void {
-        $iterator_type = $statements_analyzer->node_data->getType($stmt->expr);
+        $array = self::getArrayOfKnownItems($statements_analyzer, $stmt);
 
-        if ($iterator_type === null
-            || !$iterator_type->isSingleAtomic()
-            || in_array(ScopeAnalyzer::ACTION_BREAK, $loop_scope->final_actions, true)
-        ) {
-            return;
-        }
-
-        $array = $iterator_type->getSingleAtomic();
-
-        if (!$array instanceof TKeyedArray
-            || $array->fallback_params !== null
-            || array_any($array->properties, static fn(Union $property): bool => $property->possibly_undefined)
-        ) {
+        if ($array === null || in_array(ScopeAnalyzer::ACTION_BREAK, $loop_scope->final_actions, true)) {
             return;
         }
 

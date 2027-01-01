@@ -4898,6 +4898,154 @@ final class ArrayAssignmentTest extends TestCase
                     '$resultOpt===' => 'array{a?: true, b?: true}',
                 ],
             ],
+            'writeInALoopOverAListOfLiteralsMayLeaveAKeyUnset' => [
+                'code' => '<?php
+                    /** @param list<"soup"|"cake"> $orders */
+                    function summary(array $orders): string {
+                        $served = [];
+                        foreach ($orders as $dish) {
+                            $served[$dish] = true;
+                        }
+
+                        if ($served === []) {
+                            return "nothing";
+                        }
+
+                        return isset($served["cake"]) ? "dessert" : "no dessert";
+                    }
+
+                    /** @param non-empty-list<"soup"|"cake"> $orders */
+                    function dessert(array $orders): string {
+                        $served = [];
+                        foreach ($orders as $dish) {
+                            $served[$dish][] = 1;
+                        }
+
+                        return isset($served["cake"]) ? "dessert" : "no dessert";
+                    }',
+            ],
+            'writeInALoopThatMayNotVisitEachKeyMayLeaveOneUnset' => [
+                'code' => '<?php
+                    /** @return list<"a"|"b"> */
+                    function keys(): array {
+                        return ["a"];
+                    }
+
+                    /** @return array{"a"|"b", "a"|"b"} */
+                    function pair(): array {
+                        return ["a", "a"];
+                    }
+
+                    $while = [];
+                    while (rand(0, 1)) {
+                        $while[rand(0, 1) ? "a" : "b"] = 1;
+                    }
+
+                    $inner = [];
+                    foreach (["x", "y"] as $_) {
+                        foreach (keys() as $k) {
+                            $inner[$k] = 1;
+                        }
+                    }
+
+                    $outer = [];
+                    foreach (keys() as $k) {
+                        foreach (["x", "y"] as $_) {
+                            $outer[$k] = 1;
+                        }
+                    }
+
+                    $other = [];
+                    $key = rand(0, 1) ? "a" : "b";
+                    foreach (["a", "b"] as $_) {
+                        $other[$key] = 1;
+                    }
+
+                    $reassigned = [];
+                    foreach (["a", "b"] as $k) {
+                        $k = rand(0, 1) ? "a" : "b";
+                        $reassigned[$k] = 1;
+                    }
+
+                    $items = [];
+                    foreach (pair() as $k) {
+                        $items[$k] = 1;
+                    }
+
+                    $left = [];
+                    foreach (["a", "b"] as $k) {
+                        $left[$k] = 1;
+                        if (rand(0, 1)) {
+                            break;
+                        }
+                    }
+
+                    $continued = [];
+                    foreach ([1, 2] as $_) {
+                        foreach (["a", "b"] as $k) {
+                            $continued[$k] = 1;
+                            if (rand(0, 1)) {
+                                continue 2;
+                            }
+                        }
+                    }',
+                'assertions' => [
+                    '$while===' => 'array{a?: 1, b?: 1}',
+                    '$inner===' => 'array{a?: 1, b?: 1}',
+                    '$outer===' => 'array{a?: 1, b?: 1}',
+                    '$other===' => 'non-empty-array{a?: 1, b?: 1}',
+                    '$reassigned===' => 'non-empty-array{a?: 1, b?: 1}',
+                    '$items===' => 'non-empty-array{a?: 1, b?: 1}',
+                    '$left===' => 'array{a?: 1, b?: 1}',
+                    '$continued===' => 'array{a?: 1, b?: 1}',
+                ],
+            ],
+            'writeInALoopOverKnownItemsSetsEachKey' => [
+                'code' => '<?php
+                    enum Suit: string {
+                        case Hearts = "h";
+                        case Spades = "s";
+                    }
+
+                    $keys = [];
+                    foreach (["a" => 1, "b" => 2] as $k => $v) {
+                        $keys[$k] = $v;
+                    }
+
+                    $rows = [];
+                    foreach ([["name" => "a"], ["name" => "b"]] as $row) {
+                        $rows[$row["name"]] = 1;
+                    }
+
+                    $destructured = [];
+                    foreach ([["a", 1], ["b", 2]] as [$k, $v]) {
+                        $destructured[$k] = $v;
+                    }
+
+                    $nested = [];
+                    foreach (["a", "b"] as $k) {
+                        foreach ([0, 5] as $i) {
+                            $nested[$k][$i] = 1;
+                        }
+                    }
+
+                    $values = [];
+                    $names = [];
+                    foreach (Suit::cases() as $suit) {
+                        $values[$suit->value] = 1;
+                        $names[$suit->name] = 1;
+                    }',
+                'assertions' => [
+                    '$keys===' => 'array{a: 1|2, b: 1|2}',
+                    '$rows===' => 'array{a: 1, b: 1}',
+                    '$destructured===' => 'array{a: 1|2, b: 1|2}',
+                    '$nested===' => 'array{a: array{0: 1, 5: 1}, b: array{0: 1, 5: 1}}',
+                    '$values===' => 'array{h: 1, s: 1}',
+                    '$names===' => 'array{Hearts: 1, Spades: 1}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'assignedOffsetForgetsWhatWasKnownUnderIt' => [
                 'code' => '<?php
                     /** @param array<string, string> $m */
