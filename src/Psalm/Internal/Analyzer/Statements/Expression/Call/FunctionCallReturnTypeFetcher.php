@@ -195,13 +195,6 @@ final class FunctionCallReturnTypeFetcher
                 $template_result,
                 $context,
             );
-        } elseif (!$stmt->isFirstClassCallable()) {
-            // a builtin declares no exceptions
-            FunctionLikeAnalyzer::recordCallWithKnownThrows(
-                $statements_analyzer,
-                null,
-                new CodeLocation($statements_analyzer, $stmt),
-            );
         }
 
         if (!$stmt_type) {

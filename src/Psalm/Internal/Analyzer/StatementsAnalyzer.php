@@ -2502,7 +2502,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
      * @return array<lowercase-string, bool>
      * @psalm-mutation-free
      */
-    private function resolveExceptionNames(array $exceptions): array
+    public function resolveExceptionNames(array $exceptions): array
     {
         $resolved_exceptions = [];
 

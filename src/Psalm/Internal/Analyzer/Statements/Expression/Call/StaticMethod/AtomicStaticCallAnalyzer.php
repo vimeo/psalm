@@ -11,7 +11,6 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
-use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\MethodComparator;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
@@ -1440,12 +1439,10 @@ final class AtomicStaticCallAnalyzer
         );
 
         if (!$context->isSuppressingExceptions($statements_analyzer)) {
-            $code_location = new CodeLocation($statements_analyzer, $stmt);
-            $context->mergeFunctionExceptions($pseudo_method_storage, $code_location, $statements_analyzer->codebase);
-            FunctionLikeAnalyzer::recordCallWithKnownThrows(
-                $statements_analyzer,
+            $context->mergeFunctionExceptions(
                 $pseudo_method_storage,
-                $code_location,
+                new CodeLocation($statements_analyzer, $stmt),
+                $statements_analyzer->codebase,
             );
         }
 

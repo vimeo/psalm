@@ -13,4 +13,4 @@ function increment(int $a): int {
 }
 ```
 
-It isn't emitted for a method that can be overridden, where the tag is a contract for the overriding methods, nor when the body calls something whose exceptions Psalm doesn't know, such as a callable or a function of a dependency without `@throws`.
+It isn't emitted for a method that can be overridden, where the tag is a contract for the overriding methods, for an exception that `ignoreExceptions` lets callees leave out, nor when the body calls something whose exceptions Psalm doesn't know, such as a callable, a builtin function, or a function of a dependency without `@throws`.

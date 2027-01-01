@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Analyzer;
 
 use Attribute;
+use InvalidArgumentException;
 use Override;
 use PhpParser;
 use PhpParser\Node\Expr\ArrowFunction;
@@ -126,7 +127,6 @@ use function array_map;
 use function array_slice;
 use function array_values;
 use function count;
-use function dirname;
 use function end;
 use function explode;
 use function hash;
@@ -148,7 +148,6 @@ use function strval;
 use function substr;
 
 use const ARRAY_FILTER_USE_KEY;
-use const DIRECTORY_SEPARATOR;
 use const PHP_INT_MAX;
 use const PREG_SPLIT_NO_EMPTY;
 
@@ -334,12 +333,18 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     private ?array $param_type_strings = null;
 
     /**
-     * The calls whose exceptions are those their callee declares, by the start and end offsets of where they are
-     * merged (see recordCallWithKnownThrows())
+     * Whether the exceptions of the calls are those their callees declare, by the start and end offsets of where they
+     * are merged (see recordCallWithKnownThrows()). A call of several callees is known when all of them are
      *
-     * @var array<string, true>
+     * @var array<string, bool>
      */
     private array $calls_with_known_throws = [];
+
+    /**
+     * Whether the body may throw what it doesn't collect: a `throw` where MissingThrowsDocblock is suppressed, or an
+     * implicit call
+     */
+    private bool $throws_unknown_exceptions = false;
 
     /**
      * Whether the signature return type rules out the docblock one, by the class the body is analysed in, lazily
@@ -1237,7 +1242,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
         $this->checkThrowsTags($statements_analyzer, $storage, $context);
         $this->checkUncaughtThrows($statements_analyzer, $storage, $context);
-        $this->checkUnusedThrows($storage, $context);
+        $this->checkUnusedThrows($statements_analyzer, $storage, $context);
 
         if ($codebase->taint_flow_graph
             && $this->function instanceof ClassMethod
@@ -2043,53 +2048,103 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * Notes a call whose exceptions are those its callee declares: one of the project, whose `@throws` are checked,
-     * a builtin, or one that declares `@throws`
+     * Notes whether the exceptions of a call, which were merged, are those its callee declares
      */
     public static function recordCallWithKnownThrows(
         StatementsAnalyzer $statements_analyzer,
-        ?FunctionLikeStorage $callee_storage,
+        FunctionLikeStorage $callee_storage,
         CodeLocation $code_location,
     ): void {
         $source = $statements_analyzer->getSource();
-        $config = $statements_analyzer->codebase->config;
 
-        if (!$source instanceof self || !$config->check_for_throws_docblock) {
+        if (!$source instanceof self || !$statements_analyzer->codebase->config->check_for_throws_docblock) {
             return;
         }
 
-        if ($callee_storage !== null && $callee_storage->throws === [] && $callee_storage->location !== null) {
-            $file_path = $callee_storage->location->file_path;
+        $key = $code_location->raw_file_start . ':' . $code_location->raw_file_end;
 
-            $psalm_stubs_dir = dirname(__DIR__, 4) . DIRECTORY_SEPARATOR . 'stubs' . DIRECTORY_SEPARATOR;
+        // another callee of the same call may have unknown exceptions
+        $source->calls_with_known_throws[$key] = ($source->calls_with_known_throws[$key] ?? true)
+            && self::declaresAllThrows($statements_analyzer->codebase, $callee_storage);
+    }
 
-            if (!$config->isInProjectDirs($file_path) && !str_starts_with($file_path, $psalm_stubs_dir)) {
-                return;
-            }
+    /**
+     * Notes that the body may throw exceptions it doesn't collect
+     */
+    public static function markUnknownThrows(StatementsAnalyzer $statements_analyzer): void
+    {
+        $source = $statements_analyzer->getSource();
+
+        if ($source instanceof self) {
+            $source->throws_unknown_exceptions = true;
+        }
+    }
+
+    /**
+     * Whether a callee declares all it may throw: it declares `@throws`, or a missing one is reported where it is
+     */
+    public static function declaresAllThrows(Codebase $codebase, FunctionLikeStorage $callee_storage): bool
+    {
+        if ($callee_storage->throws !== []) {
+            return true;
         }
 
-        $source->calls_with_known_throws[$code_location->raw_file_start . ':' . $code_location->raw_file_end] = true;
+        // the constructor of a builtin exception or error throws nothing
+        if ($callee_storage instanceof MethodStorage
+            && $callee_storage->cased_name !== null
+            && strtolower($callee_storage->cased_name) === '__construct'
+            && $callee_storage->defining_fqcln !== null
+            && $codebase->classlike_storage_provider->get($callee_storage->defining_fqcln)->user_defined === false
+            && $codebase->classImplements($callee_storage->defining_fqcln, 'Throwable')
+        ) {
+            return true;
+        }
+
+        if ($callee_storage->location === null
+            || !$codebase->config->reportIssueInFile('MissingThrowsDocblock', $callee_storage->location->file_path)
+            || in_array('MissingThrowsDocblock', $callee_storage->suppressed_issues, true)
+        ) {
+            return false;
+        }
+
+        if (!$callee_storage instanceof MethodStorage || $callee_storage->defining_fqcln === null) {
+            return true;
+        }
+
+        $class_storage = $codebase->classlike_storage_provider->get($callee_storage->defining_fqcln);
+
+        return !in_array('MissingThrowsDocblock', $class_storage->suppressed_issues, true);
     }
 
     /**
      * Reports a `@throws` class the body can't throw, unless the method can be overridden or the body calls something
      * whose exceptions are unknown
      */
-    private function checkUnusedThrows(FunctionLikeStorage $storage, Context $context): void
-    {
+    private function checkUnusedThrows(
+        StatementsAnalyzer $statements_analyzer,
+        FunctionLikeStorage $storage,
+        Context $context,
+    ): void {
         $codebase = $this->codebase;
 
         if ($storage->throws === []
             || !$context->collect_exceptions
             || $this->analysis_stopped
+            || $this->throws_unknown_exceptions
             || !$codebase->config->check_for_throws_docblock
             || $this->mayBeOverridden($storage)
-            || $this->callsWithUnknownThrows()
+            || $this->callsWithUnknownThrows($statements_analyzer)
         ) {
             return;
         }
 
         $thrown_classes = array_keys($context->possibly_thrown_exceptions);
+        // a callee need not declare what the config ignores
+        $ignored_descendants = $statements_analyzer->resolveExceptionNames(
+            $codebase->config->ignored_exceptions_and_descendants,
+        );
+        $ignored_classes = $statements_analyzer->resolveExceptionNames($codebase->config->ignored_exceptions)
+            + $ignored_descendants;
 
         foreach ($storage->throws as $documented_exception => $_) {
             $location = $storage->throw_locations[$documented_exception] ?? null;
@@ -2106,8 +2161,21 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 self::resolveThrownClass($documented_exception, $context),
             );
 
-            if (!$codebase->classOrInterfaceExists($documented_class)) {
+            // what isn't known to be a Throwable is reported as an InvalidThrow, or has an ancestor that is unknown
+            if (!$codebase->classOrInterfaceExists($documented_class)
+                || !self::isKnownThrowable($codebase, $documented_class)
+            ) {
                 continue;
+            }
+
+            foreach ($ignored_classes as $ignored_class => $_) {
+                if ($codebase->classOrInterfaceExists($ignored_class)
+                    && (TypeExpander::isOrExtends($codebase, $ignored_class, $documented_class)
+                        || (isset($ignored_descendants[$ignored_class])
+                            && TypeExpander::isOrExtends($codebase, $documented_class, $ignored_class)))
+                ) {
+                    continue 2;
+                }
             }
 
             foreach ($thrown_classes as $thrown_class) {
@@ -2129,6 +2197,18 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 ),
                 $this->getSuppressedIssues(),
             );
+        }
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isKnownThrowable(Codebase $codebase, string $class): bool
+    {
+        try {
+            return TypeExpander::isOrExtends($codebase, $class, 'Throwable');
+        } catch (InvalidArgumentException) {
+            return false;
         }
     }
 
@@ -2165,12 +2245,13 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     /**
      * Whether the body calls something whose exceptions are not those its callee declares, or includes a file
      */
-    private function callsWithUnknownThrows(): bool
+    private function callsWithUnknownThrows(StatementsAnalyzer $statements_analyzer): bool
     {
         $visitor = new UnknownThrowsCallFinder(
             $this->calls_with_known_throws,
             $this->codebase,
             $this->getAliases(),
+            $statements_analyzer->node_data,
         );
         (new NodeTraverser($visitor))->traverse($this->function->getStmts() ?? []);
 

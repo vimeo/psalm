@@ -9,7 +9,6 @@ use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
-use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodComparator;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
@@ -172,12 +171,10 @@ final class MissingMethodCallHandler
 
         // Merged before the return type provider short-circuit, which would skip it otherwise
         if ($found_method_and_class_storage && !$context->isSuppressingExceptions($statements_analyzer)) {
-            $code_location = new CodeLocation($statements_analyzer, $stmt_name);
-            $context->mergeFunctionExceptions($found_method_and_class_storage[0], $code_location, $codebase);
-            FunctionLikeAnalyzer::recordCallWithKnownThrows(
-                $statements_analyzer,
+            $context->mergeFunctionExceptions(
                 $found_method_and_class_storage[0],
-                $code_location,
+                new CodeLocation($statements_analyzer, $stmt_name),
+                $codebase,
             );
         }
 
@@ -933,12 +930,10 @@ final class MissingMethodCallHandler
             $result->magic_call_classes[(string) $method_id] = $method_id->fq_class_name;
 
             if (!$context->isSuppressingExceptions($statements_analyzer)) {
-                $code_location = new CodeLocation($statements_analyzer, $stmt_name);
-                $context->mergeFunctionExceptions($pseudo_method_storage, $code_location, $codebase);
-                FunctionLikeAnalyzer::recordCallWithKnownThrows(
-                    $statements_analyzer,
+                $context->mergeFunctionExceptions(
                     $pseudo_method_storage,
-                    $code_location,
+                    new CodeLocation($statements_analyzer, $stmt_name),
+                    $codebase,
                 );
             }
 

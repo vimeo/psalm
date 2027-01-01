@@ -9,6 +9,7 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
+use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Scope\TryScope;
@@ -123,7 +124,11 @@ final class ThrowAnalyzer
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
-                } elseif (!$context->isSuppressingExceptions($statements_analyzer)) {
+                } elseif ($context->isSuppressingExceptions($statements_analyzer)) {
+                    if ($context->collect_exceptions) {
+                        FunctionLikeAnalyzer::markUnknownThrows($statements_analyzer);
+                    }
+                } else {
                     $codelocation = new CodeLocation($file_analyzer, $stmt);
                     $hash = $codelocation->getHash();
                     $throw_atomic_types = [[$throw_type_part, []]];

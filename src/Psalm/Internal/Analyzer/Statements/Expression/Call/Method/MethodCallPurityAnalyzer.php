@@ -11,6 +11,7 @@ use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\PurityWildcardInference;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer as AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ByRefArgumentAnalyzer;
@@ -168,6 +169,12 @@ final class MethodCallPurityAnalyzer
         }
 
         $method_storage = $codebase->methods->getStorage($declaring_method_id);
+
+        // its exceptions are not merged
+        if ($method_storage->throws !== [] || !FunctionLikeAnalyzer::declaresAllThrows($codebase, $method_storage)) {
+            FunctionLikeAnalyzer::markUnknownThrows($statements_analyzer);
+        }
+
         $class_storage = $codebase->classlike_storage_provider->get($type->value);
         $var_id = ExpressionIdentifier::getExtendedVarId(
             $receiver,
