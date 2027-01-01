@@ -2076,7 +2076,9 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                     class Foo {}
                     class Bar {}
 
-                    function unionName(Foo|Bar $a) {
+                    function unionName() {
+                        $a = rand(0, 1) ? new Foo() : new Bar();
+
                         return get_class($a);
                     }',
                 'output' => '<?php
@@ -2088,7 +2090,9 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                     /**
                      * @return class-string<\App\Mail\Bar|\App\Mail\Foo>
                      */
-                    function unionName(Foo|Bar $a): string {
+                    function unionName(): string {
+                        $a = rand(0, 1) ? new Foo() : new Bar();
+
                         return get_class($a);
                     }',
                 'php_version' => '8.2',

@@ -8,6 +8,7 @@ use Override;
 use Psalm\Type\Union;
 
 use function implode;
+use function sort;
 
 /**
  * Represents a string whose value is a fully-qualified class found by get_class($var)
@@ -66,6 +67,9 @@ final class TDependentGetClass extends TString implements DependentType
                 $class_names[] = '\\' . $type->value . ($type->is_static && !$use_phpdoc_format ? '&static' : '');
             }
         }
+
+        // in the order of Union::getId()
+        sort($class_names);
 
         return 'class-string<' . implode('|', $class_names) . '>';
     }
