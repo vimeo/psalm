@@ -1314,9 +1314,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
         }
 
         $class_storage = $this->codebase->classlike_storage_provider->get($declaring_class);
-        $property = $class_storage->properties[$property_name];
+        // null for a property only a plugin knows
+        $property = $class_storage->properties[$property_name] ?? null;
 
-        if (!$property->is_static) {
+        if ($property === null || !$property->is_static) {
             return null;
         }
 

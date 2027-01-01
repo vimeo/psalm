@@ -2257,7 +2257,9 @@ final class AtomicPropertyFetchAnalyzer
         );
 
         if (!$class_property_type) {
-            if ($declaring_class_storage->location
+            // a property only a plugin knows has no declaration to add a type to
+            if ($codebase->properties->findStorage($property_id) !== null
+                && $declaring_class_storage->location
                 && $config->isInProjectDirs(
                     $declaring_class_storage->location->file_path,
                 )

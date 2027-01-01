@@ -2503,12 +2503,14 @@ final class InstancePropertyAssignmentAnalyzer
             );
         }
 
+        $code_location = new CodeLocation($statements_analyzer, $stmt);
+
         if (!$codebase->propertyExists(
             $property_id,
             false,
             $statements_analyzer,
             $context,
-            new CodeLocation($statements_analyzer, $stmt),
+            $code_location,
         )
         // when property existence is asserted by a plugin it doesn't necessarily has storage
         || $codebase->properties->findStorage($property_id)?->is_static === true
@@ -2559,7 +2561,7 @@ final class InstancePropertyAssignmentAnalyzer
                 $property_id,
                 $context,
                 $statements_analyzer,
-                new CodeLocation($statements_analyzer, $stmt),
+                $code_location,
                 $statements_analyzer->getSuppressedIssues(),
                 true,
                 true,
@@ -2568,10 +2570,9 @@ final class InstancePropertyAssignmentAnalyzer
             }
         }
 
-        $declaring_property_class = (string)$codebase->properties->getDeclaringClassForProperty(
-            $property_id,
-            false,
-        );
+        // a plugin may only know the property with the source of the write
+        $declaring_property_class = $codebase->properties->getDeclaringClassForProperty($property_id, false)
+            ?? Properties::splitPropertyId($property_id)[0];
 
         if ($possible_name_arg === null) {
             PropertyAccessAnalyzer::handleRename($statements_analyzer, $stmt, $declaring_property_class, $prop_name);
@@ -2632,6 +2633,7 @@ final class InstancePropertyAssignmentAnalyzer
             true,
             $statements_analyzer,
             $context,
+            $code_location,
         );
 
         if (!$class_property_type || ($property_storage !== null && !$property_storage->type_location)) {
@@ -3087,13 +3089,12 @@ final class InstancePropertyAssignmentAnalyzer
 
         $property_class_storage = $codebase->classlike_storage_provider->get($property_class_name);
 
-        $property_storage = $property_class_storage->properties[$property_name];
+        // null for a property without a type, and for one only a plugin knows
+        $property_type = $property_class_storage->properties[$property_name]->type ?? null;
 
-        if (!$property_storage->type) {
+        if ($property_type === null) {
             return null;
         }
-
-        $property_type = $property_storage->type;
 
         $fleshed_out_type = !$property_type->isMixed()
             ? AtomicPropertyFetchAnalyzer::expandSelfAndStatic(

@@ -696,6 +696,7 @@ final class MethodCallPurityAnalyzer
             // nothing is known of the properties of a receiver without a var id
             if ($lhs_var_id !== null && $this_property_mutations !== null && $this_property_mutations !== []) {
                 self::resetWrittenProperties(
+                    $statements_analyzer,
                     $codebase,
                     $context,
                     $result,
@@ -801,6 +802,7 @@ final class MethodCallPurityAnalyzer
         }
 
         self::resetWrittenProperties(
+            $statements_analyzer,
             $codebase,
             $context,
             new AtomicMethodCallAnalysisResult(),
@@ -1137,6 +1139,7 @@ final class MethodCallPurityAnalyzer
      * @param array<string, array<string, Union>> $class_template_params
      */
     private static function resetWrittenProperties(
+        StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
         Context $context,
         AtomicMethodCallAnalysisResult $result,
@@ -1236,7 +1239,26 @@ final class MethodCallPurityAnalyzer
                     $name,
                     $class_template_params,
                     $receiver_type,
-                ) ?? Type::getMixed();
+                );
+
+                // the next read asks the plugin for the type of a property only it knows, if it knows the write too
+                if ($new_type === null
+                    && !isset($class_storage->declaring_property_ids[$name])
+                    && $codebase->properties->isKnownToPlugin(
+                        $class_storage->name . '::$' . $name,
+                        false,
+                        $statements_analyzer,
+                        $context,
+                    )
+                ) {
+                    // nor does it keep what it held for a type of the receiver whose method does not write it
+                    $result->property_types_before_call[$mutation_var_id] = null;
+                    $context->forgetAssignedProperty($mutation_var_id);
+
+                    continue;
+                }
+
+                $new_type ??= Type::getMixed();
 
                 if (!$writes_property && $existing_type !== null) {
                     $new_type = self::getTypeAfterItemWrites($codebase, $existing_type, $new_type);

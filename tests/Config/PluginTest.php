@@ -1332,6 +1332,185 @@ final class PluginTest extends DeferredAnalyzerTestCase
         self::assertSame("'x'", $context->vars_in_scope['$widened']->getId());
     }
 
+    /**
+     * @return array<string, array{0: string, 1?: array<string, string>, 2?: string}>
+     * @psalm-pure
+     */
+    public static function providerPropertiesOnlyAPluginKnows(): array
+    {
+        return [
+            'read of an unknown type' => [
+                'function f(Foo $foo): mixed { return $foo->untyped; }',
+            ],
+            'write of an unknown type' => [
+                '$a->untyped = 1; $untyped = $a->untyped;',
+                ['$untyped' => '1'],
+            ],
+            'write of an unknown type through $this' => [
+                'class Bar extends Foo { public function set(): void { $this->untyped = 1; } }',
+            ],
+            'static write of an unknown type' => [
+                'Foo::$untyped = 1; $untyped = Foo::$untyped;',
+                ['$untyped' => '1'],
+            ],
+            'write that may be to the same object' => [
+                '$a->typed = "a"; $b->typed = "b"; $typed = $a->typed;',
+                ['$typed' => "'a'|'b'"],
+            ],
+            'write only known with the source' => [
+                '$a->sourced = "a"; $sourced = $a->sourced;',
+                ['$sourced' => "'a'"],
+            ],
+            'write only known with its location' => [
+                '$a->located = 1;',
+            ],
+            'read after a call that writes it' => [
+                'class Bar extends Foo { public function set(): void { $this->typed = "a"; } }
+
+                $bar = new Bar();
+                $bar->set();
+                $typed = $bar->typed;',
+                ['$typed' => 'string'],
+            ],
+            'read after a call that writes it for one of the types of the object' => [
+                'class Bar extends Foo { public function set(): void { $this->typed = "a"; } }
+                class Declared {
+                    /** @var "x"|"y" */
+                    public string $typed = "x";
+                    public function set(): void { $this->typed = "y"; }
+                }
+
+                $c = rand(0, 1) === 1 ? new Bar() : new Declared();
+                $c->typed = "x";
+                $c->set();
+                $typed = $c->typed;',
+                ['$typed' => 'string'],
+            ],
+            'read after a call that writes it, only known for reads' => [
+                'class Bar extends Foo { public function set(): void { $this->readable = "a"; } }
+
+                $bar = new Bar();
+                $bar->set();
+                $readable = $bar->readable;',
+                [],
+                'somefile.php:11:17 - Unable to determine the type that $readable is being assigned to',
+            ],
+            'write only known for reads' => [
+                'class Bar extends Foo { public function set(): void { $this->readable = "a"; } }',
+                [],
+                'somefile.php:7:71 - Instance property Bar::$readable is not defined',
+            ],
+            'invalid write' => [
+                '$a->typed = 5;',
+                [],
+                'InvalidPropertyAssignmentValue',
+            ],
+            'invalid write only known with the source' => [
+                '$a->sourced = 5;',
+                [],
+                'InvalidPropertyAssignmentValue',
+            ],
+            'invalid static write only known with the source' => [
+                'Foo::$sourced = 5;',
+                [],
+                'InvalidPropertyAssignmentValue',
+            ],
+            'trace' => [
+                '/** @psalm-trace Foo::$typed */
+                $c = 1;',
+                [],
+                'UndefinedTrace',
+            ],
+        ];
+    }
+
+    /**
+     * @param array<string, string> $assertions
+     */
+    #[DataProvider('providerPropertiesOnlyAPluginKnows')]
+    public function testPropertiesOnlyAPluginKnows(string $code, array $assertions = [], ?string $issue = null): void
+    {
+        if ($issue !== null) {
+            $this->expectException(CodeException::class);
+            $this->expectExceptionMessage($issue);
+        }
+
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                </psalm>',
+            ),
+        );
+
+        // says nothing of the visibility
+        $plugin = new class implements PropertyExistenceProviderInterface, PropertyTypeProviderInterface {
+            /**
+             * @psalm-pure
+             */
+            #[Override]
+            public static function getClassLikeNames(): array
+            {
+                return ['Foo', 'Bar'];
+            }
+
+            /**
+             * @psalm-capabilities read-props
+             */
+            #[Override]
+            public static function doesPropertyExist(PropertyExistenceProviderEvent $event): ?bool
+            {
+                return match ($event->getPropertyName()) {
+                    'typed', 'untyped' => true,
+                    'sourced' => $event->getSource() !== null ? true : null,
+                    'readable' => $event->isReadMode() ? true : null,
+                    'located' => $event->getCodeLocation() !== null ? true : null,
+                    default => null,
+                };
+            }
+
+            /**
+             * @psalm-capabilities read-props
+             */
+            #[Override]
+            public static function getPropertyType(PropertyTypeProviderEvent $event): ?Union
+            {
+                return in_array($event->getPropertyName(), ['untyped', 'located'], true)
+                    ? null
+                    : new Union([new TString()]);
+            }
+        };
+
+        $codebase = $this->project_analyzer->getCodebase();
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($plugin::class);
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                class Foo {}
+
+                $a = new Foo();
+                $b = new Foo();
+
+                ' . $code,
+        );
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        foreach ($assertions as $var_id => $type) {
+            self::assertSame($type, $context->vars_in_scope[$var_id]->getId());
+        }
+    }
+
     public function testMethodProvidersCanReadTheTypesOfTheCall(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(

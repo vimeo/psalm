@@ -1179,9 +1179,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
 
         $codebase = $source->getCodebase();
 
-        $has_visibility_provider = $codebase->properties->property_visibility_provider->has($fq_class_name);
-
-        if ($has_visibility_provider) {
+        if ($codebase->properties->property_visibility_provider->has($fq_class_name)) {
             $property_visible = $codebase->properties->property_visibility_provider->isPropertyVisible(
                 $source,
                 $fq_class_name,
@@ -1201,29 +1199,23 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             true,
         );
         $appearing_property_class = $codebase->properties->getAppearingClassForProperty($property_id);
+        $storage = !$declaring_property_class
+            ? null
+            : $codebase->classlike_storage_provider->get($declaring_property_class)->properties[$property_name] ?? null;
 
-        // a property only the plugin knows, which didn't say whether it is visible
-        if ($has_visibility_provider
-            && ($declaring_property_class === null
-                || !isset($codebase->classlike_storage_provider->get($declaring_property_class)
-                    ->properties[$property_name]))
-        ) {
+        // a property only a plugin knows, which didn't say whether it is visible
+        if ($storage === null) {
             return true;
         }
 
-        if (!$declaring_property_class || !$appearing_property_class) {
-            throw new UnexpectedValueException(
-                'Appearing/Declaring classes are not defined for ' . $property_id,
-            );
+        if (!$appearing_property_class) {
+            throw new UnexpectedValueException('Appearing class is not defined for ' . $property_id);
         }
 
         // if the calling class is the same, we know the property exists, so it must be visible
         if ($appearing_property_class === $context->self) {
             return true;
         }
-
-        $storage = $codebase->classlike_storage_provider->get($declaring_property_class)->properties[$property_name]
-            ?? throw new UnexpectedValueException('$storage should not be null for ' . $property_id);
 
         // the set visibility is always at least as restrictive as the get visibility,
         // so checking it alone is enough for writes
