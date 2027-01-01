@@ -4701,6 +4701,28 @@ final class IncludeTest extends TestCase
         ];
     }
 
+    public function testVariableIsUnusedOnceTheReloadedIncluderNoLongerReadsIt(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->reportUnusedVariables();
+        $codebase->config->throw_exception = false;
+        $included = (string) getcwd() . DIRECTORY_SEPARATOR . 'inc.php';
+        $includer = (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php';
+        $this->addFile($included, '<?php $title = "a";');
+        $this->addFile($includer, '<?php require __DIR__ . "/inc.php"; echo $title;');
+        $this->analyzeFilesInOrder(['inc.php', 'main.php']);
+        $this->assertSame([], IssueBuffer::getIssuesDataForFile($included));
+
+        $this->addFile($includer, '<?php require __DIR__ . "/inc.php";');
+        $codebase->reloadFiles($this->project_analyzer, [$includer], true);
+
+        $this->analyzeFilesInOrder(['inc.php']);
+        $this->assertSame(['UnusedVariable'], array_map(
+            static fn(IssueData $issue): string => $issue->type,
+            IssueBuffer::getIssuesDataForFile($included),
+        ));
+    }
+
     public function testFileFoundInARelativeDirectoryOfTheIncludePathIsTheOneScanned(): void
     {
         $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . 'main.php', '<?php

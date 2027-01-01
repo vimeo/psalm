@@ -34,7 +34,7 @@ final class ReadVariablesVisitor extends PhpParser\NodeVisitorAbstract
      */
     public array $captured_variables = [];
 
-    /** Whether `include`, `eval()`, `get_defined_vars()`, `compact($name)` or `$$name` may read any variable */
+    /** Whether `eval()`, `get_defined_vars()`, `compact($name)` or `$$name` may read any variable */
     public bool $reads_every_variable = false;
 
     /** @var list<Expr\Include_> */
@@ -43,19 +43,16 @@ final class ReadVariablesVisitor extends PhpParser\NodeVisitorAbstract
     /**
      * @param array<int, true> $written_nodes by object id
      */
-    private function __construct(
-        private array $written_nodes,
-        private readonly bool $includes_read_every_variable,
-    ) {
+    private function __construct(private array $written_nodes)
+    {
     }
 
     /**
      * @param array<PhpParser\Node> $nodes the code of the function
-     * @param bool $includes_read_every_variable false if the caller looks at what the included files read
      */
-    public static function collect(array $nodes, bool $includes_read_every_variable = true): self
+    public static function collect(array $nodes): self
     {
-        $visitor = new self(self::getWrittenNodes($nodes), $includes_read_every_variable);
+        $visitor = new self(self::getWrittenNodes($nodes));
         $traverser = new PhpParser\NodeTraverser();
         $traverser->addVisitor($visitor);
         $traverser->traverse($nodes);
@@ -69,7 +66,17 @@ final class ReadVariablesVisitor extends PhpParser\NodeVisitorAbstract
      */
     public function mayReadAny(array $var_ids): bool
     {
-        return $this->reads_every_variable || array_intersect_key($this->read_variables, $var_ids) !== [];
+        return $this->mayReadEveryVariable() || array_intersect_key($this->read_variables, $var_ids) !== [];
+    }
+
+    /**
+     * Whether the code may read any variable, itself or in the files it includes
+     *
+     * @psalm-mutation-free
+     */
+    public function mayReadEveryVariable(): bool
+    {
+        return $this->reads_every_variable || $this->includes !== [];
     }
 
     /**
@@ -159,7 +166,6 @@ final class ReadVariablesVisitor extends PhpParser\NodeVisitorAbstract
             $this->addVariable($node);
         } elseif ($node instanceof Expr\Include_) {
             $this->includes[] = $node;
-            $this->reads_every_variable = $this->reads_every_variable || $this->includes_read_every_variable;
         } elseif ($node instanceof Expr\Eval_) {
             $this->reads_every_variable = true;
         } elseif ($node instanceof Expr\FuncCall && $node->name instanceof PhpParser\Node\Name

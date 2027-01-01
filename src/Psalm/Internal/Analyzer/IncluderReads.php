@@ -43,11 +43,19 @@ final class IncluderReads
     private static ?WeakMap $scopes = null;
 
     /**
+     * What `mayRead()` answered by variable, for each included file: it is analysed again in each file including it
+     *
+     * @var ?WeakMap<FileStorage, array<string, bool>>
+     */
+    private static ?WeakMap $answers = null;
+
+    /**
      * @psalm-capabilities write-globals
      */
     public static function clearCache(): void
     {
         self::$scopes = null;
+        self::$answers = null;
     }
 
     /**
@@ -57,9 +65,26 @@ final class IncluderReads
      */
     public static function mayRead(Codebase $codebase, string $included_file_path, string $var_id): bool
     {
+        if (self::$answers === null) {
+            /** @var WeakMap<FileStorage, array<string, bool>> */
+            self::$answers = new WeakMap();
+        }
+
+        $included_file_storage = $codebase->file_storage_provider->get($included_file_path);
+        $answers = self::$answers[$included_file_storage] ?? [];
+
+        if (!isset($answers[$var_id])) {
+            $answers[$var_id] = self::findRead($codebase, $included_file_storage, $var_id);
+            self::$answers[$included_file_storage] = $answers;
+        }
+
+        return $answers[$var_id];
+    }
+
+    private static function findRead(Codebase $codebase, FileStorage $included_file_storage, string $var_id): bool
+    {
         $file_storage_provider = $codebase->file_storage_provider;
-        $included_file_path_lc = strtolower($included_file_path);
-        $included_file_storage = $file_storage_provider->get($included_file_path);
+        $included_file_path_lc = strtolower($included_file_storage->file_path);
         $checked_files = [$included_file_path_lc => true];
         $is_included_without_once = false;
         $is_reached_again = false;
@@ -211,7 +236,7 @@ final class IncluderReads
         array $stmts,
         array $includes_in_loops,
     ): array {
-        $variables = ReadVariablesVisitor::collect($stmts, false);
+        $variables = ReadVariablesVisitor::collect($stmts);
         $reads = $variables->reads_every_variable ? true : $variables->read_variables;
         $includes = [];
         $without_once = [];
