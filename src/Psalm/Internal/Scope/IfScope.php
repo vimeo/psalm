@@ -227,13 +227,13 @@ final class IfScope
     public array $end_contexts = [];
 
     /**
-     * The asserted offsets of mixed arrays that branches kept (see IfAnalyzer::forgetWhatDependsOnReconciledVars()),
+     * The asserted offsets of mixed values that branches kept (see IfAnalyzer::forgetWhatDependsOnReconciledVars()),
      * with the types they kept by the object id of the branch's context: past the if, one a branch reaching the end
-     * kept is only known where every branch reaching the end still has it
+     * kept is only known where every branch reaching the end has it set
      *
      * @var array<string, array<int, Union>>
      */
-    public array $kept_offsets_of_mixed_arrays = [];
+    public array $kept_offsets_of_mixed = [];
 
     /**
      * The clauses with the negated clauses, simplified: the condition and the else of an if usually ask it of the

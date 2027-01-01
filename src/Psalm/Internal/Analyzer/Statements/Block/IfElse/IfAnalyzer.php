@@ -380,11 +380,11 @@ final class IfAnalyzer
     }
 
     /**
-     * Whether the var is an offset of an array that is only mixed: reading it again gives nothing more than mixed
+     * Whether the var is an offset of a mixed value: reading it again gives nothing more than mixed
      *
      * @psalm-external-mutation-free
      */
-    private static function isOffsetOfAMixedArray(Context $context, string $var_id): bool
+    private static function isOffsetOfMixed(Context $context, string $var_id): bool
     {
         $parts = Reconciler::breakUpPathIntoParts($var_id);
 
@@ -484,8 +484,8 @@ final class IfAnalyzer
      * @param array<string, Union> $types_before
      * @param array<string, bool> $cond_referenced_var_ids
      * @param array<string, mixed> $asserted_types the types the condition asserted, by variable id
-     * @param ?IfScope $if_scope where the branch keeps the asserted offsets of mixed arrays, which the end of the if
-     *        forgets unless every branch reaching it kept them
+     * @param IfScope $if_scope where the branch keeps the asserted offsets of mixed values, which the end of the if
+     *        forgets unless every branch reaching it has them set
      */
     public static function forgetWhatDependsOnReconciledVars(
         StatementsAnalyzer $statements_analyzer,
@@ -494,7 +494,7 @@ final class IfAnalyzer
         array $types_before,
         array $cond_referenced_var_ids,
         array $asserted_types,
-        ?IfScope $if_scope = null,
+        IfScope $if_scope,
     ): void {
         $codebase = $statements_analyzer->codebase;
 
@@ -522,10 +522,10 @@ final class IfAnalyzer
                     // to. Read again from a mixed array, an offset is only mixed: the branch keeps it
                     && (!isset($asserted_types[$var_id])
                         || str_contains($var_id, '[' . $changed_var_id . ']')
-                        || (!($if_scope !== null && self::isOffsetOfAMixedArray($branch_context, $var_id))
-                            && ($branch_context->vars_in_scope[$var_id]->isMixed()
+                        || (($branch_context->vars_in_scope[$var_id]->isMixed()
                                 || !isset($branch_context->vars_in_scope[$changed_var_id])
-                                || !$branch_context->vars_in_scope[$changed_var_id]->isArray())))
+                                || !$branch_context->vars_in_scope[$changed_var_id]->isArray())
+                            && !self::isOffsetOfMixed($branch_context, $var_id)))
                     && !Reconciler::narrowingKeepsDescendant(
                         $codebase,
                         $types_before[$changed_var_id] ?? null,
@@ -535,15 +535,14 @@ final class IfAnalyzer
                     )
                 ) {
                     Reconciler::updateDependentVarOfBranch($codebase, $branch_context, $var_id, $changed_var_id);
-                } elseif ($if_scope !== null
-                    && $var_id !== $changed_var_id
+                } elseif ($var_id !== $changed_var_id
                     && isset($asserted_types[$var_id], $branch_context->vars_in_scope[$var_id])
                     // an offset asserted not to be set is null
                     && !$branch_context->vars_in_scope[$var_id]->isNullable()
                     && str_contains($var_id, $changed_var_id)
-                    && self::isOffsetOfAMixedArray($branch_context, $var_id)
+                    && self::isOffsetOfMixed($branch_context, $var_id)
                 ) {
-                    $if_scope->kept_offsets_of_mixed_arrays[$var_id][spl_object_id($branch_context)]
+                    $if_scope->kept_offsets_of_mixed[$var_id][spl_object_id($branch_context)]
                         = $branch_context->vars_in_scope[$var_id];
                 }
             }

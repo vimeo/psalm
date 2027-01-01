@@ -4211,6 +4211,38 @@ final class IssetTest extends TestCase
                         return (string) $d[$a][$b][$c];
                     }',
             ],
+            'nestedOffsetWithVariableKeysAssignedWhereItIsNotSetIsReadAfterTheIf' => [
+                'code' => '<?php
+                    /** @param array<array-key, mixed> $a */
+                    function takesArray(array $a): void { echo count($a); }
+
+                    function foo(array $d, string $a, string $b): void {
+                        if (!isset($d[$a][$b]) || !is_array($d[$a][$b])) {
+                            $d[$a][$b] = [];
+                        }
+
+                        takesArray($d[$a][$b]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAssignment'],
+            ],
+            'nestedOffsetWithVariableKeysAssignedInBothBranchesIsReadAfterTheIf' => [
+                'code' => '<?php
+                    /** @param array<array-key, mixed> $a */
+                    function takesArray(array $a): void { echo count($a); }
+
+                    function foo(array $d, string $a, string $b): void {
+                        if (!isset($d[$a][$b]) || !is_array($d[$a][$b])) {
+                            $d[$a][$b] = [];
+                        } else {
+                            $d[$a][$b] = [1];
+                        }
+
+                        takesArray($d[$a][$b]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAssignment'],
+            ],
             'nestedOffsetWithVariableKeysCheckedByIssetIsReadAfterAnIfInTheElse' => [
                 'code' => '<?php
                     function foo(array $d, string $a, string $b, string $c, bool $z): string {
