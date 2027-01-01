@@ -315,6 +315,7 @@ final class ArrayAssignmentAnalyzer
         );
 
         $key_values = self::getDimKeyValues($statements_analyzer, $current_dim);
+        $root_type = self::withoutNullThatCannotBeWritten($statements_analyzer, $root_type, $current_dim);
 
         if ($key_values !== []) {
             $new_child_type = self::updateTypeWithKeyValues(
@@ -341,9 +342,7 @@ final class ArrayAssignmentAnalyzer
             );
         }
 
-        $new_child_type = $new_child_type->getBuilder();
-        $new_child_type->removeType('null');
-        $new_child_type = $new_child_type->freeze();
+        $new_child_type = self::withoutNull($new_child_type);
 
         if ($keeps_types || self::isUnderAKeyThatCannotBe($statements_analyzer, $context, $child_stmts)) {
             $root_type = self::restoreKeptTypes($context, $types_before_write, $new_child_type);
@@ -2838,6 +2837,35 @@ final class ArrayAssignmentAnalyzer
     }
 
     /**
+     * The type the write leaves to a variable or an item: PHP throws for an object key written to null
+     */
+    private static function withoutNullThatCannotBeWritten(
+        StatementsAnalyzer $statements_analyzer,
+        Union $type,
+        ?PhpParser\Node\Expr $dim,
+    ): Union {
+        $key_type = $dim !== null && $type->isNullable() ? $statements_analyzer->node_data->getType($dim) : null;
+
+        return $key_type !== null
+            && ArrayFetchAnalyzer::replaceTemplatesWithBounds($key_type)->isObjectType()
+            && array_any(
+                $type->getAtomicTypes(),
+                static fn(Atomic $atomic): bool => self::takesOffsetWrites($statements_analyzer->codebase, $atomic),
+            )
+                ? self::withoutNull($type)
+                : $type;
+    }
+
+    /** @psalm-pure */
+    private static function withoutNull(Union $type): Union
+    {
+        $type = $type->getBuilder();
+        $type->removeType('null');
+
+        return $type->freeze();
+    }
+
+    /**
      * Whether the offset write check accepts a write into the object
      */
     private static function takesOffsetWrites(Codebase $codebase, Atomic $atomic): bool
@@ -3649,6 +3677,12 @@ final class ArrayAssignmentAnalyzer
             if (!$child_stmt_type) {
                 throw new InvalidArgumentException('Should never get here');
             }
+
+            $child_stmt_type = self::withoutNullThatCannotBeWritten(
+                $statements_analyzer,
+                $child_stmt_type,
+                $current_dim,
+            );
 
             $is_nested = $previous_child_stmt !== null;
             $holds_nested_write = $is_nested && !($level === 1 && $is_string_offset_write);
