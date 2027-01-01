@@ -3081,6 +3081,27 @@ final class AssignmentInConditionalTest extends TestCase
                     }',
                 'error_message' => 'PossiblyNullArgument',
             ],
+            'variableCheckedByANegatedOrThatSkipsItIsNotNarrowedAfterIf' => [
+                'code' => '<?php
+                    function f(?string $a, bool $b, bool $c): void {
+                        if (!(($a !== null && rand(0, 1)) || $b) || $c) {
+                            echo 1;
+                        }
+                        echo strlen($a);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'variableCheckedByANegatedOrThatSkipsItIsNotNarrowedInElse' => [
+                'code' => '<?php
+                    function f(?string $a, bool $b, bool $c): void {
+                        if (!(($a !== null && rand(0, 1)) || $b) || $c) {
+                            echo 1;
+                        } else {
+                            echo strlen($a);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
             'variableCheckedByASkippedOrThatExitsOtherwiseIsNotNarrowedInIf' => [
                 'code' => '<?php
                     function f(?string $a, bool $b, bool $c): void {

@@ -153,7 +153,8 @@ final class IfConditionalAnalyzer
 
         // `$a || $b`, and `$a` in `$a && $b`, are analysed once, for the body of the if and for the code after it
         $analyzes_first_operand_once = !$if_context_follows_cond
-            && AndAnalyzer::getFirstOperand($cond) === $externally_applied_if_cond_expr;
+            && AndAnalyzer::getFirstOperand($cond) === $externally_applied_if_cond_expr
+            && !self::startsWithNegatedOrComparedCondition($externally_applied_if_cond_expr);
 
         if ($analyzes_first_operand_once) {
             $outer_context->calculateClauseNegations();
@@ -1004,6 +1005,7 @@ final class IfConditionalAnalyzer
     }
 
     /**
+     * @psalm-assert-if-true PhpParser\Node\Expr\BinaryOp $expr
      * @psalm-pure
      */
     private static function isAndOrOr(PhpParser\Node\Expr $expr): bool
@@ -1012,6 +1014,21 @@ final class IfConditionalAnalyzer
             || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
             || $expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
             || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr;
+    }
+
+    /**
+     * Whether the first operand applies a `!` or a comparison to an `&&` or an `||`. Analysed for the body, the `&&` of
+     * `!(($a && $b) || $c) || $d` would give the code after the condition what only holds where it is true.
+     *
+     * @psalm-mutation-free
+     */
+    private static function startsWithNegatedOrComparedCondition(PhpParser\Node\Expr $expr): bool
+    {
+        while (self::isAndOrOr($expr)) {
+            $expr = $expr->left;
+        }
+
+        return self::nestsConditionsDeeperThan($expr, 0);
     }
 
     /**

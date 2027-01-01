@@ -366,13 +366,10 @@ final class OrAnalyzer
         $context->cond_referenced_var_ids = [...$context->cond_referenced_var_ids, ...$right_referenced_var_ids];
         $context->assigned_var_ids = [...$context->assigned_var_ids, ...$right_assigned_var_ids];
 
-        // in `($a || exit()) || $b`, the body of the enclosing condition gets what the nested one leaves too
-        $body_context = $context->if_body_context;
-
-        while ($body_context !== null) {
+        if ($context->if_body_context) {
             self::mergeIntoIfBody(
                 $statements_analyzer,
-                $body_context,
+                $context->if_body_context,
                 $context,
                 $left_context,
                 $right_context,
@@ -383,8 +380,6 @@ final class OrAnalyzer
                 $pre_left_remove_vars,
                 $pre_right_remove_vars,
             );
-
-            $body_context = $body_context->if_body_context;
         }
 
         $context->vars_possibly_in_scope = [
@@ -578,6 +573,23 @@ final class OrAnalyzer
         ];
 
         $if_body_context->updateChecks($context);
+
+        if ($if_body_context->if_body_context !== null) {
+            // in `($a || exit()) || $b`, the body of the enclosing condition gets what the nested one leaves too
+            self::mergeIntoIfBody(
+                $statements_analyzer,
+                $if_body_context->if_body_context,
+                $context,
+                $left_context,
+                $right_context,
+                $lasting_left_clauses,
+                $right_clauses,
+                $left_assigned_var_ids,
+                $right_assigned_var_ids,
+                $pre_left_remove_vars,
+                $pre_right_remove_vars,
+            );
+        }
     }
 
     /**
