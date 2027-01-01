@@ -154,7 +154,10 @@ final class IssueSuppressionTest extends TestCase
         $this->analyzeFile((string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php', new Context());
     }
 
-    /** @return iterable<string, array{string, string}> */
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
     public static function providerGuardedMagicProperties(): iterable
     {
         yield 'readWithDefault' => ['echo $user->other ?? "";', 'UndefinedMagicPropertyFetch'];
