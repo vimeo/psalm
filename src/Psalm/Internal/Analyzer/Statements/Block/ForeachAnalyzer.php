@@ -660,7 +660,6 @@ final class ForeachAnalyzer
             $foreach_context->vars_in_scope[$value_var_id] = GlobalStateAnalyzer::propagateToItem(
                 $foreach_context->vars_in_scope[$value_var_id],
                 $statements_analyzer->node_data->getType($stmt->expr),
-                $statements_analyzer->getCodebase(),
                 true,
             );
         }
@@ -2076,14 +2075,12 @@ final class ForeachAnalyzer
             ? GlobalStateAnalyzer::propagateToItem(
                 TypeVariableResolver::resolveTopLevel($key_type, $codebase),
                 $iterator_type,
-                $codebase,
             )
             : null;
         $value_type = $value_type
             ? GlobalStateAnalyzer::propagateToItem(
                 TypeVariableResolver::resolveTopLevel($value_type, $codebase),
                 $iterator_type,
-                $codebase,
             )
             : null;
 

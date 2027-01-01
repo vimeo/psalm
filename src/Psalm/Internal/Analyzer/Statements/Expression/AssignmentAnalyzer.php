@@ -3905,11 +3905,7 @@ final class AssignmentAnalyzer
         $suppress_mixed_assignment = ($item_type === null || !$reports_mixed)
             && !isset($statements_analyzer->getSuppressedIssues()['MixedAssignment']);
 
-        $item_type = GlobalStateAnalyzer::propagateToItem(
-            $item_type ?? Type::getMixed(),
-            $array_type,
-            $statements_analyzer->getCodebase(),
-        );
+        $item_type = GlobalStateAnalyzer::propagateToItem($item_type ?? Type::getMixed(), $array_type);
 
         if ($adds_null) {
             $item_type = $item_type->getBuilder()->addType(new TNull)->freeze();

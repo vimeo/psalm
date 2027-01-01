@@ -5610,6 +5610,44 @@ final class ArrayAssignmentTest extends TestCase
                         return $a;
                     }',
             ],
+            'nestedWriteUnderAKeyOnlySomeDisjointShapesHaveCreatesTheItemInTheOthers' => [
+                'code' => '<?php
+                    /** @param array{t: 1, x: string}|array{t: 2} $a */
+                    function f(array $a): string {
+                        $a["x"][0] = "z";
+                        /** @psalm-check-type-exact $a = array{t: 1|2, x: list{"z"}|non-empty-string} */;
+                        if (is_array($a["x"])) {
+                            return "array";
+                        }
+                        return $a["x"];
+                    }
+
+                    /** @param array{t: 1, x: array{y: string}}|array{t: 2} $a */
+                    function deeper(array $a): void {
+                        $a["x"]["y"][0] = "z";
+                        /** @psalm-check-type-exact $a = array{t: 1|2, x: array{y: list{"z"}|non-empty-string}} */;
+                    }
+
+                    /** @param list{array{x: string}}|list{array{y: int}} $a */
+                    function inAList(array $a): void {
+                        $a[0]["x"][0] = "z";
+                        /** @psalm-check-type-exact $a = list{array{x: list{"z"}|non-empty-string, y?: int}} */;
+                    }',
+            ],
+            'nestedWriteUnderAKeyEachDisjointShapeHasWritesTheItems' => [
+                'code' => '<?php
+                    /** @param array{t: 1, x: array{k: int}}|array{t: 2, x: array{k: string}} $a */
+                    function f(array $a): void {
+                        $a["x"]["k"] = 5;
+                        /** @psalm-check-type-exact $a = array{t: 1|2, x: array{k: 5}} */;
+                    }
+
+                    /** @param array{t: 1, x: list<string>}|array{t: 2} $a */
+                    function push(array $a): void {
+                        $a["x"][] = "z";
+                        /** @psalm-check-type-exact $a = array{t: 1|2, x: non-empty-list<string>} */;
+                    }',
+            ],
             'loopWritingEachLiteralKeyOfDisjointShapesWritesAllOfThem' => [
                 'code' => '<?php
                     $a = rand(0, 1) ? ["t" => 1] : ["t" => "x", "c" => null];
@@ -7138,6 +7176,78 @@ final class ArrayAssignmentTest extends TestCase
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'characterWrittenIntoAStringItemAtAnUnknownOffset' => [
+                'code' => '<?php
+                    /** @var int $i */
+                    $i = 0;
+                    /** @var array{x: string} $row */
+                    $row = ["x" => ""];
+                    $row["x"][$i] = "z";
+
+                    /** @var array{row: array{x: lowercase-string}} $nested */
+                    $nested = ["row" => ["x" => ""]];
+                    $nested["row"]["x"][$i] = "z";
+
+                    /** @var array{t: 1, x: string}|array{t: 2} $shapes */
+                    $shapes = ["t" => 2];
+                    $shapes["x"][$i] = "z";
+
+                    /** @var array{x: string} $known */
+                    $known = ["x" => ""];
+                    $k = "x";
+                    $known[$k][$i] = "z";
+
+                    /** @var array{x: string, y: string} $pair */
+                    $pair = ["x" => "", "y" => ""];
+                    /** @var "x"|"y" $either */
+                    $either = "x";
+                    $pair[$either][$i] = "z";
+
+                    /** @var array{x?: string} $optional */
+                    $optional = [];
+                    $optional["x"][$i] = "z";
+
+                    /** @var list<string> $list */
+                    $list = [];
+                    $list[0][$i] = "z";
+
+                    /** @var non-empty-list<string> $first */
+                    $first = [""];
+                    $first[0][$i] = "z";
+
+                    /** @var list<array{x: string}> $rows */
+                    $rows = [];
+                    $rows[0]["x"][$i] = "z";
+
+                    /** @var array{x: int|string} $union */
+                    $union = ["x" => ""];
+                    /** @psalm-suppress PossiblyInvalidArrayAssignment */
+                    $union["x"][$i] = "z";
+
+                    /** @var array{x: string|null} $nullable */
+                    $nullable = ["x" => null];
+                    $nullable["x"][$i] = "z";
+
+                    /** @var array<string, string> $map */
+                    $map = [];
+                    /** @var string $key */
+                    $key = "x";
+                    $map[$key][$i] = "z";',
+                'assertions' => [
+                    '$row===' => 'array{x: non-empty-string}',
+                    '$nested===' => 'array{row: array{x: non-empty-lowercase-string}}',
+                    '$shapes===' => 'array{t: 1|2, x: non-empty-array<int, \'z\'>|string}',
+                    '$known===' => 'array{x: non-empty-string}',
+                    '$pair===' => 'array{x: string, y: string}',
+                    '$optional===' => 'array{x: non-empty-array<int, \'z\'>|string}',
+                    '$list===' => 'list{non-empty-array<int, \'z\'>|string, ...<string>}',
+                    '$first===' => 'list{non-empty-string, ...<string>}',
+                    '$rows===' => 'list{array{x: non-empty-array<int, \'z\'>|string}, ...<array{x: string}>}',
+                    '$union===' => 'array{x: int|string}',
+                    '$nullable===' => 'array{x: non-empty-array<int, \'z\'>|string}',
+                    '$map===' => 'non-empty-array<string, non-empty-array<int, \'z\'>|string>',
+                ],
             ],
             'characterWrittenIntoAStringKeepsTheLiteralAndLowercaseFlavoursItKeeps' => [
                 'code' => '<?php

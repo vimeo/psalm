@@ -6153,6 +6153,69 @@ final class CapabilitiesTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'intReadFromGlobalStateIsPassedByValueToAFunctionWritingProperties' => [
+                'code' => '<?php
+                    final class Box {
+                        public static int $count = 0;
+                    }
+
+                    /** @psalm-capabilities write-props */
+                    function takesInt(int $i): int {
+                        return $i;
+                    }
+
+                    /** @psalm-capabilities read-props|write-props|read-globals */
+                    function f(): int {
+                        return takesInt(Box::$count);
+                    }',
+            ],
+            'valuesWithoutObjectsReadFromGlobalStateArePassedByValueToCalleesWritingProperties' => [
+                'code' => '<?php
+                    final class Box {
+                        public static int $count = 0;
+                        public static ?string $name = null;
+                        /** @var list<int> */
+                        public static array $counts = [];
+
+                        public int $n = 0;
+
+                        /** @psalm-capabilities write-this-props|write-props */
+                        public function __construct(Box $other, int $n) {
+                            $other->n = $n;
+                        }
+
+                        /** @psalm-capabilities write-props */
+                        public function copyTo(Box $other, ?string $name): void {
+                            $other->n = (int) $name;
+                        }
+
+                        /** @psalm-capabilities write-props */
+                        public static function set(Box $box, int ...$counts): void {
+                            $box->n = count($counts);
+                        }
+                    }
+
+                    /** @psalm-capabilities write-props */
+                    function setFirst(Box $box, array $counts): void {
+                        $box->n = (int) ($counts[0] ?? 0);
+                    }
+
+                    /**
+                     * @psalm-capabilities read-props|write-props|read-globals
+                     * @param object&callable[write-props](int): void $c
+                     */
+                    function f(Box $box, object $c): Box {
+                        setFirst($box, Box::$counts);
+                        $box->copyTo(other: $box, name: Box::$name);
+                        Box::set($box, ...Box::$counts);
+                        $c(Box::$count);
+
+                        return new Box($box, Box::$count);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'theCloneOfAnObjectReachedFromGlobalStateIsFresh' => [
                 'code' => '<?php
                     final class Inner {
@@ -10403,6 +10466,158 @@ final class CapabilitiesTest extends TestCase
                         if ($b !== null) {
                             $c($b);
                         }
+                    }',
+                'error_message' => 'passing a value reached from global state to method callable-object::__invoke, which may mutate it, requires write-globals',
+            ],
+            'arrayOfObjectsReadFromGlobalStateCannotBePassedToAFunctionWritingProperties' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $n = 0;
+                        /** @var list<Box> */
+                        public static array $boxes = [];
+                    }
+
+                    /**
+                     * @psalm-capabilities write-props
+                     * @param list<Box> $boxes
+                     */
+                    function resetAll(array $boxes): void {
+                        foreach ($boxes as $box) {
+                            $box->n = 0;
+                        }
+                    }
+
+                    /**
+                     * @psalm-capabilities read-props|write-props|read-globals
+                     */
+                    function f(): void {
+                        resetAll(Box::$boxes);
+                    }',
+                'error_message' => 'passing a value reached from global state to function resetall, which may mutate it, requires write-globals',
+            ],
+            'callablesReadFromGlobalStateCannotBePassedToAFunctionWritingProperties' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $n = 0;
+                        /** @var list<callable> */
+                        public static array $callables = [];
+
+                        public function __invoke(): void {}
+                    }
+
+                    /**
+                     * @psalm-capabilities write-props
+                     * @param list<callable> $callables
+                     */
+                    function resetAll(array $callables): void {
+                        foreach ($callables as $callable) {
+                            if ($callable instanceof Box) {
+                                $callable->n = 0;
+                            }
+                        }
+                    }
+
+                    /**
+                     * @psalm-capabilities read-props|write-props|read-globals
+                     */
+                    function f(): void {
+                        resetAll(Box::$callables);
+                    }',
+                'error_message' => 'passing a value reached from global state to function resetall, which may mutate it, requires write-globals',
+            ],
+            'objectsOfAGenericClassReadFromGlobalStateCannotBePassedToAFunctionWritingProperties' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $n = 0;
+                        /** @var array<class-string, object> */
+                        public static array $objects = [];
+                    }
+
+                    /** @template T of object */
+                    final class Group {
+                        /** @psalm-pure */
+                        public function __construct() {}
+
+                        /**
+                         * @psalm-capabilities read-globals
+                         * @param class-string<T> $class
+                         * @return list<T>
+                         */
+                        public function get(string $class): array {
+                            $object = Box::$objects[$class] ?? null;
+                            return $object instanceof $class ? [$object] : [];
+                        }
+                    }
+
+                    /**
+                     * @psalm-capabilities write-props
+                     * @param list<Box> $boxes
+                     */
+                    function resetAll(array $boxes): void {
+                        foreach ($boxes as $box) {
+                            $box->n = 0;
+                        }
+                    }
+
+                    /** @psalm-capabilities read-props|write-props|read-globals */
+                    function f(): void {
+                        $group = new Group();
+                        resetAll($group->get(Box::class));
+                    }',
+                'error_message' => 'passing a value reached from global state to function resetall, which may mutate it, requires write-globals',
+            ],
+            'intReadFromGlobalStateCannotBePassedByReferenceToAFunctionWritingProperties' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $n = 0;
+                        public static int $count = 0;
+                    }
+
+                    /** @psalm-capabilities write-props */
+                    function setTo(Box $box, int &$count): void {
+                        $box->n = $count;
+                    }
+
+                    /**
+                     * @psalm-capabilities read-props|write-props|read-globals
+                     */
+                    function f(): void {
+                        setTo(new Box(), Box::$count);
+                    }',
+                'error_message' => 'passing a value reached from global state to function setto, which may mutate it, requires write-globals',
+            ],
+            'intsReadFromGlobalStateCannotBeUnpackedIntoReferencesOfAFunctionWritingProperties' => [
+                'code' => '<?php
+                    final class Box {
+                        /** @var list<int> */
+                        public static array $counts = [];
+                    }
+
+                    /** @psalm-capabilities write-props */
+                    function sum(int $first = 0, int &...$others): int {
+                        return $first + array_sum($others);
+                    }
+
+                    /**
+                     * @psalm-capabilities read-props|write-props|read-globals
+                     */
+                    function f(): int {
+                        return sum(...Box::$counts);
+                    }',
+                'error_message' => 'passing a value reached from global state to function sum, which may mutate it, requires write-globals',
+            ],
+            'intReadFromGlobalStateCannotBePassedToACallableWritingPropertiesWithUnknownParameters' => [
+                'code' => '<?php
+                    final class Box {
+                        public static int $count = 0;
+                    }
+
+                    /**
+                     * @psalm-capabilities read-props|write-props|read-globals
+                     * @param object&callable[write-props] $c
+                     */
+                    function f(object $c): void {
+                        $c(Box::$count);
                     }',
                 'error_message' => 'passing a value reached from global state to method callable-object::__invoke, which may mutate it, requires write-globals',
             ],
@@ -16239,6 +16454,7 @@ final class CapabilitiesTest extends TestCase
         $this->addFile($file_path, '<?php
             final class Box {
                 public int $n = 0;
+                public Suit $suit = Suit::Hearts;
                 public static ?Box $shared = null;
             }
             final class Bumper {
@@ -16342,6 +16558,14 @@ final class CapabilitiesTest extends TestCase
             function iterateFresh(): void { foreach (fresh() as $box) { $box->n = 1; } }
             /** @psalm-capabilities read-props|write-props|read-globals */
             function iterateIds(Counter $c): void { foreach (Registry::$ids as $id) { $c->add($id); } }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function readSuit(Counter $c): void { $c->addSuit(Registry::$suits[0]); }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function readPropertyOfItem(Counter $c): void { foreach (Registry::$list as $box) { $c->add($box->n); } }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function readPropertyOfDestructured(Counter $c): void { [$box] = Registry::$list; $c->add($box->n); }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function readSuitOfItem(Counter $c): void { foreach (Registry::$list as $box) { $c->addSuit($box->suit); } }
             /** @psalm-capabilities read-props|write-props|read-globals */
             function iterateSuits(Counter $c): void { foreach (Registry::$suits as $suit) { $c->addSuit($suit); } }
             /** @psalm-capabilities read-globals|write-refs */
