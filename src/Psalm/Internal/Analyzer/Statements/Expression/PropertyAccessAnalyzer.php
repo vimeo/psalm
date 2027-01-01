@@ -563,6 +563,10 @@ final class PropertyAccessAnalyzer
         bool $through_magic_method = false,
         bool $is_static_property = false,
     ): void {
+        if (!$is_static_property && self::allowsUndeclaredProperty($statements_analyzer->codebase, $property_id)) {
+            return;
+        }
+
         $kind = $is_static_property ? 'Static' : ($through_magic_method && !$on_this ? 'Magic instance' : 'Instance');
         $message = $kind . ' property ' . $property_id . ' is not defined';
 
@@ -591,6 +595,28 @@ final class PropertyAccessAnalyzer
         if ($on_this && !$through_magic_method && !$is_static_property) {
             self::declareUndefinedProperty($statements_analyzer, $issue::getIssueType(), $property_id);
         }
+    }
+
+    /**
+     * Whether `#[AllowDynamicProperties]` lets the objects of the class have the property, which the class doesn't
+     * declare. `@psalm-seal-properties` or a `@property` tag still limits them to the properties of the docblock.
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function allowsUndeclaredProperty(Codebase $codebase, string $property_id): bool
+    {
+        $parts = explode('::$', $property_id, 2);
+
+        if (count($parts) !== 2 || !$codebase->classlike_storage_provider->has($parts[0])) {
+            return false;
+        }
+
+        $class_storage = $codebase->classlike_storage_provider->get($parts[0]);
+
+        // a static property reached through an object is declared
+        return $class_storage->sealed_properties !== true
+            && !isset($class_storage->declaring_property_ids[$parts[1]])
+            && $class_storage->hasAttributeIncludingParents('AllowDynamicProperties', $codebase);
     }
 
     /**

@@ -9,3 +9,12 @@ class A {}
 $a = new A();
 echo $a->foo;
 ```
+
+A class with `#[AllowDynamicProperties]` takes any property, unless `@psalm-seal-properties` or a `@property` tag lists them:
+
+```php
+#[AllowDynamicProperties]
+class A {}
+$a = new A();
+echo $a->foo; // no issue
+```
