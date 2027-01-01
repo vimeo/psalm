@@ -382,6 +382,20 @@ final class ScanFromCacheTest extends TestCase
         }
     }
 
+    public function testIncludedFileCreatedSinceTheIncludeWasScanned(): void
+    {
+        [$config, $file_provider, $providers] = $this->createProviders();
+
+        $file_provider->registerFile($this->srcPath('main.php'), '<?php require __DIR__ . "/lib.php"; greet();');
+        self::assertSame(
+            ['main.php:MissingFile', 'main.php:UndefinedFunction'],
+            $this->analyze($config, $providers),
+        );
+
+        $file_provider->registerFile($this->srcPath('lib.php'), '<?php function greet(): void {}');
+        self::assertSame([], $this->analyze($config, $providers));
+    }
+
     public function testClassDeclaredByAnotherFileSinceTheStorageWasCached(): void
     {
         [$config, $file_provider, $providers] = $this->createProviders();
