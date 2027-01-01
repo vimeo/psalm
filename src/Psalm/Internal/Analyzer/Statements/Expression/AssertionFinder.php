@@ -7322,8 +7322,7 @@ final class AssertionFinder
                 }
 
                 if (!$has_magic_getter
-                    && !$codebase->config->use_phpdoc_property_without_magic_or_parent
-                    && !$class_definition->hasAttributeIncludingParents('AllowDynamicProperties', $codebase)
+                    && !PropertyAccessAnalyzer::hasPseudoPropertiesWithoutMagicMethod($codebase, $class_definition)
                 ) {
                     return "{$class_definition->name} has no __get(), and the @property is only readable"
                         . " with #[AllowDynamicProperties] or usePhpDocPropertiesWithoutMagicCall";

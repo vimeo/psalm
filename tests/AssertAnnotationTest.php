@@ -7550,6 +7550,23 @@ final class AssertAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.2',
             ],
+            'assertionOnPhpDocPropertyOfArrayObject' => [
+                'code' => '<?php
+                    /**
+                     * @property ?string $maybe
+                     * @extends ArrayObject<string, string|null>
+                     */
+                    class Bag extends ArrayObject {}
+
+                    /** @psalm-assert-if-true !null $a->maybe */
+                    function hasValue(Bag $a): bool { return $a->maybe !== null; }
+
+                    function readValue(Bag $a): string {
+                        return hasValue($a) ? $a->maybe : "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ImmutableDependency'],
+            ],
             'assertionOnMagicPropertyWithInheritedMutationFreeGet' => [
                 'code' => '<?php
                     class ParentBag {
