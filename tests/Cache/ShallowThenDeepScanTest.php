@@ -30,6 +30,7 @@ use function basename;
 use function file_get_contents;
 use function file_put_contents;
 use function gc_collect_cycles;
+use function hash;
 use function microtime;
 use function mkdir;
 use function realpath;
@@ -252,9 +253,11 @@ final class ShallowThenDeepScanTest extends TestCase
     public function testShallowScanOfADeepStorageLeavesOutTheBodies(string $method, string $declaration, string $usage): void
     {
         $directory = (string) realpath(sys_get_temp_dir()) . DIRECTORY_SEPARATOR . uniqid('psalm-deep-then-shallow-', true);
+        // the autoloader runs in the process of the tests: one function for each case
+        $function = 'psalm_test_app_' . hash('xxh32', $method);
         $files = [
             'autoloader.php' => '<?php require_once __DIR__ . "/functions.php";',
-            'functions.php' => '<?php function psalm_test_app(): PsalmTestApp { return new PsalmTestApp(); }',
+            'functions.php' => '<?php function ' . $function . '(): PsalmTestApp { return new PsalmTestApp(); }',
             'src/App.php' => '<?php final class PsalmTestApp { ' . $method . ' }',
             'src/declaration.php' => $declaration,
             'src/usage.php' => $usage,
@@ -314,7 +317,7 @@ final class ShallowThenDeepScanTest extends TestCase
     }
 
     /**
-     * @param array<class-string, string> $class_map
+     * @param array<string, string> $class_map
      * @return array{Config, Providers}
      */
     private function createProject(
