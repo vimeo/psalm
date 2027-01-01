@@ -410,7 +410,7 @@ final class ExpressionAnalyzer
      *
      * @psalm-mutation-free
      */
-    private static function passesIfBodyContext(PhpParser\Node\Expr $stmt, bool $inside_negation): bool
+    public static function passesIfBodyContext(PhpParser\Node\Expr $stmt, bool $inside_negation): bool
     {
         if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
             || $stmt instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd

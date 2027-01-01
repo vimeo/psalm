@@ -2145,6 +2145,22 @@ final class UnusedVariableTest extends TestCase
                         return $n;
                     }',
             ],
+            'prefixIncrementInTheFirstOperandOfAndIsUsedThroughItsResult' => [
+                'code' => '<?php
+                    function f(int $a): void {
+                        if (++$a && rand(0, 1) === 1) {
+                            echo "a";
+                        }
+                    }',
+            ],
+            'prefixDecrementInALaterOperandOfAndIsUsedThroughItsResult' => [
+                'code' => '<?php
+                    function f(int $a): void {
+                        if (rand(0, 1) === 1 && --$a) {
+                            echo "a";
+                        }
+                    }',
+            ],
             'prefixIncrementOfAStringIsUsedThroughItsResult' => [
                 'code' => '<?php
                     /** @param numeric-string $s */
