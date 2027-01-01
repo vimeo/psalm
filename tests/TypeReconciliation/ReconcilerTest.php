@@ -61,13 +61,14 @@ class ReconcilerTest extends TestCase
             class B {}
             interface SomeInterface {}
         ');
+        $this->project_analyzer->getCodebase()->queueClassLikeForScanning('Countable');
         $this->project_analyzer->getCodebase()->scanFiles();
     }
 
     /**
-     * @dataProvider providerTestReconcilation
+     * @dataProvider providerTestReconciliation
      */
-    public function testReconcilation(string $expected_type, Assertion $assertion, string $original_type): void
+    public function testReconciliation(string $expected_type, Assertion $assertion, string $original_type): void
     {
         $reconciled = AssertionReconciler::reconcile(
             $assertion,
@@ -103,7 +104,7 @@ class ReconcilerTest extends TestCase
     /**
      * @return array<string,array{string,Assertion,string}>
      */
-    public function providerTestReconcilation(): array
+    public function providerTestReconciliation(): array
     {
         return [
             'notNullWithObject' => ['SomeClass', new IsNotType(new TNull()), 'SomeClass'],

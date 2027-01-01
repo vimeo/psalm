@@ -587,6 +587,22 @@ class PropertyTypeTest extends TestCase
                     'MixedAssignment',
                 ],
             ],
+            'promotedPropertyNoExtendedConstructor' => [
+                'code' => '<?php
+                    class A
+                    {
+                        public function __construct(
+                            public string $name,
+                        ) {}
+                    }
+
+                    class B extends A
+                    {
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'propertyWithoutTypeSuppressingIssueAndAssertingNull' => [
                 'code' => '<?php
                     class A {
@@ -718,7 +734,7 @@ class PropertyTypeTest extends TestCase
                     $a = new DOMElement("foo");
                     $owner = $a->ownerDocument;',
                 'assertions' => [
-                    '$owner' => 'DOMDocument|null',
+                    '$owner' => 'DOMDocument',
                 ],
             ],
             'propertyMapHydration' => [
@@ -1166,7 +1182,7 @@ class PropertyTypeTest extends TestCase
                          * Constructs a finally node.
                          *
                          * @param list<Node\Stmt> $stmts      Statements
-                         * @param array  $attributes Additional attributes
+                         * @param array<string, mixed>  $attributes Additional attributes
                          */
                         public function __construct(array $stmts = array(), array $attributes = array()) {
                             parent::__construct($attributes);
@@ -1333,7 +1349,7 @@ class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
-            'allowMixedAssignmetWhenDesired' => [
+            'allowMixedAssignmentWhenDesired' => [
                 'code' => '<?php
                     class A {
                         /**
@@ -1739,7 +1755,7 @@ class PropertyTypeTest extends TestCase
                     class B extends A {}
                     class C extends B {}',
             ],
-            'unitializedPropertySuppressPropertyNotSetInConstructor' => [
+            'uninitializedPropertySuppressPropertyNotSetInConstructor' => [
                 'code' => '<?php
                     class A {
                         /** @var string */
@@ -1757,7 +1773,7 @@ class PropertyTypeTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['PropertyNotSetInConstructor'],
             ],
-            'unitializedPropertySuppressPropertyNotSetInAbstractConstructor' => [
+            'uninitializedPropertySuppressPropertyNotSetInAbstractConstructor' => [
                 'code' => '<?php
                     abstract class A {
                           /** @readonly */
@@ -2399,7 +2415,7 @@ class PropertyTypeTest extends TestCase
 
                     echo (new A)->foo;',
             ],
-            'promotedPublicPropertyWitoutDefault' => [
+            'promotedPublicPropertyWithoutDefault' => [
                 'code' => '<?php
                     class A {
                         public function __construct(public int $foo) {}
@@ -3468,7 +3484,7 @@ class PropertyTypeTest extends TestCase
                     Y::$b = 5;',
                 'error_message' => 'InvalidPropertyAssignmentValue',
             ],
-            'unitializedProperty' => [
+            'uninitializedProperty' => [
                 'code' => '<?php
                     class A {
                         /** @var string */
@@ -3481,7 +3497,7 @@ class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'UninitializedProperty',
             ],
-            'unitializedPropertyWithoutType' => [
+            'uninitializedPropertyWithoutType' => [
                 'code' => '<?php
                     class A {
                         public $foo;
@@ -3494,7 +3510,7 @@ class PropertyTypeTest extends TestCase
                 'error_message' => 'UninitializedProperty',
                 'ignored_issues' => ['MixedArgument', 'MissingPropertyType'],
             ],
-            'unitializedObjectProperty' => [
+            'uninitializedObjectProperty' => [
                 'code' => '<?php
                     class Foo {
                         /** @var int */
@@ -3572,6 +3588,23 @@ class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'promotedPropertyNotSetInExtendedConstructor' => [
+                'code' => '<?php
+                    class A
+                    {
+                        public function __construct(
+                            public string $name,
+                        ) {}
+                    }
+
+                    class B extends A
+                    {
+                        public function __construct() {}
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'nullableTypedPropertyNoConstructor' => [
                 'code' => '<?php
@@ -3826,6 +3859,15 @@ class PropertyTypeTest extends TestCase
                     (new A)->prop = 42;
                 ',
                 'error_message' => 'UndefinedPropertyAssignment',
+            ],
+            'nativeMixedPropertyWithNoConstructor' => [
+                'code' => <<< 'PHP'
+                    <?php
+                    class A {
+                        public mixed $foo;
+                    }
+                PHP,
+                'error_message' => 'MissingConstructor',
             ],
         ];
     }

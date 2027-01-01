@@ -155,7 +155,7 @@ class ArrayKeyExistsTest extends TestCase
                         echo $a[0];
                     }',
             ],
-            'arrayKeyExistsShoudldNotModifyIntType' => [
+            'arrayKeyExistsShouldNotModifyIntType' => [
                 'code' => '<?php
                     class HttpError {
                         const ERRS = [
@@ -506,6 +506,19 @@ class ArrayKeyExistsTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'keyExistsAsAliasForArrayKeyExists' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param array<string, string> $arr
+                     */
+                    function foo(array $arr): void {
+                        if (key_exists("a", $arr)) {
+                            echo $arr["a"];
+                        }
+                    }
+                PHP,
             ],
         ];
     }

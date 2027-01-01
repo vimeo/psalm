@@ -676,7 +676,7 @@ class ArrayAccessTest extends TestCase
                     '$e' => 'DOMElement|null',
                 ],
             ],
-            'getOnArrayAcccess' => [
+            'getOnArrayAccess' => [
                 'code' => '<?php
                     /** @param ArrayAccess<int, string> $a */
                     function foo(ArrayAccess $a) : string {
@@ -1233,6 +1233,25 @@ class ArrayAccessTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['UndefinedDocblockClass'],
             ],
+            'canExtendArrayObjectOffsetSet' => [
+                'code' => <<<'PHP'
+                <?php
+                // parameter names in PHP are messed up:
+                // ArrayObject::offsetSet(mixed $key, mixed $value) : void;
+                // ArrayAccess::offsetSet(mixed $offset, mixed $value) : void;
+                // and yet ArrayObject implements ArrayAccess
+
+                /** @extends ArrayObject<int, int> */
+                class C extends ArrayObject {
+                    public function offsetSet(mixed $key, mixed $value): void {
+                        parent::offsetSet($key, $value);
+                    }
+                }
+                PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 
@@ -1280,6 +1299,11 @@ class ArrayAccessTest extends TestCase
                     $a = rand(0, 10) > 5 ? 5 : ["hello"];
                     echo $a[0];',
                 'error_message' => 'PossiblyInvalidArrayAccess',
+            ],
+            'insideIssetDisabledForDim' => [
+                'code' => '<?php
+                    isset($a[$b]);',
+                'error_message' => 'UndefinedGlobalVariable',
             ],
             'mixedArrayAccess' => [
                 'code' => '<?php
@@ -1554,6 +1578,16 @@ class ArrayAccessTest extends TestCase
                     //  should not report TypeDoesNotContainNull
                     if ($x === null) {}',
                 'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'cannotUseNamedArgumentsForArrayAccess' => [
+                'code' => <<<'PHP'
+                <?php
+                /** @param ArrayAccess<int, string> $a */
+                function f(ArrayAccess $a): void {
+                    echo $a->offsetGet(offset: 0);
+                }
+                PHP,
+                'error_message' => 'NamedArgumentNotAllowed',
             ],
         ];
     }
