@@ -37,6 +37,7 @@ use Psalm\Aliases;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Incremental\ReadRecorder;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\PhpVisitor\SimpleNameResolver;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
@@ -407,9 +408,14 @@ final class StringStartScanner
      *
      * @return list<array{string, string}>
      */
-    private static function getNews(Codebase $codebase, string $class): array
+    public static function getNews(Codebase $codebase, string $class): array
     {
+        ReadRecorder::constructorCalls($class);
+
         if ($codebase->constructor_argument_starts === null) {
+            // the calls are read as a whole, and what the analysis reads of them is recorded above
+            $was_enabled = ReadRecorder::$enabled;
+            ReadRecorder::$enabled = false;
             $classes = ClassLikeStorageProvider::getAll();
             $given = [];
             foreach ($classes as $storage) {
@@ -453,6 +459,7 @@ final class StringStartScanner
             }
 
             $codebase->constructor_argument_starts = $news;
+            ReadRecorder::$enabled = $was_enabled;
         }
 
         return $codebase->constructor_argument_starts[strtolower($class)] ?? [];
@@ -1063,6 +1070,8 @@ final class StringStartScanner
     /** @psalm-capabilities read-props */
     private static function getStorage(Codebase $codebase, string $class): ?ClassLikeStorage
     {
+        ReadRecorder::stringStarts($class);
+
         return $codebase->classlike_storage_provider->has($class)
             ? $codebase->classlike_storage_provider->get($class)
             : null;

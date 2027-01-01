@@ -1546,6 +1546,56 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertSame(2, $result['CODE']);
     }
 
+    public function testDiffAnalysesWhatAChangeReaches(): void
+    {
+        $this->runPsalmInit(1);
+        $src = self::$tmpDir . '/src/';
+        file_put_contents($src . 'A.php', '<?php class A { public static function f(): int { return 1; } }');
+        file_put_contents($src . 'B.php', '<?php class B { public static function f(): int { return A::f(); } }');
+        $this->runPsalm(['--diff'], self::$tmpDir, true);
+
+        file_put_contents($src . 'A.php', '<?php class A { public static function f(): string { return ""; } }');
+        $expected = $this->runPsalm(['--no-cache', '--no-progress'], self::$tmpDir, true);
+        $actual = $this->runPsalm(['--diff', '--no-progress', '--debug'], self::$tmpDir, true);
+
+        $this->assertStringContainsString('B.php:1:', $expected['STDOUT']);
+        foreach (['A.php' => true, 'B.php' => true, 'FileWithErrors.php' => false] as $file => $is_analysed) {
+            $this->assertSame(
+                $is_analysed,
+                preg_match('~^Analyzing \S*' . preg_quote($file, '~') . '$~m', $actual['STDERR'] . $actual['STDOUT']) === 1,
+                $file,
+            );
+        }
+
+        $actual = $this->runPsalm(['--diff', '--no-progress'], self::$tmpDir, true);
+        $without_time = static fn(string $output): string => (string) preg_replace('/^Checks took.*/ms', '', $output);
+        $this->assertSame($without_time($expected['STDOUT']), $without_time($actual['STDOUT']));
+    }
+
+    public function testDiffAnalysesEveryFileWithAPluginThatDoesNotDeclareWhatItReads(): void
+    {
+        $this->runPsalmInit(1);
+        $config = self::$tmpDir . '/psalm.xml';
+        file_put_contents($config, str_replace(
+            '</psalm>',
+            '<plugins><plugin filename="Plugin.php"/></plugins></psalm>',
+            (string) file_get_contents($config),
+        ));
+        file_put_contents(
+            self::$tmpDir . '/Plugin.php',
+            '<?php final class Plugin implements Psalm\Plugin\EventHandler\BeforeFileAnalysisInterface {
+                public static function beforeAnalyzeFile(Psalm\Plugin\EventHandler\Event\BeforeFileAnalysisEvent $event): void {}
+            }',
+        );
+        $this->runPsalm(['--diff'], self::$tmpDir, true);
+        $result = $this->runPsalm(['--diff', '--debug'], self::$tmpDir, true);
+        $output = $result['STDERR'] . $result['STDOUT'];
+
+        $this->assertStringContainsString('--diff has no effect with plugins that don\'t declare', $output);
+        $this->assertStringContainsString('Plugin.php', $output);
+        $this->assertMatchesRegularExpression('~^Analyzing \S*FileWithErrors\.php$~m', $output);
+    }
+
     /**
      * @param array<string, string|false> $env
      */

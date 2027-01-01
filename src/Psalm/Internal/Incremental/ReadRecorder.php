@@ -1,0 +1,236 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Psalm\Internal\Incremental;
+
+use Psalm\Internal\Codebase\CodeUseGraph;
+use Psalm\Type\Atomic;
+use Psalm\Type\MutableUnion;
+use Psalm\Type\Union;
+
+use function array_keys;
+use function strtolower;
+
+/**
+ * What the analysis of the current file reads about the rest of the code, for `--diff` to know when its result still
+ * holds. Each read is recorded, whether it finds something or not: a file that asked for a class that doesn't exist is
+ * analysed again once it does.
+ *
+ * What an analysis memoizes for the next files must either be recorded again when they read it, or be forgotten in
+ * ResultCache::forgetMemos().
+ *
+ * @internal
+ */
+final class ReadRecorder
+{
+    /** Whether the reads are recorded: the callers check it, as they are called very often */
+    public static bool $enabled = false;
+
+    /**
+     * The class-likes whose storage was read, or that were looked up by name
+     *
+     * @var array<lowercase-string, true>
+     */
+    public static array $classlikes = [];
+
+    /**
+     * The files whose storage was read, by their path in lowercase
+     *
+     * @var array<lowercase-string, true>
+     */
+    public static array $file_storages = [];
+
+    /**
+     * The files whose contents or statements were read
+     *
+     * @var array<string, true>
+     */
+    public static array $contents = [];
+
+    /**
+     * The types of storages the analysis of the file marked as checked
+     *
+     * @var list<Atomic|MutableUnion|Union>
+     */
+    public static array $checked_types = [];
+
+    /** @var array<string, true> */
+    private static array $others = [];
+
+    /** @psalm-capabilities write-globals */
+    public static function start(): void
+    {
+        self::$enabled = true;
+        self::$classlikes = [];
+        self::$file_storages = [];
+        self::$contents = [];
+        self::$others = [];
+    }
+
+    /**
+     * @return list<string> the keys of what was read (see Fingerprints)
+     * @psalm-capabilities read-globals|write-globals
+     */
+    public static function stop(): array
+    {
+        self::$enabled = false;
+
+        foreach (self::$checked_types as $type) {
+            $type->checked = false;
+        }
+
+        self::$checked_types = [];
+
+        $keys = array_keys(self::$others);
+
+        foreach (self::$classlikes as $name_lc => $_) {
+            $keys[] = Fingerprints::CLASSLIKE . $name_lc;
+        }
+
+        foreach (self::$file_storages as $file_path_lc => $_) {
+            $keys[] = Fingerprints::FILE_STORAGE . $file_path_lc;
+        }
+
+        foreach (self::$contents as $file_path => $_) {
+            $keys[] = Fingerprints::CONTENTS . $file_path;
+        }
+
+        self::$classlikes = [];
+        self::$file_storages = [];
+        self::$contents = [];
+        self::$others = [];
+
+        return $keys;
+    }
+
+    /** @psalm-capabilities read-globals|write-globals */
+    private static function note(string $key): void
+    {
+        if (self::$enabled) {
+            self::$others[$key] = true;
+        }
+    }
+
+    /**
+     * The casing of the name is checked against the declaration
+     *
+     * @psalm-capabilities read-globals|write-globals
+     */
+    public static function casing(string $name): void
+    {
+        self::note(Fingerprints::CASING . $name);
+    }
+
+    /**
+     * The class-likes that extend, implement or use this one
+     *
+     * @psalm-capabilities read-globals|write-globals
+     */
+    public static function descendants(string $class): void
+    {
+        self::note(Fingerprints::DESCENDANTS . strtolower($class));
+    }
+
+    /**
+     * Whether any file declares a global constant of this name
+     *
+     * @psalm-capabilities read-globals|write-globals
+     */
+    public static function constantName(string $name): void
+    {
+        self::note(Fingerprints::CONSTANT_NAME . $name);
+    }
+
+    /**
+     * What the code scanned gives the constructor of the class
+     *
+     * @psalm-capabilities read-globals|write-globals
+     */
+    public static function constructorCalls(string $class): void
+    {
+        self::note(Fingerprints::CONSTRUCTOR_CALLS . strtolower($class));
+    }
+
+    /**
+     * How the methods of the class start the strings they return or give (see StringStartScanner)
+     *
+     * @psalm-capabilities read-globals|write-globals
+     */
+    public static function stringStarts(string $class): void
+    {
+        self::note(Fingerprints::STRING_STARTS . strtolower($class));
+    }
+
+    /**
+     * A function known in every file
+     *
+     * @psalm-capabilities read-globals|write-globals
+     */
+    public static function globalFunction(string $function_id): void
+    {
+        self::note(Fingerprints::GLOBAL_FUNCTION . strtolower($function_id));
+    }
+
+    /**
+     * A constant known in every file
+     *
+     * @psalm-capabilities read-globals|write-globals
+     */
+    public static function globalConstant(string $const_name): void
+    {
+        self::note(Fingerprints::GLOBAL_CONSTANT . CodeUseGraph::constantMemberId($const_name));
+    }
+
+    /** @psalm-capabilities read-globals|write-globals */
+    public static function allGlobalConstants(): void
+    {
+        self::note(Fingerprints::ALL_GLOBAL_CONSTANTS);
+    }
+
+    /**
+     * The files including this one
+     *
+     * @psalm-capabilities read-globals|write-globals
+     */
+    public static function includers(string $file_path): void
+    {
+        self::note(Fingerprints::INCLUDERS . strtolower($file_path));
+    }
+
+    /**
+     * Whether something is at the path
+     *
+     * @psalm-capabilities read-globals|write-globals
+     */
+    public static function path(string $path): void
+    {
+        self::note(Fingerprints::PATH . $path);
+    }
+
+    /**
+     * The lower bound of a type template
+     *
+     * @psalm-capabilities read-globals|write-globals
+     */
+    public static function templateLowerBound(string $defining_id, string $template_name): void
+    {
+        self::note(Fingerprints::TEMPLATE_LOWER_BOUND . $defining_id . ' ' . $template_name);
+    }
+
+    /**
+     * What every file declares: its functions, constants, class aliases and global variables
+     *
+     * @psalm-capabilities read-globals|write-globals
+     */
+    public static function allFiles(): void
+    {
+        self::note(Fingerprints::ALL_FILES);
+    }
+
+    /** @psalm-capabilities read-globals|write-globals */
+    public static function allClassLikes(): void
+    {
+        self::note(Fingerprints::ALL_CLASSLIKES);
+    }
+}

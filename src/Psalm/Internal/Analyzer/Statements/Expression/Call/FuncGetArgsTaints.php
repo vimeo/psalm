@@ -13,6 +13,7 @@ use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\Incremental\ReadRecorder;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
@@ -197,6 +198,8 @@ final class FuncGetArgsTaints
         $overrides = [];
         $appearing_method_id = (string) $codebase->methods->getAppearingMethodId($method_id);
         $class_storage = $codebase->classlike_storage_provider->get($method_id->fq_class_name);
+
+        ReadRecorder::descendants($method_id->fq_class_name);
 
         foreach ($class_storage->dependent_classlikes as $dependent_classlike_lc => $_) {
             $dependent_method_id = new MethodIdentifier($dependent_classlike_lc, $method_id->method_name);

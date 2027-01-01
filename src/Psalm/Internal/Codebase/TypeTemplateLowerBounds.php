@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Codebase;
 
 use Psalm\Codebase;
+use Psalm\Internal\Incremental\ReadRecorder;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
@@ -87,6 +88,8 @@ final class TypeTemplateLowerBounds
      */
     public function get(string $defining_id, string $template_name): ?Union
     {
+        ReadRecorder::templateLowerBound($defining_id, $template_name);
+
         return $this->bounds[$defining_id][$template_name] ?? null;
     }
 
@@ -114,6 +117,8 @@ final class TypeTemplateLowerBounds
      */
     public function isEmpty(): bool
     {
+        ReadRecorder::templateLowerBound('', '');
+
         return $this->bounds === [];
     }
 

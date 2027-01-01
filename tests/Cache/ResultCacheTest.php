@@ -1,0 +1,397 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Psalm\Tests\Cache;
+
+use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Psalm\Config;
+use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\CacheMode;
+use Psalm\Internal\IncludeCollector;
+use Psalm\Internal\Incremental\ResultCache;
+use Psalm\Internal\Incremental\StorageHasher;
+use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
+use Psalm\Internal\Provider\FakeFileProvider;
+use Psalm\Internal\Provider\FileReferenceCacheProvider;
+use Psalm\Internal\Provider\FileStorageCacheProvider;
+use Psalm\Internal\Provider\ParserCacheProvider;
+use Psalm\Internal\Provider\Providers;
+use Psalm\Internal\RuntimeCaches;
+use Psalm\IssueBuffer;
+use Psalm\Tests\Internal\Provider\ProjectCacheProvider;
+use Psalm\Tests\TestCase;
+use Psalm\Tests\TestConfig;
+
+use function array_map;
+use function basename;
+use function gc_collect_cycles;
+use function microtime;
+use function sort;
+use function sys_get_temp_dir;
+use function uniqid;
+
+use const DIRECTORY_SEPARATOR;
+
+/**
+ * With `--diff`, a run has the issues of a run without a cache, and analyses only the files that a change reaches
+ */
+final class ResultCacheTest extends TestCase
+{
+    private string $cache_directory;
+
+    #[Override]
+    public static function setUpBeforeClass(): void
+    {
+        parent::setUpBeforeClass();
+
+        // hack to isolate Psalm from PHPUnit cli arguments
+        global $argv;
+        $argv = [];
+    }
+
+    #[Override]
+    public function setUp(): void
+    {
+        parent::setUp();
+
+        $this->cache_directory = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'psalm-results-' . uniqid('', true);
+    }
+
+    #[Override]
+    public function tearDown(): void
+    {
+        RuntimeCaches::clearAll();
+        // the caches of the last run lock their directories as long as they exist
+        $this->project_analyzer = new ProjectAnalyzer(new TestConfig(), new Providers(new FakeFileProvider()));
+        gc_collect_cycles();
+        Config::removeCacheDirectory($this->cache_directory);
+
+        parent::tearDown();
+    }
+
+    /**
+     * @param array<string, string> $files
+     * @param array<string, string|null> $changes null deletes the file
+     * @param list<string> $analyzed the files that the run after the changes analyses
+     * @param array{string, string} $modes the attributes of the config before and after the changes
+     */
+    #[DataProvider('provideChanges')]
+    public function testChange(array $files, array $changes, array $analyzed, array $modes = ['', '']): void
+    {
+        [, $first] = $this->runPsalm($files, $modes[0], true);
+
+        $changed_files = $files;
+        foreach ($changes as $name => $contents) {
+            if ($contents === null) {
+                unset($changed_files[$name]);
+            } else {
+                $changed_files[$name] = $contents;
+            }
+        }
+
+        [, $expected] = $this->runPsalm($changed_files, $modes[1], false);
+        [$analyzed_files, $issues] = $this->runPsalm($changed_files, $modes[1], true);
+
+        self::assertSame($expected, $issues);
+        self::assertSame($analyzed, $analyzed_files);
+        self::assertNotSame($first, $issues, 'The change should change the issues');
+
+        // and the results of this run are those of the next one
+        [$analyzed_files, $issues] = $this->runPsalm($changed_files, $modes[1], true);
+        self::assertSame($expected, $issues);
+        self::assertSame([], $analyzed_files);
+    }
+
+    /**
+     * @return iterable<string, array{0: array<string, string>, 1: array<string, string|null>, 2: list<string>, 3?: array{string, string}}>
+     * @psalm-pure
+     */
+    public static function provideChanges(): iterable
+    {
+        $unrelated = '<?php function unrelated(): int { return "a"; }';
+
+        yield 'signatureOfAMethod' => [
+            [
+                'A.php' => '<?php class A { public function f(): int { return 1; } }',
+                'B.php' => '<?php function b(A $a): int { return $a->f(); }',
+                'C.php' => $unrelated,
+            ],
+            ['A.php' => '<?php class A { public function f(): string { return ""; } }'],
+            ['A.php', 'B.php'],
+        ];
+
+        yield 'signatureOfAnIndirectParent' => [
+            [
+                'A.php' => '<?php class A { public function f(): int { return 1; } }',
+                'B.php' => '<?php class B extends A {}',
+                'C.php' => '<?php class C extends B {}',
+                'D.php' => '<?php function d(C $c): int { return $c->f(); }',
+                'E.php' => $unrelated,
+            ],
+            ['A.php' => '<?php class A { public function f(): string { return ""; } }'],
+            ['A.php', 'B.php', 'C.php', 'D.php'],
+        ];
+
+        yield 'missingClassAdded' => [
+            ['B.php' => '<?php echo (new A())->f();', 'C.php' => $unrelated],
+            ['A.php' => '<?php class A { public function f(): string { return ""; } }'],
+            ['A.php', 'B.php'],
+        ];
+
+        yield 'classDeleted' => [
+            ['A.php' => '<?php class A {}', 'B.php' => '<?php new A();', 'C.php' => $unrelated],
+            ['A.php' => null],
+            ['B.php'],
+        ];
+
+        yield 'signatureOfAnIncludedFunction' => [
+            [
+                'A.php' => '<?php function f(): int { return 1; }',
+                'B.php' => '<?php require_once __DIR__ . "/A.php"; function b(): int { return f(); }',
+                'C.php' => $unrelated,
+            ],
+            ['A.php' => '<?php function f(): string { return ""; }'],
+            ['A.php', 'B.php'],
+        ];
+
+        yield 'includedFileDeleted' => [
+            [
+                'A.php' => '<?php function f(): string { return ""; }',
+                'B.php' => '<?php require_once __DIR__ . "/A.php"; echo f();',
+                'C.php' => $unrelated,
+            ],
+            ['A.php' => null],
+            ['B.php'],
+        ];
+
+        yield 'typeOfAGlobalConstant' => [
+            [
+                'A.php' => '<?php const X = 1;',
+                'B.php' => '<?php require_once __DIR__ . "/A.php"; function b(): int { return X; }',
+                'C.php' => $unrelated,
+            ],
+            ['A.php' => '<?php const X = "x";'],
+            ['A.php', 'B.php'],
+        ];
+
+        yield 'classConstantUsedByAnotherOne' => [
+            [
+                'A.php' => '<?php class A { const X = 1; }',
+                'B.php' => '<?php class B { const Y = A::X; }',
+                'C.php' => '<?php function c(): int { return B::Y; }',
+                'D.php' => $unrelated,
+            ],
+            ['A.php' => '<?php class A { const X = "x"; }'],
+            ['A.php', 'B.php', 'C.php'],
+        ];
+
+        yield 'importedTypeAlias' => [
+            [
+                'A.php' => '<?php /** @psalm-type T = int */ class A {}',
+                'B.php' => '<?php /** @psalm-import-type T from A */ class B { /** @return T */ function f() { return 1; } }',
+                'C.php' => $unrelated,
+            ],
+            ['A.php' => '<?php /** @psalm-type T = string */ class A {}'],
+            ['A.php', 'B.php'],
+        ];
+
+        yield 'trait' => [
+            [
+                'A.php' => '<?php trait T { public function f(): int { return $this->g(); } abstract function g(): int; }',
+                'B.php' => '<?php class B { use T; function g(): int { return 1; } }',
+                'C.php' => $unrelated,
+            ],
+            ['A.php' => '<?php trait T { public function f(): int { return "a"; } abstract function g(): int; }'],
+            ['A.php', 'B.php'],
+        ];
+
+        yield 'interfaceMethodAdded' => [
+            [
+                'A.php' => '<?php interface A {}',
+                'B.php' => '<?php class B implements A {}',
+                'C.php' => $unrelated,
+            ],
+            ['A.php' => '<?php interface A { public function f(): void; }'],
+            ['A.php', 'B.php'],
+        ];
+
+        yield 'enumCaseAdded' => [
+            [
+                'A.php' => '<?php enum A { case X; }',
+                'B.php' => '<?php function b(A $a): int { return match ($a) { A::X => 1 }; }',
+                'C.php' => $unrelated,
+            ],
+            ['A.php' => '<?php enum A { case X; case Y; }'],
+            ['A.php', 'B.php'],
+        ];
+
+        yield 'casingOfAClass' => [
+            [
+                'A.php' => '<?php class Foo {}',
+                'B.php' => '<?php new Foo();',
+                'C.php' => $unrelated,
+            ],
+            ['A.php' => '<?php class FOO {}'],
+            ['A.php', 'B.php'],
+        ];
+
+        yield 'bodyOfAMethodTheConstructorCalls' => [
+            [
+                'A.php' => '<?php abstract class A { protected int $p; protected function init(): void { $this->p = 1; } }',
+                'B.php' => '<?php class B extends A { function __construct() { $this->init(); } }',
+                'C.php' => $unrelated,
+            ],
+            ['A.php' => '<?php abstract class A { protected int $p; protected function init(): void { echo ""; } }'],
+            ['A.php', 'B.php'],
+        ];
+
+        yield 'propertyInitializedByAnotherMethod' => [
+            [
+                'A.php' => '<?php abstract class A { protected function init(): void {} }',
+                'B.php' => '<?php class B extends A { protected int $p; function __construct() { $this->init(); } }',
+                'C.php' => $unrelated,
+            ],
+            [
+                'A.php' => '<?php abstract class A { abstract protected function init(): void; }',
+            ],
+            ['A.php', 'B.php'],
+        ];
+
+        yield 'fileReadingTheConstantsOfAllFiles' => [
+            [
+                'A.php' => '<?php function a(): int { return 1; }',
+                'B.php' => '<?php /** @return PHP_URL_* */ function b(): int { return PHP_URL_HOST; }',
+            ],
+            ['A.php' => '<?php function a(): int { return "a"; }'],
+            ['A.php'],
+        ];
+
+        yield 'positionsOnly' => [
+            ['A.php' => '<?php class A { public int $x = "a"; }', 'B.php' => '<?php echo (new A())->y;'],
+            ['A.php' => "<?php\n\n\nclass A { public int \$x = 'a'; }"],
+            ['A.php'],
+        ];
+
+        yield 'taintThroughAnotherFile' => [
+            [
+                'A.php' => '<?php function a(string $s): string { return $s === "" ? "a" : "b"; }',
+                'B.php' => '<?php require_once __DIR__ . "/A.php"; echo a((string) $_GET["a"]);',
+                'C.php' => $unrelated,
+            ],
+            ['A.php' => '<?php function a(string $s): string { return $s; }'],
+            // the trace has the positions of A.php
+            ['A.php', 'B.php'],
+            ['runTaintAnalysis="true"', 'runTaintAnalysis="true"'],
+        ];
+
+        yield 'unusedMethod' => [
+            [
+                'A.php' => '<?php final class A { public function f(): void {} }',
+                'B.php' => '<?php (new A())->f();',
+                'C.php' => $unrelated,
+            ],
+            ['B.php' => '<?php new A();'],
+            ['B.php'],
+            ['findUnusedCode="true"', 'findUnusedCode="true"'],
+        ];
+
+        yield 'config' => [
+            ['A.php' => '<?php function a($a): void {}', 'B.php' => $unrelated],
+            [],
+            ['A.php', 'B.php'],
+            ['errorLevel="8"', 'errorLevel="1"'],
+        ];
+    }
+
+    public function testWhatAFilterWasAskedDoesNotChangeTheHashOfTheConfig(): void
+    {
+        $config = $this->loadConfig('');
+        $hash = (new StorageHasher())->hashGraph($config);
+        $config->isInProjectDirs($config->base_dir . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php');
+
+        self::assertSame($hash, (new StorageHasher())->hashGraph($config));
+        self::assertNotSame($hash, (new StorageHasher())->hashGraph($this->loadConfig('errorLevel="8"')));
+    }
+
+    private function loadConfig(string $attributes): Config
+    {
+        return Config::loadFromXML(
+            __DIR__ . DIRECTORY_SEPARATOR . 'test_base_dir',
+            '<?xml version="1.0"?>
+                <psalm ' . $attributes . '>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                </psalm>',
+        );
+    }
+
+    /**
+     * A run in a new process
+     *
+     * @param array<string, string> $files
+     * @return array{list<string>, list<string>} the files analysed and the issues
+     */
+    private function runPsalm(array $files, string $attributes, bool $is_diff): array
+    {
+        RuntimeCaches::clearAll();
+
+        $config = $this->loadConfig($attributes);
+        $config->setIncludeCollector(new IncludeCollector());
+        $config->cache_directory = $this->cache_directory;
+
+        $file_provider = new FakeFileProvider();
+        foreach ($files as $name => $contents) {
+            $file_provider->registerFile(
+                $config->base_dir . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . $name,
+                $contents,
+            );
+        }
+
+        $mode = $is_diff ? CacheMode::Persistent : CacheMode::Memory;
+        $project_analyzer = new ProjectAnalyzer($config, new Providers(
+            $file_provider,
+            new ParserCacheProvider($config, $mode),
+            new FileStorageCacheProvider($config, '', $mode),
+            new ClassLikeStorageCacheProvider($config, '', $mode),
+            new FileReferenceCacheProvider($config, '', $mode),
+            new ProjectCacheProvider(),
+        ));
+        $project_analyzer->setPhpVersion('8.3', 'tests');
+        $codebase = $project_analyzer->getCodebase();
+
+        if ($config->run_taint_analysis) {
+            $project_analyzer->trackTaintedInputs();
+        }
+
+        if ($config->find_unused_code) {
+            $codebase->reportUnusedCode();
+        }
+
+        $result_cache = null;
+
+        if ($is_diff) {
+            $result_cache = new ResultCache($codebase, $config, '', CacheMode::Persistent, []);
+            $codebase->analyzer->result_cache = $result_cache;
+        }
+
+        $project_analyzer->check($config->base_dir, false);
+        $project_analyzer->finish(microtime(true), PSALM_VERSION);
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesData() as $file_issues) {
+            foreach ($file_issues as $issue) {
+                $issues[] = $issue->type . ' ' . basename($issue->file_name) . ':' . $issue->line_from . ':'
+                    . $issue->column_from . ' ' . $issue->severity . ' ' . $issue->message;
+            }
+        }
+        sort($issues);
+
+        $analyzed_files = array_map(basename(...), $result_cache?->getAnalyzedFiles() ?? []);
+        sort($analyzed_files);
+
+        return [$analyzed_files, $issues];
+    }
+}

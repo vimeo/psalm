@@ -15,6 +15,7 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
+use Psalm\Internal\Incremental\ReadRecorder;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\PurityArguments;
 use Psalm\Internal\Type\TemplateBound;
@@ -418,6 +419,11 @@ final class TypeChecker extends TypeVisitor
         // analysis records their references
         if ($this->source->getCodebase()->server_mode) {
             return;
+        }
+
+        if (ReadRecorder::$enabled) {
+            // the next file reading the type has to read the classes in it too
+            ReadRecorder::$checked_types[] = $type;
         }
 
         /** @psalm-suppress InaccessibleProperty Doesn't affect anything else */

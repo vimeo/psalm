@@ -29,6 +29,7 @@ use Psalm\Internal\Analyzer\UnanalyzedCodeReferences;
 use Psalm\Internal\FileManipulation\ClassDocblockManipulator;
 use Psalm\Internal\FileManipulation\CodeMigration;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
+use Psalm\Internal\Incremental\ReadRecorder;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\PhpVisitor\Reflector\TemplateTagParser;
 use Psalm\Internal\PhpVisitor\TraitFinder;
@@ -396,6 +397,10 @@ final class ClassLikes
         ?Context $context,
     ): bool {
         $fq_class_name_lc = strtolower($fq_class_name);
+
+        if (ReadRecorder::$enabled) {
+            ReadRecorder::$classlikes[$fq_class_name_lc] = true;
+        }
 
         $found_kinds = $this->classlike_kinds_lc[$fq_class_name_lc] ?? 0;
 
@@ -861,22 +866,60 @@ final class ClassLikes
      */
     private function hasCorrectCasing(string $name, int $kind): bool
     {
+        ReadRecorder::casing($name);
+
         return isset($this->existing_classlike_aliases[$name])
             || (($this->classlike_kinds[$name] ?? 0) & $kind) !== 0;
+    }
+
+    /**
+     * What is known of the name of a class-like without its storage: whether it exists, its kind, what it is an alias
+     * of and whether it is only declared under `if (false)`
+     *
+     * @internal
+     * @param lowercase-string $name_lc
+     * @return array{bool, int, string|null, bool}
+     * @psalm-mutation-free
+     */
+    public function getNameFacts(string $name_lc): array
+    {
+        return [
+            // a class-like a scan looked for and one no scan did are both missing
+            $this->existing_classlikes_lc[$name_lc] ?? false,
+            $this->classlike_kinds_lc[$name_lc] ?? 0,
+            $this->classlike_aliases_map[$name_lc] ?? null,
+            isset($this->never_declared_classlikes[$name_lc]),
+        ];
+    }
+
+    /**
+     * What hasCorrectCasing() reads
+     *
+     * @internal
+     * @return array{bool, int}
+     * @psalm-mutation-free
+     */
+    public function getCasingFacts(string $name): array
+    {
+        return [isset($this->existing_classlike_aliases[$name]), $this->classlike_kinds[$name] ?? 0];
     }
 
     public function getTraitNode(string $fq_trait_name): PhpParser\Node\Stmt\Trait_
     {
         $fq_trait_name_lc = strtolower($fq_trait_name);
 
-        if (isset($this->trait_nodes[$fq_trait_name_lc])) {
-            return $this->trait_nodes[$fq_trait_name_lc];
-        }
-
         $storage = $this->classlike_storage_provider->get($fq_trait_name);
 
         if (!$storage->location) {
             throw new UnexpectedValueException('Storage should exist for ' . $fq_trait_name);
+        }
+
+        if (isset($this->trait_nodes[$fq_trait_name_lc])) {
+            if (ReadRecorder::$enabled) {
+                ReadRecorder::$contents[$storage->location->file_path] = true;
+            }
+
+            return $this->trait_nodes[$fq_trait_name_lc];
         }
 
         $codebase = ProjectAnalyzer::getInstance()->getCodebase();
@@ -945,6 +988,10 @@ final class ClassLikes
      */
     public function isReplacedByAlias(string $name): bool
     {
+        if (ReadRecorder::$enabled) {
+            ReadRecorder::$classlikes[strtolower($name)] = true;
+        }
+
         return isset($this->never_declared_classlikes[strtolower($name)]) && $this->getUnAliasedName($name) !== $name;
     }
 
@@ -967,12 +1014,20 @@ final class ClassLikes
      */
     public function isClassAlias(string $name): bool
     {
+        if (ReadRecorder::$enabled) {
+            ReadRecorder::$classlikes[strtolower($name)] = true;
+        }
+
         return isset($this->classlike_aliases_map[strtolower($name)]);
     }
 
     /** @psalm-mutation-free */
     public function getUnAliasedName(string $alias_name): string
     {
+        if (ReadRecorder::$enabled) {
+            ReadRecorder::$classlikes[strtolower($alias_name)] = true;
+        }
+
         // a name that is no alias is its own: the loop below would return it too
         if ($this->classlike_aliases_map === [] || !isset($this->classlike_aliases_map[strtolower($alias_name)])) {
             return $alias_name;
@@ -984,6 +1039,10 @@ final class ClassLikes
 
         do {
             $name_lc = strtolower($name);
+
+            if (ReadRecorder::$enabled) {
+                ReadRecorder::$classlikes[$name_lc] = true;
+            }
 
             if ($this->existing_classlikes_lc[$name_lc] ?? false) {
                 if (!isset($this->never_declared_classlikes[$name_lc])) {
@@ -1019,6 +1078,10 @@ final class ClassLikes
     public function getUnAliasedNameLc(string $alias_name): string
     {
         $alias_name_lc = strtolower($alias_name);
+
+        if (ReadRecorder::$enabled) {
+            ReadRecorder::$classlikes[$alias_name_lc] = true;
+        }
 
         return isset($this->classlike_aliases_map[$alias_name_lc])
             ? strtolower($this->getUnAliasedName($alias_name))
@@ -3621,6 +3684,10 @@ final class ClassLikes
      */
     public function isMissingClassLike(string $fq_classlike_name_lc): bool
     {
+        if (ReadRecorder::$enabled) {
+            ReadRecorder::$classlikes[$fq_classlike_name_lc] = true;
+        }
+
         return isset($this->existing_classlikes_lc[$fq_classlike_name_lc])
             && $this->existing_classlikes_lc[$fq_classlike_name_lc] === false;
     }
@@ -3631,6 +3698,10 @@ final class ClassLikes
      */
     public function doesClassLikeExist(string $fq_classlike_name_lc): bool
     {
+        if (ReadRecorder::$enabled) {
+            ReadRecorder::$classlikes[$fq_classlike_name_lc] = true;
+        }
+
         return isset($this->existing_classlikes_lc[$fq_classlike_name_lc])
             && $this->existing_classlikes_lc[$fq_classlike_name_lc];
     }
@@ -3758,6 +3829,7 @@ final class ClassLikes
     public function getDescendants(string $fq_class_name): array
     {
         $descendants = [];
+        ReadRecorder::descendants($fq_class_name);
         $names = array_keys($this->getStorageFor($fq_class_name)->dependent_classlikes ?? []);
 
         while ($names !== []) {
@@ -3766,6 +3838,7 @@ final class ClassLikes
 
             if ($storage !== null) {
                 $descendants[$name] = $storage;
+                ReadRecorder::descendants($name);
                 array_push($names, ...array_keys($storage->dependent_classlikes));
             }
         }
@@ -3825,6 +3898,9 @@ final class ClassLikes
                 continue;
             }
 
+            $type = $constant_storage->type;
+            $inferred_type = $constant_storage->inferred_type;
+
             if ($constant_storage->unresolved_node) {
                 $resolved_type = ConstantTypeResolver::resolveUnion(
                     $this,
@@ -3846,25 +3922,29 @@ final class ClassLikes
                     );
                 }
 
-                /** @psalm-suppress InaccessibleProperty Lazy resolution */
-                $constant_storage->inferred_type = new Union(
+                $inferred_type = new Union(
                     $resolved_atomics,
                     ['from_calculation' => $resolved_type->from_calculation],
                 );
 
-                if ($constant_storage->type === null || !$constant_storage->type->from_docblock) {
+                if ($type === null || !$type->from_docblock) {
+                    $type = $inferred_type;
+                }
+
+                // the next file reading the constant has to read what its value names too
+                if (!ReadRecorder::$enabled) {
                     /** @psalm-suppress InaccessibleProperty Lazy resolution */
-                    $constant_storage->type = $constant_storage->inferred_type;
+                    $constant_storage->inferred_type = $inferred_type;
+                    /** @psalm-suppress InaccessibleProperty Lazy resolution */
+                    $constant_storage->type = $type;
                 }
             }
 
             // a subclass may give the constant another value, of its docblock or native type
             $constant_type = $late_static_binding
-                ? ($constant_storage->type?->from_docblock
-                    ? $constant_storage->type
-                    : $constant_storage->signature_type ?? $constant_storage->type)
+                ? ($type?->from_docblock ? $type : $constant_storage->signature_type ?? $type)
                 // a value no inferrer understands still defines the constant
-                : ($constant_storage->inferred_type ?? $constant_storage->type);
+                : ($inferred_type ?? $type);
 
             if ($constant_type === null) {
                 continue;

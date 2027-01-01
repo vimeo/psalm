@@ -19,6 +19,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Incremental\ReadRecorder;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\DynamicFunctionStorageProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
@@ -128,6 +129,8 @@ final class Functions
             $function_id = substr($function_id, 1);
         }
 
+        ReadRecorder::globalFunction($function_id);
+
         if (isset(self::$stubbed_functions[$function_id])) {
             return self::$stubbed_functions[$function_id];
         }
@@ -210,6 +213,7 @@ final class Functions
     public function isNameOfAFunction(string $name, ?string $file_path): bool
     {
         $function_id = strtolower(ltrim($name, '\\'));
+        ReadRecorder::globalFunction($function_id);
 
         if (isset(self::$stubbed_functions[$function_id]) || InternalCallMapHandler::inCallMap($function_id)) {
             return true;
@@ -324,6 +328,7 @@ final class Functions
      */
     public function isDeclaredInAnotherCodeFile(string $function_id, string $file_path, Scanner $scanner): bool
     {
+        ReadRecorder::globalFunction($function_id);
         $declaring_file_path = (self::$stubbed_functions[strtolower($function_id)] ?? null)?->location?->file_path;
 
         return $declaring_file_path !== null
@@ -357,6 +362,8 @@ final class Functions
      */
     public static function isGlobalFunction(string $function_id): bool
     {
+        ReadRecorder::globalFunction($function_id);
+
         return isset(self::$stubbed_functions[strtolower($function_id)]);
     }
 
@@ -384,6 +391,8 @@ final class Functions
         StatementsAnalyzer $statements_analyzer,
         string $function_id,
     ): bool {
+        ReadRecorder::globalFunction($function_id);
+
         if ($this->existence_provider->has($function_id)) {
             $function_exists = $this->existence_provider->doesFunctionExist($statements_analyzer, $function_id);
 

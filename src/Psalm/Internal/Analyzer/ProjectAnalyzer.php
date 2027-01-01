@@ -17,6 +17,7 @@ use Psalm\Internal\Codebase\ClassLikes;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Deadline;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
+use Psalm\Internal\Incremental\ReadRecorder;
 use Psalm\Internal\LanguageServer\LanguageServer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Overlay\ReferenceIndex;
@@ -2027,6 +2028,11 @@ final class ProjectAnalyzer
      */
     private function getStatementsForMutations(string $file_path): array
     {
+        // also when they are kept from the analysis of another file
+        if (ReadRecorder::$enabled) {
+            ReadRecorder::$contents[$file_path] = true;
+        }
+
         if ($this->codebase->server_mode || $this->codebase->language_server) {
             // files can change under us
             return $this->codebase->getStatementsForFile($file_path);

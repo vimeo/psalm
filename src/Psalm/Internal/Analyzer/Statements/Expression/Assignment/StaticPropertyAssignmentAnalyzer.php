@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Fetch\StaticPropertyFetchAnaly
 use Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\FileManipulation\PropertyWrites;
+use Psalm\Internal\Incremental\ReadRecorder;
 use Psalm\Issue\ImpureStaticProperty;
 use Psalm\Storage\Capabilities;
 use Psalm\Type;
@@ -510,6 +511,7 @@ final class StaticPropertyAssignmentAnalyzer
         $declaring_class = Context::getStaticPropertyDeclaringClass($codebase, $class, $property_name);
         // the direct descendants only, unless the taint analysis may run
         $descendants = $storage_provider->get($class)->dependent_classlikes;
+        ReadRecorder::descendants($class);
         $seen = [];
 
         while ($descendants !== []) {
@@ -530,6 +532,7 @@ final class StaticPropertyAssignmentAnalyzer
                 }
 
                 $next_descendants += $storage_provider->get($descendant)->dependent_classlikes;
+                ReadRecorder::descendants($descendant);
             }
 
             $descendants = array_diff_key($next_descendants, $seen);

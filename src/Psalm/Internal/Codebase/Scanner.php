@@ -14,6 +14,7 @@ use Psalm\Internal\Fork\InitScannerTask;
 use Psalm\Internal\Fork\Pool;
 use Psalm\Internal\Fork\ScannerTask;
 use Psalm\Internal\Fork\ShutdownScannerTask;
+use Psalm\Internal\Incremental\ReadRecorder;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Preloader;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
@@ -386,6 +387,10 @@ final class Scanner
      */
     public function getClassLikeFilePath(string $fq_classlike_name_lc): string
     {
+        if (ReadRecorder::$enabled) {
+            ReadRecorder::$classlikes[$fq_classlike_name_lc] = true;
+        }
+
         if (!isset($this->classlike_files[$fq_classlike_name_lc])) {
             throw new UnexpectedValueException('Could not find file for ' . $fq_classlike_name_lc);
         }

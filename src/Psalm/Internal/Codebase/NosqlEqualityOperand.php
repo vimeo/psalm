@@ -10,6 +10,7 @@ use PhpParser\Node\Expr\Array_;
 use PhpParser\Node\Scalar\String_;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Incremental\ReadRecorder;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type\TaintKind;
@@ -145,6 +146,8 @@ final class NosqlEqualityOperand
         }
 
         $class_storage = $codebase->classlike_storage_provider->get($fq_class_name);
+        ReadRecorder::descendants($fq_class_name);
+
         foreach ($class_storage->dependent_classlikes as $dependent_class => $_) {
             $override_id = $codebase->methods->getDeclaringMethodId(
                 new MethodIdentifier($dependent_class, $method_id->method_name),

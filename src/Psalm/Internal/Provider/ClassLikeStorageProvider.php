@@ -7,6 +7,7 @@ namespace Psalm\Internal\Provider;
 use InvalidArgumentException;
 use LogicException;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\Incremental\ReadRecorder;
 use Psalm\Issue\DuplicateClass;
 use Psalm\IssueBuffer;
 use Psalm\Storage\ClassLikeStorage;
@@ -44,8 +45,14 @@ final class ClassLikeStorageProvider
      */
     public function get(string $fq_classlike_name): ClassLikeStorage
     {
+        $fq_classlike_name_lc = strtolower($fq_classlike_name);
+
+        if (ReadRecorder::$enabled) {
+            ReadRecorder::$classlikes[$fq_classlike_name_lc] = true;
+        }
+
         /** @psalm-suppress ImpureStaticProperty Used only for caching */
-        return self::$storage[strtolower($fq_classlike_name)]
+        return self::$storage[$fq_classlike_name_lc]
             ?? throw new InvalidArgumentException('Could not get class storage for ' . $fq_classlike_name);
     }
 
@@ -55,6 +62,10 @@ final class ClassLikeStorageProvider
     public function has(string $fq_classlike_name): bool
     {
         $fq_classlike_name_lc = strtolower($fq_classlike_name);
+
+        if (ReadRecorder::$enabled) {
+            ReadRecorder::$classlikes[$fq_classlike_name_lc] = true;
+        }
 
         /** @psalm-suppress ImpureStaticProperty Used only for caching */
         return isset(self::$storage[$fq_classlike_name_lc]);
@@ -96,6 +107,8 @@ final class ClassLikeStorageProvider
      */
     public static function getAll(): array
     {
+        ReadRecorder::allClassLikes();
+
         return self::$storage;
     }
 

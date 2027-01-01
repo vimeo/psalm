@@ -48,6 +48,7 @@ use Psalm\Internal\Fork\IgbinarySerializer;
 use Psalm\Internal\Fork\ThreadCount;
 use Psalm\Internal\GzipSerializer;
 use Psalm\Internal\IncludeCollector;
+use Psalm\Internal\Incremental\ReadRecorder;
 use Psalm\Internal\Lz4Serializer;
 use Psalm\Internal\Perf;
 use Psalm\Internal\PhpVisitor\Reflector\ExpressionResolver;
@@ -3167,6 +3168,8 @@ final class Config
         } catch (InvalidArgumentException) {
             return false;
         }
+
+        ReadRecorder::includers($file_path);
 
         foreach ($file_storage->required_by_file_paths as $dependent_file_path) {
             if (self::canReportIssuesOfFile($project_analyzer, $dependent_file_path)

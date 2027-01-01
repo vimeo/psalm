@@ -58,6 +58,7 @@ use Psalm\Internal\Codebase\TaintedCall;
 use Psalm\Internal\Codebase\TypeTemplateLowerBounds;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Deadline;
+use Psalm\Internal\Incremental\ReadRecorder;
 use Psalm\Internal\LanguageServer\PHPMarkdownContent;
 use Psalm\Internal\LanguageServer\PositionConverter;
 use Psalm\Internal\LanguageServer\Reference;
@@ -1019,6 +1020,18 @@ final class Codebase
     }
 
     /**
+     * The bits of each taint, by name: those of the custom ones depend on the order the scan found them in
+     *
+     * @internal
+     * @return array<string, int>
+     * @psalm-mutation-free
+     */
+    public function getTaintIds(): array
+    {
+        return $this->taint_map;
+    }
+
+    /**
      * The taints of user input, those of `input`: the built-in kinds (TaintKind::ALL_INPUT), and the custom taints
      * psalm.xml adds to it. The built-in sources of user input give them, and the types that can't hold user input
      * remove them (see Union::getTaintsToRemove()).
@@ -1869,6 +1882,8 @@ final class Codebase
      */
     public function isDeprecatedGlobalConstant(string $const_id): bool
     {
+        ReadRecorder::globalConstant($const_id);
+
         return isset(self::$deprecated_stubbed_constants[$const_id]);
     }
 
@@ -1889,6 +1904,8 @@ final class Codebase
      */
     public function getAllDeprecatedGlobalConstants(): array
     {
+        ReadRecorder::allGlobalConstants();
+
         return self::$deprecated_stubbed_constants;
     }
 
@@ -1897,6 +1914,8 @@ final class Codebase
      */
     public function getStubbedConstantType(string $const_id): ?Union
     {
+        ReadRecorder::globalConstant($const_id);
+
         return self::$stubbed_constants[$const_id] ?? null;
     }
 
@@ -1915,6 +1934,8 @@ final class Codebase
      */
     public function getAllStubbedConstants(): array
     {
+        ReadRecorder::allGlobalConstants();
+
         return self::$stubbed_constants;
     }
 
@@ -1933,6 +1954,8 @@ final class Codebase
      */
     public function getUnresolvedGlobalConstant(string $const_id): ?UnresolvedConstantComponent
     {
+        ReadRecorder::globalConstant($const_id);
+
         return self::$unresolved_stubbed_constants[$const_id] ?? null;
     }
 
@@ -1951,6 +1974,8 @@ final class Codebase
      */
     public function getAllUnresolvedGlobalConstants(): array
     {
+        ReadRecorder::allGlobalConstants();
+
         return self::$unresolved_stubbed_constants;
     }
 

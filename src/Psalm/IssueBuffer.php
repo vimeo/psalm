@@ -91,6 +91,7 @@ use function sprintf;
 use function str_repeat;
 use function str_replace;
 use function str_starts_with;
+use function strcmp;
 use function strlen;
 use function usort;
 
@@ -129,9 +130,14 @@ final class IssueBuffer
     private static int $error_count = 0;
 
     /**
-     * @var array<string, bool>
+     * The file whose analysis found each issue, '' outside the analysis of a file
+     *
+     * @var array<string, string>
      */
     private static array $emitted = [];
+
+    /** The file whose analysis adds the issues, which may be in others: those of a trait it uses, for instance */
+    private static ?string $analyzed_file = null;
 
     private static int $recording_level = 0;
 
@@ -556,27 +562,21 @@ final class IssueBuffer
             );
         }
 
-        $is_new = str_starts_with($issue_type, 'Tainted')
-            || !self::alreadyEmitted(self::getEmittedKey(
-                $issue_type,
-                $e->code_location->file_name,
-                $e->code_location->getLineNumber(),
-                $e->code_location->getColumn(),
-                $e->dupe_key ?? $e->message,
-            ));
+        $emitted_key = self::getEmittedKey(
+            $issue_type,
+            $e->code_location->file_name,
+            $e->code_location->getLineNumber(),
+            $e->code_location->getColumn(),
+            $e->dupe_key ?? $e->message,
+        );
+        $severity = $is_error ? IssueData::SEVERITY_ERROR : IssueData::SEVERITY_INFO;
 
-        if ($is_new
-            && self::addIssueData(
-                $e->getFilePath(),
-                self::toIssueData(
-                    $e,
-                    $is_error ? IssueData::SEVERITY_ERROR : IssueData::SEVERITY_INFO,
-                    $is_fixable,
-                ),
-            )
-            && $is_error
-        ) {
-            ++self::$error_count;
+        if (str_starts_with($issue_type, 'Tainted') || !self::alreadyEmitted($emitted_key)) {
+            if (self::addIssueData($e->getFilePath(), self::toIssueData($e, $severity, $is_fixable)) && $is_error) {
+                ++self::$error_count;
+            }
+        } elseif (self::isOfEarlierFile($emitted_key, self::$analyzed_file)) {
+            self::replaceIssueData($e->getFilePath(), self::toIssueData($e, $severity, $is_fixable));
         }
 
         return $is_error;
@@ -598,6 +598,59 @@ final class IssueBuffer
     }
 
     /**
+     * The analyses of several files may find an issue, as one of a trait they use, with other messages or traces: the
+     * one of the first file is reported, whichever order they are analysed in.
+     *
+     * @psalm-external-mutation-free
+     */
+    private static function isOfEarlierFile(string $emitted_key, ?string $analyzed_file): bool
+    {
+        $sham = hash('xxh3', $emitted_key);
+        $reported_file = self::$emitted[$sham] ?? '';
+
+        if ($analyzed_file === null || $reported_file === '' || strcmp($analyzed_file, $reported_file) >= 0) {
+            return false;
+        }
+
+        self::$emitted[$sham] = $analyzed_file;
+
+        return true;
+    }
+
+    /**
+     * @psalm-external-mutation-free
+     */
+    private static function replaceIssueData(string $file_path, IssueData $issue): void
+    {
+        // one of a group is reported at its earliest location
+        if ($issue->group_key !== null) {
+            return;
+        }
+
+        foreach (self::$issues_data[$file_path] ?? [] as $position => $reported) {
+            if ($reported->line_from === $issue->line_from
+                && $reported->column_from === $issue->column_from
+                && $reported->type === $issue->type
+                && ($reported->dupe_key ?? $reported->message) === ($issue->dupe_key ?? $issue->message)
+            ) {
+                self::$issues_data[$file_path][$position] = $issue;
+
+                return;
+            }
+        }
+    }
+
+    /**
+     * @internal
+     * @param ?string $file_path null once no file is analysed any more
+     * @psalm-capabilities write-globals
+     */
+    public static function setAnalyzedFile(?string $file_path): void
+    {
+        self::$analyzed_file = $file_path;
+    }
+
+    /**
      * Sets the message of the issue without the lines that follow it to explain a type mismatch, and that headline
      * with the entries of the value's array shape left out, when those lines name each one that fails
      *
@@ -616,6 +669,7 @@ final class IssueBuffer
     {
         $issue_data = $e->toIssueData($severity);
         $issue_data->is_fixable = $is_fixable;
+        $issue_data->analyzed_file = self::$analyzed_file;
         [$issue_data->headline, $issue_data->headline_outline] = self::$headlines[$e] ?? [null, null];
 
         return $issue_data;
@@ -1199,8 +1253,10 @@ final class IssueBuffer
                     $issue->dupe_key ?? $issue->message,
                 );
 
-                if (!self::alreadyEmitted($emitted_key)) {
+                if (!self::isEmitted($emitted_key, $issue->analyzed_file)) {
                     self::addIssueData($file_path, $issue);
+                } elseif (self::isOfEarlierFile($emitted_key, $issue->analyzed_file)) {
+                    self::replaceIssueData($file_path, $issue);
                 }
             }
         }
@@ -1882,13 +1938,21 @@ final class IssueBuffer
      */
     public static function alreadyEmitted(string $message): bool
     {
+        return self::isEmitted($message, self::$analyzed_file);
+    }
+
+    /**
+     * @psalm-external-mutation-free
+     */
+    private static function isEmitted(string $message, ?string $analyzed_file): bool
+    {
         $sham = hash('xxh3', $message);
 
         if (isset(self::$emitted[$sham])) {
             return true;
         }
 
-        self::$emitted[$sham] = true;
+        self::$emitted[$sham] = $analyzed_file ?? '';
 
         return false;
     }
@@ -1923,6 +1987,20 @@ final class IssueBuffer
         self::$emitted = [];
 
         return $current_data;
+    }
+
+    /**
+     * Forgets all that the analysis of a file adds
+     *
+     * @internal
+     * @psalm-external-mutation-free
+     */
+    public static function clearResults(): void
+    {
+        self::clear();
+        self::$added_fixable_issue_counts = [];
+        self::$unused_suppressions = [];
+        self::$used_suppressions = [];
     }
 
     /**

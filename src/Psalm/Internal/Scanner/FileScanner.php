@@ -96,6 +96,8 @@ class FileScanner implements FileSource
 
         // the scan skips the bodies of the function-likes of the files it doesn't analyze, and the code of the
         // conditions it decides are false
+        // a stub is scanned again even if its storage comes from the cache
+        $file_storage->declared_constants = [];
         self::scanConstStatements($file_storage, $stmts);
 
         self::scanCalls(
