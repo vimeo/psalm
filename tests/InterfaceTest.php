@@ -3952,7 +3952,7 @@ final class InterfaceTest extends TestCase
                         }
                     }',
                 'error_message' => 'UndefinedThisPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:36 - Instance property A::$x is not defined',
-                'error_levels' => [],
+                'error_levels' => ['UnimplementedInterfaceMethod'],
                 'php_version' => '8.4',
             ],
             'interfacePropertyNotDeclaredByAConcreteChildOfAnAbstractClass' => [
@@ -3969,7 +3969,7 @@ final class InterfaceTest extends TestCase
                         }
                     }',
                 'error_message' => 'UndefinedThisPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36 - Instance property A::$x is not defined',
-                'error_levels' => [],
+                'error_levels' => ['UnimplementedInterfaceMethod'],
                 'php_version' => '8.4',
             ],
             'interfacePropertyOfAnAbstractParentConflictsWithTheOneOfATrait' => [
