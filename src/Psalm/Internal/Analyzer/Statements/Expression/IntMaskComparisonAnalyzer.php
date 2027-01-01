@@ -14,8 +14,10 @@ use Psalm\IssueBuffer;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Union;
 
+use function array_any;
 use function strtolower;
 
 /**
@@ -157,7 +159,8 @@ final class IntMaskComparisonAnalyzer
                 if ($atomic->value !== 0 && (!$allow_full || $atomic->value !== $mask_type->int_mask_bits)) {
                     return true;
                 }
-            } elseif (IntMask::isNonLiteralInt($atomic)) {
+            } elseif (IntMask::isNonLiteralInt($atomic) && !$atomic instanceof TMixed) {
+                // a value of no known type is compared with whatever it holds, not tested for bits
                 return true;
             }
         }
@@ -186,13 +189,14 @@ final class IntMaskComparisonAnalyzer
             return false;
         }
 
-        foreach ([$mask->left, $mask->right] as $operand) {
-            if ($other_id === ExpressionIdentifier::getExtendedVarId($operand, $fq_class_name, $statements_analyzer)) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any(
+            [$mask->left, $mask->right],
+            static fn(PhpParser\Node\Expr $operand): bool => $other_id === ExpressionIdentifier::getExtendedVarId(
+                $operand,
+                $fq_class_name,
+                $statements_analyzer,
+            ),
+        );
     }
 
     private static function report(

@@ -21,6 +21,7 @@ final class IfConditionalScope
      * @param array<string, Union> $pre_condition_vars_in_scope
      * @param bool $if_context_follows_cond false when $if_context was taken before the condition was analysed: it has
      *                                      none of the clauses the condition added
+     * @param array<string, Union> $types_where_false the variables that the condition may assign, where it is false
      * @psalm-mutation-free
      */
     public function __construct(
@@ -31,6 +32,7 @@ final class IfConditionalScope
         public array $entry_clauses,
         public array $pre_condition_vars_in_scope,
         public bool $if_context_follows_cond,
+        public array $types_where_false,
     ) {
     }
 }

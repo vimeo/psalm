@@ -11,6 +11,7 @@ use Psalm\Tests\TestConfig;
 use Webmozart\Assert\Assert;
 
 use function Psalm\Internal\Stubs\assertEntryParameters;
+use function Psalm\Internal\Stubs\getExtensionChanges;
 use function Psalm\Internal\Stubs\normalizeCallMap;
 use function Psalm\Internal\Stubs\normalizeCallMapDelta;
 use function Psalm\Internal\Stubs\normalizeParameters;
@@ -174,9 +175,11 @@ $excludes = json_decode(
 
 $previous = null;
 $previousExtensions = [];
+$extensionsByVersion = [];
 foreach ($baseMaps as $version => &$baseMap) {
     /** @var array<string, string> $extensions */
     $extensions = require __DIR__ . "/../../dictionaries/autogen/CallMapExtensions_$version.php";
+    $extensionsByVersion[(int) $version] = $extensions;
     if ($previous !== null) {
         $unbuilt = $excludes[intdiv((int) $version, 10) . '.' . ((int) $version % 10)] ?? [];
         foreach ($baseMaps[$previous] as $func => $params) {
@@ -194,6 +197,7 @@ foreach ($baseMaps as $version => &$baseMap) {
     $previous = $version;
     $previousExtensions = $extensions;
 } unset($baseMap);
+writeCallMap(__DIR__."/../../dictionaries/CallMapExtensions.php", getExtensionChanges($extensionsByVersion));
 
 // Load+normalize hand-written diff maps
 $customMaps = [
@@ -227,7 +231,7 @@ foreach ($customDiffs as $version => $customDiff) {
         $customMap[$func] = $sub['old'];
     }
 
-    $prevVersion = array_search($version, $versions)-1;
+    $prevVersion = array_search($version, $versions, true)-1;
     if ($prevVersion < 0) {
         throw new AssertionError("No prevVersion for $version");
     }
@@ -257,7 +261,9 @@ foreach ($customMaps as $version => &$data) {
             if ($version < 80) {
                 $params = $customMaps[80][$func];
                 continue;
-            } elseif (!str_ends_with($func, "'1")) {
+            }
+
+            if (!str_ends_with($func, "'1")) {
                 unset($params['...rest=']);
                 unset($params['...rest']);
                 if (str_starts_with($func, 'array_diff_u')

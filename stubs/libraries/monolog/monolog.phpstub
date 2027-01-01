@@ -1,5 +1,6 @@
 <?php
 
+// @psalm-package-version ^3
 // The taints and the capabilities (see docs/annotating_code/purity_model.md) of monolog/monolog 3. Loaded
 // when the analysed code uses the package, refining its classes (see Config::visitStubFiles()): the methods declared
 // here keep the signatures and docblocks of monolog/monolog 3.12.1.
@@ -173,6 +174,8 @@ class Logger implements LoggerInterface, ResettableInterface
      *
      * @phpstan-param value-of<Level::VALUES>|Level $level
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-globals|io|time
+     * @psalm-taint-sink log $message
+     * @psalm-taint-sink log $context
      */
     public function addRecord(int|Level $level, string $message, array $context = [], JsonSerializableDateTimeImmutable|null $datetime = null): bool
     {

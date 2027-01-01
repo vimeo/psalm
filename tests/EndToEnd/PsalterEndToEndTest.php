@@ -6,11 +6,13 @@ namespace Psalm\Tests\EndToEnd;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Tests\Config\Plugin\FixableIssuePlugin;
 use Symfony\Component\Process\Process;
 
 use function file_get_contents;
 use function file_put_contents;
 use function implode;
+use function mkdir;
 use function realpath;
 use function str_contains;
 use function str_replace;
@@ -80,6 +82,45 @@ final class PsalterEndToEndTest extends PsalmEndToEndTestCase
         (self::newProcess([PHP_BINARY, $this->psalter, '--alter', '--issues=MissingPureAnnotation'], self::$tmpDir))->mustRun();
 
         $this->assertStringContainsString('@psalm-pure', (string) file_get_contents(self::$tmpDir . '/src/Slug.php'));
+    }
+
+    /**
+     * @param list<string> $args
+     */
+    #[DataProvider('provideSafeTypes')]
+    public function testPsalterTrustsDocblocksInLooseComparisonsOnlyOnRequest(array $args, string $operator): void
+    {
+        $this->runPsalmInit();
+        $psalmXml = file_get_contents(self::$tmpDir . '/psalm.xml');
+        $psalmXml = str_replace('<psalm', '<psalm runTaintAnalysis="false"', (string)$psalmXml);
+        file_put_contents(self::$tmpDir . '/psalm.xml', $psalmXml);
+        file_put_contents(
+            self::$tmpDir . '/src/Loose.php',
+            "<?php\n\n/** @param int \$doc */\nfunction loose(\$doc, int \$native): bool\n{\n"
+            . "    return \$doc == 1 || \$native == 1;\n}\n",
+        );
+
+        (self::newProcess(
+            [PHP_BINARY, $this->psalter, '--issues=LooseEqualityComparison', ...$args, 'src/Loose.php'],
+            self::$tmpDir,
+        ))->mustRun();
+
+        $this->assertStringContainsString(
+            'return $doc ' . $operator . ' 1 || $native === 1;',
+            (string) file_get_contents(self::$tmpDir . '/src/Loose.php'),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{list<string>, string}>
+     * @psalm-pure
+     */
+    public static function provideSafeTypes(): iterable
+    {
+        yield 'by default' => [[], '=='];
+        yield 'without a value' => [['--safe-types'], '=='];
+        yield 'true' => [['--safe-types=true'], '=='];
+        yield 'false' => [['--safe-types=false'], '==='];
     }
 
     /**
@@ -729,6 +770,98 @@ final class PsalterEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringContainsString("\n       2 files changed        \n", $process->getOutput());
     }
 
+    public function testPsalterWritesNoReturnTypeInAnIgnoredFile(): void
+    {
+        $this->runPsalmInit();
+        $psalmXml = (string) file_get_contents(self::$tmpDir . '/psalm.xml');
+        $psalmXml = str_replace('<psalm', '<psalm runTaintAnalysis="false"', $psalmXml);
+        $psalmXml = str_replace('<ignoreFiles>', '<ignoreFiles><directory name="src/generated"/>', $psalmXml);
+        file_put_contents(self::$tmpDir . '/psalm.xml', $psalmXml);
+        file_put_contents(self::$tmpDir . '/src/A.php', "<?php\n\nfunction a() {\n    return 1;\n}\n");
+        mkdir(self::$tmpDir . '/src/generated');
+        $ignored = "<?php\n\nfunction b() {\n    return 2;\n}\n";
+        file_put_contents(self::$tmpDir . '/src/generated/B.php', $ignored);
+
+        self::newProcess([PHP_BINARY, $this->psalter, '--issues=MissingReturnType', 'src'], self::$tmpDir)->mustRun();
+
+        $this->assertSame(
+            "<?php\n\nfunction a(): int {\n    return 1;\n}\n",
+            file_get_contents(self::$tmpDir . '/src/A.php'),
+        );
+        $this->assertSame($ignored, file_get_contents(self::$tmpDir . '/src/generated/B.php'));
+    }
+
+    public function testPsalterKeepsACastAnotherWorkerFindsNeeded(): void
+    {
+        $this->runPsalmInit();
+        $psalmXml = file_get_contents(self::$tmpDir . '/psalm.xml');
+        $psalmXml = str_replace('<psalm', '<psalm runTaintAnalysis="false"', (string)$psalmXml);
+        file_put_contents(self::$tmpDir . '/psalm.xml', $psalmXml);
+        unlink(self::$tmpDir . '/src/FileWithErrors.php');
+        // the first two files go to two workers, each analysing the trait for its class
+        file_put_contents(
+            self::$tmpDir . '/src/A.php',
+            "<?php\n\nfinal class A\n{\n    use T;\n\n    public int \$v = 0;\n\n"
+                . "    public function n(int \$i): int\n    {\n        return (int) \$i;\n    }\n}\n",
+        );
+        file_put_contents(
+            self::$tmpDir . '/src/B.php',
+            "<?php\n\nfinal class B\n{\n    use T;\n\n    public string \$v = '';\n}\n",
+        );
+        $trait = "<?php\n\ntrait T\n{\n    public function get(): int\n    {\n        return (int) \$this->v;\n    }\n}\n";
+        file_put_contents(self::$tmpDir . '/src/T.php', $trait);
+
+        self::newProcess(
+            [PHP_BINARY, $this->psalter, '--no-cache', '--issues=RedundantCast', '--threads=2'],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        )->mustRun();
+
+        $this->assertSame($trait, file_get_contents(self::$tmpDir . '/src/T.php'));
+        $this->assertStringContainsString('return $i;', (string) file_get_contents(self::$tmpDir . '/src/A.php'));
+    }
+
+    public function testPsalterOnPartOfTheProjectKeepsTheCodeOfATraitAClassOutsideItUses(): void
+    {
+        $this->runPsalmInit();
+        $psalmXml = file_get_contents(self::$tmpDir . '/psalm.xml');
+        $psalmXml = str_replace('<psalm', '<psalm runTaintAnalysis="false"', (string)$psalmXml);
+        file_put_contents(self::$tmpDir . '/psalm.xml', $psalmXml);
+        unlink(self::$tmpDir . '/src/FileWithErrors.php');
+        mkdir(self::$tmpDir . '/src/target');
+        file_put_contents(
+            self::$tmpDir . '/src/target/A.php',
+            "<?php\n\nfinal class A\n{\n    use T;\n\n    public int \$v = 0;\n\n"
+                . "    public function n(int \$i): bool\n    {\n        return (int) \$i == 1;\n    }\n}\n",
+        );
+        file_put_contents(
+            self::$tmpDir . '/src/B.php',
+            "<?php\n\nfinal class B\n{\n    use T;\n\n    public string \$v = '01';\n}\n",
+        );
+        $trait = "<?php\n\ntrait T\n{\n    public function isOne(): bool\n    {\n"
+            . "        return (int) \$this->v === 1 || \$this->v == 1;\n    }\n}\n";
+        file_put_contents(self::$tmpDir . '/src/target/T.php', $trait);
+
+        self::newProcess(
+            [
+                PHP_BINARY,
+                $this->psalter,
+                '--no-cache',
+                '--issues=RedundantCast,LooseEqualityComparison',
+                '--threads=1',
+                self::$tmpDir . '/src/target',
+            ],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        )->mustRun();
+
+        $this->assertSame($trait, file_get_contents(self::$tmpDir . '/src/target/T.php'));
+        $this->assertStringContainsString(
+            'return $i === 1;',
+            (string) file_get_contents(self::$tmpDir . '/src/target/A.php'),
+        );
+    }
+
     public function testPsalterPrintsTheDiffOfARealRun(): void
     {
         $process = $this->runPsalterOnAFileWithAMissingReturnType([]);
@@ -810,7 +943,7 @@ final class PsalterEndToEndTest extends PsalmEndToEndTestCase
             ['<psalm', '</psalm>'],
             [
                 '<psalm runTaintAnalysis="false"',
-                '<plugins><pluginClass class="Psalm\Tests\Config\Plugin\FixableIssuePlugin" /></plugins></psalm>',
+                '<plugins><pluginClass class="' . FixableIssuePlugin::class . '" /></plugins></psalm>',
             ],
             $psalm_xml,
         ));

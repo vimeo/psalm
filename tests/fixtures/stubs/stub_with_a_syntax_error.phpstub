@@ -1,0 +1,6 @@
+<?php
+
+/** @return positive-int */
+function fromConfig(): int {}
+
+function broken(: int {}

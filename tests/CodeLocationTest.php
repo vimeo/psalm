@@ -282,6 +282,59 @@ final class CodeLocationTest extends BaseTestCase
         $this->assertSame(5, $location->getColumn());
     }
 
+    public function testCommentLineChangedAfterTheSelectionIsComputed(): void
+    {
+        $contents = "<?php\n/**\n * @template A = int\n * @template Bc = string\n */\nfunction f(): void {}\n";
+        $location = $this->locateWithCommentLine($contents, 'f(', 6, 3, null, null);
+
+        $this->assertSame('@template A = int', $location->getSelectedText());
+
+        $other_location = $location->setCommentLine(4);
+
+        $this->assertSame('@template Bc = string', $other_location->getSelectedText());
+        $this->assertSame(4, $other_location->getEndLineNumber());
+        $this->assertSame(25, $other_location->getEndColumn());
+        $this->assertSame('@template A = int', $location->getSelectedText());
+    }
+
+    public function testLocationReadBackFromItsCompactStateSelectsTheSameCode(): void
+    {
+        $contents = "<?php\n/**\n * @param int \$b\n */\nfunction f(string \$a): void {}\n";
+        $location = $this->locateWithCommentLine($contents, 'function f(string $a): void {}', 5, 3);
+        $state = $location->getCompactState();
+        $this->assertNotNull($state);
+
+        $this->assertSame('$b', $location->getSelectedText());
+        $this->assertSame($state, $location->getCompactState());
+
+        $read_back = CodeLocation::fromCompactState(
+            $location->file_path,
+            $location->file_name,
+            $location->raw_line_number,
+            $location->raw_file_start,
+            $location->raw_file_end,
+            $state,
+        );
+
+        $this->assertSame('$b', $read_back->getSelectedText());
+        $this->assertSame($location->getSnippet(), $read_back->getSnippet());
+        $this->assertSame($location->getSnippetBounds(), $read_back->getSnippetBounds());
+        $this->assertSame($location->getSelectionBounds(), $read_back->getSelectionBounds());
+        $this->assertSame($location->getColumn(), $read_back->getColumn());
+    }
+
+    public function testSelectionOverSeveralLines(): void
+    {
+        $contents = "<?php\n\$x = [\n  1,\n];\n";
+        $location = $this->locate($contents, "[\n  1,\n]", 2);
+
+        $this->assertSame("[\n  1,\n]", $location->getSelectedText());
+        $this->assertSame("\$x = [\n  1,\n];", $location->getSnippet());
+        $this->assertSame(6, $location->getColumn());
+        $this->assertSame(2, $location->getEndColumn());
+        $this->assertSame(4, $location->getEndLineNumber());
+    }
+
     private function locateWithCommentLine(
         string $contents,
         string $selection,

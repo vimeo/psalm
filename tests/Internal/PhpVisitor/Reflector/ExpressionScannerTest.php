@@ -14,7 +14,7 @@ use const DIRECTORY_SEPARATOR;
 final class ExpressionScannerTest extends TestCase
 {
     /**
-     * @param list<array{string, string, int|string|null}> $expected
+     * @param list<array{string, string, int|string|null, array{string, bool}|null}> $expected
      */
     #[DataProvider('providerParamCalls')]
     public function testParamCalls(string $code, string $function_id, array $expected): void
@@ -33,7 +33,7 @@ final class ExpressionScannerTest extends TestCase
     }
 
     /**
-     * @return iterable<string, array{string, string, list<array{string, string, int|string|null}>}>
+     * @return iterable<string, array{string, string, list<array{string, string, int|string|null, array{string, bool}|null}>}>
      * @psalm-pure
      */
     public static function providerParamCalls(): iterable
@@ -64,7 +64,7 @@ final class ExpressionScannerTest extends TestCase
                     return \count($list) + strlen($s) + count($list);
                 }',
             'ns\f',
-            [['list', 'ns\count', 0]],
+            [['list', 'ns\count', 0, null]],
         ];
 
         yield 'aParameterPassedToAFunctionOfTheProjectAndABuiltinOne' => [
@@ -78,7 +78,27 @@ final class ExpressionScannerTest extends TestCase
                     return get_class($o) . spl_object_id($o);
                 }',
             'f',
-            [['o', 'reset_counter', 0], ['o', 'ns\helper', 'o']],
+            [['o', 'reset_counter', 0, null], ['o', 'ns\helper', 'o', null]],
+        ];
+
+        yield 'aPropertyOfAParameterPassedToAFunctionOfTheProject' => [
+            '<?php
+                function helper(mixed $a): void {}
+
+                function f(object $o): void {
+                    helper($o->p);
+                    helper($o->p["k"]);
+                    helper($o->p->q);
+                    helper($o->p->q[0]->r);
+                    helper($o->{"p"});
+                }',
+            'f',
+            [
+                ['o', 'helper', 0, ['p', true]],
+                ['o', 'helper', 0, ['p', false]],
+                ['o', 'helper', 0, ['p->q', true]],
+                ['o', 'helper', 0, ['p->q', false]],
+            ],
         ];
     }
 }

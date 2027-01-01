@@ -24,6 +24,20 @@ class TString extends Scalar
     }
 
     /**
+     * @return static
+     */
+    public function setPhpBinary(bool $is_php_binary = true): self
+    {
+        if ($is_php_binary === $this->is_php_binary) {
+            return $this;
+        }
+
+        $cloned = clone $this;
+        $cloned->is_php_binary = $is_php_binary;
+        return $cloned;
+    }
+
+    /**
      * @param array<lowercase-string, string> $aliased_classes
      * @psalm-pure
      */

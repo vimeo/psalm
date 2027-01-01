@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArrayFunctionArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Type\ArrayType;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
@@ -40,29 +42,31 @@ final class ArraySpliceReturnTypeProvider implements FunctionReturnTypeProviderI
 
         $first_arg = $call_args[0]->value ?? null;
 
-        $array_type = $first_arg
-            && ($first_arg_type = $statements_source->node_data->getType($first_arg))
-            && $first_arg_type->hasType('array')
-            && (($array_atomic_type = $first_arg_type->getArray()) instanceof TArray
-                || $array_atomic_type instanceof TKeyedArray)
-        ? $array_atomic_type
-        : null;
+        $first_arg_type = $first_arg ? $statements_source->node_data->getType($first_arg) : null;
 
-        if (!$array_type) {
-            return Type::getArray();
+        if ($first_arg_type?->isNever()) {
+            // reached in the first pass over a loop, whose other passes give the argument a type
+            return Type::getEmptyArray();
         }
+
+        $array_type = $first_arg_type ? ArrayType::getOnlyArray($first_arg_type) : null;
 
         if ($array_type instanceof TKeyedArray) {
             $array_type = $array_type->getGenericArrayType();
         }
 
-        // the removed elements are renumbered only when all keys are int
-        if ($array_type->type_params[0]->isInt(true)) {
-            $array_type = Type::getListAtomic($array_type->type_params[1]);
-        } elseif ($array_type instanceof TNonEmptyArray) {
+        if (!$array_type instanceof TArray) {
+            return Type::getArray();
+        }
+
+        if ($array_type instanceof TNonEmptyArray) {
+            // possibly nothing is removed
             $array_type = new TArray($array_type->type_params, $array_type->from_docblock);
         }
 
-        return new Union([$array_type]);
+        return new Union([ArrayFunctionArgumentsAnalyzer::renumberIntKeys(
+            $array_type,
+            $statements_source->getCodebase()->config->max_shaped_array_size,
+        )]);
     }
 }

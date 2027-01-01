@@ -55,6 +55,9 @@ final class TClosure extends TNamedObject
      * @param array<string, Union> $byref_use_creation_types For a name of $byref_uses, the type of the variable once
      *                                  the closure is created
      * @param non-empty-list<CallableTemplateParam>|null $templates see {@see CallableTrait::$templates}
+     * @param ?Union $body_return_type The narrower type the body returns from the variables of
+     *                                  $byref_use_creation_types, when $return_type is the declared one: a call of the
+     *                                  closure returns it only while they still hold what they did
      */
     public function __construct(
         ?array $params = null,
@@ -68,6 +71,7 @@ final class TClosure extends TNamedObject
         public array $byref_use_types = [],
         public array $byref_use_creation_types = [],
         ?array $templates = null,
+        public ?Union $body_return_type = null,
     ) {
         $this->params = $params;
         $this->return_type = $return_type;
@@ -90,7 +94,48 @@ final class TClosure extends TNamedObject
     {
         $key = $this->getSignatureKey();
 
-        return $this->callable_id === null ? $key : $key . '#' . $this->callable_id;
+        if ($this->callable_id !== null) {
+            $key .= '#' . $this->callable_id;
+        }
+
+        // parenthesised so that the intersection doesn't read as part of the return type
+        return $include_extra && $this->extra_types
+            ? '(' . $key . ')&' . $this->getIntersectionTypesKey()
+            : $key;
+    }
+
+    #[Override]
+    public function getId(bool $exact = true): string
+    {
+        return $this->params !== null && $this->extra_types
+            ? '(' . $this->getSignatureId($exact) . ')' . $this->getIntersectionTypesId($exact)
+            : $this->getSignatureId($exact) . $this->getIntersectionTypesId($exact);
+    }
+
+    /**
+     * @param  array<lowercase-string, string> $aliased_classes
+     */
+    #[Override]
+    public function toNamespacedString(
+        ?string $namespace,
+        array $aliased_classes,
+        ?string $this_class,
+        bool $use_phpdoc_format,
+    ): string {
+        $type_string = $use_phpdoc_format
+            ? $this->getNamespacedName($namespace, $aliased_classes, $this_class)
+            : $this->toNamespacedSignature($namespace, $aliased_classes, $this_class, true);
+        $intersection_types = $this->getNamespacedIntersectionTypes(
+            $namespace,
+            $aliased_classes,
+            $this_class,
+            $use_phpdoc_format,
+        );
+
+        // the PHPDoc format has no signatures
+        return !$use_phpdoc_format && $this->params !== null && $intersection_types
+            ? '(' . $type_string . ')' . $intersection_types
+            : $type_string . $intersection_types;
     }
 
     #[Override]
@@ -131,20 +176,17 @@ final class TClosure extends TNamedObject
             && $this->canExpressIntersectionTypesInPhp($analysis_php_version_id);
     }
 
-    /**
-     * @return static
-     */
     #[Override]
     public function replaceTemplateTypesWithArgTypes(
         TemplateResult $template_result,
         ?Codebase $codebase,
-    ): self {
+    ): static {
         $replaced = $this->replaceCallableTemplateTypesWithArgTypes($template_result, $codebase);
         $intersection = $this->replaceIntersectionTemplateTypesWithArgTypes($template_result, $codebase);
-        if (!$replaced && !$intersection) {
+        if (!$replaced && $intersection === null) {
             return $this;
         }
-        return new static(
+        return new self(
             $replaced[0] ?? $this->params,
             $replaced[1] ?? $this->return_type,
             $replaced[2] ?? $this->purity,
@@ -156,12 +198,10 @@ final class TClosure extends TNamedObject
             $this->byref_use_types,
             $this->byref_use_creation_types,
             $this->templates,
+            $this->body_return_type,
         );
     }
 
-    /**
-     * @return static
-     */
     #[Override]
     public function replaceTemplateTypesWithStandins(
         TemplateResult $template_result,
@@ -174,7 +214,7 @@ final class TClosure extends TNamedObject
         bool $replace = true,
         bool $add_lower_bound = false,
         int $depth = 0,
-    ): self {
+    ): static {
         $replaced = $this->replaceCallableTemplateTypesWithStandins(
             $template_result,
             $codebase,
@@ -202,7 +242,7 @@ final class TClosure extends TNamedObject
         if (!$replaced && !$intersection) {
             return $this;
         }
-        return new static(
+        return new self(
             $replaced[0] ?? $this->params,
             $replaced[1] ?? $this->return_type,
             $replaced[2] ?? $this->purity,
@@ -214,6 +254,7 @@ final class TClosure extends TNamedObject
             $this->byref_use_types,
             $this->byref_use_creation_types,
             $this->templates,
+            $this->body_return_type,
         );
     }
 
