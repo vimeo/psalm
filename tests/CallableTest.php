@@ -22,6 +22,64 @@ final class CallableTest extends TestCase
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
 
+    public function testCallableArrayWithMissingMethodIsReported(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class A {
+                    public function go(int $i): int { return $i; }
+                }
+
+                /** @param array{0: A, 1: \'missing\'} $p */
+                function f(array $p): void {
+                    $p();
+                }
+
+                function g(): void {
+                    $q = [new A(), \'missing\'];
+                    $q();
+                }
+
+                function h(A $a): void {
+                    call_user_func([$a, \'missing\']);
+                }
+
+                final class MagicA {
+                    public function __call(string $name, array $args): mixed { return null; }
+                }
+
+                function magic(MagicA $a): void {
+                    [$a, \'missing\']();
+                }
+
+                function emptyName(A $a): void {
+                    [$a, \'\']();
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $messages = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if ($issue->type === 'UndefinedMethod') {
+                $messages[] = $issue->message;
+            }
+        }
+
+        self::assertSame(
+            [
+                'Method A::missing does not exist',
+                'Method A::missing does not exist',
+                'Method A::missing does not exist',
+            ],
+            $messages,
+        );
+    }
+
     public function testRequiredClosureParamIsAcceptedForAnOptionalCallableParamByDefault(): void
     {
         $this->addFile(

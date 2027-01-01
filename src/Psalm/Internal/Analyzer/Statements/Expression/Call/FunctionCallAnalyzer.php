@@ -16,6 +16,7 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\ExtensionRequirementAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
+use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\PurityWildcardInference;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
@@ -3259,13 +3260,28 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             );
 
             if ($pair_method_id instanceof MethodIdentifier) {
-                $codebase->methodExists(
+                $method_exists = $codebase->methodExists(
                     $pair_method_id,
                     $context->calling_method_id,
                     null,
                     $statements_analyzer,
                     $statements_analyzer->getFilePath(),
                 );
+
+                if (!$method_exists
+                    && $codebase->classOrInterfaceOrEnumExists($pair_method_id->fq_class_name, null, $context)
+                    && $pair_method_id->method_name !== ''
+                    && CallableTypeComparator::isLiteralPairOfNoMethod($codebase, $pair)
+                ) {
+                    MethodAnalyzer::checkMethodExists(
+                        $codebase,
+                        $pair_method_id,
+                        new CodeLocation($statements_analyzer, $function_name),
+                        $statements_analyzer->getSuppressedIssues(),
+                        $context->calling_method_id,
+                    );
+                }
+
                 $function_call_info->callable_methods[] = [
                     $pair_method_id,
                     array_values($pair->properties)[0],
