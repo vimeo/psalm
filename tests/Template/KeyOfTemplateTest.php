@@ -74,6 +74,40 @@ final class KeyOfTemplateTest extends TestCase
                     '$a===' => "'x'",
                 ],
             ],
+            'inheritedReturnOfAnItemAtAKeyOfTheMethodIsTheItemOfTheArrayTheClassGives' => [
+                'code' => '<?php
+                    /** @template TArray of array */
+                    interface Response {
+                        /** @return TArray */
+                        public function toArray(): array;
+
+                        /**
+                         * @template K of key-of<TArray>
+                         * @param K $offset
+                         * @return TArray[K]
+                         */
+                        public function get($offset);
+                    }
+
+                    /** @implements Response<array{id: string, n: int}> */
+                    final class Created implements Response {
+                        public function toArray(): array {
+                            return ["id" => "a", "n" => 1];
+                        }
+
+                        public function get($offset) {
+                            return $this->toArray()[$offset];
+                        }
+                    }
+
+                    $id = (new Created())->get("id");
+                    $n = (new Created())->get("n");',
+                'assertions' => [
+                    '$id===' => 'string',
+                    '$n===' => 'int',
+                ],
+                'ignored_issues' => ['MissingParamType'],
+            ],
             'issetOfAnItemOfATemplateBoundedByAShapeAtATemplateKeyOfIt' => [
                 'code' => '<?php
                     /**
@@ -266,6 +300,36 @@ final class KeyOfTemplateTest extends TestCase
                     function at(array $t, string $k): int {
                         return $t[$k];
                     }',
+            ],
+            'keyOfATemplateNoArgumentBindsIsAKeyOfItsBound' => [
+                'code' => '<?php
+                    /**
+                     * @template A of array<string, mixed>
+                     * @template P of A
+                     * @param A $arr
+                     * @param key-of<P> $key
+                     */
+                    function pick(array $arr, string $key): void {}
+
+                    pick(["x" => 1], "x");',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'valueOfATemplateNoArgumentBindsWhoseBoundNamesItIsKeptInTheBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array{a: int, b: value-of<T>}
+                     * @param value-of<T> $v
+                     */
+                    function selfBound(mixed $v): void {
+                        echo gettype($v);
+                    }
+
+                    selfBound(1);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'assertionOfKeyOfAnArrayTemplateWithSeveralKeyTypesNarrowsTheirUnion' => [
                 'code' => '<?php
@@ -1181,6 +1245,34 @@ final class KeyOfTemplateTest extends TestCase
                 ',
                 'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:41',
             ],
+            'inheritedReturnOfAnItemAtAKeyOfTheMethodStillChecksTheValue' => [
+                'code' => '<?php
+                    /** @template TArray of array */
+                    interface Response {
+                        /** @return TArray */
+                        public function toArray(): array;
+
+                        /**
+                         * @template K of key-of<TArray>
+                         * @param K $offset
+                         * @return TArray[K]
+                         */
+                        public function get($offset);
+                    }
+
+                    /** @implements Response<array{id: string, n: int}> */
+                    final class Wrong implements Response {
+                        public function toArray(): array {
+                            return ["id" => "a", "n" => 1];
+                        }
+
+                        public function get($offset) {
+                            return 1.5;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:21:41 - The declared return type \'int|string\' for Wrong::get is incorrect',
+                'error_levels' => ['MissingParamType'],
+            ],
             'offsetOfAKeyOfATemplateThatTheArrayMayNotHaveIsPossiblyInvalid' => [
                 'code' => '<?php
                     /**
@@ -1452,6 +1544,38 @@ final class KeyOfTemplateTest extends TestCase
                     }
                 ',
                 'error_message' => 'InvalidReturnStatement',
+            ],
+            'keyOfATemplateNoArgumentBindsWhoseBoundNamesItIsKeptInTheBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<key-of<T>, int>
+                     * @param key-of<T> $k
+                     */
+                    function selfKeyBound(mixed $k): void {
+                        echo gettype($k);
+                    }
+
+                    selfKeyBound("a");',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:34',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'valueOfTemplatesNoArgumentBindsWhoseBoundsNameEachOtherAreKeptInTheBounds' => [
+                'code' => '<?php
+                    /**
+                     * @template A of array<string, value-of<B>>
+                     * @template B of array<string, value-of<A>>
+                     * @param value-of<A> $a
+                     * @param value-of<B> $b
+                     */
+                    function mutualBounds(mixed $a, mixed $b): void {
+                        echo gettype($a), gettype($b);
+                    }
+
+                    mutualBounds(1, 2);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:34',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'keyOfUnresolvedTemplateParamIsStillChecked' => [
                 'code' => '<?php

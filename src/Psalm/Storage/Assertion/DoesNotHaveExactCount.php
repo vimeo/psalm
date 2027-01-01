@@ -30,7 +30,7 @@ final class DoesNotHaveExactCount extends Assertion
     }
 
     #[Override]
-    public function getNegation(): Assertion
+    public function getNegation(): HasExactCount
     {
         return new HasExactCount($this->count);
     }

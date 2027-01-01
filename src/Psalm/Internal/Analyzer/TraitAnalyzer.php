@@ -138,6 +138,7 @@ final class TraitAnalyzer extends ClassLikeAnalyzer
             $statements_analyzer,
             $storage,
             $suppressed_issues,
+            $stmt->getTraitUses(),
         );
 
         ClassAnalyzer::checkPropertiesOfUsedTraits($statements_analyzer, $storage);

@@ -13,7 +13,7 @@ use function strtolower;
  * The capabilities of the builtin functions with side effects (dictionaries/ImpureFunctionsList.php).
  *
  * @internal
- * @psalm-external-mutation-free
+ * @psalm-capabilities read-globals|write-globals
  * @psalm-import-type CapabilitySet from Capabilities
  */
 final class ImpureFunctionsList
@@ -23,7 +23,7 @@ final class ImpureFunctionsList
 
     /**
      * @psalm-assert !null self::$capabilities
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals|write-globals
      */
     private static function load(): void
     {
@@ -39,7 +39,7 @@ final class ImpureFunctionsList
      * The capabilities a builtin function requires: none for a function that is not listed.
      *
      * @return CapabilitySet
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals|write-globals
      */
     public static function getCapabilities(string $function_id): int
     {

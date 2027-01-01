@@ -629,9 +629,7 @@ final class Cache
                 $this->consolidated[$key][0] = '';
             }
         }
-        if ($entry === null) {
-            $entry = self::readRecord($this->dir . hash('xxh128', $key), 0, null, $key, $hash);
-        }
+        $entry ??= self::readRecord($this->dir . hash('xxh128', $key), 0, null, $key, $hash);
         if ($entry === null && $hash === null && isset($this->consolidated[$key])) {
             $entry = $this->readConsolidated($key, null);
             $from_consolidated = $entry !== null;

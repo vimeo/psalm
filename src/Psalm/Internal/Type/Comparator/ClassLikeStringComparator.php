@@ -214,6 +214,9 @@ final class ClassLikeStringComparator
                     && !$codebase->classlikes->enumExists($input_type_part->value))
                 || ($container_type_part->is_interface
                     && !$codebase->classlikes->interfaceExists($input_type_part->value)))
+            // the name of an unknown class may be of any kind
+            && ($codebase->classlikes->classOrInterfaceOrEnumExists($input_type_part->value)
+                || $codebase->classlikes->traitExists($input_type_part->value))
         ) {
             return false;
         }

@@ -143,6 +143,9 @@ abstract class DataFlowGraph
      */
     private array $paths = [];
 
+    /** @var array<string, array<int, Path>> the paths without taints, by type and length: most edges have one of them */
+    private array $plain_paths = [];
+
     /** The taints the paths made (see getPath()) add, with those of the graphs merged into this one (see addPathsOf()) */
     private int $added_taints = 0;
 
@@ -209,6 +212,12 @@ abstract class DataFlowGraph
         int $removed_taints = 0,
         int $restored_taints = 0,
     ): Path {
+        if (($added_taints | $removed_taints | $restored_taints) === 0) {
+            $this->removals[0] = true;
+
+            return $this->plain_paths[$type][$length] ??= new Path($type, $length);
+        }
+
         $key = "$type\0$length\0$added_taints\0$removed_taints\0$restored_taints";
 
         $path = $this->paths[$key] ?? null;
@@ -476,9 +485,7 @@ abstract class DataFlowGraph
 
                 $lengths += $path->length;
 
-                if (!isset($destination_counts[$to_id])) {
-                    $destination_counts[$to_id] = 0;
-                }
+                $destination_counts[$to_id] ??= 0;
 
                 $destination_counts[$to_id]++;
 

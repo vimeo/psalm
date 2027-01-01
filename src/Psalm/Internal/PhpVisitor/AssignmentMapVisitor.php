@@ -8,6 +8,7 @@ use Override;
 use PhpParser;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 
+use function array_all;
 use function array_diff_key;
 use function array_filter;
 use function array_intersect_key;
@@ -243,11 +244,13 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
                     $node->expr->expr,
                     ExpressionIdentifier::getRootVarId($node->expr->var, $this->this_class_name),
                 );
-            } elseif ($node->expr instanceof PhpParser\Node\Expr\AssignOp
-                || $node->expr instanceof PhpParser\Node\Expr\PostInc
-                || $node->expr instanceof PhpParser\Node\Expr\PostDec
-                || $node->expr instanceof PhpParser\Node\Expr\PreInc
-                || $node->expr instanceof PhpParser\Node\Expr\PreDec
+            } elseif (($node->expr instanceof PhpParser\Node\Expr\AssignOp
+                    || $node->expr instanceof PhpParser\Node\Expr\PostInc
+                    || $node->expr instanceof PhpParser\Node\Expr\PostDec
+                    || $node->expr instanceof PhpParser\Node\Expr\PreInc
+                    || $node->expr instanceof PhpParser\Node\Expr\PreDec)
+                // the item of `$a[$k] .= $b` is read from the array, which other statements may write
+                && !$node->expr->var instanceof PhpParser\Node\Expr\ArrayDimFetch
             ) {
                 $this->addWrittenNode($node->expr->var);
             }
@@ -549,17 +552,14 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
      */
     private static function areLeaves(array $exprs): bool
     {
-        foreach ($exprs as $expr) {
-            if (!($expr instanceof PhpParser\Node\Expr\Variable && is_string($expr->name))
-                && !($expr instanceof PhpParser\Node\Scalar
+        return array_all(
+            $exprs,
+            static fn(PhpParser\Node\Expr $expr): bool
+                => ($expr instanceof PhpParser\Node\Expr\Variable && is_string($expr->name))
+                || ($expr instanceof PhpParser\Node\Scalar
                     && !$expr instanceof PhpParser\Node\Scalar\InterpolatedString)
-                && !$expr instanceof PhpParser\Node\Expr\ConstFetch
-            ) {
-                return false;
-            }
-        }
-
-        return true;
+                || $expr instanceof PhpParser\Node\Expr\ConstFetch,
+        );
     }
 
     /**

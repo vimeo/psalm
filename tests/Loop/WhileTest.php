@@ -2740,7 +2740,7 @@ final class WhileTest extends TestCase
                         while (@($silenced = rand(0, 1))) {
                             echo 1;
                         }
-                        /** @psalm-check-type-exact $silenced = int<0, 1> */;
+                        /** @psalm-check-type-exact $silenced = 0 */;
 
                         while (!(($left = rand(0, 1)) && ($right = rand(2, 3)))) {
                             echo 1;

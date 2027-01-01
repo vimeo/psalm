@@ -1190,7 +1190,9 @@ final class ArrayFunctionArgumentsAnalyzer
                         $array_atomic_types []= $array_atomic_type->setNextKey(null)->setProperties($array_properties);
                     }
                     continue;
-                } elseif (!$is_array_shift && $array_atomic_type->is_list
+                }
+
+                if (!$is_array_shift && $array_atomic_type->is_list
                     && !$array_atomic_type->fallback_params
                     && !$context->inside_loop
                 ) {
@@ -1244,8 +1246,12 @@ final class ArrayFunctionArgumentsAnalyzer
                 );
             }
         }
-        // several atomics may be arrays, which a Union would index by the same key
-        return TypeCombiner::combine($array_atomic_types, $codebase);
+        // several atomics may be arrays, which a Union would index by the same key. The null or false of a function
+        // whose null or false return is ignored are still ignored
+        return TypeCombiner::combine($array_atomic_types, $codebase)->setProperties([
+            'ignore_nullable_issues' => $array_type->ignore_nullable_issues,
+            'ignore_falsable_issues' => $array_type->ignore_falsable_issues,
+        ]);
     }
 
     /**
@@ -1838,7 +1844,8 @@ final class ArrayFunctionArgumentsAnalyzer
             || $other_type === null
             || $other_type->isNever()
         ) {
-            $first_type = $other_type = $any_type;
+            $first_type = $any_type;
+            $other_type = $any_type;
         }
 
         return new TCallable([

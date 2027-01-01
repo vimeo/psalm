@@ -17,6 +17,7 @@ use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Union;
 
+use function array_any;
 use function strtolower;
 
 /**
@@ -188,13 +189,14 @@ final class IntMaskComparisonAnalyzer
             return false;
         }
 
-        foreach ([$mask->left, $mask->right] as $operand) {
-            if ($other_id === ExpressionIdentifier::getExtendedVarId($operand, $fq_class_name, $statements_analyzer)) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any(
+            [$mask->left, $mask->right],
+            static fn(PhpParser\Node\Expr $operand): bool => $other_id === ExpressionIdentifier::getExtendedVarId(
+                $operand,
+                $fq_class_name,
+                $statements_analyzer,
+            ),
+        );
     }
 
     private static function report(

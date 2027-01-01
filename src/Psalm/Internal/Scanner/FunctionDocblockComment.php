@@ -272,6 +272,9 @@ final class FunctionDocblockComment
 
     public ?int $since_php_version_id = null;
 
+    /**
+     * @var non-falsy-string|null
+     */
     public ?string $description = null;
 
     /** @var array<string, array{lines:list<int>, suggested_replacement?:string}> */

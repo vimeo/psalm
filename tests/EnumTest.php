@@ -655,6 +655,49 @@ final class EnumTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'casesOfTheEnumOfAnInstanceAreNotEmpty' => [
+                'code' => '<?php
+                    interface HasLabel extends UnitEnum {}
+
+                    /**
+                     * @template T of UnitEnum
+                     * @param T $template
+                     * @param class-string<UnitEnum> $class
+                     */
+                    function listCases(
+                        UnitEnum $unit,
+                        BackedEnum $backed,
+                        HasLabel $labelled,
+                        UnitEnum&Countable $countable,
+                        ?UnitEnum $maybe,
+                        $template,
+                        string $class,
+                    ): void {
+                        $unitCases = $unit->cases();
+                        /** @psalm-check-type-exact $unitCases = non-empty-list<UnitEnum> */
+                        $backedCases = $backed->cases();
+                        /** @psalm-check-type-exact $backedCases = non-empty-list<BackedEnum> */
+                        $labelledCases = $labelled->cases();
+                        /** @psalm-check-type-exact $labelledCases = non-empty-list<HasLabel> */
+                        $countableCases = $countable->cases();
+                        /** @psalm-check-type-exact $countableCases = non-empty-list<UnitEnum&Countable> */
+                        $maybeCases = $maybe?->cases();
+                        /** @psalm-check-type-exact $maybeCases = non-empty-list<UnitEnum>|null */
+                        $templateCases = $template->cases();
+                        /** @psalm-check-type-exact $templateCases = non-empty-list<T> */
+                        $staticCases = $unit::cases();
+                        /** @psalm-check-type-exact $staticCases = non-empty-list<UnitEnum> */
+                        $templateStaticCases = $template::cases();
+                        /** @psalm-check-type-exact $templateStaticCases = non-empty-list<T> */
+                        $first = $labelled::cases()[0];
+                        /** @psalm-check-type-exact $first = HasLabel */
+                        $classCases = $class::cases();
+                        /** @psalm-check-type-exact $classCases = list<UnitEnum> */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'inheritedMethodReturningBinaryEnumValue' => [
                 'code' => self::BINARY_ENUM_CODE,
                 'assertions' => [],
@@ -1646,7 +1689,7 @@ final class EnumTest extends TestCase
                     $c = $i::tryFrom(2);
                 ',
                 'assertions' => [
-                    '$a===' => 'list<I>',
+                    '$a===' => 'non-empty-list<I>',
                     '$b===' => 'I',
                     '$c===' => 'I|null',
                 ],

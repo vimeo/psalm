@@ -359,6 +359,9 @@ final class PurityTemplateTest extends TestCase
                     function usePure(): int {
                         return apply(one(...));
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'callablesOfAnObjectHaveThePurityItBinds' => [
                 'code' => '<?php
@@ -1868,6 +1871,8 @@ final class PurityTemplateTest extends TestCase
                 'assertions' => [
                     '$apply' => 'Closure[impure](Closure[impure](int):int):int',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'splWrapperIteratorsInheritTheirPurity' => [
                 'code' => '<?php
@@ -3407,6 +3412,8 @@ final class PurityTemplateTest extends TestCase
                         apply(impure(...));
                     }',
                 'error_message' => 'ImpureFunctionCall',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'bodyMayOnlyUseItsOwnCapabilities' => [
                 'code' => '<?php
@@ -4530,6 +4537,8 @@ final class PurityTemplateTest extends TestCase
                         return $apply(function (int $x): int { echo "x"; return $x; });
                     }',
                 'error_message' => 'ImpureFunctionCall',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'invokableObjectCallableCarriesItsBoundPurity' => [
                 'code' => '<?php

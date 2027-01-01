@@ -10,6 +10,7 @@ use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeArgumentProjection;
+use Psalm\Internal\Type\TypeExpander;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TGenericObject;
@@ -406,6 +407,8 @@ final class GenericTypeComparator
         bool $allow_interface_equality,
         bool $allow_float_int_equality,
     ): bool {
+        // the types a class extends or implements with are as written: `value-of<Suit>` stands for literals
+        $input_param = TypeExpander::expandUnion($codebase, $input_param, null, null, null);
         $is_literal = self::isKnownByLiterals($codebase, $input_param, $container_param);
 
         if (!$is_literal && $container_param->had_template) {
