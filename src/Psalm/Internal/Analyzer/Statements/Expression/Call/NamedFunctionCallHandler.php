@@ -19,7 +19,6 @@ use Psalm\Internal\Analyzer\Statements\Expression\IncludeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\TimingComparisonAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
-use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
@@ -65,6 +64,7 @@ use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
 use function array_all;
+use function array_any;
 use function array_map;
 use function array_pop;
 use function array_values;
@@ -77,6 +77,7 @@ use function ltrim;
 use function preg_match;
 use function preg_split;
 use function str_starts_with;
+use function stripos;
 use function strlen;
 use function strpbrk;
 use function strtolower;
@@ -94,6 +95,26 @@ final class NamedFunctionCallHandler
 {
     /** the stream filters whose parameters can't be an object */
     private const ARRAY_PARAMETER_FILTERS = ['zlib.deflate', 'zlib.inflate', 'bzip2.compress', 'bzip2.decompress'];
+
+    /**
+     * the functions that write $http_response_header in the calling scope when they open an http URL, by the position
+     * of their parameter naming it
+     */
+    private const URL_POSITIONS = [
+        'copy' => 0,
+        'file' => 0,
+        'file_get_contents' => 0,
+        'fopen' => 0,
+        'get_headers' => 0,
+        'get_meta_tags' => 0,
+        'getimagesize' => 0,
+        'hash_file' => 1,
+        'hash_hmac_file' => 1,
+        'md5_file' => 0,
+        'readfile' => 0,
+        'sha1_file' => 0,
+        'simplexml_load_file' => 0,
+    ];
 
     /** the number of filters a php://filter URL can chain without the filter.max_filter_count context option */
     private const MAX_FILTERS = 16;
@@ -315,6 +336,21 @@ final class NamedFunctionCallHandler
             AssignmentAnalyzer::markAllCapturedByRefWritten($statements_analyzer, $context);
         }
 
+        $response_header_type = $context->vars_in_scope['$http_response_header'] ?? null;
+        if ($response_header_type !== null
+            && isset(self::URL_POSITIONS[$function_id])
+            && self::mayNameAnHttpUrl($statements_analyzer, $args[self::URL_POSITIONS[$function_id]] ?? null)
+        ) {
+            $new_type = Type::combineUnionTypes(
+                $response_header_type,
+                new Union([Type::getNonEmptyListAtomic(Type::getNonFalsyString())]),
+                $codebase,
+            );
+            $context->removeDescendents('$http_response_header', $response_header_type, $new_type);
+            $context->vars_in_scope['$http_response_header'] = $new_type;
+            $context->assigned_var_ids['$http_response_header'] = (int) $stmt->getAttribute('startFilePos');
+        }
+
         if ($function_id === 'compact') {
             self::handleCompact($statements_analyzer, $stmt, $context);
 
@@ -522,6 +558,29 @@ final class NamedFunctionCallHandler
         }
     }
 
+    /** @psalm-capabilities read-props */
+    private static function mayNameAnHttpUrl(StatementsAnalyzer $statements_analyzer, ?PhpParser\Node\Arg $arg): bool
+    {
+        $type = $arg ? $statements_analyzer->node_data->getType($arg->value) : null;
+
+        if ($type !== null && $type->allStringLiterals()) {
+            return array_any(
+                $type->getLiteralStrings(),
+                static fn(TLiteralString $literal): bool => preg_match('#https?://#i', $literal->value) === 1,
+            );
+        }
+
+        $start = $arg ? ArrayFetchAnalyzer::getLiteralStart($statements_analyzer, $arg->value) : null;
+
+        return $start === null
+            || preg_match('#https?://|^php://filter|^compress\.#i', $start) === 1
+            // too short to tell
+            || array_any(
+                ['http://', 'https://', 'php://filter', 'compress.'],
+                static fn(string $url_start): bool => stripos($url_start, $start) === 0,
+            );
+    }
+
     /**
      * The file is_file() or file_exists() checks can be included after it
      */
@@ -581,12 +640,10 @@ final class NamedFunctionCallHandler
             if (!$context->inside_negation) {
                 $context->check_consts = false;
             }
-        } elseif (isset($codebase->file_storage_provider->get($statements_analyzer->getFilePath())
-                ->declared_constants[CodeUseGraph::constantMemberId($fq_const_name)])
-            && !$context->hasVariable($fq_const_name)
-        ) {
-            // a constant the file declares further down is known with its type once it is checked,
-            // in this context only: setConstType() would count it as declared for the whole file
+        } elseif (!$context->hasVariable($fq_const_name)) {
+            // a known constant has its type in this context only, so that the clause of the check narrows it and is
+            // settled as for an unknown one: setConstType() would count a constant the file declares further down as
+            // declared for the whole file
             $context->vars_in_scope[$fq_const_name] = $const_type;
             $context->constants[$fq_const_name] = $const_type;
         }
@@ -674,6 +731,13 @@ final class NamedFunctionCallHandler
                 $statements_analyzer->node_data->getType($args[1]->value) ?? Type::getMixed(),
                 $context,
             );
+
+            $codebase = $statements_analyzer->codebase;
+            if (ConstFetchAnalyzer::getIntroducingPhpVersionId($codebase, $fq_const_name) !== null) {
+                $var_id = Context::PHP_CONSTANT_VAR_ID_PREFIX . $fq_const_name;
+                $context->vars_in_scope[$var_id] = Type::getTrue();
+                $context->assigned_var_ids[$var_id] = (int) $stmt->getAttribute('startFilePos');
+            }
         }
     }
 
@@ -1397,7 +1461,9 @@ final class NamedFunctionCallHandler
                         8_04_00,
                         null,
                     ) . ', pass an object implementing SessionHandlerInterface';
-                } elseif (self::lacksSessionIdMethods($statements_analyzer, $types[0] ?? null)) {
+                }
+
+                if (self::lacksSessionIdMethods($statements_analyzer, $types[0] ?? null)) {
                     return PhpDeprecations::getDeprecatedSinceMessage(
                         'A session handler without the create_sid() and validateId() methods',
                         8_06_00,
@@ -1431,7 +1497,8 @@ final class NamedFunctionCallHandler
     }
 
     /**
-     * Reports the encodings mbstring deprecates, given to its function $function_id
+     * Reports the encodings mbstring deprecates, given to its function $function_id. An argument that can be another
+     * encoding too, such as the value of any case of an enum, isn't reported.
      *
      * @param list<?Union> $types the types of the arguments
      */
@@ -1442,26 +1509,37 @@ final class NamedFunctionCallHandler
         array $types,
     ): void {
         foreach (self::MB_ENCODING_POSITIONS[$function_id] ?? [] as $position) {
-            if (!isset($types[$position])) {
+            $type = $types[$position] ?? null;
+
+            if ($type === null || !$type->allStringLiterals()) {
                 continue;
             }
 
-            foreach ($types[$position]->getLiteralStrings() as $literal) {
+            $messages = [];
+
+            foreach ($type->getLiteralStrings() as $literal) {
+                $is_deprecated = false;
+
                 // from_encoding and encodings can list several, separated by commas
                 foreach (explode(',', $literal->value) as $encoding) {
                     $message = PhpDeprecations::getMbEncodingMessage($encoding);
 
                     if ($message !== null) {
-                        IssueBuffer::maybeAdd(
-                            new DeprecatedFunction(
-                                $message,
-                                new CodeLocation($statements_analyzer, $stmt),
-                                $function_id,
-                            ),
-                            $statements_analyzer->getSuppressedIssues(),
-                        );
+                        $is_deprecated = true;
+                        $messages[] = $message;
                     }
                 }
+
+                if (!$is_deprecated) {
+                    continue 2;
+                }
+            }
+
+            foreach ($messages as $message) {
+                IssueBuffer::maybeAdd(
+                    new DeprecatedFunction($message, new CodeLocation($statements_analyzer, $stmt), $function_id),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
             }
         }
     }

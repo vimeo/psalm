@@ -62,6 +62,8 @@ use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Issue\DeprecatedSyntax;
+use Psalm\Issue\NoValue;
+use Psalm\Issue\NoValueGivenDocblockType;
 use Psalm\Issue\RiskyTruthyFalsyComparison;
 use Psalm\Issue\UnrecognizedExpression;
 use Psalm\Issue\UnsupportedReferenceUsage;
@@ -84,6 +86,7 @@ use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Union;
 
 use function array_all;
 use function array_filter;
@@ -173,7 +176,13 @@ final class ExpressionAnalyzer
             $context->inside_isset = false;
         }
 
+        // whether this expression stops the analysis, even if another part of the statement did before
         $analysis_was_stopped = $statements_analyzer->analysis_stopped;
+        $statements_analyzer->analysis_stopped = false;
+
+        if ($stmt instanceof PhpParser\Node\Expr\CallLike) {
+            GlobalStateAnalyzer::resetCall($stmt);
+        }
 
         $handled = self::handleExpression(
             $statements_analyzer,
@@ -200,12 +209,14 @@ final class ExpressionAnalyzer
         }
 
         // a part of the expression may have stopped it, whether or not what analyses the expression looks at that
-        if ($handled === false || ($statements_analyzer->analysis_stopped && !$analysis_was_stopped)) {
+        if ($handled === false || $statements_analyzer->analysis_stopped) {
             $statements_analyzer->analysis_stopped = true;
             $statements_analyzer->addStoppingExpr($stmt);
 
             return false;
         }
+
+        $statements_analyzer->analysis_stopped = $analysis_was_stopped;
 
         GlobalStateAnalyzer::propagate($statements_analyzer, $stmt, $context);
 
@@ -399,7 +410,7 @@ final class ExpressionAnalyzer
      *
      * @psalm-mutation-free
      */
-    private static function passesIfBodyContext(PhpParser\Node\Expr $stmt, bool $inside_negation): bool
+    public static function passesIfBodyContext(PhpParser\Node\Expr $stmt, bool $inside_negation): bool
     {
         if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
             || $stmt instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
@@ -797,6 +808,30 @@ final class ExpressionAnalyzer
         );
 
         return false;
+    }
+
+    /**
+     * Reports the use of a value whose type is never: nothing is known to be wrong with what is done with it
+     *
+     * @param string $use what the value is given to
+     */
+    public static function reportNoValue(
+        StatementsAnalyzer $statements_analyzer,
+        Union $type,
+        PhpParser\Node $stmt,
+        string $use,
+    ): void {
+        $location = new CodeLocation($statements_analyzer, $stmt);
+
+        IssueBuffer::maybeAdd(
+            $type->kind_from_docblock
+                ? new NoValueGivenDocblockType('The docblock types leave no possible value for this ' . $use, $location)
+                : new NoValue(
+                    'All possible types for this ' . $use . ' were invalidated - This may be dead code',
+                    $location,
+                ),
+            $statements_analyzer->getSuppressedIssues(),
+        );
     }
 
     /**

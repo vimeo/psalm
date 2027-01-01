@@ -55,7 +55,8 @@ final class LdapSearchReturnTypeProvider implements FunctionReturnTypeProviderIn
             } elseif ($atomic_type instanceof TNamedObject || $atomic_type instanceof TResource) {
                 $one = true;
             } elseif (!$atomic_type instanceof TFalse && !$atomic_type instanceof TNull) {
-                $one = $several = true;
+                $one = true;
+                $several = true;
             }
         }
 

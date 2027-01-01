@@ -61,6 +61,14 @@ use function strtolower;
  */
 final class InstancePropertyFetchAnalyzer
 {
+    /** Set on a fetch that is compared to `null`, which is how to test that a property without native type is not set */
+    public const COMPARED_TO_NULL = 'psalmComparedToNull';
+
+    /**
+     * Set on a fetch that takes a reference, which reads nothing: an uninitialized property that can hold null gets it
+     */
+    public const REFERENCE_TO_NULL_ATTRIBUTE = 'psalmReferenceToNull';
+
     /**
      * The property an already analyzed fetch names: an identifier or a single string literal.
      *
@@ -720,13 +728,55 @@ final class InstancePropertyFetchAnalyzer
             }
         }
 
-        $statements_analyzer->node_data->setType($stmt, $stmt_type);
+        $statements_analyzer->node_data->setType(
+            $stmt,
+            !$was_initialized
+                && $prop_name !== null
+                && $stmt_var_type !== null
+                && $stmt_var_id === '$this'
+                && $stmt->getAttribute(self::COMPARED_TO_NULL) === true
+                && self::startsAsNull($statements_analyzer, $stmt_var_type, $prop_name)
+                ? Type::combineUnionTypes($stmt_type, Type::getNull())
+                : $stmt_type,
+        );
 
         // isset() on a property doesn't initialize it where it is false: the branch where it is true does (see
-        // SimpleAssertionReconciler), so the context keeps what it knew
+        // SimpleAssertionReconciler), so the context keeps what it knew, as after the read of a property that a write
+        // under another name may have initialized
         $context->vars_in_scope[$var_id] = $context->inside_isset
+            || (!$in_assignment
+                && $prop_name !== null
+                && InstancePropertyAssignmentAnalyzer::isPossiblyInitialized($context, $prop_name, false))
             ? $stmt_type->setProperties(['initialized' => $was_initialized])
             : $stmt_type;
+    }
+
+    /**
+     * Whether a property that the method has not set may be null: it has no native type, so PHP starts it at null.
+     * A closure may run once it is set.
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function startsAsNull(
+        StatementsAnalyzer $statements_analyzer,
+        Union $object_type,
+        string $prop_name,
+    ): bool {
+        if (!$statements_analyzer->getSource() instanceof MethodAnalyzer) {
+            return false;
+        }
+
+        foreach ($object_type->getAtomicTypes() as $object) {
+            if ($object instanceof TNamedObject) {
+                $storage = $statements_analyzer->codebase->properties->findStorage(
+                    $object->value . '::$' . $prop_name,
+                );
+
+                return $storage !== null && $storage->signature_type === null && $storage->hook_get === null;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -776,29 +826,53 @@ final class InstancePropertyFetchAnalyzer
             return $stmt_type;
         }
 
+        // the null of the type in scope may only come from a check before; a child class can give a template a null
+        $declared_type = $property_storage?->type;
+        $declared_nullable = $declared_type !== null
+            && ($declared_type->isNullable() || ($declared_type->hasTemplate() && !$stmt_type->hasTemplate()));
+
+        // null accepts an item where the property accepts the array it makes
+        $written_type = $stmt_type->isNull() ? $declared_type ?? Type::getMixed() : $stmt_type;
+
         if ($context->inside_isset
             // writing an offset creates an uninitialized property that accepts an array, unless it is readonly
             || ($in_assignment
-                && ($stmt_type->hasArray() || $stmt_type->hasIterable())
+                && ($written_type->hasArray() || $written_type->hasIterable() || $written_type->hasMixed())
                 && $property_storage?->native_readonly === false
             )
-            || ($context->inside_assignment && $stmt_type->isNullable())
+            || ($context->inside_assignment && $stmt_type->isNullable() && $declared_nullable)
         ) {
             return $stmt_type->setProperties(['initialized' => true, 'ignore_isset' => true]);
         }
 
-        IssueBuffer::maybeAdd(
-            new UninitializedProperty(
-                'Cannot use uninitialized property ' . $var_id,
-                new CodeLocation($statements_analyzer, $stmt),
-                $var_id,
-            ),
-            $statements_analyzer->getSuppressedIssues(),
-        );
+        if (InstancePropertyAssignmentAnalyzer::isPossiblyInitialized(
+            $context,
+            $prop_name,
+            $property_storage?->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE,
+        )) {
+            return $in_assignment ? $stmt_type : $stmt_type->setProperties(['initialized' => true]);
+        }
+
+        $signature_type = $property_storage?->signature_type;
+        $can_hold_null = $signature_type === null || $signature_type->isNullable() || $signature_type->hasMixed();
+        $is_set_to_null = $can_hold_null && $stmt->getAttribute(self::REFERENCE_TO_NULL_ATTRIBUTE) === true;
 
         // reading a property with a native type throws, only one without starts as null
-        return $property_storage?->signature_type === null
-            ? $stmt_type->getBuilder()->addType(new TNull)->freeze()
+        $starts_as_null = $signature_type === null;
+
+        if (!$is_set_to_null && (!$starts_as_null || $stmt->getAttribute(self::COMPARED_TO_NULL) !== true)) {
+            IssueBuffer::maybeAdd(
+                new UninitializedProperty(
+                    'Cannot use uninitialized property ' . $var_id,
+                    new CodeLocation($statements_analyzer, $stmt),
+                    $var_id,
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+
+        return $starts_as_null || $is_set_to_null
+            ? $stmt_type->getBuilder()->addType(new TNull)->freeze()->setProperties(['ignore_nullable_issues' => false])
             : $stmt_type;
     }
 

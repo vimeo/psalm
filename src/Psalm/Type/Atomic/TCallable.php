@@ -104,7 +104,7 @@ final class TCallable extends Atomic
         if (!$replaced) {
             return $this;
         }
-        return new static(
+        return new self(
             $replaced[0],
             $replaced[1],
             $replaced[2],
@@ -141,7 +141,7 @@ final class TCallable extends Atomic
         if (!$replaced) {
             return $this;
         }
-        return new static(
+        return new self(
             $replaced[0],
             $replaced[1],
             $replaced[2],

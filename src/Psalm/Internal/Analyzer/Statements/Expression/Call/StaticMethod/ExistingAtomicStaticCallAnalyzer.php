@@ -425,7 +425,12 @@ final class ExistingAtomicStaticCallAnalyzer
         );
 
         if ($method_storage) {
-            GlobalAnalyzer::readGlobalsWrittenBy($statements_analyzer, $context, $method_storage);
+            GlobalAnalyzer::readGlobalsWrittenBy(
+                $statements_analyzer,
+                $context,
+                $method_storage,
+                $stmt->getArgs(),
+            );
         }
 
         if ($method_storage?->has_yield || $method_storage?->returns_fresh) {
@@ -553,6 +558,7 @@ final class ExistingAtomicStaticCallAnalyzer
             if ($context->self !== null) {
                 MethodCallPurityAnalyzer::forgetWhatAncestorMethodWrites(
                     $statements_analyzer,
+                    $stmt,
                     $codebase,
                     $context,
                     $method_id,
@@ -720,7 +726,7 @@ final class ExistingAtomicStaticCallAnalyzer
         ClassLikeStorage $class_storage,
         int $call_capabilities,
     ): void {
-        if (!NoDiscardAnalyzer::isDiscardReported($context, $method_storage, false, $class_storage)
+        if (!NoDiscardAnalyzer::isDiscardReported($context, $method_storage, false)
             && !self::isUnusedPureCall(
                 $statements_analyzer->codebase,
                 $context,
@@ -972,6 +978,7 @@ final class ExistingAtomicStaticCallAnalyzer
                 $method_id,
                 $overload,
                 $class_storage,
+                $static_type instanceof TNamedObject ? $static_type->value : null,
             );
 
             $return_type_candidate = TypeExpander::expandUnion(

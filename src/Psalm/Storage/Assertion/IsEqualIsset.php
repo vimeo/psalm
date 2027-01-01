@@ -19,7 +19,7 @@ final class IsEqualIsset extends Assertion
      * @psalm-pure
      */
     #[Override]
-    public function getNegation(): Assertion
+    public function getNegation(): Any
     {
         return new Any();
     }

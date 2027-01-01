@@ -235,6 +235,9 @@ final class ArrayCreationInfo
     /** Whether the array is the command of a call (see ShellCommandTaints), or that of a script */
     public bool $is_command = false;
 
+    /** Whether ReflectionReference::fromArrayElement() only inspects the references in this array */
+    public bool $is_read_only_ref_array = false;
+
     public bool $can_be_empty = true;
 
     /**

@@ -160,7 +160,7 @@ final class TConditional extends Atomic
         if ($conditional === $this->conditional_type) {
             return $this;
         }
-        return new static(
+        return new self(
             $this->param_name,
             $this->defining_class,
             $this->as_type,

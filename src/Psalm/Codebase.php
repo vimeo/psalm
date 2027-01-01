@@ -25,6 +25,7 @@ use Psalm\Exception\UnanalyzedFileException;
 use Psalm\Exception\UnpopulatedClasslikeException;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
+use Psalm\Internal\Analyzer\IncludedBodies;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\ForeachAnalyzer;
@@ -1158,6 +1159,7 @@ final class Codebase
         GlobalAnalyzer::clearCache();
         ObjectHandOffAnalyzer::clearCache();
         ParamPropertyMutationResolver::clearCache();
+        IncludedBodies::clearCache();
         $project_analyzer->clearStatementsForMutations();
 
         if ($force || !$this->statements_provider->parser_cache_provider) {
@@ -1623,13 +1625,16 @@ final class Codebase
      */
     public function getStatementsForFile(string $file_path, ?Progress $progress = null): array
     {
+        $is_stub_file = $this->scanner->isStubFile($file_path);
+
         return $this->statements_provider->getStatementsForFile(
             $file_path,
             $this->analysis_php_version_id,
             $this->diff_methods || $this->diff_run || $this->language_server,
             $progress ?? $this->progress,
-            $this->scanner->isStubFile($file_path),
+            $is_stub_file,
             $this->scanner->isLibraryFile($file_path),
+            $is_stub_file && !$this->scanner->isBundledStubFile($file_path),
         );
     }
 
@@ -2162,6 +2167,8 @@ final class Codebase
 
     /**
      * Whether or not a given method exists
+     *
+     * @param non-falsy-string|MethodIdentifier|null $calling_method_id
      */
     public function methodExists(
         string|MethodIdentifier $method_id,
@@ -2246,6 +2253,7 @@ final class Codebase
     }
 
     /**
+     * @return non-falsy-string|null
      * @psalm-mutation-free
      */
     public function getDeclaringMethodId(string|MethodIdentifier $method_id): ?string
@@ -2258,6 +2266,7 @@ final class Codebase
     /**
      * Get the class this method appears in (vs is declared in, which could give a trait)
      *
+     * @return non-falsy-string|null
      * @psalm-mutation-free
      */
     public function getAppearingMethodId(string|MethodIdentifier $method_id): ?string

@@ -39,19 +39,24 @@ final class PropertyDocblockManipulator extends DocblockManipulator
 
     private ?string $type_description = null;
 
+    /** @var array{string, string} the types for Psalm and for phpDocumentor once the native type is dropped */
+    private array $general_types = ['', ''];
+
     public static function getForProperty(
         ProjectAnalyzer $project_analyzer,
         string $file_path,
+        string $class_name,
         Property $stmt,
     ): self {
         return self::$manipulators[$file_path][(int) $stmt->getAttribute('startFilePos')]
-            ??= new self($project_analyzer, $stmt, $file_path);
+            ??= new self($project_analyzer, $stmt, $file_path, $class_name);
     }
 
     private function __construct(
         ProjectAnalyzer $project_analyzer,
         private readonly Property $stmt,
         private readonly string $file_path,
+        private readonly string $class_name,
     ) {
         $file_contents = $project_analyzer->getCodebase()->getFileContents($file_path);
 
@@ -86,6 +91,7 @@ final class PropertyDocblockManipulator extends DocblockManipulator
     }
 
     /**
+     * @param array{string, string} $general_types
      * @psalm-external-mutation-free
      */
     public function setType(
@@ -93,6 +99,7 @@ final class PropertyDocblockManipulator extends DocblockManipulator
         string $new_type,
         string $phpdoc_type,
         bool $is_php_compatible,
+        array $general_types,
         ?string $description = null,
     ): void {
         $new_type = str_replace(['<mixed, mixed>', '<array-key, mixed>', '<never, never>'], '', $new_type);
@@ -101,6 +108,7 @@ final class PropertyDocblockManipulator extends DocblockManipulator
         $this->new_phpdoc_type = $phpdoc_type;
         $this->new_psalm_type = $new_type;
         $this->type_is_php_compatible = $is_php_compatible;
+        $this->general_types = $general_types;
         $this->type_description = $description;
     }
 
@@ -163,9 +171,22 @@ final class PropertyDocblockManipulator extends DocblockManipulator
             return [];
         }
 
+        $codebase = ProjectAnalyzer::getInstance()->getCodebase();
         $file_manipulations = [];
 
         foreach (self::$manipulators[$file_path] as $manipulator) {
+            if (($manipulator->new_php_type ?? '') !== ''
+                && PropertyWrites::mayBeOf(
+                    $codebase,
+                    $manipulator->class_name,
+                    $manipulator->stmt->props[0]->name->name,
+                    $manipulator->stmt->isPrivate(),
+                )
+            ) {
+                $manipulator->new_php_type = null;
+                [$manipulator->new_psalm_type, $manipulator->new_phpdoc_type] = $manipulator->general_types;
+            }
+
             if ($manipulator->new_php_type) {
                 $file_manipulations[$manipulator->typehint_area_start] = new FileManipulation(
                     $manipulator->typehint_area_start,

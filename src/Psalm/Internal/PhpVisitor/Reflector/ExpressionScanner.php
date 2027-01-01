@@ -20,6 +20,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\IncludeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
+use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\PhpVisitor\FuncGetArgsVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
@@ -438,6 +439,13 @@ final class ExpressionScanner
     {
         $storage->global_variables += $closure_storage->global_variables;
 
+        if ($storage instanceof MethodStorage || $storage instanceof FunctionStorage) {
+            foreach ($closure_storage->static_property_mutations ?? [] as $id => $writes_property) {
+                $storage->static_property_mutations[$id] = $writes_property
+                    || ($storage->static_property_mutations[$id] ?? false);
+            }
+        }
+
         foreach ($closure_storage->called_function_like_ids as $callee_id => $_) {
             // in a method, the method called may be one of `$this`, whose writes of its properties would be taken for
             // done when the method returns: the closure may run later
@@ -570,6 +578,7 @@ final class ExpressionScanner
             foreach (self::getFunctionIds($node->name, $aliases) as $function_id) {
                 if (!InternalCallMapHandler::inCallMap($function_id)
                     || ParamPropertyMutationResolver::isBuiltinWritingItsArguments($function_id)
+                    || isset(GlobalAnalyzer::FUNCTIONS_RUNNING_HANDLERS[$function_id])
                 ) {
                     $function_ids[] = $function_id;
                 }
@@ -717,7 +726,9 @@ final class ExpressionScanner
                 $var = $var->var;
             }
 
-            if ($var instanceof PhpParser\Node\Expr\StaticPropertyFetch && $storage instanceof MethodStorage) {
+            if ($var instanceof PhpParser\Node\Expr\StaticPropertyFetch
+                && ($storage instanceof MethodStorage || $storage instanceof FunctionStorage)
+            ) {
                 $static_property_id = self::getWrittenStaticPropertyId($var);
 
                 if ($static_property_id === null) {
@@ -1073,6 +1084,10 @@ final class ExpressionScanner
             && isset(DocComment::parsePreservingLength($statement_doc_comment, true)->tags['deprecated']);
 
         if ($defined_in_file) {
+            if ($functionlike_storage !== null) {
+                $file_storage->has_function_like_constants = true;
+            }
+
             $file_storage->constants[$const_name] = $stored_const_type;
             $file_storage->declaring_constants[$const_name] = $file_storage->file_path;
 
@@ -1144,10 +1159,14 @@ final class ExpressionScanner
         foreach (self::getIncludablePathExprs($stmt->expr) as $path_expr) {
             $path_to_file = IncludeAnalyzer::getIncludedFilePath($path_expr, null, $file_storage->file_path, $config);
 
-            if ($path_to_file === null
-                || $file_storage->file_path === $path_to_file
-                || !$codebase->fileExists($path_to_file)
-            ) {
+            if ($path_to_file === null || $file_storage->file_path === $path_to_file) {
+                continue;
+            }
+
+            if (!$codebase->fileExists($path_to_file)) {
+                // the include has to be found once the file is there
+                $codebase->scanner->doNotCacheCurrentFile();
+
                 continue;
             }
 

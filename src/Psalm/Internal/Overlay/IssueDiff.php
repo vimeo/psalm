@@ -289,9 +289,9 @@ final class IssueDiff
             $value = preg_replace_callback(
                 '/(?<![A-Za-z0-9_])([A-Za-z0-9_]+)_\d+_\d+(?![A-Za-z0-9_])/',
                 static function (array $match) use ($generated): string {
-                    $name = $match[1] ?? '';
+                    $name = $match[1];
 
-                    return isset($generated[strtolower($name)]) ? $name . '_#_#' : ($match[0] ?? '');
+                    return isset($generated[strtolower($name)]) ? $name . '_#_#' : $match[0];
                 },
                 $value,
             ) ?? $value;
