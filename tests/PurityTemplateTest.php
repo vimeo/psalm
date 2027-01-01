@@ -4734,6 +4734,56 @@ final class PurityTemplateTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'datefmtCreateWithAnEmptyLocaleReadsTheDefaultLocale' => [
+                'code' => '<?php
+                    /** @psalm-capabilities time */
+                    function test(): ?IntlDateFormatter {
+                        return datefmt_create("", 0, 0, "UTC");
+                    }',
+                'error_message' => 'The context is time but function call on datefmt_create requires read-globals|time',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'intlgregcalCreateInstanceReadsTheDefaults' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function test(): ?IntlGregorianCalendar {
+                        return intlgregcal_create_instance();
+                    }',
+                'error_message' => 'The context is pure but function call on intlgregcal_create_instance requires read-globals|time',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'intlgregcalOfADateReadsTheDefaultTimezone' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function test(): ?IntlGregorianCalendar {
+                        return intlgregcal_create_instance(2027, 0, 1);
+                    }',
+                'error_message' => 'The context is pure but function call on intlgregcal_create_instance requires read-globals',
+                'error_levels' => ['InvalidScalarArgument', 'InvalidArgument'],
+                'php_version' => '8.1',
+            ],
+            'collatorSortFunctionCallsToStringOfTheObjects' => [
+                'code' => '<?php
+                    class Name {
+                        public function __toString(): string {
+                            return (string) time();
+                        }
+                    }
+
+                    /**
+                     * @param list<Name> $names
+                     * @psalm-capabilities write-props
+                     */
+                    function test(Collator $collator, array $names): array {
+                        collator_sort($collator, $names);
+                        return $names;
+                    }',
+                'error_message' => 'Name::__toString',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'intlCalendarFieldDifferenceChangesTheCalendar' => [
                 'code' => '<?php
                     /** @psalm-mutation-free */

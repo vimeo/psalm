@@ -470,6 +470,31 @@ final class PureAnnotationTest extends TestCase
                             datefmt_format_object($date, "yyyy", "en"),
                             datefmt_format_object($date, locale: "en"),
                         ];
+                    }
+
+                    /** @psalm-capabilities time */
+                    function functionsReadingTheClock(IntlCalendar $calendar): array {
+                        return [
+                            datefmt_create("en", 0, 0, "UTC"),
+                            datefmt_create("en", calendar: $calendar),
+                            intlcal_create_instance("UTC", "en"),
+                            intlgregcal_create_instance("UTC", "en"),
+                        ];
+                    }
+
+                    /** @psalm-capabilities write-props */
+                    function setters(IntlDateFormatter $formatter, IntlGregorianCalendar $calendar): void {
+                        datefmt_set_timezone($formatter, "UTC");
+                        datefmt_set_calendar($formatter, $calendar);
+                    }
+
+                    /** @psalm-capabilities time|write-props */
+                    function changedAfterItsCreation(): ?IntlCalendar {
+                        $calendar = intlcal_create_instance("UTC", "en");
+                        if ($calendar) {
+                            intlcal_set_time($calendar, 0.0);
+                        }
+                        return $calendar;
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
