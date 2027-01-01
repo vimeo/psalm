@@ -12,13 +12,17 @@ Generate a config file:
 ./vendor/bin/psalm --init
 ```
 
-Psalm will scan your project and figure out an appropriate [error level](error_levels.md) for your codebase. Other ways to create the config file:
+Psalm will scan your project and figure out an appropriate [error level](error_levels.md) for your codebase. It then prints what the next run reports, and the commands to continue with.
+
+Other ways to create the config file:
 
 ```bash
 ./vendor/bin/psalm --init --error-level=3      # sets the level instead of scanning the project
 ./vendor/bin/psalm --init lib --error-level=3  # the same, for a project with its code in lib/
 ./vendor/bin/psalm --init --force              # replaces the existing config file
 ```
+
+The [plugins](plugins/using_plugins.md) that your `composer.json` requires can add what they need to the new config, and Psalm says which of them did.
 
 Then run Psalm:
 

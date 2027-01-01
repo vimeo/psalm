@@ -3445,14 +3445,14 @@ return array (
         0 => 'array<array-key, mixed>|false',
         'formatter' => 'IntlDateFormatter',
         'string' => 'string',
-        '&position=' => 'int',
+        '&w position=' => 'int',
       ),
       'new' => 
       array (
         0 => 'array<array-key, mixed>|false',
         'formatter' => 'IntlDateFormatter',
         'string' => 'string',
-        '&offset=' => 'int',
+        '&w offset=' => 'int',
       ),
     ),
     'datefmt_parse' => 
@@ -3462,14 +3462,14 @@ return array (
         0 => 'false|float|int',
         'formatter' => 'IntlDateFormatter',
         'string' => 'string',
-        '&position=' => 'int',
+        '&w position=' => 'int',
       ),
       'new' => 
       array (
         0 => 'false|float|int',
         'formatter' => 'IntlDateFormatter',
         'string' => 'string',
-        '&offset=' => 'int',
+        '&w offset=' => 'int',
       ),
     ),
     'datefmt_set_calendar' => 
@@ -7506,7 +7506,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'fp' => 'resource',
         'fields' => 'array<array-key, Stringable|null|scalar>',
         'delimiter=' => 'string',
@@ -7515,7 +7515,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'stream' => 'resource',
         'fields' => 'array<array-key, Stringable|null|scalar>',
         'separator=' => 'string',
@@ -7527,14 +7527,14 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'fp' => 'resource',
         'str' => 'string',
         'length=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'stream' => 'resource',
         'data' => 'string',
         'length=' => 'int|null',
@@ -7994,14 +7994,14 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'fp' => 'resource',
         'str' => 'string',
         'length=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'stream' => 'resource',
         'data' => 'string',
         'length=' => 'int|null',
@@ -9391,14 +9391,14 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'fp' => 'resource',
         'str' => 'string',
         'length=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'stream' => 'resource',
         'data' => 'string',
         'length=' => 'int|null',
@@ -9481,14 +9481,14 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'fp' => 'resource',
         'str' => 'string',
         'length=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'stream' => 'resource',
         'data' => 'string',
         'length=' => 'int|null',
@@ -9996,7 +9996,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'string',
         'offset=' => 'int',
@@ -10004,7 +10004,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'string',
         'offset=' => 'int',
@@ -10015,14 +10015,14 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'string',
         'charset=' => 'string',
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'string',
         'encoding=' => 'null|string',
@@ -15575,13 +15575,13 @@ return array (
       array (
         0 => 'array<array-key, mixed>',
         'string' => 'string',
-        '&position=' => 'int',
+        '&w position=' => 'int',
       ),
       'new' => 
       array (
         0 => 'array<array-key, mixed>|false',
         'string' => 'string',
-        '&offset=' => 'int',
+        '&w offset=' => 'int',
       ),
     ),
     'intldateformatter::parse' => 
@@ -15590,13 +15590,13 @@ return array (
       array (
         0 => 'float|int',
         'string' => 'string',
-        '&position=' => 'int',
+        '&w position=' => 'int',
       ),
       'new' => 
       array (
         0 => 'false|float|int',
         'string' => 'string',
-        '&offset=' => 'int',
+        '&w offset=' => 'int',
       ),
     ),
     'intldateformatter::setcalendar' => 
@@ -19012,7 +19012,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'string',
         'offset=' => 'int',
@@ -19020,7 +19020,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'string',
         'offset=' => 'int',
@@ -19065,7 +19065,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'string',
         'offset=' => 'int',
@@ -19073,7 +19073,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'string',
         'offset=' => 'int',
@@ -19122,7 +19122,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'string',
         'offset=' => 'int',
@@ -19130,7 +19130,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'string',
         'offset=' => 'int',
@@ -19141,7 +19141,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'string',
         'offset=' => 'int',
@@ -19149,7 +19149,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'string',
         'offset=' => 'int',
@@ -21712,14 +21712,14 @@ return array (
         0 => 'false|float|int',
         'string' => 'string',
         'type=' => 'int',
-        '&position=' => 'int',
+        '&w position=' => 'int',
       ),
       'new' => 
       array (
         0 => 'false|float|int',
         'string' => 'string',
         'type=' => 'int',
-        '&offset=' => 'int',
+        '&w offset=' => 'int',
       ),
     ),
     'numberformatter::parsecurrency' => 
@@ -21729,14 +21729,14 @@ return array (
         0 => 'false|float',
         'string' => 'string',
         '&w currency' => 'string',
-        '&position=' => 'int',
+        '&w position=' => 'int',
       ),
       'new' => 
       array (
         0 => 'false|float',
         'string' => 'string',
         '&w currency' => 'string',
-        '&offset=' => 'int',
+        '&w offset=' => 'int',
       ),
     ),
     'numberformatter::setattribute' => 
@@ -21942,7 +21942,7 @@ return array (
         'formatter' => 'NumberFormatter',
         'string' => 'string',
         'type=' => 'int',
-        '&position=' => 'int',
+        '&w position=' => 'int',
       ),
       'new' => 
       array (
@@ -21950,7 +21950,7 @@ return array (
         'formatter' => 'NumberFormatter',
         'string' => 'string',
         'type=' => 'int',
-        '&offset=' => 'int',
+        '&w offset=' => 'int',
       ),
     ),
     'numfmt_parse_currency' => 
@@ -21961,7 +21961,7 @@ return array (
         'formatter' => 'NumberFormatter',
         'string' => 'string',
         '&w currency' => 'string',
-        '&position=' => 'int',
+        '&w position=' => 'int',
       ),
       'new' => 
       array (
@@ -21969,7 +21969,7 @@ return array (
         'formatter' => 'NumberFormatter',
         'string' => 'string',
         '&w currency' => 'string',
-        '&offset=' => 'int',
+        '&w offset=' => 'int',
       ),
     ),
     'numfmt_set_attribute' => 
@@ -25351,6 +25351,88 @@ return array (
       array (
         0 => 'false|string',
         'name=' => 'null|string',
+      ),
+    ),
+    'pdo::pgsqlcopyfromarray' => 
+    array (
+      'old' => 
+      array (
+        0 => 'bool',
+        'table_name' => 'string',
+        'rows' => 'array<array-key, mixed>',
+        'delimiter=' => 'string',
+        'null_as=' => 'string',
+        'fields=' => 'string',
+      ),
+      'new' => 
+      array (
+        0 => 'bool',
+        'tableName' => 'string',
+        'rows' => 'array<array-key, mixed>',
+        'separator=' => 'string',
+        'nullAs=' => 'string',
+        'fields=' => 'null|string',
+      ),
+    ),
+    'pdo::pgsqlcopyfromfile' => 
+    array (
+      'old' => 
+      array (
+        0 => 'bool',
+        'table_name' => 'string',
+        'filename' => 'string',
+        'delimiter=' => 'string',
+        'null_as=' => 'string',
+        'fields=' => 'string',
+      ),
+      'new' => 
+      array (
+        0 => 'bool',
+        'tableName' => 'string',
+        'filename' => 'string',
+        'separator=' => 'string',
+        'nullAs=' => 'string',
+        'fields=' => 'null|string',
+      ),
+    ),
+    'pdo::pgsqlcopytoarray' => 
+    array (
+      'old' => 
+      array (
+        0 => 'array<array-key, mixed>|false',
+        'table_name' => 'string',
+        'delimiter=' => 'string',
+        'null_as=' => 'string',
+        'fields=' => 'string',
+      ),
+      'new' => 
+      array (
+        0 => 'array<array-key, mixed>|false',
+        'tableName' => 'string',
+        'separator=' => 'string',
+        'nullAs=' => 'string',
+        'fields=' => 'null|string',
+      ),
+    ),
+    'pdo::pgsqlcopytofile' => 
+    array (
+      'old' => 
+      array (
+        0 => 'bool',
+        'table_name' => 'string',
+        'filename' => 'string',
+        'delimiter=' => 'string',
+        'null_as=' => 'string',
+        'fields=' => 'string',
+      ),
+      'new' => 
+      array (
+        0 => 'bool',
+        'tableName' => 'string',
+        'filename' => 'string',
+        'separator=' => 'string',
+        'nullAs=' => 'string',
+        'fields=' => 'null|string',
       ),
     ),
     'pdo::prepare' => 
@@ -35397,7 +35479,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'fields' => 'array<array-key, Stringable|null|scalar>',
         'delimiter=' => 'string',
         'enclosure=' => 'string',
@@ -35405,7 +35487,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'fields' => 'array<array-key, Stringable|null|scalar>',
         'separator=' => 'string',
         'enclosure=' => 'string',
@@ -35431,13 +35513,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'str' => 'string',
         'length=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'data' => 'string',
         'length=' => 'int',
       ),
@@ -35850,7 +35932,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'fields' => 'array<array-key, Stringable|null|scalar>',
         'delimiter=' => 'string',
         'enclosure=' => 'string',
@@ -35858,7 +35940,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'fields' => 'array<array-key, Stringable|null|scalar>',
         'separator=' => 'string',
         'enclosure=' => 'string',
@@ -35884,13 +35966,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'str' => 'string',
         'length=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'data' => 'string',
         'length=' => 'int',
       ),
@@ -37262,14 +37344,14 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'int|string',
         'offset=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'string',
         'offset=' => 'int',
@@ -37279,14 +37361,14 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'int|string',
         'offset=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'string',
         'offset=' => 'int',

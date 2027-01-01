@@ -10,6 +10,9 @@ use PhpParser\Node\Expr\Closure as ClosureNode;
 use PhpParser\Node\Name;
 use Psalm\Aliases;
 use Psalm\Codebase;
+use Psalm\Internal\Analyzer\FileAnalyzer;
+use Psalm\Internal\Analyzer\IncludedBodies;
+use Psalm\Internal\Analyzer\SourceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
@@ -22,14 +25,20 @@ use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Provider\FunctionExistenceProvider;
 use Psalm\Internal\Provider\FunctionParamsProvider;
 use Psalm\Internal\Provider\FunctionReturnTypeProvider;
+use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
+use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\StatementsSource;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FileStorage;
 use Psalm\Storage\FunctionStorage;
 use Psalm\Storage\MethodStorage;
+use Psalm\Type;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Union;
 use UnexpectedValueException;
 
 use function array_any;
@@ -63,6 +72,21 @@ final class Functions
     ];
 
     /**
+     * intl functions whose capabilities depend on their arguments: see getIntlCapabilities()
+     */
+    private const INTL_FUNCTIONS_READING_THEIR_ARGUMENTS = [
+        'collator_create',
+        'datefmt_create',
+        'datefmt_format_object',
+        'datefmt_set_calendar',
+        'datefmt_set_timezone',
+        'intlcal_create_instance',
+        'intlcal_from_date_time',
+        'intlgregcal_create_instance',
+        'numfmt_create',
+    ];
+
+    /**
      * @var array<lowercase-string, FunctionStorage>
      */
     private static array $stubbed_functions;
@@ -89,10 +113,10 @@ final class Functions
 
     /**
      * @param non-empty-lowercase-string $function_id
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals|write-globals
      */
     public function getStorage(
-        ?StatementsAnalyzer $statements_analyzer,
+        ?SourceAnalyzer $statements_analyzer,
         string $function_id,
         ?string $root_file_path = null,
         ?string $checked_file_path = null,
@@ -113,10 +137,10 @@ final class Functions
      * Like getStorage(), but null for a function without storage
      *
      * @param non-empty-lowercase-string $function_id
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals|write-globals
      */
     public function findStorage(
-        ?StatementsAnalyzer $statements_analyzer,
+        ?SourceAnalyzer $statements_analyzer,
         string $function_id,
         ?string $root_file_path = null,
         ?string $checked_file_path = null,
@@ -129,12 +153,9 @@ final class Functions
             return self::$stubbed_functions[$function_id];
         }
 
-        if ($statements_analyzer) {
-            $root_file_path = $statements_analyzer->getRootFilePath();
-            $checked_file_path = $statements_analyzer->getFilePath();
-        }
+        $checked_file_path = $statements_analyzer?->getFilePath() ?? $checked_file_path;
 
-        if (!$root_file_path || !$checked_file_path) {
+        if (!$checked_file_path || (!$statements_analyzer && !$root_file_path)) {
             return $this->reflection->hasFunction($function_id)
                 ? $this->reflection->getFunctionStorage($function_id)
                 : null;
@@ -147,31 +168,38 @@ final class Functions
             return $checked_file_storage->functions[$function_id];
         }
 
-        $root_file_storage = $this->file_storage_provider->get($root_file_path);
+        [$declared_function, $may_be_native] = IncludedBodies::ask(
+            'function ' . $function_id . ' of ' . $checked_file_path,
+            $statements_analyzer?->getFileAnalyzer(),
+            function (?FileAnalyzer $includer) use ($function_id, $root_file_path, $checked_file_storage): array {
+                $root_file_storage = $this->file_storage_provider->get(
+                    $includer?->getRootFilePath() ?? (string) $root_file_path,
+                );
 
-        if (isset($root_file_storage->functions[$function_id])) {
-            return $root_file_storage->functions[$function_id];
-        }
+                if (isset($root_file_storage->functions[$function_id])) {
+                    return [$root_file_storage->functions[$function_id], false, false];
+                }
 
-        // the root file may not know what a file it includes through a path only analysis tells declares
-        $declaring_file_path = $root_file_storage->declaring_function_ids[$function_id]
-            ?? $checked_file_storage->declaring_function_ids[$function_id]
-            ?? null;
+                // the root file may not know what a file it includes through a path only analysis tells declares
+                $declared_function = $this->getDeclaredFunction($root_file_storage, $function_id)
+                    ?? $this->getDeclaredFunction($checked_file_storage, $function_id);
 
-        // PHP skips a polyfill in an included file, but only when the analysed version has the function
-        if ($this->reflection->hasFunction($function_id)
-            && ($declaring_file_path === null || InternalCallMapHandler::inCallMap($function_id))
-        ) {
-            return $this->reflection->getFunctionStorage($function_id);
-        }
+                // PHP skips a polyfill in an included file, but only when the analysed version has the function
+                $may_be_native = $declared_function === null || InternalCallMapHandler::inCallMap($function_id);
+                $is_native = $may_be_native && $this->reflection->hasFunction($function_id);
 
-        if ($declaring_file_path === null) {
-            return null;
-        }
+                return [
+                    $is_native ? null : $declared_function,
+                    $may_be_native,
+                    // only to compare: the body itself may register the function
+                    $is_native,
+                ];
+            },
+        );
 
-        $declaring_file_storage = $this->file_storage_provider->get($declaring_file_path);
-
-        return $declaring_file_storage->functions[$function_id] ?? null;
+        return $may_be_native && $this->reflection->hasFunction($function_id)
+            ? $this->reflection->getFunctionStorage($function_id)
+            : $declared_function;
     }
 
     /**
@@ -210,7 +238,7 @@ final class Functions
 
         return $file_path !== null
             && $this->file_storage_provider->has($file_path)
-            && isset($this->file_storage_provider->get($file_path)->declaring_function_ids[$function_id]);
+            && $this->getDeclaredFunction($this->file_storage_provider->get($file_path), $function_id) !== null;
     }
 
     /**
@@ -348,9 +376,17 @@ final class Functions
     /**
      * @psalm-capabilities read-globals
      */
-    public function hasStubbedFunction(string $function_id): bool
+    public static function isGlobalFunction(string $function_id): bool
     {
         return isset(self::$stubbed_functions[strtolower($function_id)]);
+    }
+
+    /**
+     * @psalm-capabilities read-globals
+     */
+    public function hasStubbedFunction(string $function_id): bool
+    {
+        return self::isGlobalFunction($function_id);
     }
 
     /**
@@ -381,12 +417,7 @@ final class Functions
             return true;
         }
 
-        $file_storage = $this->file_storage_provider->get($statements_analyzer->getRootFilePath());
-
-        if (isset($file_storage->declaring_function_ids[$function_id])
-            || isset($this->file_storage_provider->get($statements_analyzer->getFilePath())
-                ->declaring_function_ids[$function_id])
-        ) {
+        if ($this->isDeclaredFor($statements_analyzer, $function_id)) {
             if (InternalCallMapHandler::inCallMap($function_id)) {
                 // findStorage() gives it to the files that include a polyfill
                 $this->reflection->registerFunction($function_id);
@@ -410,6 +441,39 @@ final class Functions
         }
 
         return false;
+    }
+
+    /**
+     * Whether the file being analysed, or the one including it, declares the function or includes a file that does
+     */
+    public function isDeclaredFor(StatementsAnalyzer $statements_analyzer, string $function_id): bool
+    {
+        $file_path = $statements_analyzer->getFilePath();
+
+        return $this->getDeclaredFunction($this->file_storage_provider->get($file_path), $function_id) !== null
+            || IncludedBodies::ask(
+                'has function ' . $function_id,
+                $statements_analyzer->getFileAnalyzer(),
+                fn(FileAnalyzer $includer): bool => $this->getDeclaredFunction(
+                    $this->file_storage_provider->get($includer->getRootFilePath()),
+                    $function_id,
+                ) !== null,
+            );
+    }
+
+    /**
+     * The function a file declares or reaches: null too if the file declaring it was scanned again without it, or
+     * deleted, since this one was populated
+     *
+     * @psalm-capabilities read-props|read-globals
+     */
+    private function getDeclaredFunction(FileStorage $file_storage, string $function_id): ?FunctionStorage
+    {
+        $declaring_file_path = $file_storage->declaring_function_ids[$function_id] ?? null;
+
+        return $declaring_file_path === null
+            ? null
+            : $this->file_storage_provider->find($declaring_file_path)->functions[$function_id] ?? null;
     }
 
     /**
@@ -648,6 +712,10 @@ final class Functions
             return $stub_storage->getWorstCaseCapabilities();
         }
 
+        if (in_array($function_id, self::INTL_FUNCTIONS_READING_THEIR_ARGUMENTS, true)) {
+            return self::getIntlCapabilities($codebase, $function_id, $args, $statements_analyzer?->node_data);
+        }
+
         $listed_capabilities = ImpureFunctionsList::getCapabilities($function_id);
 
         if ($listed_capabilities !== Capabilities::NONE) {
@@ -822,6 +890,91 @@ final class Functions
 
         // what this costs depends on the argument: see ByRefArgumentAnalyzer
         return $writes_refs ? $mutations | Capabilities::WRITE_REFS : $mutations;
+    }
+
+    /**
+     * What these intl functions read depends on their arguments, as the stub says for the methods they are aliases of
+     *
+     * @param value-of<self::INTL_FUNCTIONS_READING_THEIR_ARGUMENTS> $function_id
+     * @param ?list<Arg> $args
+     * @return CapabilitySet
+     */
+    private static function getIntlCapabilities(
+        Codebase $codebase,
+        string $function_id,
+        ?array $args,
+        ?NodeDataProvider $type_provider,
+    ): int {
+        $type_of = /** @psalm-capabilities read-props */ static function (
+            int $offset,
+            string $name,
+        ) use (
+            $args,
+            $type_provider,
+        ): Union {
+            if ($args === null || array_any($args, static fn(Arg $arg): bool => $arg->unpack)) {
+                return Type::getMixed();
+            }
+
+            $arg = ArgumentsAnalyzer::getArgByPositionOrName($args, $offset, $name);
+
+            return $arg === null ? Type::getNull() : $type_provider?->getType($arg->value) ?? Type::getMixed();
+        };
+
+        $may_be_null = /** @psalm-capabilities read-props */ static function (
+            int $offset,
+            string $name,
+        ) use ($type_of): bool {
+            $type = $type_of($offset, $name);
+
+            return $type->isNullable() || $type->hasMixed() || $type->isMixed(check_templates: true);
+        };
+
+        $default_if_null = /** @psalm-capabilities read-props */ static fn(int $offset, string $name): int
+            => $may_be_null($offset, $name) ? Capabilities::READ_GLOBALS : Capabilities::NONE;
+
+        // an empty locale is the default one
+        $default_if_empty = static fn(Union $locale): int
+            => UnionTypeComparator::isContainedBy($codebase, $locale, Type::getNonEmptyString())
+                ? Capabilities::NONE
+                : Capabilities::READ_GLOBALS;
+
+        $is_calendar = static fn(Union $calendar): bool => UnionTypeComparator::isContainedBy(
+            $codebase,
+            $calendar,
+            new Union([new TNamedObject('IntlCalendar')]),
+        );
+
+        return match ($function_id) {
+            'collator_create', 'numfmt_create' => $default_if_empty($type_of(0, 'locale')),
+            // a new calendar is set to the current time
+            'datefmt_create' => Capabilities::TIME
+                | $default_if_empty($type_of(0, 'locale'))
+                | ($is_calendar($type_of(4, 'calendar')) ? Capabilities::NONE : $default_if_null(3, 'timezone')),
+            'datefmt_set_calendar' => Capabilities::WRITE_PROPS
+                | ($is_calendar($type_of(1, 'calendar')) ? Capabilities::NONE : Capabilities::TIME),
+            'datefmt_set_timezone' => Capabilities::WRITE_PROPS | $default_if_null(1, 'timezone'),
+            // the styles may be relative to the current date
+            'datefmt_format_object' => $default_if_null(2, 'locale')
+                | (UnionTypeComparator::isContainedBy(
+                    $codebase,
+                    $type_of(1, 'format'),
+                    new Union([new TString(), new TNull()]),
+                ) ? Capabilities::NONE : Capabilities::TIME),
+            'intlcal_create_instance' => Capabilities::TIME
+                | $default_if_null(0, 'timezone')
+                | $default_if_null(1, 'locale'),
+            // a string is parsed like the constructor of DateTime does
+            'intlcal_from_date_time' => $default_if_null(1, 'locale')
+                | (CastAnalyzer::mayBeString($type_of(0, 'datetime'))
+                    ? Capabilities::READ_GLOBALS | Capabilities::TIME
+                    : Capabilities::NONE),
+            // the current time, or a date in the default timezone
+            'intlgregcal_create_instance' => $default_if_null(0, 'timezoneOrYear')
+                | $default_if_null(1, 'localeOrMonth')
+                | ($may_be_null(2, 'day') ? Capabilities::TIME : Capabilities::NONE)
+                | ($type_of(2, 'day')->isNull() ? Capabilities::NONE : Capabilities::READ_GLOBALS),
+        };
     }
 
     /**

@@ -10,6 +10,7 @@ use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\StringRefinement;
+use Psalm\Internal\Type\TemplateKeyOrValueOf;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\ClassStringMapBoundReplacer;
@@ -177,6 +178,33 @@ final class AtomicTypeComparator
             }
         }
 
+        // like key-of<T> (see below): what the properties of a template are is known once the template is
+        if (($container_type_part instanceof TKeyOf || $container_type_part instanceof TValueOf)
+            && TemplateKeyOrValueOf::holdsPropertiesOfATemplate($container_type_part->type)
+        ) {
+            return ($container_type_part instanceof TKeyOf
+                    ? $input_type_part instanceof TKeyOf
+                    : $input_type_part instanceof TValueOf)
+                && UnionTypeComparator::isContainedBy($codebase, $input_type_part->type, $container_type_part->type)
+                && ($container_type_part->bound === null
+                    || (($input_bound = TemplateKeyOrValueOf::getBound($input_type_part, $codebase))
+                            !== null
+                        && UnionTypeComparator::isContainedBy($codebase, $input_bound, $container_type_part->bound)));
+        }
+
+        if (($input_type_part instanceof TKeyOf || $input_type_part instanceof TValueOf)
+            && ($bound = TemplateKeyOrValueOf::getBound($input_type_part, $codebase)) !== null
+        ) {
+            return self::isEveryContainedBy(
+                $codebase,
+                $bound->getAtomicTypes(),
+                $container_type_part,
+                $allow_interface_equality,
+                $allow_float_int_equality,
+                $atomic_comparison_result?->stopRecordingReasons(),
+            );
+        }
+
         if ($input_type_part instanceof Scalar && $container_type_part instanceof Scalar) {
             return ScalarTypeComparator::isContainedBy(
                 $codebase,
@@ -288,7 +316,9 @@ final class AtomicTypeComparator
                     false,
                     false,
                 );
-            } elseif ($container_type_part instanceof Scalar) {
+            }
+
+            if ($container_type_part instanceof Scalar) {
                 return UnionTypeComparator::isContainedBy(
                     $codebase,
                     TValueOf::getValueType($input_type_part->type, $codebase) ?? $input_type_part->type,
@@ -439,10 +469,12 @@ final class AtomicTypeComparator
         }
 
         if ($container_type_part instanceof TClosure) {
-            if ($input_type_part instanceof TCallable) {
+            $callable = $input_type_part instanceof TCallableObject ? $input_type_part->callable : $input_type_part;
+
+            if ($callable instanceof TCallable) {
                 if (CallableTypeComparator::isContainedBy(
                     $codebase,
-                    $input_type_part,
+                    $callable,
                     $container_type_part,
                     $atomic_comparison_result,
                 ) && $atomic_comparison_result) {
@@ -463,6 +495,14 @@ final class AtomicTypeComparator
                     $container_type_part,
                     $atomic_comparison_result,
                 );
+            }
+
+            // any object may be a closure, as it may be of any class
+            if ($atomic_comparison_result
+                && $input_type_part instanceof TObject
+                && !$input_type_part instanceof TObjectWithProperties
+            ) {
+                $atomic_comparison_result->type_coerced = true;
             }
 
             return false;
@@ -912,6 +952,10 @@ final class AtomicTypeComparator
                                         || $array_comparison_result->to_string_cast === true;
                             }
                         }
+
+                        if ($atomic_comparison_result && $array_comparison_result) {
+                            $atomic_comparison_result->addTypeVariableBounds($array_comparison_result);
+                        }
                     }
 
                     $some_failure_from_mixed = $some_failure_from_mixed || $param_failures_from_mixed === true;
@@ -1157,6 +1201,7 @@ final class AtomicTypeComparator
     {
         if (!$object instanceof TNamedObject
             && !$object instanceof TObjectWithProperties
+            && !$object instanceof TCallableObject
             && !$object instanceof TTemplateParam
         ) {
             return [];

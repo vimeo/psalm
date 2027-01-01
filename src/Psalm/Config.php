@@ -178,6 +178,7 @@ use function strtolower;
 use function substr;
 use function substr_count;
 use function sys_get_temp_dir;
+use function trim;
 use function unlink;
 use function usleep;
 use function version_compare;
@@ -194,6 +195,7 @@ use const PHP_EOL;
 use const PHP_MAJOR_VERSION;
 use const PHP_MINOR_VERSION;
 use const PHP_VERSION_ID;
+use const PREG_OFFSET_CAPTURE;
 use const PSALM_VERSION;
 use const SCANDIR_SORT_NONE;
 
@@ -220,7 +222,7 @@ final class Config
         return static::INIT_PROJECT_FILES_NOW;
     }
 
-    final public const DEFAULT_BASELINE_NAME = 'psalm-baseline.xml';
+    public const DEFAULT_BASELINE_NAME = 'psalm-baseline.xml';
     private const ZSTD_MINIMUM_VERSION = '0.15.0';
 
     private const DEFAULT_FILE_NAMES = [
@@ -228,10 +230,10 @@ final class Config
         'psalm.xml.dist',
         'psalm.dist.xml',
     ];
-    final public const CONFIG_NAMESPACE = 'https://getpsalm.org/schema/config';
-    final public const REPORT_INFO = 'info';
-    final public const REPORT_ERROR = 'error';
-    final public const REPORT_SUPPRESS = 'suppress';
+    public const CONFIG_NAMESPACE = 'https://getpsalm.org/schema/config';
+    public const REPORT_INFO = 'info';
+    public const REPORT_ERROR = 'error';
+    public const REPORT_SUPPRESS = 'suppress';
 
     /**
      * The packages whose Psalm plugin is enabled when they are installed (see loadLibraryPlugins)
@@ -640,8 +642,9 @@ final class Config
     public ?string $library_stubs_dir = null;
 
     /**
-     * @var array<string, array<string, array{list<string>, list<lowercase-string>}>> the library stubs of each set of
-     *     stub files, by the hash of their paths and contents, with their class-likes and functions
+     * @var array<string, array<string, array{list<string>, list<lowercase-string>, ?string}>> the library
+     *     stubs of each set of stub files, by the hash of their paths and contents, with their class-likes, functions
+     *     and optional package version constraint
      */
     private static array $library_stubs = [];
 
@@ -833,9 +836,13 @@ final class Config
 
     /**
      * The packages installed in the project (in its installed.json or composer.lock), by lowercase name: the
-     * packages they require and the extensions they provide or replace.
+     * packages they require, the extensions they provide or replace, and their installed version if known.
      *
-     * @var array<lowercase-string, array{require: list<lowercase-string>, extensions: array<string, true>}>
+     * @var array<lowercase-string, array{
+     *     require: list<lowercase-string>,
+     *     extensions: array<string, true>,
+     *     version: ?string,
+     * }>
      */
     private array $installed_composer_packages = [];
 
@@ -873,12 +880,17 @@ final class Config
         "gmp" => null,
         "ibm_db2" => null,
         "imagick" => null,
+        "inotify" => null,
+        "interbase" => null,
         "intl" => null,
         "ldap" => null,
         "lz4" => null,
+        "mcrypt" => null,
+        "memcache" => null,
         "memcached" => null,
         "mongodb" => null,
         "mysqli" => null,
+        "oci8" => null,
         "openssl" => null,
         "pdo" => null,
         "pgsql" => null,
@@ -887,8 +899,12 @@ final class Config
         "rdkafka" => null,
         "redis" => null,
         "simplexml" => null,
+        "snmp" => null,
         "soap" => null,
+        "sqlite" => null,
+        "sqlsrv" => null,
         "xdebug" => null,
+        "xhprof" => null,
         "zip" => null,
         "zstd" => null,
     ];
@@ -1062,6 +1078,7 @@ final class Config
     /**
      * Searches up a folder hierarchy for the most immediate config.
      *
+     * @return non-falsy-string|null
      * @throws ConfigException
      */
     public static function locateConfigFile(string $path): ?string
@@ -1363,12 +1380,15 @@ final class Config
         self $config,
         string $config_path,
     ): void {
-        $line = $deprecated_element_xml->getLineNo();
-        assert($line > 0);
-
-        $offset = self::lineNumberToByteOffset($file_contents, $line);
-        $element_start = strpos($file_contents, $deprecated_element_xml->localName, $offset) ?: 0;
-        $element_end = $element_start + strlen($deprecated_element_xml->localName) - 1;
+        // getLineNo() is the line where the start tag ends, so the tag is searched, outside of the comments
+        preg_match(
+            '/<!--.*?-->(*SKIP)(*FAIL)|<\K' . preg_quote($deprecated_element_xml->tagName, '/') . '\b/s',
+            $file_contents,
+            $matches,
+            PREG_OFFSET_CAPTURE,
+        );
+        $element_start = $matches[0][1] ?? 0;
+        $element_end = $element_start + strlen($deprecated_element_xml->tagName) - 1;
 
         $config->config_issues[] = new ConfigIssue(
             'Element "' . $deprecated_element_xml->localName . '" is deprecated '
@@ -1426,8 +1446,11 @@ final class Config
      * packages they require.
      *
      * @param array<array-key, mixed> $composer_json
-     * @param array<lowercase-string, array{require: list<lowercase-string>, extensions: array<string, true>}>
-     *     $installed_packages
+     * @param array<lowercase-string, array{
+     *     require: list<lowercase-string>,
+     *     extensions: array<string, true>,
+     *     version: ?string,
+     * }> $installed_packages
      * @return array<string, true>
      * @psalm-pure
      */
@@ -1477,10 +1500,14 @@ final class Config
 
     /**
      * The packages installed in a project, from its installed.json, or else its composer.lock, by lowercase name,
-     * and by the names of the packages they provide or replace: the packages they require and the extensions they
-     * provide or replace.
+     * and by the names of the packages they provide or replace: the packages they require, the extensions they
+     * provide or replace, and their installed version if known.
      *
-     * @return array<lowercase-string, array{require: list<lowercase-string>, extensions: array<string, true>}>
+     * @return array<lowercase-string, array{
+     *     require: list<lowercase-string>,
+     *     extensions: array<string, true>,
+     *     version: ?string,
+     * }>
      */
     private static function readComposerPackages(string $base_dir, string $vendor_dir): array
     {
@@ -1513,6 +1540,13 @@ final class Config
                     continue;
                 }
 
+                $version = null;
+                if (isset($package['version_normalized']) && is_string($package['version_normalized'])) {
+                    $version = $package['version_normalized'];
+                } elseif (isset($package['version']) && is_string($package['version'])) {
+                    $version = $package['version'];
+                }
+
                 $require = [];
                 if (isset($package['require']) && is_array($package['require'])) {
                     foreach (array_keys($package['require']) as $name) {
@@ -1528,19 +1562,26 @@ final class Config
                     }
 
                     foreach (array_keys($package[$key]) as $name) {
-                        $name = strtolower((string) $name);
-                        if (str_starts_with($name, 'ext-')) {
-                            $extensions[substr($name, 4)] = true;
+                        $lower = strtolower((string) $name);
+                        if (str_starts_with($lower, 'ext-')) {
+                            $extensions[substr($lower, 4)] = true;
                         } else {
-                            $aliases[] = $name;
+                            $aliases[$lower] = $package[$key][$name] === 'self.version' ? $version : null;
                         }
                     }
                 }
 
-                $entry = ['require' => $require, 'extensions' => $extensions];
-                $by_name[strtolower($package['name'])] = $entry;
-                foreach ($aliases as $alias) {
-                    $by_alias[$alias] ??= $entry;
+                $by_name[strtolower($package['name'])] = [
+                    'require' => $require,
+                    'extensions' => $extensions,
+                    'version' => $version,
+                ];
+                foreach ($aliases as $alias => $alias_version) {
+                    $by_alias[$alias] ??= [
+                        'require' => $require,
+                        'extensions' => $extensions,
+                        'version' => $alias_version,
+                    ];
                 }
             }
 
@@ -2919,7 +2960,11 @@ final class Config
         }
     }
 
-    private function loadPlugin(?ProjectAnalyzer $projectAnalyzer, string $pluginClassName): PluginInterface
+    /**
+     * @internal
+     * @throws ConfigException
+     */
+    public function loadPlugin(?ProjectAnalyzer $projectAnalyzer, string $pluginClassName): PluginInterface
     {
         if (isset($this->plugins[$pluginClassName])) {
             return $this->plugins[$pluginClassName];
@@ -3088,6 +3133,21 @@ final class Config
         }
 
         return true;
+    }
+
+    /**
+     * Whether finding the issues of the type is useless: the config suppresses them everywhere, and no plugin is told
+     * about them (BeforeAddIssueEvent)
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function isIssueDisabled(string $issue_type): bool
+    {
+        return isset($this->issue_handlers[$issue_type])
+            && $this->issue_handlers[$issue_type]->suppressesEverywhere()
+            && $this->isSuppressible($issue_type)
+            && !$this->eventDispatcher->hasBeforeAddIssueHandlers();
     }
 
     /**
@@ -3770,7 +3830,10 @@ final class Config
                 $codebase->statements_provider->parser_cache_provider,
             )
             : [];
-        foreach ($available_library_stubs as $library_stub => [$classlikes, $functions]) {
+        foreach ($available_library_stubs as $library_stub => [$classlikes, $functions, $version_constraint]) {
+            if (!$this->libraryStubMatchesInstalledVersion($library_stub, $version_constraint)) {
+                continue;
+            }
             if (array_any(
                 $classlikes,
                 static fn(string $classlike): bool => $codebase->classlike_storage_provider->has($classlike),
@@ -3954,10 +4017,10 @@ final class Config
     }
 
     /**
-     * The library stubs of $dir, `<vendor>/<package>.phpstub`, with the class-likes and the functions each of them
-     * declares
+     * The library stubs of $dir, `<vendor>/<package>.phpstub` or `<vendor>/<package>@<suffix>.phpstub`, with their
+     * class-likes, functions and `@psalm-package-version` constraints
      *
-     * @return array<string, array{list<string>, list<lowercase-string>}>
+     * @return array<string, array{list<string>, list<lowercase-string>, ?string}>
      */
     private static function getLibraryStubs(string $dir, ?ParserCacheProvider $parser_cache_provider): array
     {
@@ -4015,12 +4078,50 @@ final class Config
                 }
             }
 
-            $library_stubs[$path] = [$classlikes, $functions];
+            $version_constraint = preg_match(
+                '/^\s*\/\/\s*@psalm-package-version\s+(\S[^\r\n]*)/m',
+                $file_contents,
+                $match,
+            ) === 1 ? trim($match[1]) : null;
+
+            $library_stubs[$path] = [$classlikes, $functions, $version_constraint];
         }
 
         $parser_cache_provider?->saveLibraryStubIndex($dir, $hash, $library_stubs);
 
         return self::$library_stubs[$hash] = $library_stubs;
+    }
+
+    /**
+     * A suffixed stub can add methods that only exist in some versions. Load it only with a confirmed version match.
+     * Unsuffixed stubs also load when the package version is unknown.
+     */
+    private function libraryStubMatchesInstalledVersion(string $stub_path, ?string $version_constraint): bool
+    {
+        $name_parts = explode('@', basename($stub_path, '.phpstub'), 2);
+        $allow_unknown_version = !isset($name_parts[1]);
+        if ($version_constraint === null) {
+            return $allow_unknown_version;
+        }
+
+        $package = strtolower(basename(dirname($stub_path)) . '/' . $name_parts[0]);
+        $installed_version = $this->installed_composer_packages[$package]['version'] ?? null;
+        if ($installed_version === null) {
+            return $allow_unknown_version;
+        }
+
+        $version_parser = new VersionParser();
+        try {
+            $normalized = $version_parser->normalize($installed_version);
+            if (!preg_match('/^\d+\./', $normalized)) {
+                return $allow_unknown_version;
+            }
+
+            return $version_parser->parseConstraints($version_constraint)
+                ->matches(new Constraint('==', $normalized));
+        } catch (UnexpectedValueException) {
+            return $allow_unknown_version;
+        }
     }
 
     /**
@@ -4117,6 +4218,7 @@ final class Config
             $codebase->analysis_php_version_id,
             $codebase->diff_methods || $codebase->diff_run || $codebase->language_server,
             is_stub_file: true,
+            is_user_stub: true,
         );
         // as when the stub is scanned, an invalid import doesn't stop it
         $stmts = (new NodeTraverser(new NameResolver(new Collecting())))->traverse($stmts);
@@ -4217,14 +4319,26 @@ final class Config
     }
 
     /**
-     * Reports again the docblock issues of the stubs the config and the plugins add, which a scan of changed files
-     * doesn't visit
+     * Reports again the docblock issues and parse errors of the stubs the config and the plugins add, which a scan
+     * of changed files doesn't visit
      *
      * @internal
      */
-    public function reportUserStubDocblockIssues(Codebase $codebase): void
+    public function reportUserStubIssues(Codebase $codebase): void
     {
-        self::reportStubDocblockIssues($codebase, array_keys($this->user_stub_paths));
+        $file_paths = array_keys($this->user_stub_paths);
+
+        self::reportStubDocblockIssues($codebase, $file_paths);
+
+        foreach ($file_paths as $file_path) {
+            // a plugin may add a stub that doesn't exist, which the scan skips
+            if ($codebase->file_provider->fileExists($file_path)
+                && !$codebase->file_provider->isDirectory($file_path)
+            ) {
+                // docblock issues are stored, but parse errors are only reported while the statements are read
+                $codebase->getStatementsForFile($file_path);
+            }
+        }
     }
 
     /**
@@ -5157,6 +5271,7 @@ final class Config
      * `config.platform` installs the dependencies for
      *
      * @param array<array-key, mixed> $composer_json
+     * @return non-falsy-string|null
      * @psalm-suppress MixedAssignment
      * @psalm-suppress MixedArrayAccess
      */
@@ -5306,6 +5421,9 @@ final class Config
         ];
     }
 
+    /**
+     * @return non-falsy-string|null
+     */
     public function getPHPVersionFromComposerJson(): ?string
     {
         $composer_json = $this->readValidProjectComposerJson();

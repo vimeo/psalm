@@ -125,10 +125,13 @@ final class NamespaceAnalyzer extends SourceAnalyzer
 
     /**
      * @return array<string, Union>
-     * @psalm-capabilities read-globals|write-globals
+     * @psalm-capabilities read-props|write-props|read-globals|write-globals
      */
     public static function getConstantsForNamespace(string $namespace_name): array
     {
+        // those of the files analysed since the one including this code
+        IncludedBodies::noteRead();
+
         // @todo this does not allow for loading in namespace constants not already defined in the current sweep
         // namespace names are case-insensitive
         $namespace_name = strtolower($namespace_name);
@@ -176,10 +179,12 @@ final class NamespaceAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * @psalm-capabilities read-globals
+     * @psalm-capabilities read-props|write-props|read-globals|write-globals
      */
     public static function getConstantOfAnyFile(string $namespace_name, string $const_name): ?Union
     {
+        IncludedBodies::noteRead();
+
         return self::$constants_of_all_files[strtolower($namespace_name)][$const_name][0] ?? null;
     }
 

@@ -599,7 +599,7 @@ final class DatabaseTaints
             $return_type = $return_type->addParentNodes([$rows_node->id => $rows_node]);
         } elseif ($spec[0] === 'execute' && ($spec['result'] ?? 'none') !== 'none') {
             // a result apart from the statement, which holds the rows (`@psalm-database-execute $params result`)
-            $fetch_spec = ['fetch', 'result' => $spec['result'] ?? 'result'];
+            $fetch_spec = ['fetch', 'result' => $spec['result']];
             if (isset($spec['statement'])) {
                 $fetch_spec['from'] = $spec['statement'];
             }

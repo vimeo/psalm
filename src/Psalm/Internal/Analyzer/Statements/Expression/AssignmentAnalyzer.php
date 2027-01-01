@@ -49,6 +49,7 @@ use Psalm\Internal\Codebase\UrlHosts;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
+use Psalm\Internal\FileManipulation\PropertyWrites;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\ReferenceConstraint;
@@ -105,6 +106,8 @@ use Psalm\Node\Expr\BinaryOp\VirtualShiftLeft;
 use Psalm\Node\Expr\BinaryOp\VirtualShiftRight;
 use Psalm\Node\Expr\VirtualArrayDimFetch;
 use Psalm\Node\Expr\VirtualAssign;
+use Psalm\Node\Scalar\VirtualInt;
+use Psalm\Node\Scalar\VirtualString;
 use Psalm\Storage\Assertion\Falsy;
 use Psalm\Storage\Assertion\IsNotType;
 use Psalm\Storage\Assertion\IsType;
@@ -406,7 +409,9 @@ final class AssignmentAnalyzer
                     if (!$referenced_type->isNullable() && !$referenced_type->hasMixed()) {
                         IssueBuffer::maybeAdd(
                             new PossiblyInvalidPropertyAssignmentValue(
-                                'Binding a reference to ' . $rhs_var_id . ' creates it as null when it is not set,'
+                                'Binding a reference to '
+                                    . NullsafeAnalyzer::getDisplayName($rhs_var_id, $statements_analyzer->getFilePath())
+                                    . ' creates it as null when it is not set,'
                                     . ' but it is declared as ' . $referenced_type->getId(),
                                 new CodeLocation($statements_analyzer, $stmt),
                                 $property_ids[0] ?? $rhs_var_id,
@@ -1232,7 +1237,11 @@ final class AssignmentAnalyzer
                             'Variable ' . $var_id . ' is limited to values of type '
                                 . $outer_constraint_type->getId()
                                 . ($referenced_properties !== []
-                                    ? ' because it is a reference to ' . implode(' or ', $referenced_properties) . ', '
+                                    ? ' because it is a reference to '
+                                        . ExpressionIdentifier::nameMethodsAsWritten(
+                                            implode(' or ', $referenced_properties),
+                                            $statements_analyzer->getFilePath(),
+                                        ) . ', '
                                     : ' because it is passed by reference, ')
                                 . $assign_value_type->getId() . ' type found',
                             new CodeLocation($statements_analyzer, $assign_var),
@@ -1360,6 +1369,7 @@ final class AssignmentAnalyzer
 
     /**
      * @param list<VarDocblockComment> $var_comments
+     * @param non-falsy-string|null $var_id
      * @return null|false
      */
     private static function analyzeAssignment(
@@ -1724,6 +1734,7 @@ final class AssignmentAnalyzer
             && $existing_var_type !== null
             // a possibly undefined variable is defined by the annotation
             && !$existing_var_type->possibly_undefined
+            && !$existing_var_type->possibly_undefined_from_try
             && $existing_var_type->getId() === $var_comment_type->getId()
             && !$var_comment_type->isMixed(true)
         ) {
@@ -1978,17 +1989,64 @@ final class AssignmentAnalyzer
         $type = $type->setParentNodes($new_parent_nodes, false);
     }
 
+    /**
+     * Whether what is in scope tells that the expression is an array: itself, or the array it is an item of when that
+     * array holds no object
+     */
+    private static function isKnownArray(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+        Context $context,
+    ): bool {
+        $is_item = false;
+
+        while (true) {
+            $var_id = ExpressionIdentifier::getExtendedVarId(
+                $expr,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+            $type = $var_id === null ? null : $context->vars_in_scope[$var_id] ?? null;
+
+            if ($type !== null) {
+                return $type->initialized
+                    && $type->isArray()
+                    && (!$is_item || !$type->canContainObjectType($statements_analyzer->getCodebase()));
+            }
+
+            if (!$expr instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+                return false;
+            }
+
+            $expr = $expr->var;
+            $is_item = true;
+        }
+    }
+
     public static function analyzeAssignmentOperation(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\AssignOp $stmt,
         Context $context,
     ): bool {
+        $left = $stmt->var;
+
+        // `$list[] .= $value` reads no item of an array: the operation takes null, which counts as an empty string or
+        // as 0. An object would be read with offsetGet(null)
+        if ($left instanceof PhpParser\Node\Expr\ArrayDimFetch
+            && $left->dim === null
+            && self::isKnownArray($statements_analyzer, $left->var, $context)
+        ) {
+            $left = $stmt instanceof PhpParser\Node\Expr\AssignOp\Concat
+                ? new VirtualString('', $left->getAttributes())
+                : new VirtualInt(0, [ArithmeticOpAnalyzer::NULL_AS_ZERO => true] + $left->getAttributes());
+        }
+
         if ($stmt instanceof PhpParser\Node\Expr\AssignOp\BitwiseAnd) {
-            $operation = new VirtualBitwiseAnd($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualBitwiseAnd($left, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\BitwiseOr) {
-            $operation = new VirtualBitwiseOr($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualBitwiseOr($left, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\BitwiseXor) {
-            $operation = new VirtualBitwiseXor($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualBitwiseXor($left, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\Coalesce) {
             // the offsets `??=` reads may be missing: it creates them
             for ($var = $stmt->var; $var instanceof PhpParser\Node\Expr\ArrayDimFetch; $var = $var->var) {
@@ -2002,23 +2060,23 @@ final class AssignmentAnalyzer
 
             $operation = new VirtualCoalesce($stmt->var, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\Concat) {
-            $operation = new VirtualConcat($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualConcat($left, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\Div) {
-            $operation = new VirtualDiv($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualDiv($left, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\Minus) {
-            $operation = new VirtualMinus($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualMinus($left, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\Mod) {
-            $operation = new VirtualMod($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualMod($left, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\Mul) {
-            $operation = new VirtualMul($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualMul($left, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\Plus) {
-            $operation = new VirtualPlus($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualPlus($left, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\Pow) {
-            $operation = new VirtualPow($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualPow($left, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\ShiftLeft) {
-            $operation = new VirtualShiftLeft($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualShiftLeft($left, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\ShiftRight) {
-            $operation = new VirtualShiftRight($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualShiftRight($left, $stmt->expr, $stmt->getAttributes());
         } else {
             throw new UnexpectedValueException('Unknown assign op');
         }
@@ -2294,9 +2352,17 @@ final class AssignmentAnalyzer
 
         $was_inside_by_ref_offset = $context->inside_by_ref_offset;
         $context->inside_by_ref_offset = $stmt->expr instanceof ArrayDimFetch;
+
+        if ($stmt->expr instanceof PropertyFetch) {
+            $stmt->expr->setAttribute(InstancePropertyFetchAnalyzer::REFERENCE_TO_NULL_ATTRIBUTE, true);
+        }
+
         ExpressionAnalyzer::analyze($statements_analyzer, $stmt->expr, $context, false, null, null, true);
         $context->inside_by_ref_offset = $was_inside_by_ref_offset;
         $context->inside_general_use = $was_inside_general_use;
+
+        PropertyWrites::record($statements_analyzer, $context, $stmt->expr);
+        PropertyWrites::record($statements_analyzer, $context, $stmt->var);
 
         $rhs_var_id = ExpressionIdentifier::getExtendedVarId(
             $stmt->expr,
@@ -2953,6 +3019,25 @@ final class AssignmentAnalyzer
 
             $root_id = '$' . $root->name;
             $root_type = $context->vars_in_scope[$root_id] ?? null;
+
+            // the binding creates the array where the variable is not defined, unless extract() may have defined it
+            if ($context->check_variables
+                && ($root_type?->possibly_undefined || $root_type?->possibly_undefined_from_try)
+            ) {
+                $root_type = $root_type->setPossiblyUndefined(false, false);
+
+                // a null becomes an array holding the item below
+                if (!$root_type->isNull() && !$root_type->hasMixed()) {
+                    $root_type = Type::combineUnionTypes(
+                        $root_type,
+                        Type::getEmptyArray(),
+                        $statements_analyzer->codebase,
+                    );
+                }
+
+                $context->vars_in_scope[$root_id] = $root_type;
+                $context->removeVarFromConflictingClauses($root_id, $root_type, $statements_analyzer);
+            }
         } elseif ($property_root
             && ($root instanceof PropertyFetch || $root instanceof PhpParser\Node\Expr\StaticPropertyFetch)
         ) {
@@ -3092,6 +3177,10 @@ final class AssignmentAnalyzer
         $statements_analyzer->node_data->markWrittenByReference($stmt);
         self::markCapturedByRefWrite($statements_analyzer, $context, $stmt);
 
+        if ($may_keep_reference) {
+            PropertyWrites::record($statements_analyzer, $context, $stmt);
+        }
+
         $source = $statements_analyzer->getSource();
 
         if ($stmt instanceof PhpParser\Node\Expr\Variable
@@ -3145,6 +3234,9 @@ final class AssignmentAnalyzer
             && !$stmt->name instanceof PhpParser\Node\Identifier
             && ($object_type = $statements_analyzer->node_data->getType($stmt->var)) !== null
         ) {
+            PropertyWrites::record($statements_analyzer, $context, $stmt);
+            InstancePropertyAssignmentAnalyzer::markPossiblyInitialized($statements_analyzer, $stmt, $context);
+
             DynamicPropertyTaints::taintAssignment(
                 $statements_analyzer,
                 $stmt,
@@ -3171,6 +3263,7 @@ final class AssignmentAnalyzer
         $codebase = $statements_analyzer->codebase;
 
         if ($stmt instanceof PhpParser\Node\Expr\StaticPropertyFetch) {
+            PropertyWrites::record($statements_analyzer, $context, $stmt, $by_ref_out_type);
             $property_id = StaticPropertyAssignmentAnalyzer::getPropertyId($statements_analyzer, $stmt, $context);
 
             if ($property_id !== null
@@ -3562,7 +3655,11 @@ final class AssignmentAnalyzer
                     $codebase,
                     new Union([$atomic]),
                     $array->fallback_params[0],
-                ),
+                )
+                    // a string key of the fallback may be an int in the array
+                    || ((new Union([$atomic]))->isInt(true)
+                        && ArrayAnalyzer::mayHideIntKey($array->fallback_params[0])
+                        && ArrayFetchAnalyzer::mayBeAnUnlistedIntKey($array, new Union([$atomic]))),
             );
 
         $fallback_key_type = $fallback_key_types !== [] ? new Union($fallback_key_types) : null;
@@ -3719,14 +3816,16 @@ final class AssignmentAnalyzer
         if ($assign_value_atomic_type instanceof TMixed) {
             IssueBuffer::maybeAdd(
                 new MixedArrayAccess(
-                    'Cannot access array value on mixed variable ' . ($array_id ?? '(expression)'),
+                    'Cannot access array value on mixed variable '
+                        . self::getArrayName($statements_analyzer, $array_id),
                     new CodeLocation($statements_analyzer, $var),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
         } elseif ($assign_value_atomic_type instanceof TNull) {
             return true;
-        } elseif (!$assign_value_atomic_type instanceof TArray
+        } elseif (!$assign_value_type->isNever()
+            && !$assign_value_atomic_type instanceof TArray
             && !$assign_value_atomic_type instanceof TKeyedArray
             && !$assign_value_type->hasArrayAccessInterface($statements_analyzer->codebase)
         ) {
@@ -3740,7 +3839,8 @@ final class AssignmentAnalyzer
             }
 
             $message = 'Cannot access array value on non-array variable '
-                . ($array_id ?? '(expression)') . ' of type ' . $assign_value_atomic_type->getId();
+                . self::getArrayName($statements_analyzer, $array_id)
+                . ' of type ' . $assign_value_atomic_type->getId();
             $location = new CodeLocation($statements_analyzer, $var);
 
             IssueBuffer::maybeAdd(
@@ -3752,6 +3852,14 @@ final class AssignmentAnalyzer
         }
 
         return false;
+    }
+
+    /**
+     * What the messages call a destructured array
+     */
+    private static function getArrayName(StatementsAnalyzer $statements_analyzer, ?string $array_id): string
+    {
+        return NullsafeAnalyzer::getDisplayName($array_id, $statements_analyzer->getFilePath()) ?? '(expression)';
     }
 
     /**
@@ -3817,6 +3925,10 @@ final class AssignmentAnalyzer
             && $var->name !== 'this'
         ) {
             self::releaseBinding($statements_analyzer, $context, $var, '$' . $var->name, $item_type);
+        }
+
+        if ($item->byRef) {
+            PropertyWrites::record($statements_analyzer, $context, $var);
         }
 
         if ($suppress_mixed_assignment) {
@@ -4100,7 +4212,9 @@ final class AssignmentAnalyzer
             );
         }
 
-        if (!$assign_value_type->hasArray()
+        if ($assign_value_type->isNever()) {
+            ExpressionAnalyzer::reportNoValue($statements_analyzer, $assign_value_type, $assign_var, 'destructuring');
+        } elseif (!$assign_value_type->hasArray()
             && !$assign_value_type->hasMixed()
             && !$assign_value_type->hasArrayAccessInterface($codebase)
         ) {
@@ -4182,7 +4296,8 @@ final class AssignmentAnalyzer
             if ($has_null && !$has_shape_with_key) {
                 IssueBuffer::maybeAdd(
                     new PossiblyNullArrayAccess(
-                        'Cannot access array value on null variable ' . ($array_id ?? '(expression)'),
+                        'Cannot access array value on null variable '
+                            . self::getArrayName($statements_analyzer, $array_id),
                         new CodeLocation($statements_analyzer, $var),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
@@ -4228,6 +4343,9 @@ final class AssignmentAnalyzer
         }
     }
 
+    /**
+     * @param non-falsy-string|null $var_id
+     */
     private static function analyzePropertyAssignment(
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
@@ -4265,7 +4383,7 @@ final class AssignmentAnalyzer
 
         $assign_var->setAttribute(InstancePropertyAssignmentAnalyzer::WRITE_CHARGED, false);
 
-        if ($prop_name) {
+        if ($prop_name !== null) {
             InstancePropertyAssignmentAnalyzer::analyze(
                 $statements_analyzer,
                 $assign_var,
@@ -4288,6 +4406,8 @@ final class AssignmentAnalyzer
                 $context->forgetPropertiesAliasedBy($assigned_var_id, $assign_value_type);
             }
 
+            InstancePropertyAssignmentAnalyzer::markPossiblyInitialized($statements_analyzer, $assign_var, $context);
+
             $possible_prop_names = InstancePropertyAssignmentAnalyzer::getPossiblePropertyNames(
                 $statements_analyzer,
                 $assign_var,
@@ -4303,6 +4423,7 @@ final class AssignmentAnalyzer
                     $context,
                 );
             } else {
+                PropertyWrites::record($statements_analyzer, $context, $assign_var);
                 InstancePropertyAssignmentAnalyzer::checkAssignmentUnderUnknownName(
                     $statements_analyzer,
                     $assign_var,
@@ -4370,6 +4491,9 @@ final class AssignmentAnalyzer
         );
     }
 
+    /**
+     * @param non-falsy-string|null $var_id
+     */
     private static function analyzeAssignmentToVariable(
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
@@ -4726,6 +4850,7 @@ final class AssignmentAnalyzer
     }
 
     /**
+     * @param non-falsy-string|null $extended_var_id
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     private static function analyzeVariableUse(

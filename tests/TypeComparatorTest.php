@@ -222,6 +222,22 @@ final class TypeComparatorTest extends TestCase
         $this->assertSame($input->getId(), $result->type_variable_lower_bounds[0][1]->type->getId());
     }
 
+    public function testArrayThatDoesNotFitAnIterableKeepsTheBoundOfItsValues(): void
+    {
+        $result = new TypeComparisonResult();
+
+        $this->assertFalse(AtomicTypeComparator::isContainedBy(
+            $this->project_analyzer->getCodebase(),
+            new TArray([Type::getInt(), new Union([new TTypeVariable('_test'), new TString()])]),
+            new TIterable([Type::getInt(), Type::getInt()]),
+            atomic_comparison_result: $result,
+        ));
+
+        $this->assertCount(1, $result->type_variable_upper_bounds);
+        $this->assertSame('_test', $result->type_variable_upper_bounds[0][0]);
+        $this->assertSame('int', $result->type_variable_upper_bounds[0][1]->type->getId());
+    }
+
     public function testIterableContainedBySeparateArrayAndTraversableAtoms(): void
     {
         $container = new Union([

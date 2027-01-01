@@ -1759,6 +1759,66 @@ final class InterfaceTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'interfacePropertyTypesWithSelfStaticTemplatesAndConstants' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     */
+                    interface Node
+                    {
+                        public const array KINDS = ["leaf" => 1, "branch" => 2];
+
+                        public ?self $parent { get; }
+
+                        /** @var list<static> */
+                        public array $children { get; }
+
+                        /** @var ArrayObject<int, T> */
+                        public ArrayObject $items { get; }
+
+                        /** @var key-of<self::KINDS> */
+                        public string $kind { get; set; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyRedeclaredWithoutTheDocblockTypeOfTheParentInterface' => [
+                'code' => '<?php
+                    interface HasItems
+                    {
+                        /** @var ArrayObject<int, string> */
+                        public ArrayObject $items { get; }
+                    }
+
+                    interface HasWritableItems extends HasItems
+                    {
+                        public ArrayObject $items { get; set; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'missingClassesInTheTypesOfInterfacePropertiesAreSuppressed' => [
+                'code' => '<?php
+                    interface HasItems
+                    {
+                        /**
+                         * @var list<Missing>
+                         * @psalm-suppress UndefinedDocblockClass
+                         */
+                        public array $items { get; }
+                    }
+
+                    /** @psalm-suppress UndefinedClass */
+                    interface HasItem
+                    {
+                        public Missing $item { get; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'interfacePropertyWithBothHooksImplementedByAStoredProperty' => [
                 'code' => '<?php
                     interface I {
@@ -3494,6 +3554,38 @@ final class InterfaceTest extends TestCase
                     }',
                 'error_message' => 'ParseError',
                 'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'missingClassInTheDocblockTypeOfAnInterfaceProperty' => [
+                'code' => '<?php
+                    interface HasItems
+                    {
+                        /** @var list<Missing> */
+                        public array $items { get; }
+                    }',
+                'error_message' => 'UndefinedDocblockClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:34',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'missingClassInTheNativeTypeOfAnInterfaceProperty' => [
+                'code' => '<?php
+                    interface HasItem
+                    {
+                        public Missing $item { get; }
+                    }',
+                'error_message' => 'UndefinedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'missingClassInTheNativeTypeOfAnInterfacePropertyWithADocblockType' => [
+                'code' => '<?php
+                    interface HasItem
+                    {
+                        /** @var ArrayObject<int, string>&Missing */
+                        public Missing $item { get; }
+                    }',
+                'error_message' => 'UndefinedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:32',
+                'error_levels' => ['UndefinedDocblockClass'],
                 'php_version' => '8.4',
             ],
             'interfacePropertyImplementedWithoutItsSetHook' => [

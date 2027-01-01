@@ -16349,7 +16349,7 @@ return array (
     0 => 'array<array-key, mixed>|false',
     'formatter' => 'IntlDateFormatter',
     'string' => 'string',
-    '&position=' => 'int',
+    '&w position=' => 'int',
     -2 => 'none',
   ),
   'datefmt_parse' => 
@@ -16357,7 +16357,7 @@ return array (
     0 => 'false|float|int',
     'formatter' => 'IntlDateFormatter',
     'string' => 'string',
-    '&position=' => 'int',
+    '&w position=' => 'int',
     -2 => 'none',
   ),
   'datefmt_set_calendar' => 
@@ -28123,7 +28123,7 @@ return array (
   ),
   'fputcsv' => 
   array (
-    0 => 'false|int',
+    0 => 'false|int<0, max>',
     'fp' => 'resource',
     'fields' => 'array<array-key, Stringable|null|scalar>',
     'delimiter=' => 'string',
@@ -28133,7 +28133,7 @@ return array (
   ),
   'fputs' => 
   array (
-    0 => 'false|int',
+    0 => 'false|int<0, max>',
     'fp' => 'resource',
     'str' => 'string',
     'length=' => 'int',
@@ -28524,7 +28524,7 @@ return array (
   ),
   'fwrite' => 
   array (
-    0 => 'false|int',
+    0 => 'false|int<0, max>',
     'fp' => 'resource',
     'str' => 'string',
     'length=' => 'int',
@@ -30339,7 +30339,7 @@ return array (
   ),
   'get_loaded_extensions' => 
   array (
-    0 => 'list<string>',
+    0 => 'list<non-empty-string>',
     'zend_extensions=' => 'bool',
     -2 => 'none',
   ),
@@ -32317,7 +32317,7 @@ return array (
   ),
   'grapheme_stripos' => 
   array (
-    0 => 'false|int',
+    0 => 'false|int<0, max>',
     'haystack' => 'string',
     'needle' => 'string',
     'offset=' => 'int',
@@ -32339,7 +32339,7 @@ return array (
   ),
   'grapheme_strpos' => 
   array (
-    0 => 'false|int',
+    0 => 'false|int<0, max>',
     'haystack' => 'string',
     'needle' => 'string',
     'offset=' => 'int',
@@ -32347,7 +32347,7 @@ return array (
   ),
   'grapheme_strripos' => 
   array (
-    0 => 'false|int',
+    0 => 'false|int<0, max>',
     'haystack' => 'string',
     'needle' => 'string',
     'offset=' => 'int',
@@ -32355,7 +32355,7 @@ return array (
   ),
   'grapheme_strrpos' => 
   array (
-    0 => 'false|int',
+    0 => 'false|int<0, max>',
     'haystack' => 'string',
     'needle' => 'string',
     'offset=' => 'int',
@@ -32948,7 +32948,7 @@ return array (
   ),
   'gzputs' => 
   array (
-    0 => 'false|int',
+    0 => 'false|int<0, max>',
     'fp' => 'resource',
     'str' => 'string',
     'length=' => 'int',
@@ -32990,7 +32990,7 @@ return array (
   ),
   'gzwrite' => 
   array (
-    0 => 'false|int',
+    0 => 'false|int<0, max>',
     'fp' => 'resource',
     'str' => 'string',
     'length=' => 'int',
@@ -38647,7 +38647,7 @@ return array (
   ),
   'iconv_strpos' => 
   array (
-    0 => 'false|int',
+    0 => 'false|int<0, max>',
     'haystack' => 'string',
     'needle' => 'string',
     'offset=' => 'int',
@@ -38656,7 +38656,7 @@ return array (
   ),
   'iconv_strrpos' => 
   array (
-    0 => 'false|int',
+    0 => 'false|int<0, max>',
     'haystack' => 'string',
     'needle' => 'string',
     'charset=' => 'string',
@@ -46400,14 +46400,14 @@ return array (
   array (
     0 => 'array<array-key, mixed>',
     'string' => 'string',
-    '&position=' => 'int',
+    '&w position=' => 'int',
     -2 => 'none',
   ),
   'intldateformatter::parse' => 
   array (
     0 => 'float|int',
     'string' => 'string',
-    '&position=' => 'int',
+    '&w position=' => 'int',
     -2 => 'none',
   ),
   'intldateformatter::setcalendar' => 
@@ -50634,7 +50634,7 @@ return array (
   ),
   'mb_stripos' => 
   array (
-    0 => 'false|int',
+    0 => 'false|int<0, max>',
     'haystack' => 'string',
     'needle' => 'string',
     'offset=' => 'int',
@@ -50659,7 +50659,7 @@ return array (
   ),
   'mb_strpos' => 
   array (
-    0 => 'false|int',
+    0 => 'false|int<0, max>',
     'haystack' => 'string',
     'needle' => 'string',
     'offset=' => 'int',
@@ -50686,7 +50686,7 @@ return array (
   ),
   'mb_strripos' => 
   array (
-    0 => 'false|int',
+    0 => 'false|int<0, max>',
     'haystack' => 'string',
     'needle' => 'string',
     'offset=' => 'int',
@@ -50695,7 +50695,7 @@ return array (
   ),
   'mb_strrpos' => 
   array (
-    0 => 'false|int',
+    0 => 'false|int<0, max>',
     'haystack' => 'string',
     'needle' => 'string',
     'offset=' => 'int',
@@ -60644,7 +60644,7 @@ return array (
     0 => 'false|float|int',
     'string' => 'string',
     'type=' => 'int',
-    '&position=' => 'int',
+    '&w position=' => 'int',
     -2 => 'none',
   ),
   'numberformatter::parsecurrency' => 
@@ -60652,7 +60652,7 @@ return array (
     0 => 'false|float',
     'string' => 'string',
     '&w currency' => 'string',
-    '&position=' => 'int',
+    '&w position=' => 'int',
     -2 => 'none',
   ),
   'numberformatter::setattribute' => 
@@ -60758,7 +60758,7 @@ return array (
     'formatter' => 'NumberFormatter',
     'string' => 'string',
     'type=' => 'int',
-    '&position=' => 'int',
+    '&w position=' => 'int',
     -2 => 'none',
   ),
   'numfmt_parse_currency' => 
@@ -60767,7 +60767,7 @@ return array (
     'formatter' => 'NumberFormatter',
     'string' => 'string',
     '&w currency' => 'string',
-    '&position=' => 'int',
+    '&w position=' => 'int',
     -2 => 'none',
   ),
   'numfmt_set_attribute' => 
@@ -66586,35 +66586,35 @@ return array (
     0 => 'bool',
     'table_name' => 'string',
     'rows' => 'array<array-key, mixed>',
-    'delimiter' => 'string',
-    'null_as' => 'string',
-    'fields' => 'string',
+    'delimiter=' => 'string',
+    'null_as=' => 'string',
+    'fields=' => 'string',
   ),
   'pdo::pgsqlcopyfromfile' => 
   array (
     0 => 'bool',
     'table_name' => 'string',
     'filename' => 'string',
-    'delimiter' => 'string',
-    'null_as' => 'string',
-    'fields' => 'string',
+    'delimiter=' => 'string',
+    'null_as=' => 'string',
+    'fields=' => 'string',
   ),
   'pdo::pgsqlcopytoarray' => 
   array (
-    0 => 'array<array-key, mixed>',
+    0 => 'array<array-key, mixed>|false',
     'table_name' => 'string',
-    'delimiter' => 'string',
-    'null_as' => 'string',
-    'fields' => 'string',
+    'delimiter=' => 'string',
+    'null_as=' => 'string',
+    'fields=' => 'string',
   ),
   'pdo::pgsqlcopytofile' => 
   array (
     0 => 'bool',
     'table_name' => 'string',
     'filename' => 'string',
-    'delimiter' => 'string',
-    'null_as' => 'string',
-    'fields' => 'string',
+    'delimiter=' => 'string',
+    'null_as=' => 'string',
+    'fields=' => 'string',
   ),
   'pdo::pgsqlgetnotify' => 
   array (
@@ -66628,7 +66628,7 @@ return array (
   ),
   'pdo::pgsqllobcreate' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
   ),
   'pdo::pgsqllobopen' => 
   array (
@@ -69379,7 +69379,7 @@ return array (
   ),
   'php_sapi_name' => 
   array (
-    0 => 'string',
+    0 => 'non-empty-string',
     -2 => 'none',
   ),
   'php_strip_whitespace' => 
@@ -87381,7 +87381,7 @@ return array (
   ),
   'splfileobject::fputcsv' => 
   array (
-    0 => 'false|int',
+    0 => 'false|int<0, max>',
     'fields' => 'array<array-key, Stringable|null|scalar>',
     'delimiter=' => 'string',
     'enclosure=' => 'string',
@@ -87426,7 +87426,7 @@ return array (
   ),
   'splfileobject::fwrite' => 
   array (
-    0 => 'int',
+    0 => 'int<0, max>',
     'str' => 'string',
     'length=' => 'int',
     -2 => 'none',
@@ -88516,7 +88516,7 @@ return array (
   ),
   'spltempfileobject::fputcsv' => 
   array (
-    0 => 'false|int',
+    0 => 'false|int<0, max>',
     'fields' => 'array<array-key, Stringable|null|scalar>',
     'delimiter=' => 'string',
     'enclosure=' => 'string',
@@ -88561,7 +88561,7 @@ return array (
   ),
   'spltempfileobject::fwrite' => 
   array (
-    0 => 'int',
+    0 => 'int<0, max>',
     'str' => 'string',
     'length=' => 'int',
     -2 => 'none',
@@ -91470,7 +91470,7 @@ return array (
   ),
   'strripos' => 
   array (
-    0 => 'false|int',
+    0 => 'false|int<0, max>',
     'haystack' => 'string',
     'needle' => 'int|string',
     'offset=' => 'int',
@@ -91478,7 +91478,7 @@ return array (
   ),
   'strrpos' => 
   array (
-    0 => 'false|int',
+    0 => 'false|int<0, max>',
     'haystack' => 'string',
     'needle' => 'int|string',
     'offset=' => 'int',
@@ -118306,7 +118306,7 @@ return array (
   ),
   'zend_version' => 
   array (
-    0 => 'string',
+    0 => 'non-empty-string',
     -2 => 'none',
   ),
   'zendapi_job::addjobtoqueue' => 

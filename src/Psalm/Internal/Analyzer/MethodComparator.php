@@ -50,6 +50,7 @@ use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TIntRange;
+use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTemplateParam;
@@ -61,6 +62,7 @@ use function array_any;
 use function array_diff_key;
 use function array_filter;
 use function array_find;
+use function array_intersect_key;
 use function array_key_first;
 use function array_key_last;
 use function array_map;
@@ -313,7 +315,11 @@ final class MethodComparator
 
     private function compareParams(): void
     {
-        $guide_params = self::getComparedParams($this->guide_method_storage);
+        // a variadic parameter that only the docblock of a library method describes does not constrain an override
+        $guide_params = array_values(array_filter(
+            self::getComparedParams($this->guide_method_storage),
+            static fn(FunctionLikeParameter $param): bool => !$param->is_docblock_only,
+        ));
         $implementer_params = self::getComparedParams($this->implementer_method_storage);
 
         foreach ($guide_params as $i => $guide_param) {
@@ -1625,6 +1631,7 @@ final class MethodComparator
             $this->codebase,
             $guide_param_signature_type,
             $implementer_param_signature_type,
+            unknown_classes_may_fit: true,
         )) {
             $message = 'Argument ' . ($i + 1) . ' of '
                 . $this->cased_implementer_method_id
@@ -1699,6 +1706,7 @@ final class MethodComparator
         Codebase $codebase,
         ?Union $guide_param_signature_type,
         Union $implementer_param_signature_type,
+        bool $unknown_classes_may_fit = false,
     ): bool {
         // a param without a type takes anything
         return $guide_param_signature_type === null
@@ -1707,6 +1715,7 @@ final class MethodComparator
                 $codebase,
                 $guide_param_signature_type,
                 $implementer_param_signature_type,
+                $unknown_classes_may_fit,
             );
     }
 
@@ -1896,14 +1905,18 @@ final class MethodComparator
 
         $comparison_result = new TypeComparisonResult();
 
-        if (UnionTypeComparator::isContainedBy(
+        if ((UnionTypeComparator::isContainedBy(
             $this->codebase,
             $guide_method_storage_param_type,
             $implementer_method_storage_param_type,
             !$this->guide_classlike_storage->user_defined,
             !$this->guide_classlike_storage->user_defined,
             $comparison_result,
-        ) && !$comparison_result->to_string_cast) {
+        ) && !$comparison_result->to_string_cast) || self::mayFitThroughUnknownClasses(
+            $this->codebase,
+            $guide_method_storage_param_type,
+            $implementer_method_storage_param_type,
+        )) {
             return;
         }
 
@@ -1975,7 +1988,7 @@ final class MethodComparator
      *
      * @psalm-capabilities read-props
      */
-    private static function getSelfStorage(
+    public static function getSelfStorage(
         Codebase $codebase,
         ClassLikeStorage $declaring,
         ClassLikeStorage $class,
@@ -2053,20 +2066,21 @@ final class MethodComparator
      */
     private static function usesTrait(Codebase $codebase, ClassLikeStorage $storage, string $trait_name): bool
     {
-        $trait_name_lc = strtolower($trait_name);
         $used_traits = $storage->used_traits;
         $seen_traits = [];
 
         while ($used_traits) {
-            if (isset($used_traits[$trait_name_lc])) {
-                return true;
-            }
-
             $seen_traits += $used_traits;
             $nested_traits = [];
 
             foreach ($used_traits as $used_trait) {
-                $nested_traits += $codebase->classlikes->getStorageFor($used_trait)->used_traits ?? [];
+                $used_trait_storage = $codebase->classlikes->getStorageFor($used_trait);
+
+                if ($used_trait_storage?->name === $trait_name) {
+                    return true;
+                }
+
+                $nested_traits += $used_trait_storage->used_traits ?? [];
             }
 
             $used_traits = array_diff_key($nested_traits, $seen_traits);
@@ -2087,6 +2101,7 @@ final class MethodComparator
             $guide_signature_return_type,
             $this->implementer_method_storage->signature_return_type,
             $this->implementer_called_class_name,
+            unknown_classes_may_fit: true,
         )) {
             // the types as declared, where `static` and `self` are not resolved yet
             $guide_declared_return_type = self::getNativeTypeId($this->codebase, $guide_signature_return_type);
@@ -2207,6 +2222,7 @@ final class MethodComparator
         Union $guide_signature_return_type,
         ?Union $implementer_signature_return_type,
         string $implementer_called_class_name,
+        bool $unknown_classes_may_fit = false,
     ): bool {
         // no return type never satisfies a declared one, not even `mixed`
         if ($implementer_signature_return_type === null) {
@@ -2260,6 +2276,7 @@ final class MethodComparator
             $codebase,
             $implementer_signature_return_type,
             $guide_signature_return_type,
+            $unknown_classes_may_fit,
         )
             // `void` is no value, which `mixed` does not say
             && (!$implementer_signature_return_type->isVoid() || $guide_signature_return_type->isVoid());
@@ -2435,12 +2452,16 @@ final class MethodComparator
 
         $comparison_result = new TypeComparisonResult();
 
-        if (UnionTypeComparator::isContainedBy(
+        if ((UnionTypeComparator::isContainedBy(
             $this->codebase,
             $implementer_method_storage_return_type,
             $guide_method_storage_return_type,
             union_comparison_result: $comparison_result,
-        ) && !$comparison_result->to_string_cast) {
+        ) && !$comparison_result->to_string_cast) || self::mayFitThroughUnknownClasses(
+            $this->codebase,
+            $implementer_method_storage_return_type,
+            $guide_method_storage_return_type,
+        )) {
             return;
         }
 
@@ -2519,14 +2540,85 @@ final class MethodComparator
      * PHP only accepts a native `callable` where `callable` or `mixed` is declared, not where each of its forms is
      * (`string|array|object`). Before PHP 7.4, the types have to be the same.
      */
-    private static function isNativeTypeContainedBy(Codebase $codebase, Union $input, Union $container): bool
-    {
+    private static function isNativeTypeContainedBy(
+        Codebase $codebase,
+        Union $input,
+        Union $container,
+        bool $unknown_classes_may_fit = false,
+    ): bool {
         if ($codebase->analysis_php_version_id < 7_04_00) {
             return UnionTypeComparator::isContainedByInPhp($input, $container);
         }
 
         return (!$input->getCallableTypes() || $container->getCallableTypes() || $container->hasMixed())
-            && self::isContainedWithoutStringCast($codebase, $input, $container, false);
+            && (self::isContainedWithoutStringCast($codebase, $input, $container, false)
+                || ($unknown_classes_may_fit && self::mayFitThroughUnknownClasses($codebase, $input, $container)));
+    }
+
+    /**
+     * Whether the input fits if its classes that Psalm doesn't know, or that have a parent it doesn't know, extend one
+     * of the container: they are reported where they are named
+     */
+    private static function mayFitThroughUnknownClasses(Codebase $codebase, Union $input, Union $container): bool
+    {
+        $input_types = $input->getAtomicTypes();
+        $other_types = array_filter(
+            $input_types,
+            static fn(Atomic $input_type): bool => !array_any(
+                $container->getAtomicTypes(),
+                static fn(Atomic $container_type): bool => self::mayExtendThroughUnknownClass(
+                    $codebase,
+                    $input_type,
+                    $container_type,
+                ),
+            ),
+        );
+
+        return $other_types === []
+            || (count($other_types) < count($input_types)
+                && self::isContainedWithoutStringCast($codebase, new Union($other_types), $container, false));
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private static function mayExtendThroughUnknownClass(Codebase $codebase, Atomic $child, Atomic $parent): bool
+    {
+        if (!$child instanceof TNamedObject
+            || $child->extra_types !== []
+            || !($parent instanceof TIterable || ($parent instanceof TNamedObject && !$parent->is_static))
+            || $parent->extra_types !== []
+        ) {
+            return false;
+        }
+
+        $child_name_lc = $codebase->classlikes->getUnAliasedNameLc($child->value);
+        $parent_name = $parent instanceof TIterable ? 'Traversable' : $parent->value;
+        $parent_name_lc = $codebase->classlikes->getUnAliasedNameLc($parent_name);
+        $child_storage = $codebase->classlikes->getStorageFor($child->value);
+        $parent_storage = $codebase->classlikes->getStorageFor($parent_name);
+
+        $unknown_classes = $child_storage === null ? [$child_name_lc => true] : $child_storage->invalid_dependencies;
+
+        if ($parent_storage === null) {
+            return $unknown_classes !== [] && $child_name_lc !== $parent_name_lc;
+        }
+
+        // it implements it: only the type params differ
+        if (isset($child_storage->class_implements[$parent_name_lc])
+            || isset($child_storage->parent_interfaces[$parent_name_lc])
+        ) {
+            return false;
+        }
+
+        // an unknown interface doesn't bring a parent class
+        if ($child_storage !== null && !$parent_storage->is_interface) {
+            $unknown_classes = array_intersect_key($unknown_classes, $child_storage->parent_classes);
+        }
+
+        // an unknown class that the parent extends too doesn't extend it
+        return !$parent_storage->final
+            && array_diff_key($unknown_classes, $parent_storage->invalid_dependencies) !== [];
     }
 
     /**
@@ -2681,10 +2773,17 @@ final class MethodComparator
             );
         }
 
-        $templated_type = TemplateInferredTypeReplacer::replace(
-            $templated_type,
-            new TemplateResult([], $template_types),
+        // `key-of<T>`, `value-of<T>` and `properties-of<T>` can only be expanded once T is replaced
+        $templated_type = TypeExpander::expandUnion(
             $codebase,
+            TemplateInferredTypeReplacer::replace(
+                $templated_type,
+                new TemplateResult([], $template_types),
+                $codebase,
+            ),
+            null,
+            null,
+            null,
         );
     }
 

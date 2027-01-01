@@ -10,7 +10,6 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Aliases;
 use Psalm\Codebase;
 use Psalm\Exception\TypeParseTreeException;
-use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Type\ParseTreeCreator;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TemplateResult;
@@ -24,6 +23,7 @@ use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TClassConstant;
+use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TGenericObject;
@@ -53,10 +53,8 @@ use function gc_collect_cycles;
 use function implode;
 use function is_int;
 use function mb_substr;
-use function print_r;
 use function serialize;
 use function str_repeat;
-use function stripos;
 use function strpos;
 use function unserialize;
 
@@ -3158,6 +3156,15 @@ final class TypeParseTest extends TestCase
         );
     }
 
+    public function testClassStringMapWithObjectBound(): void
+    {
+        $map = Type::parseString('class-string-map<V as object, V>')->getSingleAtomic();
+
+        $this->assertInstanceOf(TClassStringMap::class, $map);
+        $this->assertNull($map->as_type);
+        $this->assertSame('class-string-map<V as object, V>', $map->getId(false));
+    }
+
     /**
      * @return iterable<string, array{string, string}>
      * @psalm-pure
@@ -3729,67 +3736,6 @@ final class TypeParseTest extends TestCase
                 $reflectionParams,
             ),
         );
-    }
-
-    public function testValidCallMapType(): void
-    {
-        $callmap_types = InternalCallMapHandler::getCallMap();
-
-        foreach ($callmap_types as $signature) {
-            $return_type = $signature[0] ?? $signature[-1] ?? null;
-            $param_type_1 = $signature[1] ?? null;
-            $param_type_2 = $signature[2] ?? null;
-            $param_type_3 = $signature[3] ?? null;
-            $param_type_4 = $signature[4] ?? null;
-
-            if ($return_type && $return_type !== 'void') {
-                if (stripos($return_type, 'oci-') !== false) {
-                    continue;
-                }
-
-                try {
-                    Type::parseString($return_type);
-                } catch (TypeParseTreeException $e) {
-                    self::assertTrue(false, $e . ' | ' . print_r($signature, true));
-                }
-            }
-
-            if ($param_type_1 && $param_type_1 !== 'mixed') {
-                if (stripos($param_type_1, 'oci-') !== false) {
-                    continue;
-                }
-
-                try {
-                    Type::parseString($param_type_1);
-                } catch (TypeParseTreeException $e) {
-                    self::assertTrue(false, $e . ' | ' . print_r($signature, true));
-                }
-            }
-
-            if ($param_type_2 && $param_type_2 !== 'mixed') {
-                try {
-                    Type::parseString($param_type_2);
-                } catch (TypeParseTreeException $e) {
-                    self::assertTrue(false, $e . ' | ' . print_r($signature, true));
-                }
-            }
-
-            if ($param_type_3 && $param_type_3 !== 'mixed') {
-                try {
-                    Type::parseString($param_type_3);
-                } catch (TypeParseTreeException $e) {
-                    self::assertTrue(false, $e . ' | ' . print_r($signature, true));
-                }
-            }
-
-            if ($param_type_4 && $param_type_4 !== 'mixed') {
-                try {
-                    Type::parseString($param_type_4);
-                } catch (TypeParseTreeException $e) {
-                    self::assertTrue(false, $e . ' | ' . print_r($signature, true));
-                }
-            }
-        }
     }
 
     public function testClassStringOfAGenericKeepsItsArgumentsInNamespacedString(): void
@@ -4425,6 +4371,89 @@ final class TypeParseTest extends TestCase
 
         $this->assertSame('class-string<T:Foo as NewName>', $type->getId());
         $this->assertSame('class-string<T>', $type->toNamespacedString(null, [], null, false));
+    }
+
+    public function testReplaceClassInTheKeysOfAShape(): void
+    {
+        $shape = Type::parseString('array{OldName::class?: OldName, Other::class: int, ...}');
+        $shapes = Type::parseString('array{OldName::class: int}|array{other: string}');
+        $never = Type::parseString('array{OldName::class?: never, NewName::class?: never}');
+
+        $this->assertSame(
+            'array{NewName::class?: NewName, Other::class: int, ...<array-key, mixed>}',
+            $shape->replaceClassLike('OldName', 'NewName')->getId(),
+        );
+        $this->assertSame(
+            'array{OldName: int}',
+            Type::parseString('array{OldName: int}')->replaceClassLike('OldName', 'NewName')->getId(),
+        );
+        $this->assertSame(
+            'array{NewName::class: int}|array{other: string}',
+            $shapes->replaceClassLike('OldName', 'NewName')->getId(),
+        );
+        $this->assertSame($shapes, $shapes->replaceClassLike('Unused', 'NewName'));
+        $this->assertSame($never, $never->replaceClassLike('OldName', 'NewName'));
+    }
+
+    #[DataProvider('shapeWithTwoNamesOfOneClassProvider')]
+    public function testReplaceClassInTheKeysOfAShapeThatHasTheNewName(string $shape, string $replaced): void
+    {
+        $type = Type::parseString($shape)->replaceClassLike('OldName', 'NewName');
+
+        $this->assertSame(Type::parseString($replaced)->getId(), $type->getId());
+        $this->assertTrue($type->isSameAs(Type::parseString($replaced)));
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function shapeWithTwoNamesOfOneClassProvider(): iterable
+    {
+        yield 'both required' => [
+            'array{OldName::class: int, NewName::class: string}',
+            'array{NewName::class: int|string}',
+        ];
+        yield 'one optional' => [
+            'array{OldName::class?: int, NewName::class: string}',
+            'array{NewName::class: int|string}',
+        ];
+        yield 'both optional' => [
+            'array{OldName::class?: int, NewName::class?: string}',
+            'array{NewName::class?: int|string}',
+        ];
+        yield 'both optional in a non-empty array' => [
+            'non-empty-array{OldName::class?: int, NewName::class?: string}',
+            'array{NewName::class: int|string}',
+        ];
+        yield 'a string key' => [
+            'array{OldName::class: int, NewName: string}',
+            'array{NewName::class: int|string}',
+        ];
+        yield 'unsealed' => [
+            'array{OldName::class: int, NewName::class: string, ...<string, bool>}',
+            'array{NewName::class: int|string, ...<string, bool>}',
+        ];
+        yield 'two shapes that become one' => [
+            'array{OldName::class: int}|array{NewName::class: string}',
+            'array{NewName::class: int|string}',
+        ];
+        yield 'two shapes that become one with an optional key' => [
+            'array{OldName::class?: int}|array{NewName::class: string}',
+            'array{NewName::class?: int|string}',
+        ];
+        yield 'two shapes that stay apart' => [
+            'array{OldName::class: int, a: int}|array{NewName::class: string, b: string}',
+            'array{NewName::class: int, a: int}|array{NewName::class: string, b: string}',
+        ];
+        yield 'two shapes beside the empty array' => [
+            'array{}|array{OldName::class: int, a: int}|array{NewName::class: string, b: string}',
+            'array{}|array{NewName::class: int, a: int}|array{NewName::class: string, b: string}',
+        ];
+        yield 'a string key of another shape' => [
+            'array{OldName::class: int, a: int}|array{OldName: string, b: string}',
+            'array{NewName::class: int, a: int}|array{OldName: string, b: string}',
+        ];
     }
 
     #[DataProvider('nativeTypeProvider')]

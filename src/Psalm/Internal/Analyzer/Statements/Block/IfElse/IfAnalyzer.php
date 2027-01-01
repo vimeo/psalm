@@ -144,7 +144,10 @@ final class IfAnalyzer
 
             [$if_context->vars_in_scope, $if_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
                 $reconcilable_if_types,
-                AndAnalyzer::removeAssertionsCheckedByTheAnd($stmt->cond, $active_if_types),
+                AndAnalyzer::removeIssetOfAssignedItems(
+                    AndAnalyzer::removeAssertionsCheckedByTheAnd($stmt->cond, $active_if_types),
+                    $if_conditional_scope->assigned_in_conditional_var_ids,
+                ),
                 $if_context->vars_in_scope,
                 $if_context->references_in_scope,
                 $changed_var_ids,
@@ -352,11 +355,8 @@ final class IfAnalyzer
             }
         }
 
-        if (!$has_ending_statements) {
-            $if_scope->recordVarsPossiblyInScope($if_context, $outer_context, $has_leaving_statements);
-        }
-
         if (!$has_leaving_statements) {
+            $if_scope->recordVarsPossiblyInScope($if_context, $outer_context);
             $outer_context->mergeVariableChecks($if_context);
         }
 

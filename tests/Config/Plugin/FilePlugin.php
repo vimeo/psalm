@@ -10,7 +10,6 @@ use Psalm\Plugin\RegistrationInterface;
 use Psalm\Tests\Config\Plugin\Hook\FileProvider;
 use SimpleXMLElement;
 
-/** @psalm-suppress UnusedClass */
 final class FilePlugin implements PluginEntryPointInterface
 {
     #[Override]

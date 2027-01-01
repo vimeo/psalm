@@ -1,5 +1,6 @@
 <?php
 
+// @psalm-package-version ^3
 // The taints and the capabilities (see docs/annotating_code/purity_model.md) of monolog/monolog 3. Loaded
 // when the analysed code uses the package, refining its classes (see Config::visitStubFiles()): the methods declared
 // here keep the signatures and docblocks of monolog/monolog 3.12.1.

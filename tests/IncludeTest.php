@@ -4,16 +4,22 @@ declare(strict_types=1);
 
 namespace Psalm\Tests;
 
+use Closure;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Name;
+use Psalm\CodeLocation;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
 use Psalm\Internal\Analyzer\FileAnalyzer;
+use Psalm\Internal\Analyzer\IncludedBodies;
 use Psalm\Internal\Analyzer\IssueData;
+use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
+use Psalm\Issue\InvalidArgument;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\AfterExpressionAnalysisInterface;
 use Psalm\Plugin\EventHandler\BeforeFileAnalysisInterface;
@@ -30,13 +36,22 @@ use function array_map;
 use function basename;
 use function define;
 use function dirname;
+use function file_get_contents;
+use function file_put_contents;
 use function getcwd;
+use function implode;
+use function in_array;
+use function ksort;
+use function mkdir;
 use function preg_quote;
+use function realpath;
+use function rmdir;
 use function set_include_path;
 use function set_time_limit;
 use function sort;
 use function str_contains;
 use function str_replace;
+use function strtoupper;
 use function sys_get_temp_dir;
 use function tempnam;
 use function unlink;
@@ -315,6 +330,43 @@ final class IncludeTest extends TestCase
                 ],
                 'files_to_check' => [
                     (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php',
+                ],
+            ],
+            'relativePathFromTheDirectoryOfTheEntryScript' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'examples' . DIRECTORY_SEPARATOR . 'entry.php' => '<?php
+                        define("ROOT_DIR", "../");
+                        require __DIR__ . "/../lib/sub/inner.php";',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'lib' . DIRECTORY_SEPARATOR . 'sub' . DIRECTORY_SEPARATOR . 'inner.php' => '<?php
+                        require_once ROOT_DIR . "examples/TemplateChecker.php";
+                        require_once "./TemplateChecker.php";
+                        require_once "TemplateChecker.php";',
+                    // found on the disk, analysed with this code
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'examples' . DIRECTORY_SEPARATOR . 'TemplateChecker.php' => '<?php
+                        $checker = 1;',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'examples' . DIRECTORY_SEPARATOR . 'entry.php',
+                ],
+            ],
+            'relativePathInTheProjectDirectoryAndInTheOneOfTheEntryScript' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'examples' . DIRECTORY_SEPARATOR . 'plugins' . DIRECTORY_SEPARATOR
+                        . 'composer-based' . DIRECTORY_SEPARATOR . 'echo-checker' . DIRECTORY_SEPARATOR . 'entry.php' => '<?php
+                        require __DIR__ . "/../../../../lib/inner.php";',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'lib' . DIRECTORY_SEPARATOR . 'inner.php' => '<?php
+                        require_once "composer.json";
+                        echo $name;',
+                    // both are on the disk, analysed with this code
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'composer.json' => '<?php
+                        $name = "project";',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'examples' . DIRECTORY_SEPARATOR . 'plugins' . DIRECTORY_SEPARATOR
+                        . 'composer-based' . DIRECTORY_SEPARATOR . 'echo-checker' . DIRECTORY_SEPARATOR . 'composer.json' => '<?php
+                        $other = 1;',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'examples' . DIRECTORY_SEPARATOR . 'plugins' . DIRECTORY_SEPARATOR
+                        . 'composer-based' . DIRECTORY_SEPARATOR . 'echo-checker' . DIRECTORY_SEPARATOR . 'entry.php',
                 ],
             ],
             'requireOfAPathCheckedThroughAVariable' => [
@@ -1291,6 +1343,9 @@ final class IncludeTest extends TestCase
             ],
             'superglobalNarrowedToAnEmptyArrayGetsItsTypeBackAfterAnUnresolvableInclude' => [
                 'files' => [
+                    // the type of a superglobal is an alias of this stub, which these tests do not load
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'stubs' . DIRECTORY_SEPARATOR . 'RecursiveTypes.phpstub'
+                        => (string) file_get_contents(__DIR__ . '/../stubs/RecursiveTypes.phpstub'),
                     (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
                         function field(): string {
                             if (empty($_POST)) {
@@ -1722,6 +1777,25 @@ final class IncludeTest extends TestCase
                     (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php',
                 ],
                 'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'relativePathMissingFromTheDirectoryOfOneOfTheEntryScripts' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'examples' . DIRECTORY_SEPARATOR . 'entry.php' => '<?php
+                        define("DIR", "./");
+                        require __DIR__ . "/../lib/sub/inner.php";',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'other.php' => '<?php
+                        define("DIR", "./");
+                        require __DIR__ . "/lib/sub/inner.php";',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'lib' . DIRECTORY_SEPARATOR . 'sub' . DIRECTORY_SEPARATOR . 'inner.php' => '<?php
+                        function load(): void {
+                            require_once DIR . "TemplateChecker.php";
+                        }',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'examples' . DIRECTORY_SEPARATOR . 'entry.php',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'other.php',
+                ],
+                'error_message' => 'MissingFile',
             ],
             'requireGuardedByFileExistsOfAnotherFile' => [
                 'files' => [
@@ -2433,6 +2507,538 @@ final class IncludeTest extends TestCase
     }
 
     /**
+     * The body of a function of an included file is analysed with its file, and at most once for all the files
+     * including it when it reads the same from each of them
+     *
+     * @param list<string> $file_names
+     * @param array<string, int> $counts
+     */
+    #[DataProvider('providerIncludersInFileOrders')]
+    public function testBodiesOfAnIncludedFileAreAnalysedOnceForTheFilesIncludingIt(
+        array $file_names,
+        array $counts,
+        bool $taint,
+        string $include = 'require_once __DIR__ . "/library.php";',
+        ?string $last_include = null,
+    ): void {
+        if ($taint) {
+            $this->project_analyzer->trackTaintedInputs();
+        }
+
+        $hook = new class implements AfterExpressionAnalysisInterface {
+            /** @var array<string, int> */
+            public static array $counts = [];
+
+            #[Override]
+            public static function afterExpressionAnalysis(AfterExpressionAnalysisEvent $event): ?bool
+            {
+                $expr = $event->getExpr();
+
+                if ($expr instanceof FuncCall && $expr->name instanceof Name) {
+                    self::$counts[$expr->name->toString()] = (self::$counts[$expr->name->toString()] ?? 0) + 1;
+                }
+
+                return null;
+            }
+        };
+
+        $hook::$counts = [];
+        $this->project_analyzer->getCodebase()->config->eventDispatcher->after_expression_checks[] = $hook::class;
+        // it analyses again the bodies that are not
+        IncludedBodies::$check = null;
+
+        $directory = (string) getcwd() . DIRECTORY_SEPARATOR;
+        $this->addFile($directory . 'clean.php', '<?php
+            ' . (in_array('clean.php', $file_names, true) ? $include : '') . '
+
+            function clean(string $s): string {
+                return $s;
+            }
+        ');
+        $this->addFile($directory . 'library.php', '<?php
+            require_once __DIR__ . "/clean.php";
+
+            const LIMIT = 5 * 2;
+
+            function shorten(string $s): string {
+                global $prefix;
+
+                return $prefix . substr($s, 0, LIMIT) . SUFFIX;
+            }
+
+            final class Text {
+                public function getLength(string $s): int {
+                    // the word constant, as required, in a comment or in a string reads none
+                    return strlen(shorten(clean($s))) + ($s === "required" ? 1 : 0);
+                }
+            }
+        ');
+
+        foreach (['first', 'second', 'third'] as $name) {
+            $this->addFile($directory . $name . '.php', '<?php
+                const SUFFIX = "...";
+                const NAME = "' . $name . '";
+                $prefix = "' . $name . '";
+                ' . ($name === 'third' ? $last_include ?? $include : $include) . '
+                echo (new Text())->getLength($prefix);
+            ');
+        }
+
+        $this->analyzeFilesInOrder($file_names);
+
+        ksort($hook::$counts);
+        $this->assertSame($counts, $hook::$counts);
+    }
+
+    /**
+     * @return iterable<string, array{0: list<string>, 1: array<string, int>, 2: bool, 3?: string, 4?: string}>
+     * @psalm-pure
+     */
+    public static function providerIncludersInFileOrders(): iterable
+    {
+        // only shorten() reads a variable of the files including it
+        foreach (['' => false, ', with taints' => true] as $suffix => $taint) {
+            yield 'included file first' . $suffix => [
+                ['library.php', 'first.php', 'second.php', 'third.php'],
+                ['clean' => 1, 'shorten' => 1, 'strlen' => 1, 'substr' => 2],
+                $taint,
+            ];
+            yield 'included file last' . $suffix => [
+                ['first.php', 'second.php', 'third.php', 'library.php'],
+                ['clean' => 2, 'shorten' => 2, 'strlen' => 2, 'substr' => 2],
+                $taint,
+            ];
+        }
+
+        yield 'file declaring a function it calls last' => [
+            ['library.php', 'first.php', 'clean.php'],
+            ['clean' => 1, 'shorten' => 1, 'strlen' => 1, 'substr' => 2],
+            false,
+        ];
+
+        // the scan doesn't know that the library is included: its own analysis is not kept
+        yield 'path only the analysis knows' => [
+            ['library.php', 'first.php', 'second.php', 'third.php'],
+            ['clean' => 2, 'shorten' => 2, 'strlen' => 2, 'substr' => 2],
+            false,
+            '$library = "library.php"; require_once $library;',
+        ];
+
+        // which doesn't know either that clean() is declared for that file
+        yield 'path only the analysis knows for one file' => [
+            ['library.php', 'first.php', 'second.php', 'third.php'],
+            ['clean' => 1, 'shorten' => 1, 'strlen' => 1, 'substr' => 2],
+            false,
+            'require_once __DIR__ . "/library.php";',
+            '$library = "library.php"; require_once $library;',
+        ];
+    }
+
+    /**
+     * @param list<string> $file_names
+     */
+    #[DataProvider('providerIncludersGivingOtherThingsToAFunction')]
+    public function testBodyOfAnIncludedFunctionIsAnalysedAgainWhenItReadsSomethingElse(
+        string $body,
+        string $includer,
+        string $other_includer,
+        string $expected_issue,
+        array $file_names,
+    ): void {
+        $this->project_analyzer->getCodebase()->config->respect_include_once = true;
+
+        $directory = (string) getcwd() . DIRECTORY_SEPARATOR;
+        $this->addFile($directory . 'title.php', '<?php $title = TITLE;');
+        $this->addFile($directory . 'title_value.php', '<?php return TITLE;');
+        $this->addFile($directory . 'constant.php', '<?php define("TITLE", $title);');
+        $this->addFile($directory . 'library.php', '<?php
+            function read(): void {
+                ' . $body . '
+            }
+        ');
+        $this->addFile($directory . 'includer.php', '<?php ' . $includer);
+        $this->addFile($directory . 'other_includer.php', '<?php ' . $other_includer);
+
+        $this->analyzeFilesInOrder($file_names);
+
+        $this->assertContains($expected_issue, array_map(
+            static fn(IssueData $issue): string => $issue->message,
+            IssueBuffer::getIssuesDataForFile($directory . 'library.php'),
+        ));
+    }
+
+    /**
+     * @return iterable<string, array{string, string, string, string, list<string>}>
+     * @psalm-pure
+     */
+    public static function providerIncludersGivingOtherThingsToAFunction(): iterable
+    {
+        $cases = [
+            'function' => [
+                'echo strlen(getTitle());',
+                'require_once __DIR__ . "/library.php"; function getTitle(): string { return "a"; }',
+                'require_once __DIR__ . "/library.php"; /** @return list<int> */ function getTitle(): array { return []; }',
+                'Argument 1 of strlen expects string, but list<int> provided',
+            ],
+            'constant' => [
+                'echo strlen(TITLE);',
+                'const TITLE = "a"; require_once __DIR__ . "/library.php";',
+                'const TITLE = ["a"]; require_once __DIR__ . "/library.php";',
+                "Argument 1 of strlen expects string, but list{'a'} provided",
+            ],
+            'constant read in a closure' => [
+                '(static function (): void { echo strlen(TITLE); })();',
+                'const TITLE = "a"; require_once __DIR__ . "/library.php";',
+                'const TITLE = ["a"]; require_once __DIR__ . "/library.php";',
+                "Argument 1 of strlen expects string, but list{'a'} provided",
+            ],
+            'constant read by its name' => [
+                'echo strlen(constant("TITLE"));',
+                'const TITLE = "a"; require_once __DIR__ . "/library.php";',
+                'const TITLE = ["a"]; require_once __DIR__ . "/library.php";',
+                "Argument 1 of strlen expects string, but list{'a'} provided",
+            ],
+            'constant read by the value of a class constant' => [
+                'echo strlen((Names::READER)("TIT" . "LE")); } final class Names { public const READER = "constant";',
+                '$name = "TITLE"; define($name, "a"); require_once __DIR__ . "/library.php";',
+                '$name = "TITLE"; define($name, ["a"]); require_once __DIR__ . "/library.php";',
+                "Argument 1 of strlen expects string, but list{'a'} provided",
+            ],
+            'constant read by a concatenated name' => [
+                '$read = "const" . "ant"; echo strlen($read("TIT" . "LE"));',
+                '$name = "TITLE"; define($name, "a"); require_once __DIR__ . "/library.php";',
+                '$name = "TITLE"; define($name, ["a"]); require_once __DIR__ . "/library.php";',
+                "Argument 1 of strlen expects string, but list{'a'} provided",
+            ],
+            'constant read by call_user_func()' => [
+                'echo strlen(call_user_func("const" . "ant", "TIT" . "LE"));',
+                '$name = "TITLE"; define($name, "a"); require_once __DIR__ . "/library.php";',
+                '$name = "TITLE"; define($name, ["a"]); require_once __DIR__ . "/library.php";',
+                "Argument 1 of strlen expects string, but list{'a'} provided",
+            ],
+            'constant read by a callback' => [
+                'echo strlen(array_map("const" . "ant", ["TIT" . "LE"])[0]);',
+                '$name = "TITLE"; define($name, "a"); require_once __DIR__ . "/library.php";',
+                '$name = "TITLE"; define($name, ["a"]); require_once __DIR__ . "/library.php";',
+                "Argument 1 of strlen expects string, but list{'a'} provided",
+            ],
+            'function called by a computed name' => [
+                '$get = "get" . "Title"; echo strlen($get());',
+                'require_once __DIR__ . "/library.php"; function getTitle(): string { return "a"; }',
+                'require_once __DIR__ . "/library.php"; /** @return list<int> */ function getTitle(): array { return []; }',
+                'Argument 1 of strlen expects string, but list<int> provided',
+            ],
+            'file included before, by a computed path' => [
+                '$file = "/ti" . "tle.php"; require_once __DIR__ . $file; echo strlen($title);',
+                'const TITLE = ["a"]; require_once __DIR__ . "/title.php"; require_once __DIR__ . "/library.php";',
+                'const TITLE = ["a"]; require_once __DIR__ . "/library.php";',
+                "Argument 1 of strlen expects string, but list{'a'} provided",
+            ],
+            'constant read by a file the body includes' => [
+                'echo strlen(require __DIR__ . "/title_value.php");',
+                'const TITLE = "a"; require_once __DIR__ . "/library.php";',
+                'const TITLE = ["a"]; require_once __DIR__ . "/library.php";',
+                "Argument 1 of strlen expects string, but list{'a'} provided",
+            ],
+            'constant the body may define too' => [
+                'if (random_int(0, 1)) { define("TITLE", "b"); } echo strlen(constant("TITLE"));',
+                'const TITLE = "a"; require_once __DIR__ . "/library.php";',
+                'const TITLE = ["a"]; require_once __DIR__ . "/library.php";',
+                "Argument 1 of strlen expects string, but possibly different type 'b'|list{'a'} provided",
+            ],
+            'constant declared after the include' => [
+                'echo strlen(TITLE);',
+                'require_once __DIR__ . "/library.php"; const TITLE = "a";',
+                'require_once __DIR__ . "/library.php"; const TITLE = ["a"];',
+                "Argument 1 of strlen expects string, but list{'a'} provided",
+            ],
+            'constant defined with a variable' => [
+                'echo strlen(TITLE);',
+                '$title = "a"; require_once __DIR__ . "/constant.php"; require_once __DIR__ . "/library.php";',
+                '$title = ["a"]; require_once __DIR__ . "/constant.php"; require_once __DIR__ . "/library.php";',
+                "Argument 1 of strlen expects string, but list{'a'} provided",
+            ],
+            'global' => [
+                'global $title; echo strlen($title);',
+                '$title = "a"; require_once __DIR__ . "/library.php";',
+                '$title = new stdClass(); require_once __DIR__ . "/library.php";',
+                'Argument 1 of strlen expects string, but stdClass provided',
+            ],
+            'class whose method includes the file' => [
+                'echo (new Exception("a"))->message;',
+                'final class Problem extends Exception {
+                    public function load(): void { require_once __DIR__ . "/library.php"; }
+                }',
+                'final class Reader {
+                    public function load(): void { require_once __DIR__ . "/library.php"; }
+                }',
+                'Cannot access protected property Exception::$message from context Reader',
+            ],
+            'file included before' => [
+                'require_once __DIR__ . "/title.php"; echo strlen($title);',
+                'const TITLE = ["a"]; require_once __DIR__ . "/title.php"; require_once __DIR__ . "/library.php";',
+                'const TITLE = ["a"]; require_once __DIR__ . "/library.php";',
+                "Argument 1 of strlen expects string, but list{'a'} provided",
+            ],
+        ];
+
+        foreach ($cases as $name => $case) {
+            yield $name => [...$case, ['library.php', 'includer.php', 'other_includer.php']];
+            yield $name . ', other includer first' => [...$case, ['library.php', 'other_includer.php', 'includer.php']];
+        }
+    }
+
+    /**
+     * The issues of a file are the same whether or not the bodies it has are analysed again for the files including it
+     *
+     * @param list<string> $file_names
+     * @param list<string> $expected_issues
+     */
+    #[DataProvider('providerLibrariesOfOtherFiles')]
+    public function testIssuesOfAnIncludedFile(string $library, array $file_names, array $expected_issues): void
+    {
+        // it analyses again the bodies that are not
+        IncludedBodies::$check = null;
+
+        $directory = (string) getcwd() . DIRECTORY_SEPARATOR;
+        $this->addFile($directory . 'library.php', '<?php ' . $library);
+        foreach (['first', 'second'] as $name) {
+            $file_path = $directory . $name . '.php';
+            $this->addFile($file_path, '<?php require_once __DIR__ . "/library.php";');
+            $this->project_analyzer->getCodebase()->scanner->addFilesToDeepScan([$file_path => $file_path]);
+        }
+
+        $this->assertSame($expected_issues, $this->analyzeFilesInOrder($file_names));
+    }
+
+    /**
+     * @return iterable<string, array{string, list<string>, list<string>}>
+     * @psalm-pure
+     */
+    public static function providerLibrariesOfOtherFiles(): iterable
+    {
+        yield 'type suggested by the methods for a property' => [
+            'final class A {
+                /** @var int */
+                private $id = 0;
+                public $x;
+                public $y;
+                public function setX(int $x): void { $this->x = $x; }
+                public function setY(string $y): void { $this->y = $y; }
+                public function getId(): int { return $this->id; }
+            }',
+            ['library.php', 'first.php', 'second.php'],
+            [
+                'library.php: MissingPropertyType@4',
+                'library.php: MissingPropertyType@5',
+            ],
+        ];
+
+        yield 'function of a later PHP version that a called function calls' => [
+            'function a(): string { b(); return preg_last_error_msg(); }
+            function b(): void { echo preg_last_error_msg(); }',
+            ['library.php'],
+            [
+                'library.php: UndefinedFunction@1',
+                'library.php: UndefinedFunction@2',
+            ],
+        ];
+    }
+
+    /**
+     * What a body analysed for one file adds to the graph is kept when it is analysed for another
+     *
+     * @param list<string> $file_names
+     */
+    #[DataProvider('providerIncludersOfABodyWithTaints')]
+    public function testTaintsOfABodyAreKeptForEachFileIncludingIt(array $file_names): void
+    {
+        $this->project_analyzer->trackTaintedInputs();
+
+        $directory = (string) getcwd() . DIRECTORY_SEPARATOR;
+        $this->addFile($directory . 'library.php', '<?php
+            function getCount(): string {
+                global $count;
+
+                return (string) $count;
+            }
+
+            function isKnown(array $request): bool {
+                global $names;
+
+                return in_array($request["name"], $names, true);
+            }
+        ');
+        $include = 'require_once __DIR__ . "/library.php";';
+        $this->addFile($directory . 'typed.php', '<?php $count = 1; $names = [(string) getenv("NAME")]; ' . $include);
+        $this->addFile($directory . 'untyped.php', '<?php ' . $include);
+        $this->addFile($directory . 'other_untyped.php', '<?php ' . $include);
+
+        // IncludedBodies::$check fails for what is not in the graph
+        $this->assertInstanceOf(Closure::class, IncludedBodies::$check);
+        $this->analyzeFilesInOrder($file_names);
+    }
+
+    /**
+     * @return iterable<string, array{list<string>}>
+     * @psalm-pure
+     */
+    public static function providerIncludersOfABodyWithTaints(): iterable
+    {
+        yield 'typed between' => [['untyped.php', 'typed.php', 'other_untyped.php']];
+        yield 'typed first' => [['typed.php', 'untyped.php', 'other_untyped.php']];
+    }
+
+    public function testBodyReadsAConstantThroughAnAliasOfConstant(): void
+    {
+        $directory = (string) getcwd() . DIRECTORY_SEPARATOR;
+        $this->addFile($directory . 'library.php', '<?php
+            use function constant as read_constant;
+
+            $name = "TITLE";
+            define($name, "ok");
+
+            function read(): void {
+                echo strlen(read_constant("TITLE"));
+            }
+        ');
+        $this->addFile($directory . 'includer.php', '<?php require_once __DIR__ . "/library.php";');
+
+        $this->assertSame([], $this->analyzeFilesInOrder(['library.php', 'includer.php']));
+    }
+
+    public function testBodyReadsAConstantWithoutNamingWhatReadsIt(): void
+    {
+        $directory = (string) getcwd() . DIRECTORY_SEPARATOR;
+        $this->addFile($directory . 'library.php', '<?php
+            $name = "TITLE";
+            define($name, "ok");
+
+            final class Reader {
+                private const READER = "constant";
+
+                public function read(): int {
+                    return strlen((self::READER)("TIT" . "LE"));
+                }
+            }
+        ');
+        $this->addFile($directory . 'includer.php', '<?php require_once __DIR__ . "/library.php";');
+
+        $this->assertSame([], $this->analyzeFilesInOrder(['library.php', 'includer.php']));
+    }
+
+    public function testBodyOfAReloadedFileIsAnalysedAgain(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $library = (string) getcwd() . DIRECTORY_SEPARATOR . 'library.php';
+        $includer = (string) getcwd() . DIRECTORY_SEPARATOR . 'includer.php';
+        $this->addFile($library, '<?php function read(): void {}');
+        $this->addFile($includer, '<?php $title = new stdClass(); require_once __DIR__ . "/library.php";');
+        $this->assertSame([], $this->analyzeFilesInOrder(['library.php', 'includer.php']));
+
+        $this->addFile($library, '<?php function read(): void { global $title; echo strlen($title); }');
+        $codebase->reloadFiles($this->project_analyzer, [$library], true);
+
+        $this->analyzeFilesInOrder(['includer.php']);
+        $this->assertSame(['InvalidArgument'], array_map(
+            static fn(IssueData $issue): string => $issue->type,
+            IssueBuffer::getIssuesDataForFile($library),
+        ));
+    }
+
+    /**
+     * What reads the file including the code without IncludedBodies knowing it, as a plugin may, has the body analysed
+     * for each file
+     *
+     * @param Closure(StatementsAnalyzer): string $read
+     */
+    #[DataProvider('providerReadsOfTheIncluder')]
+    public function testBodyReadingItsIncluderDirectlyIsAnalysedForEachIncluder(Closure $read): void
+    {
+        $hook = new class implements AfterExpressionAnalysisInterface {
+            /** @var ?Closure(StatementsAnalyzer): string */
+            public static ?Closure $read = null;
+
+            #[Override]
+            public static function afterExpressionAnalysis(AfterExpressionAnalysisEvent $event): ?bool
+            {
+                $source = $event->getStatementsSource();
+
+                if (self::$read !== null
+                    && $source instanceof StatementsAnalyzer
+                    && $event->getExpr() instanceof FuncCall
+                ) {
+                    IssueBuffer::maybeAdd(
+                        new InvalidArgument((self::$read)($source), new CodeLocation($source, $event->getExpr())),
+                    );
+                }
+
+                return null;
+            }
+        };
+
+        $hook::$read = $read;
+        $this->project_analyzer->getCodebase()->config->eventDispatcher->after_expression_checks[] = $hook::class;
+
+        $directory = (string) getcwd() . DIRECTORY_SEPARATOR;
+        $this->addFile($directory . 'library.php', '<?php
+            function read(): int {
+                return time();
+            }
+        ');
+
+        foreach (['first', 'second', 'third'] as $name) {
+            $this->addFile($directory . $name . '.php', '<?php
+                $' . $name . ' = 1;
+                require_once __DIR__ . "/library.php";
+            ');
+        }
+
+        $this->analyzeFilesInOrder(['library.php', 'first.php', 'second.php', 'third.php']);
+
+        $messages = array_map(
+            static fn(IssueData $issue): string => $issue->message,
+            IssueBuffer::getIssuesDataForFile($directory . 'library.php'),
+        );
+        $this->assertCount(4, $messages);
+        $this->assertStringContainsString('first', $messages[1]);
+        $this->assertStringContainsString('second', $messages[2]);
+        $this->assertStringContainsString('third', $messages[3]);
+    }
+
+    /**
+     * @return iterable<string, array{Closure(StatementsAnalyzer): string}>
+     * @psalm-pure
+     */
+    public static function providerReadsOfTheIncluder(): iterable
+    {
+        yield 'path' => [static fn(StatementsAnalyzer $source): string => $source->getRootFilePath()];
+
+        yield 'variables' => [
+            static fn(StatementsAnalyzer $source): string => implode(
+                ' ',
+                array_keys($source->getFileAnalyzer()->context->vars_in_scope ?? []),
+            ),
+        ];
+
+        yield 'variables of a copy of the scope' => [
+            static function (StatementsAnalyzer $source): string {
+                $context = $source->getFileAnalyzer()->context;
+
+                return $context === null ? '' : implode(' ', array_keys((clone $context)->vars_in_scope));
+            },
+        ];
+
+        yield 'path, while answering a question' => [
+            static fn(StatementsAnalyzer $source): string => IncludedBodies::ask(
+                'path',
+                $source->getFileAnalyzer(),
+                static fn(FileAnalyzer $_): string => $source->getRootFilePath(),
+            ),
+        ];
+    }
+
+    /**
      * The constructor of the parent reads the constants its file declares: they are known when a subclass follows
      * it, whichever file is analysed first.
      *
@@ -2539,15 +3145,16 @@ final class IncludeTest extends TestCase
     }
 
     /**
-     * A method with a parameter whose type names an unknown class is not analyzed, and it must not be the first
+     * A method with a parameter whose native type names an unknown class is not analyzed, and it must not be the first
      * analysis of it only: a class analyzed again (when another file includes it) has to be skipped the same way, or
-     * the issues depend on which files a process analyzed before. An unknown class in the return type skips nothing,
+     * the issues depend on which files a process analyzed before. An unknown class in a docblock type skips nothing,
      * in both analyses too.
      */
     #[DataProvider('providerMethodWithUnknownClassInType')]
     public function testMethodWithUnknownClassInTypeIsAnalyzedTheSameWayAgain(
         string $method_header,
         string $return,
+        string $type_issue,
         string $body_issue,
     ): void {
         $class_file = (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php';
@@ -2566,26 +3173,34 @@ final class IncludeTest extends TestCase
         ');
 
         $this->assertSame(
-            ['file1.php: UndefinedDocblockClass@3', $body_issue],
+            [$type_issue, $body_issue],
             $this->analyzeFilesInOrder(['file1.php', 'file2.php']),
         );
     }
 
     /**
-     * @return array<string, array{string, string, string}>
+     * @return array<string, array{string, string, string, string}>
      * @psalm-pure
      */
     public static function providerMethodWithUnknownClassInType(): array
     {
         return [
-            'paramType' => [
+            'nativeParamType' => [
+                'public function bar(Unknown $a): void',
+                '',
+                'file1.php: UndefinedClass@3',
+                'file1.php: UnanalyzedCode@4',
+            ],
+            'docblockParamType' => [
                 '/** @param Unknown $a */ public function bar($a): void',
                 '',
-                'file1.php: UnanalyzedCode@4',
+                'file1.php: UndefinedDocblockClass@3',
+                'file1.php: UndefinedFunction@4',
             ],
             'returnType' => [
                 '/** @return list<Unknown> */ public function bar(): array',
                 'return [];',
+                'file1.php: UndefinedDocblockClass@3',
                 'file1.php: UndefinedFunction@4',
             ],
         ];
@@ -2660,6 +3275,292 @@ final class IncludeTest extends TestCase
         $this->assertSame(
             ['second_caller.php: UndefinedDocblockClass@3'],
             $this->analyzeFilesInOrder($file_names),
+        );
+    }
+
+    /**
+     * The autoloader loads the functions of a package: the guarded ones of the project are not declared
+     */
+    public function testGuardedFunctionThatTheAutoloaderDefined(): void
+    {
+        $name = 'psalm_test_function_of_a_package';
+        self::loadCodeOfAPackage(
+            '<?php
+                function ' . $name . '(): int { return 1; }
+                function ' . $name . '_2(): int { return 1; }
+                function ' . $name . '_3(): int { return 1; }',
+        );
+        $this->project_analyzer->getCodebase()->config->collectPredefinedFunctions();
+
+        $directory = (string) getcwd() . DIRECTORY_SEPARATOR;
+        $this->addFile(
+            $directory . 'guarded.php',
+            '<?php
+                if (!function_exists("' . $name . '")) {
+                    function ' . $name . '(): string { return "a"; }
+                }
+                if (function_exists("\\\\' . strtoupper($name) . '_2")) {
+                } else {
+                    function ' . $name . '_2(): string { return "a"; }
+                }
+                if (!function_exists("' . $name . '_3") && PHP_VERSION_ID >= 70000) {
+                    function ' . $name . '_3(): string { return "a"; }
+                }',
+        );
+        $this->addFile($directory . 'unguarded.php', '<?php function ' . $name . '(): int { return 2; }');
+
+        $this->assertSame(
+            ['unguarded.php: DuplicateFunction@1'],
+            $this->analyzeFilesInOrder(['guarded.php', 'unguarded.php']),
+        );
+    }
+
+    /**
+     * The guarded function is the one the autoloader loaded
+     */
+    public function testGuardedFunctionOfTheFileThatTheAutoloaderLoaded(): void
+    {
+        $code = '<?php
+            if (!function_exists("psalm_test_guarded_function_of_the_project")) {
+                function psalm_test_guarded_function_of_the_project(): int { return "a"; }
+            }';
+        $path = self::loadCodeOfAPackage($code);
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->collectPredefinedFunctions();
+
+        $this->addFile($path, $code);
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('InvalidReturnStatement');
+        $this->analyzeFile($path, new Context());
+    }
+
+    /**
+     * Psalm runs with the function of a package that the project doesn't require (see
+     * Config::collectPredefinedFunctions()): the project declares its own
+     */
+    public function testGuardedFunctionThatOnlyPsalmHas(): void
+    {
+        $name = 'psalm_test_function_that_only_psalm_has';
+        self::loadCodeOfAPackage('<?php function ' . $name . '(): int { return 1; }');
+
+        $this->addFile(
+            (string) getcwd() . DIRECTORY_SEPARATOR . 'guarded.php',
+            '<?php
+                if (!function_exists("' . $name . '")) {
+                    function ' . $name . '(): string { return 1; }
+                }',
+        );
+
+        $this->assertSame(
+            ['guarded.php: InvalidReturnStatement@3', 'guarded.php: InvalidReturnType@3'],
+            $this->analyzeFilesInOrder(['guarded.php']),
+        );
+    }
+
+    /**
+     * An edit of the file that the function was loaded from may remove it (see Config::forgetPredefinedFunctions())
+     */
+    public function testGuardedFunctionThatAnotherFileOfTheProjectDefined(): void
+    {
+        $name = 'psalm_test_function_of_another_file_of_the_project';
+        self::loadCode((string) tempnam(sys_get_temp_dir(), 'psalm'), '<?php function ' . $name . '(): void {}');
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->collectPredefinedFunctions();
+
+        $path = (string) getcwd() . DIRECTORY_SEPARATOR . 'guarded.php';
+        $this->addFile(
+            $path,
+            '<?php if (!function_exists("' . $name . '")) { function ' . $name . '(): void {} }',
+        );
+        $this->analyzeFilesInOrder(['guarded.php']);
+
+        $this->assertArrayHasKey($name, $codebase->file_storage_provider->get($path)->functions);
+    }
+
+    public function testGuardedFunctionOfAStubThatTheAutoloaderDefined(): void
+    {
+        $name = 'psalm_test_function_that_a_stub_describes';
+        self::loadCodeOfAPackage('<?php function ' . $name . '(): array { return []; }');
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->collectPredefinedFunctions();
+
+        $path = (string) getcwd() . DIRECTORY_SEPARATOR . 'helpers.phpstub';
+        $this->addFile(
+            $path,
+            '<?php
+                if (!function_exists("' . $name . '")) {
+                    /** @return list<int> */
+                    function ' . $name . '(): array {}
+                }',
+        );
+        $codebase->register_stub_files = true;
+        $codebase->scanner->addFilesToDeepScan([$path => $path]);
+        $codebase->scanFiles();
+        $codebase->register_stub_files = false;
+
+        $this->assertSame(
+            'list<int>',
+            $codebase->file_storage_provider->get($path)->functions[$name]->return_type?->getId(),
+        );
+    }
+
+    /**
+     * @return string the path the code was loaded from
+     */
+    private static function loadCodeOfAPackage(string $code): string
+    {
+        $directory = (string) tempnam(sys_get_temp_dir(), 'psalm');
+        unlink($directory);
+        mkdir($directory . '/vendor', 0777, true);
+
+        try {
+            return self::loadCode($directory . '/vendor/functions.php', $code);
+        } finally {
+            rmdir($directory . '/vendor');
+            rmdir($directory);
+        }
+    }
+
+    /**
+     * @return string the path the code was loaded from
+     */
+    private static function loadCode(string $path, string $code): string
+    {
+        file_put_contents($path, $code);
+        $path = (string) realpath($path);
+
+        try {
+            /** @psalm-suppress UnresolvableInclude */
+            require_once $path;
+        } finally {
+            unlink($path);
+        }
+
+        return $path;
+    }
+
+    /**
+     * The caller can't fix a type declared outside the project, so its issues say where it is written
+     */
+    public function testIssueOfAnExternalReturnTypeNamesWhereTheTypeIsDeclared(): void
+    {
+        $library_file = (string) getcwd() . DIRECTORY_SEPARATOR . 'models.php';
+        $this->addFile($library_file, '<?php
+            class Model {}
+
+            /**
+             * @template TKey of array-key
+             * @template TModel of Model
+             */
+            final class Models {
+                /** @return Models<TKey, int> */
+                public function ids(): Models {
+                    return new Models();
+                }
+
+                /** @return Models<int, string> */
+                public static function allNames(): Models {
+                    return new Models();
+                }
+            }
+
+            /** @return Unknown */
+            function findUnknown() { return 1; }
+        ');
+        $this->project_analyzer->getCodebase()->scanner->addFilesToDeepScan([$library_file => $library_file]);
+        $caller_file = (string) getcwd() . DIRECTORY_SEPARATOR . 'caller.php';
+        $this->addFile($caller_file, '<?php
+            /** @param Models<int, Model> $models */
+            function f(Models $models): void {
+                $models->ids();
+                Models::allNames();
+                findUnknown();
+            }
+        ');
+
+        $this->analyzeFilesInOrder(['caller.php']);
+
+        $this->assertSame(
+            [
+                'InvalidTemplateParam: Extended template param TModel of Models<int, int> expects type Model, type int'
+                    . ' given (the return type of Models::ids(), declared in models.php:9:29)',
+                'InvalidTemplateParam: Extended template param TModel of Models<int, string> expects type Model,'
+                    . ' type string given (the return type of Models::allNames(), declared in models.php:14:29)',
+                'UndefinedDocblockClass: Docblock-defined class, interface or enum named Unknown does not exist'
+                    . ' (the return type of findUnknown(), declared in models.php:20:25)',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($caller_file),
+            ),
+        );
+    }
+
+    /**
+     * The issue of a return type declared outside the project is reported once, whichever class the method is called
+     * on: the note names the method the type belongs to
+     */
+    public function testIssueOfAnInheritedExternalReturnTypeIsReportedOnceAndNamesTheMethodDeclaringIt(): void
+    {
+        $library_file = (string) getcwd() . DIRECTORY_SEPARATOR . 'library.php';
+        $this->addFile($library_file, '<?php
+            abstract class Base {
+                /** @return Unknown */
+                public function get() { return 1; }
+            }
+            final class ChildA extends Base {}
+            final class ChildB extends Base {}
+
+            interface Getter {
+                /** @return Unknown2 */
+                public function fetch();
+            }
+            final class Impl implements Getter {
+                public function fetch() { return 1; }
+            }
+
+            trait Shared {
+                /** @return Unknown3 */
+                public function shared() { return 1; }
+            }
+            final class UsesA { use Shared; }
+            final class UsesB { use Shared; }
+        ');
+        $this->project_analyzer->getCodebase()->scanner->addFilesToDeepScan([$library_file => $library_file]);
+        $caller_file = (string) getcwd() . DIRECTORY_SEPARATOR . 'caller.php';
+        $this->addFile($caller_file, '<?php
+            function f(ChildA $a, ChildB $b, Getter $g, Impl $i, UsesA $ua, UsesB $ub): void {
+                $a->get();
+                $b->get();
+                $g->fetch();
+                $i->fetch();
+                $ua->shared();
+                $ub->shared();
+            }
+
+            final class Mine extends Base {
+                public function m(): void {
+                    $this->get();
+                    parent::get();
+                }
+            }
+        ');
+
+        $this->analyzeFilesInOrder(['caller.php']);
+
+        $this->assertSame(
+            [
+                'UndefinedDocblockClass: Docblock-defined class, interface or enum named Unknown does not exist'
+                    . ' (the return type of Base::get(), declared in library.php:3:29)',
+                'UndefinedDocblockClass: Docblock-defined class, interface or enum named Unknown2 does not exist'
+                    . ' (the return type of Getter::fetch(), declared in library.php:10:29)',
+                'UndefinedDocblockClass: Docblock-defined class, interface or enum named Unknown3 does not exist'
+                    . ' (the return type of Shared::shared(), declared in library.php:18:29)',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($caller_file),
+            ),
         );
     }
 
@@ -3427,7 +4328,7 @@ final class IncludeTest extends TestCase
         $this->analyzeIncluder();
 
         $codebase = $this->project_analyzer->getCodebase();
-        $this->assertNotNull($codebase->taint_flow_graph);
+        $this->assertInstanceOf(TaintFlowGraph::class, $codebase->taint_flow_graph);
         $codebase->taint_flow_graph->connectSinksAndSources($codebase->progress);
 
         $this->assertContains(
@@ -3471,7 +4372,7 @@ final class IncludeTest extends TestCase
         $this->assertSame([], $this->analyzeIncluder());
 
         $codebase = $this->project_analyzer->getCodebase();
-        $this->assertNotNull($codebase->taint_flow_graph);
+        $this->assertInstanceOf(TaintFlowGraph::class, $codebase->taint_flow_graph);
         $codebase->taint_flow_graph->connectSinksAndSources($codebase->progress);
 
         // the key data_key() returns starts with "data_", so it is not the key the tainted value is stored under

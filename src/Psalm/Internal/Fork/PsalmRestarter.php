@@ -287,6 +287,9 @@ final class PsalmRestarter extends XdebugHandler
             if ($file_cache !== '') {
                 $settings['file_cache'] = $file_cache;
                 $settings['validate_timestamps'] = 1;
+                // Timestamps are in seconds: opcache would keep the code of a file that changes again within the second
+                // it was compiled in. With this it doesn't keep a file changed less than 2 seconds before the run
+                $settings['file_update_protection'] = 2;
             }
         }
 

@@ -13,7 +13,9 @@ use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_column;
+use function array_filter;
 use function array_map;
+use function array_values;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -556,10 +558,57 @@ final class FunctionCallTest extends TestCase
                 'code' => '<?php
                     $accented = strtolower("ÄRGER");',
                 'assertions' => [
-                    '$accented===' => 'non-empty-lowercase-string',
+                    '$accented===' => 'lowercase-string&non-falsy-string',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'strtolowerOfANonFalsyStringIsNonFalsy' => [
+                'code' => '<?php
+                    /**
+                     * @param non-falsy-string $non_falsy
+                     * @param non-empty-string $non_empty
+                     */
+                    function f(string $non_falsy, string $non_empty, string $any): void {
+                        $from_non_falsy = strtolower($non_falsy);
+                        /** @psalm-check-type-exact $from_non_falsy = lowercase-string&non-falsy-string */
+                        $from_non_empty = strtolower($non_empty);
+                        /** @psalm-check-type-exact $from_non_empty = non-empty-lowercase-string */
+                        $from_any = strtolower($any);
+                        /** @psalm-check-type-exact $from_any = lowercase-string */
+                    }',
+            ],
+            'mb_strtolowerOfANonFalsyStringIsNonFalsy' => [
+                'code' => '<?php
+                    /**
+                     * @param non-falsy-string $non_falsy
+                     * @param non-empty-string $non_empty
+                     */
+                    function f(string $non_falsy, string $non_empty): void {
+                        $from_non_falsy = mb_strtolower($non_falsy);
+                        /** @psalm-check-type-exact $from_non_falsy = lowercase-string&non-falsy-string */
+                        $from_non_empty = mb_strtolower($non_empty);
+                        /** @psalm-check-type-exact $from_non_empty = non-empty-lowercase-string */
+                    }',
+            ],
+            'trimKeepsALowercaseStringOrAClassString' => [
+                'code' => '<?php
+                    /**
+                     * @param non-falsy-string $name
+                     * @param class-string $class
+                     */
+                    function f(string $name, string $class, string $any): void {
+                        $both = trim(strtolower($name));
+                        /** @psalm-check-type-exact $both = lowercase-string */
+                        $left = ltrim(strtolower($name), "\\\\");
+                        /** @psalm-check-type-exact $left = lowercase-string */
+                        $class_name = ltrim($class, "\\\\");
+                        /** @psalm-check-type-exact $class_name = class-string */
+                        $trimmed_class = trim($class);
+                        /** @psalm-check-type-exact $trimmed_class = string */
+                        $trimmed = trim($any);
+                        /** @psalm-check-type-exact $trimmed = string */
+                    }',
             ],
             'negatedArrayIsListKeepsAnArrayThatMayBeAList' => [
                 'code' => '<?php
@@ -4167,6 +4216,68 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '7.4',
             ],
+            'pdoPgsqlMethodsMayFailAndHaveOptionalParameters' => [
+                'code' => '<?php
+                    function f(PDO $pdo): void {
+                        $oid = $pdo->pgsqlLOBCreate();
+                        /** @psalm-check-type-exact $oid = string|false */;
+                        if ($oid === false) {
+                            echo "failed";
+                        }
+
+                        $rows = $pdo->pgsqlCopyToArray("t");
+                        /** @psalm-check-type-exact $rows = array<array-key, mixed>|false */;
+                        if ($rows === false) {
+                            echo "failed";
+                        }
+
+                        $pdo->pgsqlCopyToArray(tableName: "t", separator: ",", nullAs: "", fields: null);
+                        $pdo->pgsqlCopyFromArray("t", ["1"]);
+                        $pdo->pgsqlCopyFromArray(tableName: "t", rows: ["1"], fields: null);
+                        $pdo->pgsqlCopyFromFile("t", "file");
+                        $pdo->pgsqlCopyFromFile(tableName: "t", filename: "file", fields: null);
+                        $pdo->pgsqlCopyToFile("t", "file");
+                        $pdo->pgsqlCopyToFile(tableName: "t", filename: "file", fields: null);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedMethod'],
+                'php_version' => '8.3',
+            ],
+            'pdoPgsqlMethodsMayFailAndHaveOptionalParametersBeforePhp80' => [
+                'code' => '<?php
+                    function f(PDO $pdo): void {
+                        $oid = $pdo->pgsqlLOBCreate();
+                        /** @psalm-check-type-exact $oid = string|false */;
+                        $rows = $pdo->pgsqlCopyToArray("t");
+                        /** @psalm-check-type-exact $rows = array<array-key, mixed>|false */;
+                        $pdo->pgsqlCopyFromArray("t", ["1"]);
+                        $pdo->pgsqlCopyFromFile("t", "file");
+                        $pdo->pgsqlCopyToFile("t", "file");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedMethod'],
+                'php_version' => '7.4',
+            ],
+            'intlParseFunctionsTakeANullOffset' => [
+                'code' => '<?php
+                    $number = new NumberFormatter("en", NumberFormatter::DECIMAL);
+                    $parse = null;
+                    numfmt_parse($number, "1", NumberFormatter::TYPE_DOUBLE, $parse);
+                    $parseCurrency = null;
+                    numfmt_parse_currency($number, "$1", $currency, $parseCurrency);
+
+                    $date = new IntlDateFormatter("en");
+                    $dateParse = null;
+                    datefmt_parse($date, "1/1/26", $dateParse);
+                    $localtime = null;
+                    datefmt_localtime($date, "1/1/26", $localtime);',
+                'assertions' => [
+                    '$parse===' => 'int',
+                    '$parseCurrency===' => 'int',
+                    '$dateParse===' => 'int',
+                    '$localtime===' => 'int',
+                ],
+            ],
             'ociLobAndCollectionParametersBeforePhp80' => [
                 'code' => '<?php
                     function lob(OCILob $lob, OCILob $other): void {
@@ -7261,7 +7372,7 @@ final class FunctionCallTest extends TestCase
                     '$delimiters===' => 'list{non-empty-string, non-empty-string}',
                     '$groupKinds===' => 'list{non-empty-string, string, non-empty-string, non-empty-string, non-empty-string}',
                     '$nested===' => 'list{non-empty-string, string, string, non-empty-string}',
-                    '$named===' => 'array{0: non-empty-string, 1: non-empty-string, 2: string, 3?: non-empty-string, day?: non-empty-string, month: string, year: non-empty-string}',
+                    '$named===' => 'array{0: non-empty-string, 1: non-empty-string, 2: string, 3: non-empty-string, day: non-empty-string, month: string, year: non-empty-string}|array{0: non-empty-string, 1: non-empty-string, 2: string, month: string, year: non-empty-string}',
                     '$lookaround===' => 'list{non-empty-string, non-empty-string, string, non-empty-string}',
                     '$notGroups===' => 'list{non-empty-string, non-empty-string, string, non-empty-string}',
                     '$extended===' => 'list{non-empty-string, non-empty-string, non-empty-string}',
@@ -7272,6 +7383,50 @@ final class FunctionCallTest extends TestCase
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'pregMatchNamedGroupSetImpliesTheEarlierGroupsAreSet' => [
+                'code' => '<?php
+                    function named(string $s): string {
+                        if (preg_match("/a(?<x>b)?(?<y>c)?/", $s, $m) !== 1 || !isset($m["y"])) {
+                            return "";
+                        }
+                        /** @psalm-check-type-exact $m = array{0: non-empty-string, 1: string, 2: non-empty-string, x: string, y: non-empty-string} */;
+                        return $m["x"] . $m[1];
+                    }',
+            ],
+            'pregMatchGroupsOfALiteralPatternWithFlags' => [
+                'code' => '<?php
+                    $s = (string) getenv("S");
+
+                    preg_match("/\\A0*([0-9]+)(?:\\.([0-9]{1,2})0{0,4})?\\z/", $s, $sum, PREG_UNMATCHED_AS_NULL) === 1 || exit;
+                    [, $rubles, $kopecks] = $sum;
+                    preg_match("/(a)(b)?(c*)?/", $s, $null, PREG_UNMATCHED_AS_NULL) || exit;
+                    preg_match("/(a)(b)?(c)?/", $s, $offset, PREG_OFFSET_CAPTURE) || exit;
+                    preg_match("/(a)(b)?/", $s, $both, PREG_OFFSET_CAPTURE | PREG_UNMATCHED_AS_NULL) || exit;
+                    preg_match("/(?<x>a)?b/", $s, $named, PREG_UNMATCHED_AS_NULL) || exit;',
+                'assertions' => [
+                    '$sum===' => 'list{non-empty-string, non-empty-string, non-empty-string|null}',
+                    '$rubles===' => 'non-empty-string',
+                    '$kopecks===' => 'non-empty-string|null',
+                    '$null===' => 'list{non-empty-string, non-empty-string, non-empty-string|null, string}',
+                    '$offset===' => "list{0: list{non-empty-string, int<0, max>}, 1: list{non-empty-string, int<0, max>}, 2?: list{'', -1}|list{non-empty-string, int<0, max>}, 3?: list{non-empty-string, int<0, max>}}",
+                    '$both===' => 'list{list{non-empty-string, int<0, max>}, list{non-empty-string, int<0, max>}, list{non-empty-string, int<0, max>}|list{null, -1}}',
+                    '$named===' => 'array{0: non-empty-string, 1: non-empty-string|null, x: non-empty-string|null}',
+                ],
+            ],
+            'pregMatchGroupsAfterAnExitWhereItDoesNotReturnOne' => [
+                'code' => '<?php
+                    $s = (string) getenv("S");
+
+                    if (preg_match("/\\A0*([0-9]+)(?:\\.([0-9]{1,2})0{0,4})?\\z/", $s, $sum, PREG_UNMATCHED_AS_NULL) !== 1) {
+                        exit;
+                    }
+                    [, $rubles, $kopecks] = $sum;',
+                'assertions' => [
+                    '$sum===' => 'list{non-empty-string, non-empty-string, non-empty-string|null}',
+                    '$rubles===' => 'non-empty-string',
+                    '$kopecks===' => 'non-empty-string|null',
+                ],
             ],
             'pregMatchOptionalGroupThatCanBeEmptyIsAlwaysThere' => [
                 'code' => '<?php
@@ -7580,7 +7735,7 @@ final class FunctionCallTest extends TestCase
                      */
                     function(array $ids): array {
                         return \preg_replace_callback(
-                            "//",
+                            "/(a)(b)(c)(d)/",
                             fn (array $matches) => $matches[4],
                             $ids
                         );
@@ -8755,10 +8910,10 @@ final class FunctionCallTest extends TestCase
                     }
                 ',
                 'assertions' => [
-                    '$d===' => 'non-empty-lowercase-string',
+                    '$d===' => 'lowercase-string&non-falsy-string',
                     '$e===' => 'non-empty-lowercase-string',
                     '$f===' => 'lowercase-string',
-                    '$g===' => 'non-empty-lowercase-string',
+                    '$g===' => 'lowercase-string&non-falsy-string',
                 ],
             ],
             'count_charsProducesArrayOrString' => [
@@ -8938,6 +9093,182 @@ final class FunctionCallTest extends TestCase
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.2',
+            ],
+            'positionsAndWrittenBytesAreNotNegative' => [
+                'code' => '<?php
+                    /**
+                     * @var string $s
+                     * @var resource $stream
+                     */
+                    $strrpos = strrpos($s, "b");
+                    $strripos = strripos($s, "b");
+                    $mb_strpos = mb_strpos($s, "b");
+                    $mb_stripos = mb_stripos($s, "b");
+                    $mb_strrpos = mb_strrpos($s, "b");
+                    $mb_strripos = mb_strripos($s, "b");
+                    $grapheme_strpos = grapheme_strpos($s, "b");
+                    $grapheme_stripos = grapheme_stripos($s, "b");
+                    $grapheme_strrpos = grapheme_strrpos($s, "b");
+                    $grapheme_strripos = grapheme_strripos($s, "b");
+                    $iconv_strpos = iconv_strpos($s, "b");
+                    $iconv_strrpos = iconv_strrpos($s, "b");
+                    $fwrite = fwrite($stream, "abc");
+                    $fputs = fputs($stream, "abc");
+                    $gzwrite = gzwrite($stream, "abc");
+                    $gzputs = gzputs($stream, "abc");
+                    $fputcsv = fputcsv($stream, ["abc"], ",", "\"", "");
+                    $file = (new SplFileObject("a", "w"))->fwrite("abc");
+                    $temp_file = (new SplTempFileObject())->fwrite("abc");
+                    $file_csv = (new SplFileObject("a", "w"))->fputcsv(["abc"], ",", "\"", "");
+                    $temp_file_csv = (new SplTempFileObject())->fputcsv(["abc"], ",", "\"", "");',
+                'assertions' => [
+                    '$strrpos===' => 'false|int<0, max>',
+                    '$strripos===' => 'false|int<0, max>',
+                    '$mb_strpos===' => 'false|int<0, max>',
+                    '$mb_stripos===' => 'false|int<0, max>',
+                    '$mb_strrpos===' => 'false|int<0, max>',
+                    '$mb_strripos===' => 'false|int<0, max>',
+                    '$grapheme_strpos===' => 'false|int<0, max>',
+                    '$grapheme_stripos===' => 'false|int<0, max>',
+                    '$grapheme_strrpos===' => 'false|int<0, max>',
+                    '$grapheme_strripos===' => 'false|int<0, max>',
+                    '$iconv_strpos===' => 'false|int<0, max>',
+                    '$iconv_strrpos===' => 'false|int<0, max>',
+                    '$fwrite===' => 'false|int<0, max>',
+                    '$fputs===' => 'false|int<0, max>',
+                    '$gzwrite===' => 'false|int<0, max>',
+                    '$gzputs===' => 'false|int<0, max>',
+                    '$file===' => 'false|int<0, max>',
+                    '$temp_file===' => 'false|int<0, max>',
+                    '$fputcsv===' => 'false|int<0, max>',
+                    '$file_csv===' => 'false|int<0, max>',
+                    '$temp_file_csv===' => 'false|int<0, max>',
+                ],
+                'ignored_issues' => ['DeprecatedMethod'],
+                'php_version' => '8.5',
+            ],
+            'positionsAndWrittenBytesAreNotNegativeBeforePhp80' => [
+                'code' => '<?php
+                    /**
+                     * @var string $s
+                     * @var resource $stream
+                     */
+                    $strrpos = strrpos($s, "b");
+                    $strripos = strripos($s, "b");
+                    $mb_strpos = mb_strpos($s, "b");
+                    $mb_stripos = mb_stripos($s, "b");
+                    $mb_strrpos = mb_strrpos($s, "b");
+                    $mb_strripos = mb_strripos($s, "b");
+                    $grapheme_strpos = grapheme_strpos($s, "b");
+                    $grapheme_stripos = grapheme_stripos($s, "b");
+                    $grapheme_strrpos = grapheme_strrpos($s, "b");
+                    $grapheme_strripos = grapheme_strripos($s, "b");
+                    $iconv_strpos = iconv_strpos($s, "b");
+                    $iconv_strrpos = iconv_strrpos($s, "b");
+                    $fwrite = fwrite($stream, "abc");
+                    $fputs = fputs($stream, "abc");
+                    $gzwrite = gzwrite($stream, "abc");
+                    $gzputs = gzputs($stream, "abc");
+                    $fputcsv = fputcsv($stream, ["abc"], ",", "\"", "");
+                    $file = (new SplFileObject("a", "w"))->fwrite("abc");
+                    $temp_file = (new SplTempFileObject())->fwrite("abc");
+                    $file_csv = (new SplFileObject("a", "w"))->fputcsv(["abc"], ",", "\"", "");
+                    $temp_file_csv = (new SplTempFileObject())->fputcsv(["abc"], ",", "\"", "");',
+                'assertions' => [
+                    '$strrpos===' => 'false|int<0, max>',
+                    '$strripos===' => 'false|int<0, max>',
+                    '$mb_strpos===' => 'false|int<0, max>',
+                    '$mb_stripos===' => 'false|int<0, max>',
+                    '$mb_strrpos===' => 'false|int<0, max>',
+                    '$mb_strripos===' => 'false|int<0, max>',
+                    '$grapheme_strpos===' => 'false|int<0, max>',
+                    '$grapheme_stripos===' => 'false|int<0, max>',
+                    '$grapheme_strrpos===' => 'false|int<0, max>',
+                    '$grapheme_strripos===' => 'false|int<0, max>',
+                    '$iconv_strpos===' => 'false|int<0, max>',
+                    '$iconv_strrpos===' => 'false|int<0, max>',
+                    '$fwrite===' => 'false|int<0, max>',
+                    '$fputs===' => 'false|int<0, max>',
+                    '$gzwrite===' => 'false|int<0, max>',
+                    '$gzputs===' => 'false|int<0, max>',
+                    '$file===' => 'false|int<0, max>',
+                    '$temp_file===' => 'false|int<0, max>',
+                    '$fputcsv===' => 'false|int<0, max>',
+                    '$file_csv===' => 'false|int<0, max>',
+                    '$temp_file_csv===' => 'false|int<0, max>',
+                ],
+                'ignored_issues' => ['DeprecatedMethod'],
+                'php_version' => '7.4',
+            ],
+            'bytesWrittenByAFileObjectBeforePhp74' => [
+                'code' => '<?php
+                    $bytes = (new SplFileObject("a", "w"))->fwrite("abc");',
+                'assertions' => ['$bytes===' => 'int<0, max>'],
+                'ignored_issues' => [],
+                'php_version' => '7.3',
+            ],
+            'sizesAndOffsetsOfFilesMayBeNegativeOn32Bits' => [
+                'code' => '<?php
+                    /** @var resource $stream */
+                    $size = filesize("a");
+                    $offset = ftell($stream);
+                    $is_over_2_gb = $size !== false && $size < 0;',
+                'assertions' => [
+                    '$size===' => 'false|int',
+                    '$offset===' => 'false|int',
+                    '$is_over_2_gb===' => 'bool',
+                ],
+            ],
+            'overriddenFwriteOfAFileObjectReturningAnyInt' => [
+                'code' => '<?php
+                    class Log extends SplFileObject {
+                        /** @psalm-capabilities read-props|write-this-props|io */
+                        public function fwrite(string $data, ?int $length = null): int|false {
+                            return parent::fwrite($data, $length);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.5',
+            ],
+            'namesAndVersionsOfTheRuntimeAreNotEmpty' => [
+                'code' => '<?php
+                    $zend = zend_version();
+                    $sapi = php_sapi_name();
+                    $sapi_constant = PHP_SAPI;
+                    $extensions = get_loaded_extensions();
+                    $zend_extensions = get_loaded_extensions(true);
+                    $either = get_loaded_extensions((bool) rand(0, 1));',
+                'assertions' => [
+                    '$zend===' => 'non-empty-string',
+                    '$sapi===' => 'non-empty-string',
+                    '$sapi_constant===' => 'non-empty-string',
+                    '$extensions===' => 'non-empty-list<non-empty-string>',
+                    '$zend_extensions===' => 'list<non-empty-string>',
+                    '$either===' => 'list<non-empty-string>',
+                ],
+            ],
+            'zendVersionIsPure' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function engine(): string {
+                        return zend_version();
+                    }',
+            ],
+            'graphemesOfAStringAreNotEmpty' => [
+                'code' => '<?php
+                    $graphemes = grapheme_str_split("abc");',
+                'assertions' => ['$graphemes===' => 'false|list<non-empty-string>'],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'charactersOfAnInvalidStringMayBeEmpty' => [
+                'code' => '<?php
+                    mb_substitute_character("none");
+                    $characters = mb_str_split("\xD8\x00", 1, "UTF-16");',
+                'assertions' => ['$characters===' => 'list<string>'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'number_formatNamedArgument' => [
                 'code' => '<?php
@@ -9747,6 +10078,112 @@ final class FunctionCallTest extends TestCase
                         return lookup($name);
                     }',
             ],
+            'pureFunctionCalledInATraitWithAnObjectOfOneClassIsNotRemembered' => [
+                'code' => '<?php
+                    final class Box {
+                        public ?int $n = null;
+                    }
+
+                    /** @psalm-pure */
+                    function lookup(Box|string $v): ?int {
+                        return $v instanceof Box ? null : 1;
+                    }
+
+                    trait T {
+                        public function run(): void {
+                            $v = $this->data();
+
+                            if (lookup($v) === null) {
+                                return;
+                            }
+
+                            $this->change($v);
+
+                            if (lookup($v) === null) {
+                                echo "changed";
+                            }
+                        }
+                    }
+
+                    final class A {
+                        use T;
+
+                        private function data(): string {
+                            return "a";
+                        }
+
+                        private function change(string &$v): void {
+                            $v .= "b";
+                        }
+                    }
+
+                    final class B {
+                        use T;
+
+                        private function data(): Box {
+                            return new Box();
+                        }
+
+                        private function change(Box $box): void {
+                            $box->n = 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'pureFunctionCalledInALoopConditionOfATraitWithAnObjectOfOneClassIsNotRemembered' => [
+                'code' => '<?php
+                    final class Box {
+                        public ?int $n = null;
+                    }
+
+                    /** @psalm-pure */
+                    function lookup(Box|string $v): ?int {
+                        return $v instanceof Box ? null : 1;
+                    }
+
+                    trait T {
+                        public function run(): void {
+                            $v = $this->data();
+
+                            while (lookup($v) === null) {
+                                $this->change($v);
+
+                                if (lookup($v) === null) {
+                                    echo "still";
+                                }
+                            }
+                        }
+                    }
+
+                    final class A {
+                        use T;
+
+                        private function data(): string {
+                            return "a";
+                        }
+
+                        private function change(string &$v): void {
+                            $v .= "b";
+                        }
+                    }
+
+                    final class B {
+                        use T;
+
+                        private function data(): Box {
+                            return new Box();
+                        }
+
+                        private function change(Box $box): void {
+                            $box->n = 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'builtinCalledWithVariablesRemembersWhatTheConditionTold' => [
                 'code' => '<?php
                     function before(string $haystack, string $needle): int {
@@ -10060,6 +10497,49 @@ final class FunctionCallTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['MixedArgument', 'ArgumentTypeCoercion', 'PossiblyInvalidArgument', 'InvalidArgument'],
+            ],
+            'pregReplaceCallbackGetsTheGroupsOfAMatch' => [
+                'code' => '<?php
+                    /** @param list{0: string, 1: string, 2: string} $m */
+                    function takesThreeGroups(array $m): string {
+                        return $m[2];
+                    }
+
+                    /** @param non-empty-string $pattern */
+                    function f(string $s, string $pattern): void {
+                        $link = "~\\[([^[|]+)\\|([^]]+)\\]~";
+                        preg_replace_callback($link, "takesThreeGroups", $s);
+
+                        preg_replace_callback("/a(b)?/", function ($m): string {
+                            /** @psalm-check-type-exact $m = list{0: non-empty-string, 1?: non-empty-string} */
+                            [$whole] = $m;
+                            return $whole;
+                        }, $s);
+
+                        preg_replace_callback("/(a)?b/", function ($m): string {
+                            /** @psalm-check-type-exact $m = list{non-empty-string, non-empty-string|null} */
+                            return "";
+                        }, $s, flags: PREG_UNMATCHED_AS_NULL);
+
+                        preg_replace_callback("/(a)?b/", function ($m): string {
+                            /** @psalm-check-type-exact $m = list{list{non-empty-string, int<0, max>}, list{non-empty-string, int<0, max>}|list{null, -1}} */
+                            return "";
+                        }, $s, flags: PREG_OFFSET_CAPTURE | PREG_UNMATCHED_AS_NULL);
+
+                        preg_replace_callback($pattern, function ($m): string {
+                            /** @psalm-check-type-exact $m = array{0: string, ...<array-key, string>} */
+                            [$whole] = $m;
+                            return $whole;
+                        }, $s);
+
+                        preg_replace_callback($pattern, function ($m): string {
+                            /** @psalm-check-type-exact $m = array{0: list{string, int<0, max>}, ...<array-key, list{\'\', -1}|list{string, int<0, max>}>} */
+                            return "";
+                        }, $s, flags: PREG_OFFSET_CAPTURE);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'pregReplaceCallbackWithUnmatchedAsNullFlag' => [
                 'code' => '<?php
@@ -10643,6 +11123,18 @@ final class FunctionCallTest extends TestCase
                 'code' => '<?php
                     function f(int $page): void { preg_match("/a/", $page); }',
                 'error_message' => 'InvalidScalarArgument',
+            ],
+            'pregMatchMissingNamedGroupCanStillBeUndefined' => [
+                'code' => '<?php
+                    function f(string $s): string {
+                        if (preg_match("/a(?<x>b)?(?<y>c)?/", $s, $m) !== 1) {
+                            return "";
+                        }
+                        return $m["x"];
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'pregMatchAllSubjectOfAnIntIsInvalidScalarArgument' => [
                 'code' => '<?php
@@ -11976,6 +12468,16 @@ final class FunctionCallTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '7.4',
             ],
+            'pdoPgsqlCopyToArrayDoesNotTakeNullFieldsBeforePhp80' => [
+                'code' => '<?php
+                    function f(PDO $pdo): void {
+                        /** @psalm-suppress DeprecatedMethod */
+                        $pdo->pgsqlCopyToArray("t", ",", "", null);
+                    }',
+                'error_message' => 'NullArgument',
+                'error_levels' => [],
+                'php_version' => '7.4',
+            ],
             'fileGetContentsContextIsNotTheSecondParameterBeforePhp80' => [
                 'code' => '<?php
                     file_get_contents("foo", stream_context_create());',
@@ -12120,6 +12622,17 @@ final class FunctionCallTest extends TestCase
                         }
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:29 - Operand of type false is always falsy',
+            ],
+            'propertyExistsOfAnUndeclaredPropertyInsideItsNegationIsAParadox' => [
+                'code' => '<?php
+                    function check(object $o): void {
+                        if (!property_exists($o, "p")) {
+                            if (property_exists($o, "p")) {
+                                echo "p";
+                            }
+                        }
+                    }',
+                'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:33',
             ],
             'functionExistsDoesNotGuardAnotherFunctionInsideAnotherNarrowingCondition' => [
                 'code' => '<?php
@@ -14349,8 +14862,7 @@ final class FunctionCallTest extends TestCase
                         $count,
                         0,
                     );',
-                'error_message' => 'DocblockTypeContradiction',
-                'error_levels' => ['PossiblyUndefinedIntArrayOffset'],
+                'error_message' => 'TypeDoesNotContainNull',
             ],
             'pregReplaceCallbackWithUnmatchedAsNullFlagMayGiveNull' => [
                 'code' => '<?php
@@ -14540,6 +15052,90 @@ final class FunctionCallTest extends TestCase
         $this->analyzeFile($file_path, $context);
 
         self::assertSame('null', $context->vars_in_scope['$input']->getId());
+    }
+
+    public function testArrayArgumentWhoseAnalysisStopsIsNotCounted(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                function replace(string $name): string {
+                    return str_replace(["a", "b", "c"], [$name, Missing::camel($name), "d"], $name);
+                }
+                function replaceSpread(string $name): string {
+                    return str_replace(["a", "b"], ["d", ...Missing::all()], $name);
+                }
+                function replaceKeys(string $name): string {
+                    return str_replace(["a", "b"], [Missing::key() => "c", "z" => "d"], $name);
+                }
+                function combine(): array {
+                    return array_combine(["a", "b"], [1, Missing::go()]);
+                }
+                function thrown(string $name): void {
+                    throw new Exception(str_replace(["a", "b"], ["c", Missing::camel($name)], $name));
+                }
+                function analyzed(string $name): string {
+                    echo str_replace(["a", "b"], ["c"], $name);
+                    return Missing::camel($name);
+                }
+                /** @param non-empty-list<string> $list */
+                function siblingOfAStoppedItem(string $name, array $list): array {
+                    return [
+                        Missing::camel($name),
+                        strtoupper(array_shift($list)),
+                        str_replace(["a", "b"], ["c"], $name),
+                    ];
+                }
+                function replaceAfterAStoppedItem(string $name): array {
+                    return [
+                        str_replace(["a", "b"], ["c", Missing::camel($name)], $name),
+                        str_replace(["a", "b"], ["c", Missing::camel($name)], $name),
+                    ];
+                }
+                function combineAfterAStoppedItem(): array {
+                    return [
+                        Missing::go(),
+                        array_combine(["a", "b"], [1, Missing::go()]),
+                    ];
+                }
+                function eitherFunction(string $name): void {
+                    $function = rand(0, 1) ? "str_replace" : "str_ireplace";
+                    $function(["a", "b"], ["c", Missing::camel($name)], $name);
+                }
+            ',
+        );
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = array_map(
+            static fn(IssueData $issue): string => "$issue->type $issue->line_from",
+            array_filter(
+                IssueBuffer::getIssuesDataForFile($file_path),
+                static fn(IssueData $issue): bool => $issue->type !== 'UnanalyzedCode',
+            ),
+        );
+
+        $this->assertSame(
+            [
+                'UndefinedClass 3',
+                'UndefinedClass 6',
+                'UndefinedClass 9',
+                'UndefinedClass 12',
+                'UndefinedClass 15',
+                'InvalidArgument 18',
+                'UndefinedClass 19',
+                'UndefinedClass 24',
+                'InvalidArgument 26',
+                'UndefinedClass 31',
+                'UndefinedClass 32',
+                'UndefinedClass 37',
+                'UndefinedClass 38',
+                'UndefinedClass 43',
+            ],
+            array_values($issues),
+        );
     }
 
     public function testCurlGetinfoReportsFalseExceptForTheEffectiveUrl(): void
