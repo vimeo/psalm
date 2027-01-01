@@ -2750,25 +2750,6 @@ final class Populator
         $index = count($indexes);
         $lowest = $index;
         $indexes[$path] = $index;
-
-        // the files it reaches were completed with it, but may have been scanned again or deleted since
-        if ($storage->populated) {
-            $functions[$path] = array_filter(
-                $storage->declaring_function_ids,
-                fn(string $declaring_path, string $function_id): bool
-                    => isset($this->file_storage_provider->find($declaring_path)?->functions[$function_id]),
-                ARRAY_FILTER_USE_BOTH,
-            );
-            $constants[$path] = array_filter(
-                $storage->declaring_constants,
-                fn(string $declaring_path, string $const_name): bool
-                    => isset($this->file_storage_provider->find($declaring_path)?->constants[$const_name]),
-                ARRAY_FILTER_USE_BOTH,
-            );
-
-            return $index;
-        }
-
         $reached = $this->getDirectlyReachedFiles($storage);
         $open[$path] = [$storage, $reached];
 
@@ -2804,8 +2785,20 @@ final class Populator
                 $reached_by[$member_path],
                 $member_storage->required_file_paths,
             );
-            $own_functions[$member_path] = $member_storage->declaring_function_ids;
-            $own_constants[$member_path] = $member_storage->declaring_constants;
+
+            // a file populated earlier has those of the files it reached then, which may have lost some since
+            $own_functions[$member_path] = array_filter(
+                $member_storage->declaring_function_ids,
+                fn(string $declaring_path, string $function_id): bool
+                    => isset($this->file_storage_provider->find($declaring_path)->functions[$function_id]),
+                ARRAY_FILTER_USE_BOTH,
+            );
+            $own_constants[$member_path] = array_filter(
+                $member_storage->declaring_constants,
+                fn(string $declaring_path, string $const_name): bool
+                    => isset($this->file_storage_provider->find($declaring_path)->constants[$const_name]),
+                ARRAY_FILTER_USE_BOTH,
+            );
         } while ($member_path !== $path);
 
         $functions += self::mergeDeclaringTables($own_functions, $included_by, $reached_by, $functions);
@@ -2873,7 +2866,8 @@ final class Populator
     }
 
     /**
-     * The files it includes, then those of the class-likes it references and of the traits these use
+     * The files it includes, then those of the class-likes it references and of the traits these use. Of a file
+     * populated earlier, whose tables have the rest, only the files scanned since.
      *
      * @return array<lowercase-string, FileStorage>
      */
@@ -2882,8 +2876,10 @@ final class Populator
         $reached = [];
 
         foreach ($storage->required_file_paths as $file_path_lc => $_) {
-            if ($this->file_storage_provider->has($file_path_lc)) {
-                $reached[$file_path_lc] = $this->file_storage_provider->get($file_path_lc);
+            $included_storage = $this->file_storage_provider->find($file_path_lc);
+
+            if ($included_storage !== null) {
+                $reached[$file_path_lc] = $included_storage;
             }
         }
 
@@ -2912,7 +2908,9 @@ final class Populator
             }
         }
 
-        return $reached;
+        return $storage->populated
+            ? array_filter($reached, static fn(FileStorage $reached_storage): bool => !$reached_storage->populated)
+            : $reached;
     }
 
     /**
