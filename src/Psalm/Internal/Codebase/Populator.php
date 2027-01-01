@@ -57,6 +57,7 @@ use UnitEnum;
 use function array_any;
 use function array_diff_assoc;
 use function array_diff_key;
+use function array_fill_keys;
 use function array_filter;
 use function array_intersect_key;
 use function array_key_last;
@@ -64,6 +65,7 @@ use function array_keys;
 use function array_merge;
 use function array_pop;
 use function array_replace_recursive;
+use function array_reverse;
 use function array_search;
 use function count;
 use function explode;
@@ -2786,7 +2788,7 @@ final class Populator
                 $member_storage->required_file_paths,
             );
 
-            // a file populated earlier has those of the files it reached then, which may have lost some since
+            // a file populated earlier also has what the files it reached then declared, and may have lost since
             $own_functions[$member_path] = array_filter(
                 $member_storage->declaring_function_ids,
                 fn(string $declaring_path, string $function_id): bool
@@ -2809,10 +2811,11 @@ final class Populator
 
     /**
      * Completes the tables of files that all reach each other. If several files declare the same name, each file
-     * gets the declaration it reaches through includes only, if there is one, and the one the fewest of these files
-     * away otherwise.
+     * gets its own declaration, else the first one its includes reach, in their order, else the one of the class-likes
+     * the fewest of these files away.
      *
-     * @param array<string, array<string, string>> $tables what each of the files declares itself
+     * @param array<string, array<string, string>> $tables what each of the files declares, and what one populated
+     *        earlier knew then
      * @param array<string, array<string, FileStorage>> $included_by the files each of them includes
      * @param array<string, array<string, FileStorage>> $reached_by those and the other ones it reaches directly
      * @param array<string, array<string, string>> $completed the tables of the files completed earlier
@@ -2841,33 +2844,76 @@ final class Populator
             $all += $source;
         }
 
-        $nearest = [];
-        foreach ($sources as $path => $source) {
-            $nearest[$path] = array_intersect_key($source, $ambiguous);
+        if ($ambiguous === []) {
+            return array_fill_keys(array_keys($tables), $all);
         }
 
-        foreach ([$included_by, $reached_by] as $edges) {
-            // each round goes one step further
-            do {
-                $previous = $nearest;
-                foreach ($edges as $path => $reached) {
-                    foreach ($reached as $next_path => $_) {
-                        $nearest[$path] += $previous[$next_path];
-                    }
-                }
-            } while ($nearest !== $previous);
+        $own = [];
+        foreach ($sources as $path => $source) {
+            $sources[$path] = array_intersect_key($source, $ambiguous);
+            $own[$path] = isset($tables[$path])
+                ? array_filter(
+                    $sources[$path],
+                    static fn(string $declaring_path): bool => strtolower($declaring_path) === $path,
+                )
+                : $sources[$path];
         }
+
+        $nearest = $sources;
+        foreach ($tables as $path => $_) {
+            $nearest[$path] = self::getFirstIncludedDeclarations($path, $own, $included_by) + $sources[$path];
+        }
+
+        // each round goes one step further
+        do {
+            $previous = $nearest;
+            foreach ($reached_by as $path => $reached) {
+                foreach ($reached as $next_path => $_) {
+                    $nearest[$path] += $previous[$next_path];
+                }
+            }
+        } while ($nearest !== $previous);
 
         foreach ($tables as $path => $_) {
-            $tables[$path] = $nearest[$path] === [] ? $all : $nearest[$path] + $all;
+            $tables[$path] = $nearest[$path] + $all;
         }
 
         return $tables;
     }
 
     /**
-     * The files it includes, then those of the class-likes it references and of the traits these use. Of a file
-     * populated earlier, whose tables have the rest, only the files scanned since.
+     * @param array<string, array<string, string>> $own what each file declares
+     * @param array<string, array<string, FileStorage>> $included_by the files each of them includes, in their order
+     * @return array<string, string>
+     * @psalm-pure
+     */
+    private static function getFirstIncludedDeclarations(string $path, array $own, array $included_by): array
+    {
+        $declarations = [];
+        $visited = [];
+        $stack = [$path];
+
+        while ($stack !== []) {
+            $next_path = array_pop($stack);
+
+            if (isset($visited[$next_path])) {
+                continue;
+            }
+
+            $visited[$next_path] = true;
+            $declarations += $own[$next_path];
+
+            foreach (array_reverse(array_keys($included_by[$next_path] ?? [])) as $included_path) {
+                $stack[] = $included_path;
+            }
+        }
+
+        return $declarations;
+    }
+
+    /**
+     * The files it includes, then those of the class-likes it references and of the traits these use. A file populated
+     * earlier already has what its class-likes reach, except through the files scanned since.
      *
      * @return array<lowercase-string, FileStorage>
      */
@@ -2902,15 +2948,13 @@ final class Populator
             foreach ($classlike_storages as $reached_classlike_storage) {
                 $file_storage = $this->getFileStorageOf($reached_classlike_storage);
 
-                if ($file_storage !== null) {
+                if ($file_storage !== null && !($storage->populated && $file_storage->populated)) {
                     $reached[strtolower($file_storage->file_path)] = $file_storage;
                 }
             }
         }
 
-        return $storage->populated
-            ? array_filter($reached, static fn(FileStorage $reached_storage): bool => !$reached_storage->populated)
-            : $reached;
+        return $reached;
     }
 
     /**

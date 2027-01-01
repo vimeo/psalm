@@ -229,7 +229,7 @@ final class CachedStorageTest extends TestCase
      * @param array<string, string> $expected the file whose shared() and SHARED each file uses
      */
     #[DataProvider('providerCyclesWithHomonyms')]
-    public function testFileOfACycleUsesTheNearestOfTheHomonyms(array $files, array $expected): void
+    public function testFileOfACycleUsesTheSameHomonymWhateverItsName(array $files, array $expected): void
     {
         $codebase = $this->project_analyzer->getCodebase();
         $directory = (string) getcwd() . DIRECTORY_SEPARATOR;
@@ -279,7 +279,16 @@ final class CachedStorageTest extends TestCase
                     $x => '<?php require_once __DIR__ . "/Y.php"; require_once __DIR__ . "/helpers_x.php";',
                     'Y.php' => '<?php require_once __DIR__ . "/' . $x . '"; require_once __DIR__ . "/helpers_y.php";',
                 ],
-                [$x => 'helpers_x.php', 'Y.php' => 'helpers_y.php'],
+                // as in PHP, where the file included first includes its helpers before the other one does
+                [$x => 'helpers_y.php', 'Y.php' => 'helpers_x.php'],
+            ];
+
+            yield 'a fallback included after the file that includes the helpers, X in ' . $x => [
+                $helpers + [
+                    $x => '<?php require_once __DIR__ . "/load_x.php"; require_once __DIR__ . "/helpers_y.php"; class X {}',
+                    'load_x.php' => '<?php require_once __DIR__ . "/helpers_x.php"; function load_x(X $x): void {}',
+                ],
+                [$x => 'helpers_x.php', 'load_x.php' => 'helpers_x.php'],
             ];
 
             yield 'an include further away than a class, X in ' . $x => [
@@ -429,6 +438,57 @@ final class CachedStorageTest extends TestCase
             'm.php' => '<?php class M { public function with(Z $_z): void {} }',
             'z.php' => '<?php class Z {}',
         ]];
+    }
+
+    /**
+     * @param list<string> $reloaded
+     */
+    #[DataProvider('providerReloadedFilesOfACycle')]
+    public function testReloadedFileOfACycleStillPrefersItsIncludes(array $reloaded): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->diff_methods = true;
+        $directory = (string) getcwd() . DIRECTORY_SEPARATOR;
+        $paths = [];
+        $files = [
+            'helpers.php' => '<?php function shared(): int { return 1; } const SHARED = 1;',
+            'X.php' => '<?php require_once __DIR__ . "/n.php"; require_once __DIR__ . "/m.php"; class X {}',
+            'm.php' => '<?php function m(Y $_y): void {}',
+            'n.php' => '<?php require_once __DIR__ . "/helpers.php"; function n(X $_x): void {}',
+            'Y.php' => '<?php class Y { public function with(X $x): void {} }
+                function shared(): string { return ""; } const SHARED = "";',
+        ];
+
+        foreach ($files as $name => $code) {
+            $this->file_provider->registerFile($directory . $name, $code);
+            $paths[$directory . $name] = $directory . $name;
+        }
+
+        $codebase->addFilesToAnalyze($paths);
+        $codebase->scanFiles();
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $reloaded_paths = [];
+        foreach ($reloaded as $name) {
+            $this->file_provider->registerFile($directory . $name, $files[$name] . ' // edited');
+            $reloaded_paths[] = $directory . $name;
+        }
+
+        $codebase->reloadFiles($this->project_analyzer, $reloaded_paths);
+
+        $storage = $codebase->file_storage_provider->get($directory . 'X.php');
+        self::assertEqualsIgnoringCase($directory . 'helpers.php', $storage->declaring_function_ids['shared']);
+        self::assertSame($directory . 'helpers.php', $storage->declaring_constants['SHARED']);
+    }
+
+    /**
+     * @return iterable<string, array{list<string>}>
+     * @psalm-pure
+     */
+    public static function providerReloadedFilesOfACycle(): iterable
+    {
+        yield 'one file' => [['X.php']];
+        yield 'two files' => [['X.php', 'n.php']];
     }
 
     public function testReloadedFileDoesNotGetBackWhatItLostThroughACycle(): void
