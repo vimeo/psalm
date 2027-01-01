@@ -120,6 +120,20 @@ final class TypeExpander
         | Union::HAD_TEMPLATE;
 
     /**
+     * The flags that rebuilding a type resets to their defaults, of which only the last two are set
+     */
+    private const RESET_FLAGS = Union::FROM_CALCULATION
+        | Union::FAILED_RECONCILIATION
+        | Union::IGNORE_ISSET
+        | Union::FROM_TEMPLATE_DEFAULT
+        | Union::REFERENCE_FREE
+        | Union::CLOSURE_STATE
+        | Union::PROPAGATE_PARENT_NODES
+        | Union::DIFFERENT
+        | Union::ALLOW_MUTATIONS
+        | Union::HAS_MUTATIONS;
+
+    /**
      * The combination of each union whose types expand to themselves, true if it is the union itself
      *
      * @var ?WeakMap<Union, Union|true>
@@ -596,17 +610,8 @@ final class TypeExpander
         if (!$changed) {
             // the usual case, where the type already has the values set below, without the dynamic reads of
             // setProperties(): keep both lists in sync
-            if (!$return_type->hasFlag(Union::FROM_CALCULATION)
-                && $return_type->initialized_class === null
-                && !$return_type->hasFlag(Union::FAILED_RECONCILIATION)
-                && !$return_type->hasFlag(Union::IGNORE_ISSET)
-                && !$return_type->hasFlag(Union::FROM_TEMPLATE_DEFAULT)
-                && !$return_type->hasFlag(Union::REFERENCE_FREE)
-                && !$return_type->hasFlag(Union::CLOSURE_STATE)
-                && $return_type->hasFlag(Union::ALLOW_MUTATIONS)
-                && $return_type->hasFlag(Union::HAS_MUTATIONS)
-                && !$return_type->hasFlag(Union::PROPAGATE_PARENT_NODES)
-                && !$return_type->hasFlag(Union::DIFFERENT)
+            if ($return_type->initialized_class === null
+                && ($return_type->flags & self::RESET_FLAGS) === (Union::ALLOW_MUTATIONS | Union::HAS_MUTATIONS)
             ) {
                 return $return_type;
             }
