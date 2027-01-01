@@ -4306,27 +4306,7 @@ final class IncludeTest extends TestCase
         $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . 'values.php', '<?php
             $x = 5;');
 
-        $codebase = $this->project_analyzer->getCodebase();
-        $codebase->config->throw_exception = false;
-        $files = [];
-        foreach (['main.php', 'plain.php', 'values.php'] as $file_name) {
-            $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . $file_name;
-            $codebase->addFilesToAnalyze([$file_path => $file_path]);
-            $files[] = $file_path;
-        }
-
-        $codebase->scanFiles();
-        $main = (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php';
-        (new FileAnalyzer($this->project_analyzer, $main, $codebase->config->shortenFileName($main)))->analyze();
-
-        $issues = [];
-        foreach ($files as $file_path) {
-            foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
-                $issues[] = basename($file_path) . ': ' . $issue->type . '@' . $issue->line_from;
-            }
-        }
-
-        $this->assertSame($expected, $issues);
+        $this->assertSame($expected, $this->analyzeFilesInOrder(['main.php', 'plain.php', 'values.php']));
     }
 
     /**
@@ -4337,7 +4317,7 @@ final class IncludeTest extends TestCase
     {
         yield 'required twice' => ['require', '', []];
         yield 'required twice, plain.php has a @var docblock' => ['require', '/** @var int $y */', []];
-        yield 'require_once' => ['require_once', '', ['main.php: UndefinedVariable@9', 'main.php: MixedReturnStatement@9']];
+        yield 'require_once' => ['require_once', '', []];
     }
 
     public function testRequireOfAPathNamedByANamespacedConstantPsalmKnows(): void

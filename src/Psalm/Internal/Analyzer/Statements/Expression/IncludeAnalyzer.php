@@ -182,8 +182,8 @@ final class IncludeAnalyzer
         if ($is_included
             && ((!$included_file_storage->has_extra_statements
                     // a file with includes may have set variables through them; only an empty
-                    // only_includes list (or a require_once) means a second inclusion does nothing
-                    && ($included_file_storage->only_includes === [] || $is_include_once))
+                    // only_includes list means a second inclusion does nothing
+                    && $included_file_storage->only_includes === [])
                 // the variables the files it includes set are still in this scope
                 || ($included_file_storage->only_includes !== null
                     && $is_include_once
