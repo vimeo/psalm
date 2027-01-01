@@ -483,6 +483,348 @@ final class UnusedCodeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['PossiblyUnusedMethod'],
                 'safe_types' => true,
             ],
+            'dontRemovePossiblyUnusedMethodThatAKeptMethodOverrides' => [
+                'input' => '<?php
+                    class Base {
+                        public function run(): string { return "base"; }
+                    }
+
+                    final class Child extends Base {
+                        #[\Override]
+                        public function run(): string { return "child"; }
+                    }
+
+                    echo get_class(new Child());',
+                'output' => '<?php
+                    class Base {
+                        public function run(): string { return "base"; }
+                    }
+
+                    final class Child extends Base {
+                        #[\Override]
+                        public function run(): string { return "child"; }
+                    }
+
+                    echo get_class(new Child());',
+                'php_version' => '8.3',
+                'issues_to_fix' => ['PossiblyUnusedMethod'],
+                'safe_types' => true,
+            ],
+            'dontRemovePossiblyUnusedMethodThatAKeptConstructorCalls' => [
+                'input' => '<?php
+                    class Action {
+                        public function __construct() { $this->init(); }
+
+                        public static function version(): string { return "1.0"; }
+
+                        protected function init(): void { echo $this->label(); }
+
+                        protected function label(): string { return "label"; }
+
+                        protected function other(): void {}
+                    }
+
+                    echo Action::version();',
+                'output' => '<?php
+                    class Action {
+                        public function __construct() { $this->init(); }
+
+                        public static function version(): string { return "1.0"; }
+
+                        protected function init(): void { echo $this->label(); }
+
+                        protected function label(): string { return "label"; }
+                    }
+
+                    echo Action::version();',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['PossiblyUnusedMethod'],
+                'safe_types' => true,
+            ],
+            'dontRemovePossiblyUnusedMethodThatAClosureOfAKeptConstructorCalls' => [
+                'input' => '<?php
+                    class Action {
+                        public function __construct() {
+                            $f = function (): string { return $this->label(); };
+                            echo $f();
+                        }
+
+                        public static function version(): string { return "1.0"; }
+
+                        protected function label(): string { return "label"; }
+                    }
+
+                    echo Action::version();',
+                'output' => '<?php
+                    class Action {
+                        public function __construct() {
+                            $f = function (): string { return $this->label(); };
+                            echo $f();
+                        }
+
+                        public static function version(): string { return "1.0"; }
+
+                        protected function label(): string { return "label"; }
+                    }
+
+                    echo Action::version();',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['PossiblyUnusedMethod'],
+                'safe_types' => true,
+            ],
+            'dontRemovePossiblyUnusedMethodThatAMethodOfATraitCalls' => [
+                'input' => '<?php
+                    trait T {
+                        public function run(): string { return $this->label(); }
+                    }
+
+                    class Child {
+                        use T;
+
+                        public function label(): string { return "child"; }
+                    }
+
+                    echo get_class(new Child());',
+                'output' => '<?php
+                    trait T {
+                        public function run(): string { return $this->label(); }
+                    }
+
+                    class Child {
+                        use T;
+
+                        public function label(): string { return "child"; }
+                    }
+
+                    echo get_class(new Child());',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['PossiblyUnusedMethod'],
+                'safe_types' => true,
+            ],
+            'dontRemovePossiblyUnusedMethodThatImplementsAMethodOfATrait' => [
+                'input' => '<?php
+                    trait HasName {
+                        abstract public function getName(): string;
+                    }
+
+                    final class User {
+                        use HasName;
+
+                        public function getName(): string { return "me"; }
+                    }
+
+                    echo get_class(new User());',
+                'output' => '<?php
+                    trait HasName {
+                        abstract public function getName(): string;
+                    }
+
+                    final class User {
+                        use HasName;
+
+                        public function getName(): string { return "me"; }
+                    }
+
+                    echo get_class(new User());',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['PossiblyUnusedMethod'],
+                'safe_types' => true,
+            ],
+            'dontRemovePossiblyUnusedMethodThatImplementsAMethodOfAnInterfaceForAChild' => [
+                'input' => '<?php
+                    interface Named {
+                        public function getName(): string;
+                    }
+
+                    class Base {
+                        public function getName(): string { return "base"; }
+                    }
+
+                    final class Child extends Base implements Named {}
+
+                    class Greeter {
+                        public function __construct(Named $named) { echo $named->getName(); }
+
+                        public static function create(): string { return static::class; }
+                    }
+
+                    echo get_class(new Child()), Greeter::create();',
+                'output' => '<?php
+                    interface Named {
+                        public function getName(): string;
+                    }
+
+                    class Base {
+                        public function getName(): string { return "base"; }
+                    }
+
+                    final class Child extends Base implements Named {}
+
+                    class Greeter {
+                        public function __construct(Named $named) { echo $named->getName(); }
+
+                        public static function create(): string { return static::class; }
+                    }
+
+                    echo get_class(new Child()), Greeter::create();',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['PossiblyUnusedMethod'],
+                'safe_types' => true,
+            ],
+            'dontRemovePossiblyUnusedMethodThatImplementsAKeptAbstractMethod' => [
+                'input' => '<?php
+                    abstract class Base {
+                        public function __construct() { echo $this->label(); }
+
+                        public static function version(): string { return "1.0"; }
+
+                        abstract protected function label(): string;
+                    }
+
+                    final class Child extends Base {
+                        public static function name(): string { return "child"; }
+
+                        protected function label(): string { return "child"; }
+                    }
+
+                    echo Base::version(), Child::name();',
+                'output' => '<?php
+                    abstract class Base {
+                        public function __construct() { echo $this->label(); }
+
+                        public static function version(): string { return "1.0"; }
+
+                        abstract protected function label(): string;
+                    }
+
+                    final class Child extends Base {
+                        public static function name(): string { return "child"; }
+
+                        protected function label(): string { return "child"; }
+                    }
+
+                    echo Base::version(), Child::name();',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['PossiblyUnusedMethod'],
+                'safe_types' => true,
+            ],
+            'removePossiblyUnusedAbstractMethodWithItsImplementation' => [
+                'input' => '<?php
+                    abstract class Base {
+                        abstract public function label(): string;
+                    }
+
+                    final class Child extends Base {
+                        public function label(): string { return "child"; }
+                    }
+
+                    echo get_class(new Child());',
+                'output' => '<?php
+                    abstract class Base {
+
+                    }
+
+                    final class Child extends Base {
+
+                    }
+
+                    echo get_class(new Child());',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['PossiblyUnusedMethod'],
+                'safe_types' => true,
+            ],
+            'removePossiblyUnusedMethodsThatCallEachOther' => [
+                'input' => '<?php
+                    final class A {
+                        public function even(int $i): bool { return $i === 0 || $this->odd($i - 1); }
+
+                        public function odd(int $i): bool { return $i !== 0 && $this->even($i - 1); }
+                    }
+
+                    echo get_class(new A());',
+                'output' => '<?php
+                    final class A {
+
+                    }
+
+                    echo get_class(new A());',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['PossiblyUnusedMethod'],
+                'safe_types' => true,
+            ],
+            'dontRemovePossiblyUnusedMethodThatAnUnusedClassCalls' => [
+                'input' => '<?php
+                    final class A {
+                        public static function version(): string { return "1.0"; }
+
+                        public static function label(): string { return "a"; }
+                    }
+
+                    final class Unused {
+                        public function run(): string { return A::label(); }
+                    }
+
+                    echo A::version();',
+                'output' => '<?php
+                    final class A {
+                        public static function version(): string { return "1.0"; }
+
+                        public static function label(): string { return "a"; }
+                    }
+
+                    final class Unused {
+                        public function run(): string { return A::label(); }
+                    }
+
+                    echo A::version();',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['PossiblyUnusedMethod'],
+                'safe_types' => true,
+            ],
+            'dontRemovePossiblyUnusedMethodThatASuppressedMethodCalls' => [
+                'input' => '<?php
+                    final class A {
+                        /** @psalm-suppress PossiblyUnusedMethod */
+                        public function run(): void { $this->init(); }
+
+                        public function init(): void {}
+                    }
+
+                    echo get_class(new A());',
+                'output' => '<?php
+                    final class A {
+                        /** @psalm-suppress PossiblyUnusedMethod */
+                        public function run(): void { $this->init(); }
+
+                        public function init(): void {}
+                    }
+
+                    echo get_class(new A());',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['PossiblyUnusedMethod'],
+                'safe_types' => true,
+            ],
+            'dontRemovePossiblyUnusedMethodThatAKeptPrivateMethodCalls' => [
+                'input' => '<?php
+                    final class A {
+                        private function run(): void { $this->init(); }
+
+                        public function init(): void {}
+                    }
+
+                    echo get_class(new A());',
+                'output' => '<?php
+                    final class A {
+                        private function run(): void { $this->init(); }
+
+                        public function init(): void {}
+                    }
+
+                    echo get_class(new A());',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['PossiblyUnusedMethod'],
+                'safe_types' => true,
+            ],
             'dontRemovePossiblyUnusedMethodWithVariableCall' => [
                 'input' => '<?php
                     class A {
@@ -1235,6 +1577,265 @@ final class UnusedCodeManipulationTest extends FileManipulationTestCase
                     echo (new A())::class;',
                 'php_version' => '7.4',
                 'issues_to_fix' => ['PossiblyUnusedProperty'],
+                'safe_types' => true,
+            ],
+            'dontRemovePossiblyUnusedPropertyThatAKeptConstructorReads' => [
+                'input' => '<?php
+                    final class Defaults {
+                        public static string $name = "a";
+
+                        public static function version(): int { return 1; }
+                    }
+
+                    class Access {
+                        public function __construct() { echo Defaults::$name; }
+
+                        public static function create(): string { return static::class; }
+                    }
+
+                    echo Defaults::version(), Access::create();',
+                'output' => '<?php
+                    final class Defaults {
+                        public static string $name = "a";
+
+                        public static function version(): int { return 1; }
+                    }
+
+                    class Access {
+                        public function __construct() { echo Defaults::$name; }
+
+                        public static function create(): string { return static::class; }
+                    }
+
+                    echo Defaults::version(), Access::create();',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['PossiblyUnusedProperty'],
+                'safe_types' => true,
+            ],
+            'dontRemovePossiblyUnusedPropertySharingAStatementWithAPropertyThatAKeptConstructorReads' => [
+                'input' => '<?php
+                    class A {
+                        public static int $x = 0, $y = 0;
+
+                        public function __construct() { echo self::$y; }
+
+                        public static function create(): string { return static::class; }
+                    }
+
+                    echo A::create();',
+                'output' => '<?php
+                    class A {
+                        public static int $x = 0, $y = 0;
+
+                        public function __construct() { echo self::$y; }
+
+                        public static function create(): string { return static::class; }
+                    }
+
+                    echo A::create();',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['PossiblyUnusedProperty'],
+                'safe_types' => true,
+            ],
+            'dontRemovePossiblyUnusedPropertyThatAKeptPropertyOverrides' => [
+                'input' => '<?php
+                    class Base {
+                        public int $x = 0;
+                    }
+
+                    final class Child extends Base {
+                        #[\Override]
+                        public int $x = 1;
+                    }
+
+                    echo get_class(new Child());',
+                'output' => '<?php
+                    class Base {
+                        public int $x = 0;
+                    }
+
+                    final class Child extends Base {
+                        #[\Override]
+                        public int $x = 1;
+                    }
+
+                    echo get_class(new Child());',
+                'php_version' => '8.5',
+                'issues_to_fix' => ['PossiblyUnusedProperty'],
+                'safe_types' => true,
+            ],
+            'dontRemovePossiblyUnusedPropertyThatAPropertyOfATraitOverrides' => [
+                'input' => '<?php
+                    class Base {
+                        public int $x = 0;
+                    }
+
+                    trait T {
+                        #[\Override]
+                        public int $x = 0;
+                    }
+
+                    final class Child extends Base {
+                        use T;
+                    }
+
+                    echo get_class(new Child());',
+                'output' => '<?php
+                    class Base {
+                        public int $x = 0;
+                    }
+
+                    trait T {
+                        #[\Override]
+                        public int $x = 0;
+                    }
+
+                    final class Child extends Base {
+                        use T;
+                    }
+
+                    echo get_class(new Child());',
+                'php_version' => '8.5',
+                'issues_to_fix' => ['PossiblyUnusedProperty'],
+                'safe_types' => true,
+            ],
+            'dontRemovePossiblyUnusedPropertyThatImplementsAPropertyOfAnInterface' => [
+                'input' => '<?php
+                    interface HasName {
+                        public string $name { get; }
+                    }
+
+                    final class User implements HasName {
+                        public string $name = "me";
+                    }
+
+                    echo get_class(new User());',
+                'output' => '<?php
+                    interface HasName {
+                        public string $name { get; }
+                    }
+
+                    final class User implements HasName {
+                        public string $name = "me";
+                    }
+
+                    echo get_class(new User());',
+                'php_version' => '8.4',
+                'issues_to_fix' => ['PossiblyUnusedProperty'],
+                'safe_types' => true,
+            ],
+            'removePossiblyUnusedMethodOfAClassLackingThePropertyOfItsInterface' => [
+                'input' => '<?php
+                    interface HasName {
+                        public string $name { get; }
+                    }
+
+                    final class User implements HasName {
+                        public function unused(): void {}
+                    }
+
+                    echo get_class(new User());',
+                'output' => '<?php
+                    interface HasName {
+                        public string $name { get; }
+                    }
+
+                    final class User implements HasName {
+
+                    }
+
+                    echo get_class(new User());',
+                'php_version' => '8.4',
+                'issues_to_fix' => ['PossiblyUnusedMethod'],
+                'safe_types' => true,
+            ],
+            'dontRemovePossiblyUnusedPropertyThatImplementsAPropertyOfAnInterfaceForAChild' => [
+                'input' => '<?php
+                    interface HasName {
+                        public string $name { get; }
+                    }
+
+                    class Base {
+                        public string $name = "base";
+                    }
+
+                    final class Child extends Base implements HasName {}
+
+                    class Greeter {
+                        public function __construct(HasName $named) { echo $named->name; }
+
+                        public static function create(): string { return static::class; }
+                    }
+
+                    echo get_class(new Child()), Greeter::create();',
+                'output' => '<?php
+                    interface HasName {
+                        public string $name { get; }
+                    }
+
+                    class Base {
+                        public string $name = "base";
+                    }
+
+                    final class Child extends Base implements HasName {}
+
+                    class Greeter {
+                        public function __construct(HasName $named) { echo $named->name; }
+
+                        public static function create(): string { return static::class; }
+                    }
+
+                    echo get_class(new Child()), Greeter::create();',
+                'php_version' => '8.4',
+                'issues_to_fix' => ['PossiblyUnusedProperty'],
+                'safe_types' => true,
+            ],
+            'dontRemovePossiblyUnusedPropertyThatImplementsAPropertyOfATrait' => [
+                'input' => '<?php
+                    trait HasName {
+                        abstract public string $name { get; }
+                    }
+
+                    final class User {
+                        use HasName;
+
+                        public string $name = "me";
+                    }
+
+                    echo get_class(new User());',
+                'output' => '<?php
+                    trait HasName {
+                        abstract public string $name { get; }
+                    }
+
+                    final class User {
+                        use HasName;
+
+                        public string $name = "me";
+                    }
+
+                    echo get_class(new User());',
+                'php_version' => '8.4',
+                'issues_to_fix' => ['PossiblyUnusedProperty'],
+                'safe_types' => true,
+            ],
+            'removePossiblyUnusedPropertyWithTheMethodWritingIt' => [
+                'input' => '<?php
+                    final class A {
+                        public int $x = 0;
+
+                        public function setX(): void { $this->x = 1; }
+                    }
+
+                    echo get_class(new A());',
+                'output' => '<?php
+                    final class A {
+
+                    }
+
+                    echo get_class(new A());',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['PossiblyUnusedMethod', 'PossiblyUnusedProperty'],
                 'safe_types' => true,
             ],
             'dontRemoveUnusedPropertyWithConstructorAssignment' => [

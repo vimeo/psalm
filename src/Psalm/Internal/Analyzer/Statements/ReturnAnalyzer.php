@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Analyzer\Statements;
 
-use Override;
 use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
@@ -30,6 +29,7 @@ use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\PropertyWrites;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\PhpVisitor\ReturnVisitor;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
@@ -1686,32 +1686,7 @@ final class ReturnAnalyzer
             return true;
         }
 
-        $visitor = new class extends PhpParser\NodeVisitorAbstract {
-            public bool $returns_a_value = false;
-
-            /**
-             * @psalm-external-mutation-free
-             */
-            #[Override]
-            public function enterNode(PhpParser\Node $node): ?int
-            {
-                if ($node instanceof PhpParser\Node\FunctionLike || $node instanceof PhpParser\Node\Stmt\ClassLike) {
-                    return self::DONT_TRAVERSE_CHILDREN;
-                }
-
-                if ($node instanceof PhpParser\Node\Stmt\Return_ && $node->expr !== null) {
-                    $this->returns_a_value = true;
-
-                    return self::STOP_TRAVERSAL;
-                }
-
-                return null;
-            }
-        };
-
-        (new PhpParser\NodeTraverser($visitor))->traverse($closure->getStmts() ?? []);
-
-        return $visitor->returns_a_value;
+        return ReturnVisitor::visit($closure->getStmts() ?? [])->returns_a_value;
     }
 
     /**
