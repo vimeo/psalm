@@ -5900,7 +5900,10 @@ final class StubTest extends DeferredAnalyzerTestCase
         $this->assertNotContains(self::getBundledLibraryStub('guzzlehttp', 'promises'), $config->internal_stubs);
     }
 
-    /** @return array<string, array{?string, bool}> */
+    /**
+     * @return array<string, array{?string, bool}>
+     * @psalm-pure
+     */
     public static function providerHttpClientContractsStubVersions(): array
     {
         return [
