@@ -300,6 +300,8 @@ final class IfConditionalAnalyzer
                 }
             }
 
+            $condition_context->mergeExceptions($if_conditional_context);
+
             // the operands analysed only here may be skipped, so what they write or forget may have changed after
             // the condition
             $post_if_context->mergeChangesOfPossiblySkippedBranch(

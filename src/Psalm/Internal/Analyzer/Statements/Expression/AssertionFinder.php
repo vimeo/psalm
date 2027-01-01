@@ -2789,16 +2789,6 @@ final class AssertionFinder
     }
 
     /**
-     * The array a count() or sizeof() call counts the items of, if $expr is one
-     */
-    public static function getCountedArray(PhpParser\Node\Expr $expr, FileSource $source): ?PhpParser\Node\Expr
-    {
-        $args = self::getBuiltinCall($expr, $source, self::COUNT_FUNCTIONS)[1] ?? null;
-
-        return $args !== null && self::isTopLevelCount($args, $source) ? $args[0]->value : null;
-    }
-
-    /**
      * Whether a count() call counts the items of an array, and not those of the arrays nested in it too
      * (`COUNT_RECURSIVE`): either says whether the array has items, only it says how many
      *
@@ -7002,6 +6992,7 @@ final class AssertionFinder
                 ) {
                     // the check is only decided when none of the classes it may name is possible
                     $impossible_types = [];
+                    $trait_analyzer = $source->getSource()->getSource();
 
                     foreach ($instanceof_assertions as $instanceof_assertion) {
                         $instanceof_type = $instanceof_assertion->getAtomicType();
@@ -7010,6 +7001,11 @@ final class AssertionFinder
                         if (!$instanceof_type instanceof TNamedObject
                             || $codebase->interfaceExists($instanceof_type->value)
                             || !$codebase->classOrInterfaceOrEnumExists($instanceof_type->value)
+                            // `!$this instanceof Invoice` in a trait used by `Order` and by `Invoice` is false for
+                            // `Invoice`
+                            || ($var_name === '$this'
+                                && $trait_analyzer instanceof TraitAnalyzer
+                                && $trait_analyzer->isUsedByAClassRelatedTo($codebase, $instanceof_type->value))
                             // instanceof only checks the class: compared with the type arguments, the bare
                             // class would not fit an `Iterator<K, V>` whose K is a template
                             || UnionTypeComparator::canExpressionTypesBeIdentical(
