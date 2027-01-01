@@ -401,6 +401,24 @@ final class ExperimentalTest extends TestCase
                     PHP,
                 'error_message' => 'Constant Limits::BATCH_SIZE is marked as experimental',
             ],
+            'fetchOfAnExperimentalConstantOfATraitOutsideTheClassUsingIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    trait Sizes {
+                        /** @experimental */
+                        public const SIZE = 10;
+                    }
+
+                    final class Client {
+                        use Sizes;
+                    }
+
+                    echo Client::SIZE;
+                    PHP,
+                'error_message' => 'Constant Client::SIZE is marked as experimental',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
             'fetchOfAnExperimentalEnumCase' => [
                 'code' => <<<'PHP'
                     <?php

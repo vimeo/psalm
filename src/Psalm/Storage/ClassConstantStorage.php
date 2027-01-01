@@ -138,6 +138,7 @@ final class ClassConstantStorage implements HasAttributesInterface
             $this->signature_type,
             $this->taint_source_types,
             $this->value_constants,
+            $this->experimental,
         );
     }
 
