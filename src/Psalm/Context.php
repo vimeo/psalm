@@ -605,6 +605,15 @@ final class Context
 
     public ?Context $if_body_context = null;
 
+    /**
+     * The first operand of the `&&` analysed next, if it was already analysed from the same state, and the context
+     * after it
+     *
+     * @var array{PhpParser\Node\Expr, Context}|null
+     * @internal
+     */
+    public ?array $analysed_first_operand = null;
+
     public bool $strict_types = false;
 
     /**

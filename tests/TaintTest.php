@@ -31,14 +31,17 @@ use Psalm\Internal\Codebase\HardcodedSecretSearch;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\Perf\Collector;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\AddCallTaintsInterface;
 use Psalm\Plugin\EventHandler\AddTaintsInterface;
 use Psalm\Plugin\EventHandler\AfterExpressionAnalysisInterface;
+use Psalm\Plugin\EventHandler\BeforeAddIssueInterface;
 use Psalm\Plugin\EventHandler\BeforeExpressionAnalysisInterface;
 use Psalm\Plugin\EventHandler\Event\AddRemoveCallTaintsEvent;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Plugin\EventHandler\Event\AfterExpressionAnalysisEvent;
+use Psalm\Plugin\EventHandler\Event\BeforeAddIssueEvent;
 use Psalm\Plugin\EventHandler\Event\BeforeExpressionAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\Event\MethodReturnTypeProviderEvent;
@@ -60,6 +63,7 @@ use function array_diff;
 use function array_fill;
 use function array_filter;
 use function array_flip;
+use function array_intersect;
 use function array_intersect_key;
 use function array_keys;
 use function array_map;
@@ -7906,6 +7910,121 @@ final class TaintTest extends TestCase
         }
 
         self::assertSame($expected_issues, $taint_issues);
+    }
+
+    /**
+     * The secrets are searched only for the issues that can be reported
+     *
+     * @param list<string> $suppressed_issues
+     * @param list<string> $expected_issues
+     * @param list<string> $expected_steps
+     */
+    #[DataProvider('providerDisabledSecretIssues')]
+    public function testSecretsAreNotSearchedForDisabledIssues(
+        array $suppressed_issues,
+        array $expected_issues,
+        array $expected_steps,
+        ?string $setting,
+        bool $track_unused_variables,
+    ): void {
+        if ($track_unused_variables) {
+            $this->trackUnusedVariables();
+        }
+
+        foreach ($suppressed_issues as $issue_type) {
+            $this->testConfig->setCustomErrorLevel($issue_type, Config::REPORT_SUPPRESS);
+        }
+
+        if ($setting === 'level of a directory') {
+            $level = ['type' => Config::REPORT_ERROR, 'directory' => [['name' => 'src']]];
+            foreach ($suppressed_issues as $issue_type) {
+                $this->testConfig->setAdvancedErrorLevel($issue_type, [$level], Config::REPORT_SUPPRESS);
+            }
+        } elseif ($setting === 'unsuppressible') {
+            $this->testConfig->addUnsuppressibleIssue('TaintedInput');
+        } elseif ($setting === 'plugin') {
+            $this->testConfig->eventDispatcher->registerClass((new class implements BeforeAddIssueInterface {
+                /**
+                 * @psalm-pure
+                 */
+                #[Override]
+                public static function beforeAddIssue(BeforeAddIssueEvent $event): ?bool
+                {
+                    return null;
+                }
+            })::class);
+        }
+
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            /** @psalm-taint-source system_secret */
+            function secret(): string { return ""; }
+            $given = (string) $_GET["given"];
+            if (hash_hmac("sha256", "a", secret()) === $given) {}
+            hash_hmac("sha256", "a", "key");
+            if (hash_equals(md5($given . "0123456789abcdef"), $given)) {}
+            echo secret();');
+        $this->project_analyzer->setPhpVersion('8.2', 'tests');
+        $this->project_analyzer->trackTaintedInputs();
+
+        Collector::start(null, []);
+        try {
+            $this->analyzeFile($file_path, new Context(), false);
+            $measurements = Collector::finish(0, 0);
+        } finally {
+            Collector::reset();
+        }
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if (str_starts_with($issue->type, 'Tainted')) {
+                $issues[] = $issue->type . ':' . $issue->line_from;
+            }
+        }
+        sort($issues);
+
+        self::assertSame($expected_issues, $issues);
+        self::assertNotNull($measurements);
+        self::assertSame($expected_steps, array_values(array_intersect(
+            array_column($measurements['steps'], 'name'),
+            ['taint.prepare.follow_secrets', 'taint.hardcoded_secrets', 'taint.prepare.mac_keys'],
+        )));
+    }
+
+    /**
+     * @return array<string, array{list<string>, list<string>, list<string>, string|null, bool}>
+     * @psalm-pure
+     */
+    public static function providerDisabledSecretIssues(): array
+    {
+        $both = ['TaintedHardcodedSecret', 'TaintedTimingComparison'];
+        $secrets = ['TaintedHardcodedSecret:6', 'TaintedHardcodedSecret:7'];
+        $all = [...$secrets, 'TaintedSystemSecret:8', 'TaintedTimingComparison:5'];
+        $steps = ['taint.prepare.follow_secrets', 'taint.hardcoded_secrets', 'taint.prepare.mac_keys'];
+
+        $cases = [
+            'none' => [[], $all, $steps],
+            'both' => [$both, ['TaintedSystemSecret:8'], []],
+            'hardcodedSecrets' => [
+                ['TaintedHardcodedSecret'],
+                ['TaintedSystemSecret:8', 'TaintedTimingComparison:5'],
+                ['taint.prepare.follow_secrets'],
+            ],
+            // a comparison of a MAC is also searched for its key
+            'timingComparisons' => [['TaintedTimingComparison'], [...$secrets, 'TaintedSystemSecret:8'], $steps],
+            'bothButInADirectory' => [$both, $all, $steps, 'level of a directory'],
+            'bothUnsuppressible' => [$both, $all, $steps, 'unsuppressible'],
+            'bothWithAPluginToldOfTheIssues' => [$both, ['TaintedSystemSecret:8'], $steps, 'plugin'],
+        ];
+
+        $provider = [];
+        foreach ($cases as $name => $case) {
+            $provider[$name] = [$case[0], $case[1], $case[2], $case[3] ?? null, false];
+            $provider[$name . ' TrackingUnusedVariables'] = [$case[0], $case[1], $case[2], $case[3] ?? null, true];
+        }
+
+        return $provider;
     }
 
     #[DataProvider('providerTrackUnusedVariables')]

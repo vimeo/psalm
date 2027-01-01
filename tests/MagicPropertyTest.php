@@ -736,6 +736,31 @@ final class MagicPropertyTest extends TestCase
         ];
     }
 
+    public function testWriteOnlyPropertyWithoutMagicSetterIsReadAsWritten(): void
+    {
+        Config::getInstance()->use_phpdoc_property_without_magic_or_parent = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Prop {}
+
+                /** @property-write string $start */
+                final class Event {
+                    public function __get(string $name): ?Prop {
+                        return $name === "" ? null : new Prop();
+                    }
+                }
+
+                $event = new Event();
+                $event->start = "a";
+                $start = $event->start;
+                /** @psalm-check-type-exact $start = \'a\' */',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testPhpDocPropertyAssignmentWithoutSetInheritedFromParent(): void
     {
         Config::getInstance()->use_phpdoc_property_without_magic_or_parent = true;
@@ -2421,6 +2446,342 @@ final class MagicPropertyTest extends TestCase
                         }
                     }',
             ],
+            'undeclaredPropertyWrittenThroughSetIsReadThroughGet' => [
+                'code' => '<?php
+                    final class Prop {
+                        public function __construct(public string $value) {}
+                    }
+
+                    final class Event {
+                        /** @var array<string, Prop> */
+                        private array $props = [];
+
+                        public function __get(string $name): ?Prop {
+                            return $this->props[$name] ?? null;
+                        }
+
+                        public function __set(string $name, ?string $value): void {
+                            $this->props[$name] = new Prop((string) $value);
+                        }
+                    }
+
+                    final class Bag {
+                        /** @var array<string, int|string> */
+                        private array $items = [];
+
+                        public function __get(string $name): int|string|null {
+                            return $this->items[$name] ?? null;
+                        }
+
+                        public function __set(string $name, int|string $value): void {
+                            $this->items[$name] = $value;
+                        }
+                    }
+
+                    final class Transfer {
+                        private ?Prop $connection = null;
+
+                        /** @return string|bool */
+                        public function __get(string $name) {
+                            return $name;
+                        }
+
+                        public function __set(string $name, Prop|false $value): void {
+                            $this->connection = $value ?: null;
+                        }
+                    }
+
+                    class Node {}
+
+                    class Element extends Node {
+                        public function __get(string $name): parent {
+                            echo $name;
+                            return new Node();
+                        }
+
+                        public function __set(string $name, string $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    final class Link extends Element {}
+
+                    $event = new Event();
+                    $written = $event->start = "2020-01-01";
+                    $read = $event->start;
+                    $event->end = rand(0, 1) ? "2020-01-02" : null;
+                    $end = $event->end;
+
+                    $transfer = new Transfer();
+                    $transfer->link = rand(0, 1) ? new Prop("a") : false;
+                    $link = $transfer->link;
+
+                    $link_element = new Link();
+                    $link_element->owner = "a";
+                    $owner = $link_element->owner;
+
+                    $bag = new Bag();
+                    $bag->item = "a";
+                    $item = $bag->item;',
+                'assertions' => [
+                    '$written===' => "'2020-01-01'",
+                    '$read===' => 'Prop|null',
+                    '$end===' => 'Prop|null',
+                    '$link' => 'Prop|false',
+                    '$owner===' => 'Node',
+                    '$item===' => "'a'",
+                ],
+                'ignored_issues' => ['UndefinedMagicPropertyAssignment', 'UndefinedMagicPropertyFetch'],
+                'php_version' => '8.0',
+            ],
+            'writeOnlyPropertyWrittenThroughSetIsReadThroughGet' => [
+                'code' => '<?php
+                    final class Prop {}
+
+                    /**
+                     * @property-write string $start
+                     * @property-write string|Prop $end
+                     */
+                    final class Event {
+                        public function __get(string $name): ?Prop {
+                            return $name === "" ? null : new Prop();
+                        }
+
+                        public function __set(string $name, string|Prop $value): void {
+                            echo $name, is_string($value) ? $value : "";
+                        }
+                    }
+
+                    $event = new Event();
+                    $event->start = "a";
+                    $start = $event->start;
+
+                    $event->end = new Prop();
+                    $end = $event->end;',
+                'assertions' => [
+                    '$start===' => 'Prop|null',
+                    '$end===' => 'Prop',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'writeOnlyPropertyOfAMixinIsReadThroughTheGetOfTheClass' => [
+                'code' => '<?php
+                    final class Prop {}
+
+                    /** @property-write string $start */
+                    final class Doc {
+                        public function __get(string $name): Prop {
+                            echo $name;
+                            return new Prop();
+                        }
+
+                        public function __set(string $name, string $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    /** @property-write string $start */
+                    final class DocWithoutGet {}
+
+                    /** @mixin Doc */
+                    final class Wrapper {
+                        public function __get(string $name): string {
+                            return $name;
+                        }
+
+                        public function __set(string $name, string $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    /** @mixin DocWithoutGet */
+                    final class PropWrapper {
+                        public function __get(string $name): ?Prop {
+                            return $name === "" ? null : new Prop();
+                        }
+
+                        public function __set(string $name, string $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    $wrapper = new Wrapper();
+                    $wrapper->start = "a";
+                    $start = $wrapper->start;
+
+                    $prop_wrapper = new PropWrapper();
+                    $prop_wrapper->start = "a";
+                    $prop = $prop_wrapper->start;',
+                'assertions' => [
+                    '$start===' => "'a'",
+                    '$prop===' => 'Prop|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'assignmentToAUnionGivesTheValueEachClassStores' => [
+                'code' => '<?php
+                    final class Prop {}
+
+                    final class Event {
+                        public function __get(string $name): ?Prop {
+                            return $name === "" ? null : new Prop();
+                        }
+
+                        public function __set(string $name, int $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    final class Declared {
+                        public float $start = 0.0;
+                    }
+
+                    final class Bag {
+                        public function __get(string $name): int {
+                            return strlen($name);
+                        }
+
+                        public function __set(string $name, int $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    $object = rand(0, 1) ? new Event() : new Declared();
+                    $written = $object->start = 1;
+
+                    $bag = rand(0, 1) ? new Bag() : new Declared();
+                    $put = $bag->start = 1;
+                    $taken = $bag->start;
+
+                    $event = new Event();
+                    $given = $event->start = 1;',
+                'assertions' => [
+                    '$written===' => '1|float(1)',
+                    '$put===' => '1|float(1)',
+                    '$taken===' => '1|float(1)',
+                    '$given===' => '1',
+                ],
+                'ignored_issues' => ['UndefinedMagicPropertyAssignment'],
+                'php_version' => '8.0',
+            ],
+            'undeclaredPropertyIsReadAsWrittenWhenTheReturnOfGetIsNotKnown' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Box {
+                        /** @return list<T> */
+                        public function __get(string $name): array {
+                            echo $name;
+                            return [];
+                        }
+
+                        public function __set(string $name, string $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    /** @extends Box<int> */
+                    final class IntBox extends Box {}
+
+                    /** @template T of array<int, string> */
+                    final class Row {
+                        /**
+                         * @param T $cells
+                         * @param key-of<T> $first
+                         */
+                        public function __construct(public array $cells, private int $first) {}
+
+                        /** @return key-of<T> */
+                        public function __get(string $name): int {
+                            echo $name;
+                            return $this->first;
+                        }
+
+                        public function __set(string $name, string $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    final class Choice {
+                        /** @return ($name is "count" ? int : bool) */
+                        public function __get(string $name) {
+                            return $name === "count" ? 1 : true;
+                        }
+
+                        public function __set(string $name, string $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    #[AllowDynamicProperties]
+                    final class Dynamic {
+                        public function __get(string $name): int {
+                            return strlen($name);
+                        }
+
+                        public function __set(string $name, string $value): void {
+                            $this->$name = $value;
+                        }
+                    }
+
+                    $box = new IntBox();
+                    $box->start = "a";
+                    $boxed = $box->start;
+
+                    $row = new Row([1 => "b"], 1);
+                    $row->start = "a";
+                    $key = $row->start;
+
+                    $choice = new Choice();
+                    $choice->count = "a";
+                    $chosen = $choice->count;
+
+                    $dynamic = new Dynamic();
+                    $dynamic->start = "a";
+                    $created = $dynamic->start;',
+                'assertions' => [
+                    '$boxed===' => "'a'",
+                    '$key===' => "'a'",
+                    '$chosen===' => "'a'",
+                    '$created===' => "'a'",
+                ],
+                'ignored_issues' => ['UndefinedMagicPropertyAssignment', 'UndefinedMagicPropertyFetch'],
+                'php_version' => '8.2',
+            ],
+            'undeclaredPropertyOfAUnionIsReadAsEachClassGivesIt' => [
+                'code' => '<?php
+                    final class Prop {}
+
+                    final class Event {
+                        public function __get(string $name): ?Prop {
+                            return $name === "" ? null : new Prop();
+                        }
+
+                        public function __set(string $name, string $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    final class Bag {
+                        public function __get(string $name): string {
+                            return $name;
+                        }
+
+                        public function __set(string $name, string $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    function write(Event|Bag $object): void {
+                        $object->start = "a";
+                        $read = $object->start;
+                        /** @psalm-check-type-exact $read = \'a\'|Prop|null */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedMagicPropertyAssignment', 'UndefinedMagicPropertyFetch', 'UnusedVariable'],
+                'php_version' => '8.0',
+            ],
             /**
              * With a magic getter and no annotations specifying properties or types, we can
              * get anything we want with any variable name. The magic getter is trusted to figure
@@ -3573,6 +3934,27 @@ final class MagicPropertyTest extends TestCase
                     }',
                 'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:33 - Argument 2 of S::__set expects int, but string provided',
                 'error_levels' => [],
+            ],
+            'declaredPropertyAmongPossibleNamesWithMagicSet' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+
+                        public function __get(string $name): int {
+                            return strlen($name);
+                        }
+
+                        public function __set(string $name, string $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    /** @param "count"|"label" $name */
+                    function write(Counter $counter, string $name): void {
+                        $counter->$name = "a";
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+                'error_levels' => ['UndefinedMagicPropertyAssignment'],
             ],
             'propertyAnnotationWithATemplateRejectsAnotherTypeThroughAGenericObject' => [
                 'code' => '<?php

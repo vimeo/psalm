@@ -180,6 +180,10 @@ final class PurityAnnotationSuggestionTest extends TestCase
                 }
                 final class Reads {
                     public function get(): int { return 1; }
+                }
+                abstract class ReturnsNothing {
+                    public function get(): int { return 1; }
+                    abstract public function run(): void;
                 }',
         );
 
@@ -198,6 +202,7 @@ final class PurityAnnotationSuggestionTest extends TestCase
                 'WritesItself could be marked @psalm-capabilities read-props|write-this-props|write-refs',
                 'WritesThroughACall could be marked @psalm-capabilities read-props|write-this-props|write-refs',
                 'Reads could be marked @psalm-pure',
+                'ReturnsNothing could be marked @psalm-immutable',
             ],
             $suggestions,
         );

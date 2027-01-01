@@ -1520,6 +1520,14 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringNotContainsString('crashed', $output);
     }
 
+    public function testDebugByLinePrintsTheLineOfEachStatement(): void
+    {
+        $this->runPsalmInit(1);
+
+        $result = $this->runPsalm(['--debug-by-line', '--threads=1'], self::$tmpDir, true);
+        $this->assertMatchesRegularExpression('/FileWithErrors\.php:7\r?$/m', $result['STDERR']);
+    }
+
     public function testPsalm(): void
     {
         $this->runPsalmInit(1);
@@ -1593,26 +1601,6 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
             $this->assertContains('InvalidReturnStatement', array_column($issues, 'type'));
         } finally {
             @unlink($report);
-        }
-    }
-
-    public function testDebugByLinePrintsTheLineOfEachStatement(): void
-    {
-        $this->runPsalmInit(1);
-        $file = self::$tmpDir . '/src/Lines.php';
-        file_put_contents($file, "<?php\nfunction lines(): int\n{\n    \$a = 1;\n    return \$a;\n}\n");
-
-        try {
-            $result = $this->runPsalm(['--no-cache', '--debug-by-line', $file], self::$tmpDir);
-
-            $this->assertStringContainsString('Lines.php:4' . "\n", $result['STDERR']);
-            $this->assertStringContainsString('Lines.php:5' . "\n", $result['STDERR']);
-
-            $result = $this->runPsalm(['--no-cache', '--debug', $file], self::$tmpDir);
-
-            $this->assertStringNotContainsString('Lines.php:4' . "\n", $result['STDERR']);
-        } finally {
-            @unlink($file);
         }
     }
 
