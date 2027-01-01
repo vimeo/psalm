@@ -607,8 +607,7 @@ final class ReturnTypeAnalyzer
                     IssueBuffer::maybeAdd(
                         new MissingClosureReturnType(
                             'Closure does not have a return type, expecting '
-                                . TypeVariableResolver::resolveForMessage($inferred_return_type, $codebase, null)
-                                    ->getId(),
+                                . self::getShownTypeId($inferred_return_type, $codebase),
                             new CodeLocation($function_like_analyzer, $function, null, true),
                         ),
                         $suppressed_issues,
@@ -639,8 +638,7 @@ final class ReturnTypeAnalyzer
                 new MissingReturnType(
                     'Method ' . $cased_method_id . ' does not have a return type' .
                       (!$inferred_return_type->hasMixed()
-                          ? ', expecting '
-                              . TypeVariableResolver::resolveForMessage($inferred_return_type, $codebase, null)->getId()
+                          ? ', expecting ' . self::getShownTypeId($inferred_return_type, $codebase)
                           : ''),
                     new CodeLocation($function_like_analyzer, $function->name, null, true),
                 ),
@@ -766,7 +764,7 @@ final class ReturnTypeAnalyzer
                     new MoreSpecificReturnType(
                         'The declared return type \'' . $declared_return_type->getId() . '|never\' for '
                         . $cased_method_id . ' is more specific than the inferred return type '
-                        . '\'' . $inferred_return_type->getId() . '\'',
+                        . '\'' . self::getShownTypeId($inferred_return_type, $codebase) . '\'',
                         $return_type_location,
                     ),
                     $suppressed_issues,
@@ -942,7 +940,7 @@ final class ReturnTypeAnalyzer
                 if (IssueBuffer::accepts(
                     new LessSpecificReturnType(
                         'The inferred return type \''
-                            . TypeVariableResolver::resolveForMessage($inferred_return_type, $codebase, null)->getId()
+                            . self::getShownTypeId($inferred_return_type, $codebase)
                             . '\' for ' . $cased_method_id
                             . ' is more specific than the declared return type \''
                             . $declared_return_type->getId() . '\'',
@@ -959,7 +957,8 @@ final class ReturnTypeAnalyzer
                 IssueBuffer::maybeAdd(
                     new ImplicitToStringCast(
                         'The declared return type for ' . $cased_method_id . ' expects \'' .
-                        $declared_return_type->getId() . '\', ' . '\'' . $inferred_return_type->getId() .
+                        $declared_return_type->getId() . '\', ' .
+                        '\'' . self::getShownTypeId($inferred_return_type, $codebase) .
                         '\' provided with a __toString method',
                         $return_type_location,
                     ),
@@ -1090,6 +1089,11 @@ final class ReturnTypeAnalyzer
         return null;
     }
 
+    private static function getShownTypeId(Union $type, Codebase $codebase): string
+    {
+        return TypeVariableResolver::resolveForMessage($type, $codebase, from_call: null)->getId();
+    }
+
     /**
      * @param array<string> $suppressed_issues
      */
@@ -1114,7 +1118,8 @@ final class ReturnTypeAnalyzer
         ) {
             if (IssueBuffer::accepts(
                 new InvalidToString(
-                    '__toString methods must return a string, ' . $inferred_return_type->getId() . ' returned',
+                    '__toString methods must return a string, '
+                        . self::getShownTypeId($inferred_return_type, $codebase) . ' returned',
                     $return_type_location,
                 ),
                 $suppressed_issues,
@@ -1128,12 +1133,14 @@ final class ReturnTypeAnalyzer
                 // under strict_types, the string return type of __toString does not cast an object to string
                 DeclareAnalyzer::declaresStrictTypes($codebase, $source->getFilePath())
                     ? new InvalidToString(
-                        '__toString methods must return a string, ' . $inferred_return_type->getId() . ' returned',
+                        '__toString methods must return a string, '
+                            . self::getShownTypeId($inferred_return_type, $codebase) . ' returned',
                         $return_type_location,
                     )
                     : new ImplicitToStringCast(
                         'The declared return type for ' . $cased_method_id . ' expects string, ' .
-                        '\'' . $inferred_return_type->getId() . '\' provided with a __toString method',
+                        '\'' . self::getShownTypeId($inferred_return_type, $codebase) .
+                        '\' provided with a __toString method',
                         $return_type_location,
                     ),
                 $suppressed_issues,

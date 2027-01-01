@@ -11,6 +11,7 @@ use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\MutableTypeVisitor;
 use Psalm\Type\TypeNode;
@@ -58,6 +59,7 @@ final class TypeVariableResolver extends MutableTypeVisitor
      *      elements a callback receives) must count every value that flowed in
      * @param ?bool $from_call resolve only the variables of the results of calls, or with false only the others
      * @param bool $only_in_arrays resolve what arrays hold, leaving what objects hold live
+     * @param bool $cycles_as_mixed replace a variable met again in its own bounds with `mixed`, rather than keep it
      * @psalm-mutation-free
      */
     public function __construct(
@@ -67,6 +69,7 @@ final class TypeVariableResolver extends MutableTypeVisitor
         private readonly bool $construction_site_only = true,
         private readonly ?bool $from_call = null,
         private readonly bool $only_in_arrays = false,
+        private readonly bool $cycles_as_mixed = false,
     ) {
     }
 
@@ -136,13 +139,15 @@ final class TypeVariableResolver extends MutableTypeVisitor
     }
 
     /**
-     * The type as a message shows it: `Box<int>` for a `Box<`_0>` a call returned, whose variable holds an int
+     * The type as a message shows it: `Box<int>` for a `Box<`_0>` a call returned, whose variable holds an int, and
+     * `Box<Box<mixed>>` for a box that holds itself, as in the docblocks Psalter writes
      *
      * @param ?bool $from_call resolve only the variables of the results of calls, or with null every variable
      */
     public static function resolveForMessage(Union $type, Codebase $codebase, ?bool $from_call = true): Union
     {
-        (new self($codebase, construction_site_only: false, from_call: $from_call))->traverse($type);
+        (new self($codebase, construction_site_only: false, from_call: $from_call, cycles_as_mixed: true))
+            ->traverse($type);
 
         return $type;
     }
@@ -261,6 +266,16 @@ final class TypeVariableResolver extends MutableTypeVisitor
     #[Override]
     public function traverse(TypeNode &$node): bool
     {
+        if ($this->cycles_as_mixed
+            && $node instanceof TTypeVariable
+            && isset($this->unrolling[self::getUnrollingKey($node)])
+        ) {
+            /** @var T $node */
+            $node = new TMixed();
+
+            return true;
+        }
+
         $result = parent::traverse($node);
 
         // a list whose element variable resolved to `never` is the empty
