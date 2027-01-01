@@ -1156,6 +1156,26 @@ final class ArrayAccessTest extends TestCase
             function write(string $s): string { $s[0] = "a"; return $s; }'));
     }
 
+    public function testEnsureStringOffsetsExistReadsAStringThatHoldsAnInt(): void
+    {
+        $this->assertSame(
+            [
+                3 => 'Possibly undefined string offset 1: $s of type string may be empty. Consider using isset beforehand.',
+            ],
+            $this->getStringOffsetIssues('<?php
+                function read(string $s): string {
+                    return $s["1"];
+                }
+                function checked(string $s): string {
+                    return isset($s["1"]) ? $s["1"] : "";
+                }
+                /** @param decimal-int-string $offset */
+                function unknownOffset(string $s, string $offset): string {
+                    return $s[$offset];
+                }'),
+        );
+    }
+
     public function testStringOffsetsAreNotCheckedByDefault(): void
     {
         $code = '<?php function f(string $s): string { return $s[0]; }';
@@ -5749,6 +5769,62 @@ final class ArrayAccessTest extends TestCase
                     '$used' => 'int<0, 9>',
                 ],
             ],
+            'offsetsOfAClassWithAMissingParentMayBeThoseOfAnArrayAccess' => [
+                'code' => '<?php
+                    final class Container extends Vendor\Container {}
+
+                    final class A {
+                        public function __construct(private Container $container) {}
+
+                        public function read(): mixed {
+                            return $this->container["logger"];
+                        }
+
+                        public function write(): void {
+                            $this->container["logger"] = 1;
+                            $this->container[] = 1;
+                        }
+
+                        public function forget(): bool {
+                            unset($this->container["logger"]);
+
+                            return isset($this->container["logger"]);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedClass', 'MissingDependency', 'UndefinedMethod'],
+                'php_version' => '8.1',
+            ],
+            'offsetsOfAnObjectWithAMissingInterfaceMayBeThoseOfAnArrayAccess' => [
+                'code' => '<?php
+                    interface Items extends Vendor\Items {}
+                    abstract class Collection implements Vendor\Items {}
+
+                    function read(Items $items): mixed {
+                        return $items["k"];
+                    }
+
+                    function write(Collection $collection): void {
+                        $collection["k"] = 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedClass', 'MissingDependency', 'UndefinedInterfaceMethod', 'UndefinedMethod'],
+                'php_version' => '8.1',
+            ],
+            'offsetOfAnAliasedClassWithAMissingGrandparent' => [
+                'code' => '<?php
+                    class Base extends Vendor\Container {}
+                    final class Container extends Base {}
+                    class_alias(Container::class, "ContainerAlias");
+
+                    /** @param ContainerAlias $container */
+                    function read($container): mixed {
+                        return $container["logger"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedClass', 'MissingDependency', 'UndefinedMethod'],
+                'php_version' => '8.1',
+            ],
             'missingOffsetPassedByReferenceIsNull' => [
                 'code' => '<?php
                     /**
@@ -6678,6 +6754,41 @@ final class ArrayAccessTest extends TestCase
                     echo $a[2];
                     echo $a[3];
                     echo $a[4];',
+            ],
+            'offsetOfAStringThatHoldsAnInt' => [
+                'code' => '<?php
+                    /** @param decimal-int-string $digits */
+                    function f(string $s, string $digits): string {
+                        $s[$digits] = "x";
+                        return $s[$digits];
+                    }
+
+                    $letters = "abcdefghijklmnop";
+                    $first = $letters["1"];
+                    $second = $letters["-2"];
+                    $third = "abc"[" 2"];',
+                'assertions' => [
+                    '$first===' => 'non-empty-string',
+                    '$second===' => 'non-empty-string',
+                    '$third===' => 'non-empty-string',
+                ],
+            ],
+            'templateOffsetOfAStringThatHoldsAnInt' => [
+                'code' => '<?php
+                    /**
+                     * @template T of decimal-int-string
+                     * @param T $digits
+                     */
+                    function f(string $s, string $digits): string {
+                        return $s[$digits];
+                    }',
+            ],
+            'offsetOfAStringOrAListThatHoldsAnInt' => [
+                'code' => '<?php
+                    /** @param list<string>|string $s */
+                    function f($s): string {
+                        return $s["1"];
+                    }',
             ],
             'shortLiteralStringReadAtARandomOffsetIsAString' => [
                 'code' => '<?php
@@ -9334,6 +9445,41 @@ final class ArrayAccessTest extends TestCase
                     }',
                 'error_message' => 'InvalidArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:30 - Cannot access array value on non-array variable $i of type I',
             ],
+            'arrayAccessOnAnObjectWhoseParentIsKnown' => [
+                'code' => '<?php
+                    class Container {}
+                    final class Child extends Container {}
+
+                    function f(Child $child): void {
+                        echo $child["k"];
+                    }',
+                'error_message' => 'InvalidArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:30 - Cannot access array value on non-array variable $child of type Child',
+            ],
+            'arrayAccessOnAnObjectWithAMissingTrait' => [
+                'code' => '<?php
+                    final class Container {
+                        /** @psalm-suppress UndefinedTrait */
+                        use Vendor\ContainerTrait;
+                    }
+
+                    function f(Container $container): void {
+                        echo $container["k"];
+                    }',
+                'error_message' => 'InvalidArrayAccess',
+                'error_levels' => ['UndefinedTrait'],
+            ],
+            'offsetOfAnObjectWithAMissingParentReportsTheParent' => [
+                'code' => '<?php
+                    /** @psalm-suppress UndefinedClass */
+                    final class Container extends Vendor\Container {}
+
+                    function f(): void {
+                        /** @psalm-suppress MissingDependency */
+                        $container = new Container();
+                        echo $container["k"];
+                    }',
+                'error_message' => 'MissingDependency - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:30',
+            ],
             'arrayAccessOnAnObjectWithMagicCall' => [
                 'code' => '<?php
                     final class Magic {
@@ -9853,6 +9999,53 @@ final class ArrayAccessTest extends TestCase
                 'code' => '<?php
                     $a = "hello";
                     echo $a[-6];',
+                'error_message' => 'InvalidArrayOffset',
+            ],
+            'numericStringMayNotBeAnOffsetOfAString' => [
+                'code' => '<?php
+                    /** @param numeric-string $n */
+                    function f(string $s, string $n): string {
+                        return $s[$n];
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset',
+            ],
+            'templateOfNumericStringMayNotBeAnOffsetOfAString' => [
+                'code' => '<?php
+                    /**
+                     * @template T of numeric-string
+                     * @param T $n
+                     */
+                    function f(string $s, string $n): string {
+                        return $s[$n];
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset',
+            ],
+            'oneOfTheStringsHoldsNoInt' => [
+                'code' => '<?php
+                    /** @param "1"|"x" $offset */
+                    function f(string $s, string $offset): string {
+                        return $s[$offset];
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset',
+            ],
+            'stringHoldingAnIntReadFromAnEmptyArrayOrAString' => [
+                'code' => '<?php
+                    /** @param array{}|string $s */
+                    function f($s): string {
+                        return $s["1"];
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'floatStringIsNotAnOffsetOfAString' => [
+                'code' => '<?php
+                    $a = "hello";
+                    echo $a["1.5"];',
+                'error_message' => 'InvalidArrayOffset',
+            ],
+            'stringHoldingAnIntOutOfTheRangeOfAString' => [
+                'code' => '<?php
+                    $a = "hello";
+                    echo $a["6"];',
                 'error_message' => 'InvalidArrayOffset',
             ],
             'writeBeforeTheStartOfALiteralString' => [

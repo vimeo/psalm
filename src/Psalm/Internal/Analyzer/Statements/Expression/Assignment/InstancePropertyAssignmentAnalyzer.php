@@ -3165,8 +3165,7 @@ final class InstancePropertyAssignmentAnalyzer
     }
 
     /**
-     * Whether `@property` or `@property-write` declares the property although there is no `__set`, and
-     * `usePhpDocPropertiesWithoutMagicCall` or `#[AllowDynamicProperties]` lets it stand in for one
+     * Whether `@property` or `@property-write` declares the property and the class needs no `__set()` for it
      *
      * @psalm-capabilities read-props
      */
@@ -3176,8 +3175,7 @@ final class InstancePropertyAssignmentAnalyzer
         string $prop_name,
     ): bool {
         return isset($class_storage->pseudo_property_set_types['$' . $prop_name])
-            && ($codebase->config->use_phpdoc_property_without_magic_or_parent
-                || $class_storage->hasAttributeIncludingParents('AllowDynamicProperties', $codebase));
+            && PropertyAccessAnalyzer::hasPseudoPropertiesWithoutMagicMethod($codebase, $class_storage);
     }
 
     /** @psalm-capabilities read-props */
