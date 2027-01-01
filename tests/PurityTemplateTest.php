@@ -1549,6 +1549,29 @@ final class PurityTemplateTest extends TestCase
                         );
                     }',
             ],
+            'pregReplaceCallbackReturningAnObjectWithAPureToString' => [
+                'code' => '<?php
+                    final class Quiet implements Stringable {
+                        /** @psalm-pure */
+                        public function __toString(): string {
+                            return "quiet";
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function quiet(array $_m): Quiet {
+                        return new Quiet();
+                    }
+
+                    /** @psalm-pure */
+                    function replace(string $text, Quiet $quiet): string {
+                        return (string) preg_replace_callback("/a+/", static fn(array $_m): Quiet => $quiet, $text)
+                            . (string) preg_replace_callback_array(["/b+/" => quiet(...)], $text);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'arrayObjectSortInheritsTheComparatorsPurity' => [
                 'code' => '<?php
                     /**
@@ -4291,6 +4314,57 @@ final class PurityTemplateTest extends TestCase
                         );
                     }',
                 'error_message' => 'function call on preg_replace_callback_array requires io',
+            ],
+            'pregReplaceCallbackReturningAnObjectWithAnImpureToString' => [
+                'code' => '<?php
+                    final class Loud implements Stringable {
+                        public function __toString(): string {
+                            echo "side effect";
+                            return "loud";
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function replace(string $text, Loud $loud): ?string {
+                        return preg_replace_callback("/a+/", static fn(array $_m): Loud => $loud, $text);
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'pregReplaceCallbackArrayReturningAnObjectWithAnImpureToString' => [
+                'code' => '<?php
+                    final class Loud implements Stringable {
+                        public function __toString(): string {
+                            echo "side effect";
+                            return "loud";
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function replace(string $text, Loud $loud): ?string {
+                        return preg_replace_callback_array(["/a+/" => static fn(array $_m): Loud => $loud], $text);
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'mbEregReplaceCallbackReturningAnObjectWithAnImpureToString' => [
+                'code' => '<?php
+                    final class Loud implements Stringable {
+                        public function __toString(): string {
+                            echo "side effect";
+                            return "loud";
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function replace(string $text, Loud $loud): ?string {
+                        return mb_ereg_replace_callback("a+", static fn(array $_m): Loud => $loud, $text);
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:',
+                'error_levels' => ['DeprecatedFunction'],
+                'php_version' => '8.0',
             ],
             'arrayObjectSortWithImpureComparator' => [
                 'code' => '<?php
