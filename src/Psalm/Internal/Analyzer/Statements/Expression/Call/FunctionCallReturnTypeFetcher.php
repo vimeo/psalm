@@ -3316,6 +3316,11 @@ final class FunctionCallReturnTypeFetcher
         // where the values are embedded in the formatted string
         $arg_position_removed_taints = [];
         $arg_contexts = $formats !== [] ? StringContext::getForFormatArguments($formats, $values_in_array) : [];
+        // `%'/10s` may put slashes before a value
+        $has_custom_padding = array_any(
+            $formats,
+            static fn(string $format): bool => preg_match('~%[^%a-zA-Z]*\'~', $format) === 1,
+        );
 
         foreach ($args as $i => $arg) {
             if ($arg === $format_arg || ($format_arg === null && $i === 0) || $arg->unpack) {
@@ -3329,7 +3334,9 @@ final class FunctionCallReturnTypeFetcher
             $removed_by_context = TaintKind::ALL;
             $position_removed_by_context = TaintKind::ALL;
             // see ConcatAnalyzer::isEncodedQuery()
-            $is_url_encoded = !$values_in_array && ConcatAnalyzer::isUrlEncoded($statements_analyzer, $arg->value);
+            $is_url_encoded = !$values_in_array
+                && !$has_custom_padding
+                && ConcatAnalyzer::isUrlEncoded($statements_analyzer, $arg->value);
 
             foreach ($contexts as $arg_context) {
                 $removed_by_context &= $arg_context->getRemovedTaints();

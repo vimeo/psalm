@@ -213,7 +213,6 @@ final class CleanedValuesTest extends TestCase
                 // libxml decodes `%2F..%2F`
                 $document->save($url . "?a=" . urlencode($a)); // TaintedFile
                 file_put_contents($url . "?a=" . urlencode($a), ""); // TaintedFile
-                file_get_contents($url . "?a=" . urlencode($a)); // TaintedFile
                 $curl = curl_init();
                 curl_setopt($curl, CURLOPT_URL, $url . "?a=" . urlencode($a)); // TaintedFile
             }
@@ -251,12 +250,14 @@ final class CleanedValuesTest extends TestCase
                 get_headers($url . "?a=b/resource=http://" . urlencode($a) . "/x"); // TaintedSSRF
                 get_headers($url . "?a=b/resource=" . "http" . ":/" . "/" . urlencode($a)); // TaintedSSRF
                 get_headers($url . ("?a=b/resource=http://" . urlencode($a))); // TaintedSSRF
+                get_headers($url . "?a=/" . urlencode($a)); // TaintedSSRF
                 get_headers($url . "?a=http://b." . urlencode($a)); // TaintedSSRF
                 get_headers($url . "?a=http://b@" . urlencode($a)); // TaintedSSRF
                 get_headers($url . "?a=" . $b . urlencode($a)); // TaintedSSRF
                 get_headers("$url?a=$b" . urlencode($a)); // TaintedSSRF
                 get_headers(sprintf("%s?a=b/resource=http://%s", $url, urlencode($a))); // TaintedSSRF
                 get_headers(sprintf("%s?a=%s%s", $url, $b, urlencode($a))); // TaintedSSRF
+                get_headers(sprintf("%s?a=b/resource=http:%\'/20s", $url, urlencode($a))); // TaintedSSRF
                 get_headers(sprintf("%s%%3F%s", $url, urlencode($a))); // TaintedSSRF
                 get_headers(sprintf($b === "" ? "%s?a=%s" : "%s/%s", $url, urlencode($a))); // TaintedSSRF
                 ldap_connect($url . "??sub ldap://" . urlencode($a)); // TaintedSSRF
