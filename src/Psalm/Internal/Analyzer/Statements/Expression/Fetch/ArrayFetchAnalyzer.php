@@ -1198,8 +1198,8 @@ final class ArrayFetchAnalyzer
             }
         }
 
-        // the offset of a null is that of the array a write makes of it
-        if ($array_type->isArray() || ($array_type->isNullable() && self::isArrayOrNull($array_type))) {
+        // a null takes the offsets of an array: a read gives null for any of them, and a write makes an array of it
+        if (self::isArrayOrNull($array_type)) {
             $has_valid_absolute_offset = self::canBeAnArrayKey($offset_type->getAtomicTypes(), $codebase);
 
             if (!$has_valid_absolute_offset) {
@@ -1701,9 +1701,9 @@ final class ArrayFetchAnalyzer
                     }
                 }
             } elseif (!$context->inside_isset
-                && $array_type->isArray()
+                && self::isArrayOrNull($array_type)
                 && !$offset_type->ignore_falsable_issues
-                && isset($offset_type->getAtomicTypes()['false'])
+                && isset(self::replaceTemplatesWithBounds($offset_type)->getAtomicTypes()['false'])
                 && !$offset_reported
             ) {
                 // PHP turns a false offset of an array into 0, and `false` alone is already an invalid offset
@@ -4114,18 +4114,16 @@ final class ArrayFetchAnalyzer
     /**
      * Whether some part of the offset type, or of the bound of a template in it, can't be an array key
      */
-    public static function hasOffsetTypeThatIsNotAKey(Union $offset_type, Codebase $codebase): bool
+    private static function hasOffsetTypeThatIsNotAKey(Union $offset_type, Codebase $codebase): bool
     {
-        foreach ($offset_type->getAtomicTypes() as $atomic_offset_type) {
+        foreach (self::replaceTemplatesWithBounds($offset_type)->getAtomicTypes() as $atomic_offset_type) {
             // a bool is cast to an int, as when the offset is read, and null is reported on its own
             if ($atomic_offset_type instanceof TBool || $atomic_offset_type instanceof TNull) {
                 continue;
             }
 
-            if ($atomic_offset_type instanceof TTemplateParam
-                ? self::hasOffsetTypeThatIsNotAKey($atomic_offset_type->as, $codebase)
-                : self::isScalarOffsetType($atomic_offset_type, $codebase)
-                    || !self::canBeAnArrayKey([$atomic_offset_type], $codebase)
+            if (self::isScalarOffsetType($atomic_offset_type, $codebase)
+                || !self::canBeAnArrayKey([$atomic_offset_type], $codebase)
             ) {
                 return true;
             }
