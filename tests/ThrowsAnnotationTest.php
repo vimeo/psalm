@@ -1144,6 +1144,62 @@ final class ThrowsAnnotationTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testCatchingAnAlternativeDoesNotClearAnotherThrowOfTheRecordedClass(): void
+    {
+        $this->expectExceptionMessage('Marker is thrown but not caught');
+        $this->expectException(CodeException::class);
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                interface Marker extends Throwable {}
+                /**
+                 * @param Marker&RuntimeException $m
+                 * @param Marker $n
+                 */
+                function f(object $m, object $n, bool $c): void {
+                    try {
+                        if ($c) {
+                            throw $m;
+                        } else {
+                            throw $n;
+                        }
+                    } catch (RuntimeException) {
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testDeclaringAnAlternativeDoesNotCoverAnotherThrowOfTheRecordedClass(): void
+    {
+        $this->expectExceptionMessage('Marker is thrown but not caught');
+        $this->expectException(CodeException::class);
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                interface Marker extends Throwable {}
+                /**
+                 * @param Marker&RuntimeException $m
+                 * @param Marker $n
+                 * @throws RuntimeException
+                 */
+                function f(object $m, object $n, bool $c): void {
+                    if ($c) {
+                        throw $m;
+                    } else {
+                        throw $n;
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testDeclaringTheThrowableOfAnIntersectionCoversTheGroup(): void
     {
         Config::getInstance()->check_for_throws_docblock = true;

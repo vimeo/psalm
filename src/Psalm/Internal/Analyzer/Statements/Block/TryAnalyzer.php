@@ -909,26 +909,35 @@ final class TryAnalyzer
             return;
         }
 
-        foreach ($catch_context->possibly_thrown_exceptions as $exception_fqcln => $_) {
-            // a directly thrown intersection is taken by a catch of any of its throwable members,
-            // not only of the member it was recorded as
-            $members = [$exception_fqcln];
-            foreach ($catch_context->possibly_thrown_exception_alternatives[$exception_fqcln] ?? [] as $alternatives) {
-                $members = [...$members, ...$alternatives];
-            }
+        foreach ($catch_context->possibly_thrown_exceptions as $exception_fqcln => $codelocations) {
+            foreach ($codelocations as $hash => $_) {
+                // a directly thrown intersection is taken by a catch of any of its throwable members,
+                // not only of the member it was recorded as; the alternatives belong to that throw
+                // alone, so they must not clear another throw recorded as the same class
+                $members = [
+                    $exception_fqcln,
+                    ...($catch_context->possibly_thrown_exception_alternatives[$exception_fqcln][$hash] ?? []),
+                ];
 
-            foreach ($fq_catch_classes as $fq_catch_class) {
-                foreach ($members as $member) {
-                    if (strtolower($member) === strtolower($fq_catch_class)
-                        || ($codebase->classOrInterfaceExists($member, null, $catch_context)
-                            && TypeExpander::isOrExtends($codebase, $member, $fq_catch_class))
-                    ) {
-                        foreach ($contexts as $context) {
-                            unset($context->possibly_thrown_exceptions[$exception_fqcln]);
-                            unset($context->possibly_thrown_exception_alternatives[$exception_fqcln]);
+                foreach ($fq_catch_classes as $fq_catch_class) {
+                    foreach ($members as $member) {
+                        if (strtolower($member) === strtolower($fq_catch_class)
+                            || ($codebase->classOrInterfaceExists($member, null, $catch_context)
+                                && TypeExpander::isOrExtends($codebase, $member, $fq_catch_class))
+                        ) {
+                            foreach ($contexts as $context) {
+                                unset($context->possibly_thrown_exceptions[$exception_fqcln][$hash]);
+                                if (($context->possibly_thrown_exceptions[$exception_fqcln] ?? []) === []) {
+                                    unset($context->possibly_thrown_exceptions[$exception_fqcln]);
+                                }
+                                unset($context->possibly_thrown_exception_alternatives[$exception_fqcln][$hash]);
+                                if (($context->possibly_thrown_exception_alternatives[$exception_fqcln] ?? []) === []) {
+                                    unset($context->possibly_thrown_exception_alternatives[$exception_fqcln]);
+                                }
+                            }
+
+                            break 2;
                         }
-
-                        break 2;
                     }
                 }
             }
