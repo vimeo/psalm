@@ -62,6 +62,13 @@ final class ClassLikeStorageProvider
     private static array $new_storage = [];
 
     /**
+     * The class-likes having each method, declared or inherited, or null until getAllWithMethod() needs them
+     *
+     * @var array<lowercase-string, list<ClassLikeStorage>>|null
+     */
+    private static ?array $storages_by_method = null;
+
+    /**
      * @psalm-mutation-free
      */
     public function __construct(public ?ClassLikeStorageCacheProvider $cache = null)
@@ -139,6 +146,28 @@ final class ClassLikeStorageProvider
         ReadRecorder::allClassLikes();
 
         return self::$storage;
+    }
+
+    /**
+     * The class-likes having the method, declared or inherited, once the codebase is populated
+     *
+     * @param lowercase-string $method_name_lc
+     * @return list<ClassLikeStorage>
+     * @psalm-capabilities read-props|read-globals|write-globals
+     */
+    public static function getAllWithMethod(string $method_name_lc): array
+    {
+        if (self::$storages_by_method === null) {
+            self::$storages_by_method = [];
+
+            foreach (self::$storage as $storage) {
+                foreach ($storage->declaring_method_ids as $name_lc => $_) {
+                    self::$storages_by_method[$name_lc][] = $storage;
+                }
+            }
+        }
+
+        return self::$storages_by_method[$method_name_lc] ?? [];
     }
 
     /**
@@ -337,6 +366,7 @@ final class ClassLikeStorageProvider
         $this->cache?->evict($fq_classlike_name_lc, $file_path);
 
         unset(self::$storage[$fq_classlike_name_lc], self::$new_storage[$fq_classlike_name_lc]);
+        self::$storages_by_method = null;
     }
 
     /**
@@ -346,6 +376,7 @@ final class ClassLikeStorageProvider
     {
         self::$storage = [];
         self::$new_storage = [];
+        self::$storages_by_method = null;
     }
 
     /**
@@ -354,5 +385,6 @@ final class ClassLikeStorageProvider
     public static function populated(): void
     {
         self::$new_storage = [];
+        self::$storages_by_method = null;
     }
 }

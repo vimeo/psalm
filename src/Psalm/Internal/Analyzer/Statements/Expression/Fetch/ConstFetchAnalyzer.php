@@ -929,7 +929,7 @@ final class ConstFetchAnalyzer
             || $type instanceof TGlobalConstant
             || ($type instanceof TNamedObject
                 && (self::getDocblockConstant($codebase, $type) !== null
-                    || TypeExpander::getScalarOfDocblockName($codebase, $type) !== null));
+                    || TypeExpander::getTypesOfDocblockName($codebase, $type) !== null));
     }
 
     /**

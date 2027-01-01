@@ -43,8 +43,8 @@ class TNamedObject extends Atomic
     public ?string $imported_constant = null;
 
     /**
-     * The scalar (`bool`, `int` or `float`) a name like `Boolean` written in a docblock is if no class has it, unless
-     * the file imports the name
+     * The type (`bool`, `int`, `float`, `int|float` or `callable`) a name like `Boolean`, `number` or `callback`
+     * written in a docblock is if no class has it, unless the file imports the name
      */
     public ?string $scalar = null;
 

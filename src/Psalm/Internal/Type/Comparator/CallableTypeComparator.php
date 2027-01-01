@@ -209,9 +209,17 @@ final class CallableTypeComparator
                     return false;
                 }
 
+                // a variadic parameter takes all the arguments left
+                $passed_params = $input_param->is_variadic
+                    ? [$container_param, ...array_slice($container_params, $i + 1)]
+                    : [$container_param];
+
                 // a callee that takes the argument by reference can't be called with a value: it is a subtype all the
                 // same, and reported where the type is checked
-                if ($input_param->by_ref && !$container_param->by_ref && $atomic_comparison_result) {
+                if ($input_param->by_ref
+                    && $atomic_comparison_result
+                    && array_any($passed_params, static fn(FunctionLikeParameter $param): bool => !$param->by_ref)
+                ) {
                     $atomic_comparison_result->callable_by_reference_mismatch = true;
                 }
 
@@ -223,11 +231,6 @@ final class CallableTypeComparator
                 ) {
                     return false;
                 }
-
-                // a variadic parameter takes all the arguments left
-                $passed_params = $input_param->is_variadic
-                    ? [$container_param, ...array_slice($container_params, $i + 1)]
-                    : [$container_param];
 
                 foreach ($passed_params as $passed_param) {
                     if (!self::isParamContainedBy($codebase, $passed_param, $input_param, $atomic_comparison_result)) {
@@ -1178,8 +1181,7 @@ final class CallableTypeComparator
             return new TClosure();
         } elseif ($input_type_part instanceof TNamedObject
             && ($invokable = self::getInvokeMember($codebase, $input_type_part)) !== null
-            && ($codebase->classExists($invokable->value, null, $context)
-                || $codebase->classlikes->enumExists($invokable->value))
+            && $codebase->classOrInterfaceOrEnumExists($invokable->value, null, $context)
         ) {
             return self::getCallableFromMethodId(
                 $codebase,
@@ -1351,7 +1353,7 @@ final class CallableTypeComparator
 
         foreach ($object->getIntersectionTypes() as $member) {
             if ($member instanceof TNamedObject
-                && ($codebase->classExists($member->value) || $codebase->classlikes->enumExists($member->value))
+                && $codebase->classOrInterfaceOrEnumExists($member->value)
                 && $codebase->methodExists(new MethodIdentifier($member->value, '__invoke'))
             ) {
                 return $member;

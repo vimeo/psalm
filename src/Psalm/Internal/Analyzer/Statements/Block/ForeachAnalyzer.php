@@ -21,6 +21,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnal
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\StaticPropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
@@ -34,6 +35,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FunctionDocblockManipulator;
 use Psalm\Internal\FileManipulation\PropertyWrites;
@@ -362,9 +364,9 @@ final class ForeachAnalyzer
             $context,
             $foreach_context,
             $doc_comment,
+            $var_comments,
+            $iterator_type,
         );
-
-        self::applyVarCommentsOfAssignedVars($statements_analyzer, $var_comments, $foreach_context);
 
         self::trackKeyAndValueNodes(
             $stmt,
@@ -434,6 +436,9 @@ final class ForeachAnalyzer
         return null;
     }
 
+    /**
+     * @param list<VarDocblockComment> $var_comments
+     */
     private static function assignIterationVariables(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Stmt\Foreach_ $stmt,
@@ -443,6 +448,8 @@ final class ForeachAnalyzer
         Context $context,
         Context $foreach_context,
         ?PhpParser\Comment\Doc $doc_comment,
+        array $var_comments,
+        ?Union $iterator_type,
     ): void {
         self::releaseValueVariable($statements_analyzer, $stmt, $value_type, $context, $foreach_context);
 
@@ -480,6 +487,10 @@ final class ForeachAnalyzer
                 AssignmentAnalyzer::getTargetVarIds($statements_analyzer, $stmt->keyVar),
             );
         }
+
+        self::applyVarCommentsOfAssignedVars($statements_analyzer, $var_comments, $foreach_context);
+
+        self::rememberItemAtKey($statements_analyzer, $stmt, $var_id, $iterator_type, $value_type, $foreach_context);
     }
 
     /**
@@ -724,6 +735,260 @@ final class ForeachAnalyzer
             true, // inside loop ?
             $statements_analyzer->getTemplateTypeMap() ?? [],
         );
+    }
+
+    /**
+     * Each iteration starts with an item in the array at its key, unless an earlier one may have removed it: reading it
+     * is not reported, although the array may not have each of its keys
+     */
+    private static function rememberItemAtKey(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Stmt\Foreach_ $stmt,
+        ?string $array_var_id,
+        ?Union $iterator_type,
+        Union $value_type,
+        Context $foreach_context,
+    ): void {
+        $key_var_id = self::getPlainVarId($stmt->keyVar);
+
+        if ($key_var_id === null
+            || $array_var_id === null
+            || $iterator_type === null
+            || $stmt->byRef
+            || !self::mayMissAKey($statements_analyzer->codebase, $iterator_type)
+        ) {
+            return;
+        }
+
+        $item_var_id = $array_var_id . '[' . $key_var_id . ']';
+        $target_var_ids = AssignmentAnalyzer::getTargetVarIds($statements_analyzer, $stmt->valueVar)
+            + [$key_var_id => true];
+
+        // `foreach ($a as $k => $a)`: the id names another array afterwards
+        if (FormulaGenerator::isChangedByAnyAssigned($array_var_id, $target_var_ids)
+            || array_any(
+                $target_var_ids,
+                static fn(bool $_, string $var_id): bool
+                    => self::isSharedByReference($statements_analyzer, $foreach_context, $var_id),
+            )
+            || self::mayLoseAnItem($statements_analyzer, $stmt, $array_var_id, $key_var_id, $foreach_context)
+        ) {
+            return;
+        }
+
+        $foreach_context->vars_in_scope[$item_var_id] = $value_type->setProperties([
+            'by_ref' => false,
+            'parent_nodes' => [],
+            'offset_asserted_set' => true,
+            // so that checking it is not reported as redundant
+            'possibly_missing_offset' => true,
+        ]);
+    }
+
+    /**
+     * The arguments of the calls that the called function may take by reference, as far as is known before the calls
+     * are analysed
+     *
+     * @param array<PhpParser\Node\Stmt> $stmts
+     * @return list<PhpParser\Node\Expr>
+     */
+    private static function getArgumentsPossiblyWritten(StatementsAnalyzer $statements_analyzer, array $stmts): array
+    {
+        $functions = $statements_analyzer->codebase->functions;
+        $written = [];
+
+        foreach ((new NodeFinder())->findInstanceOf($stmts, PhpParser\Node\Expr\CallLike::class) as $call) {
+            if ($call->isPartialFunctionApplication()) {
+                continue;
+            }
+
+            $params = null;
+
+            if ($call instanceof PhpParser\Node\Expr\FuncCall && $call->name instanceof PhpParser\Node\Name) {
+                $function_id = strtolower($functions->getCalledFunctionName($call->name, $statements_analyzer));
+                $params = $functions->findStorage($statements_analyzer, $function_id)->params
+                    ?? InternalCallMapHandler::getCallablesFromCallMap($function_id)[0]->params
+                    ?? null;
+            }
+
+            foreach ($call->getArgs() as $offset => $arg) {
+                if ($params === null || ArgumentsAnalyzer::passesByReference($params, [$offset => $arg])) {
+                    $written[] = $arg->value;
+                }
+            }
+        }
+
+        return $written;
+    }
+
+    /**
+     * Whether an iteration may change the array otherwise than by writing or removing its own item, which leaves those
+     * of the next iterations as they are
+     */
+    private static function mayLoseAnItem(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Stmt\Foreach_ $stmt,
+        string $array_var_id,
+        string $key_var_id,
+        Context $context,
+    ): bool {
+        $finder = new NodeFinder();
+        $names = self::getNamesInPath($stmt->expr);
+
+        if ($names === null
+            || self::isSharedByReference($statements_analyzer, $context, $array_var_id)
+            || self::isSharedByReference($statements_analyzer, $context, $names[0])
+            || $finder->findFirst($stmt->stmts, ExpressionIdentifier::mayWriteAnyVariable(...)) !== null
+        ) {
+            return true;
+        }
+
+        if ($context->is_global) {
+            $names[] = '$GLOBALS';
+        }
+
+        // other code can write a property or a global variable
+        if (($context->is_global || count($names) > 1 || !str_starts_with($names[0], '$'))
+            && $finder->findFirst(
+                $stmt->stmts,
+                static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\CallLike
+                    || $node instanceof PhpParser\Node\Expr\Yield_
+                    || $node instanceof PhpParser\Node\Expr\YieldFrom,
+            ) !== null
+        ) {
+            return true;
+        }
+
+        $written_exprs = [
+            ...FormulaGenerator::getWrittenExprs($stmt->stmts, false),
+            ...self::getArgumentsPossiblyWritten($statements_analyzer, $stmt->stmts),
+        ];
+        $writes_key = isset(
+            FormulaGenerator::getRootVarIds($written_exprs, $statements_analyzer->getFQCLN())[$key_var_id],
+        );
+
+        foreach ($written_exprs as $target) {
+            while ($target instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+                if (!$writes_key && ExpressionIdentifier::getExtendedVarId(
+                    $target,
+                    $statements_analyzer->getFQCLN(),
+                    $statements_analyzer,
+                ) === $array_var_id . '[' . $key_var_id . ']') {
+                    continue 2;
+                }
+
+                $target = $target->var;
+            }
+
+            $written_name = is_string($target) ? $target : self::getWrittenName($target);
+
+            if ($written_name === null || in_array($written_name, $names, true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The names of the variable and of the properties an array is reached through, null when it is also reached through
+     * something else: a call, an offset that is not a literal (`$a[$i]`)...
+     *
+     * @return non-empty-list<string>|null
+     * @psalm-capabilities read-props
+     */
+    private static function getNamesInPath(PhpParser\Node\Expr $expr): ?array
+    {
+        $names = [];
+
+        while (true) {
+            if ($expr instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+                if (!$expr->dim instanceof PhpParser\Node\Scalar) {
+                    return null;
+                }
+
+                $expr = $expr->var;
+
+                continue;
+            }
+
+            $name = self::getWrittenName($expr);
+
+            if ($name === null || $name === '') {
+                return null;
+            }
+
+            $names = [$name, ...$names];
+
+            if (!$expr instanceof PhpParser\Node\Expr\PropertyFetch
+                && !$expr instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+            ) {
+                return $names;
+            }
+
+            $expr = $expr->var;
+        }
+    }
+
+    /**
+     * The name of the variable or property, whatever object or class the property is one of. Null when it is not known,
+     * and an empty string for anything else.
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getWrittenName(PhpParser\Node\Expr $expr): ?string
+    {
+        return match (true) {
+            $expr instanceof PhpParser\Node\Expr\Variable => is_string($expr->name) ? '$' . $expr->name : null,
+            $expr instanceof PhpParser\Node\Expr\PropertyFetch,
+            $expr instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+                => $expr->name instanceof PhpParser\Node\Identifier ? '->' . $expr->name->name : null,
+            $expr instanceof PhpParser\Node\Expr\StaticPropertyFetch
+                => $expr->name instanceof PhpParser\Node\VarLikeIdentifier ? '::' . $expr->name->name : null,
+            default => '',
+        };
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function isSharedByReference(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        string $var_id,
+    ): bool {
+        return $statements_analyzer->isCapturedByReference($var_id)
+            || isset($context->references_in_scope[$var_id])
+            || isset($context->references_to_external_scope[$var_id])
+            || ($context->referenced_counts[$var_id] ?? 0) > 0;
+    }
+
+    /**
+     * Whether reading an item at a key the array can have may be reported, as the array may not have that key
+     *
+     * @psalm-mutation-free
+     */
+    private static function mayMissAKey(Codebase $codebase, Union $array_type): bool
+    {
+        $may_miss_a_key = false;
+
+        foreach ($array_type->getAtomicTypes() as $type) {
+            if ($type instanceof TKeyedArray) {
+                $may_miss_a_key = $may_miss_a_key
+                    || array_any($type->properties, static fn(Union $item): bool => $item->possibly_undefined);
+                $unlisted_key_type = $type->fallback_params[0] ?? null;
+            } elseif ($type instanceof TArray) {
+                $unlisted_key_type = $type->type_params[0];
+            } else {
+                return false;
+            }
+
+            $may_miss_a_key = $may_miss_a_key
+                || ($codebase->config->ensure_array_string_offsets_exist && $unlisted_key_type?->hasLiteralString())
+                || ($codebase->config->ensure_array_int_offsets_exist && $unlisted_key_type?->hasLiteralInt());
+        }
+
+        return $may_miss_a_key;
     }
 
     /**
@@ -978,10 +1243,7 @@ final class ForeachAnalyzer
 
         // what the body writes or a reference shares
         $may_change = static fn(string $var_id): bool => isset($written_var_ids[$var_id])
-            || $statements_analyzer->isCapturedByReference($var_id)
-            || isset($context->references_in_scope[$var_id])
-            || isset($context->references_to_external_scope[$var_id])
-            || ($context->referenced_counts[$var_id] ?? 0) > 0;
+            || self::isSharedByReference($statements_analyzer, $context, $var_id);
 
         $codebase = $statements_analyzer->codebase;
 
