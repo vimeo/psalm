@@ -1506,6 +1506,11 @@ final class ReturnTypeAnalyzer
         ?FunctionLikeStorage $function_like_storage = null,
         ?Union $signature_return_type = null,
     ): bool {
+        if ($function->getAttribute(ClassAnalyzer::PROPERTY_HOOK_ATTRIBUTE) !== null) {
+            // a property hook cannot declare a return type
+            return false;
+        }
+
         $codebase = $project_analyzer->getCodebase();
         $inferred_return_type = TemplateInferredTypeReplacer::getWritableType($inferred_return_type, $codebase);
 
