@@ -6401,6 +6401,101 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'privatePropertyWithTheNameOfAPrivateOneOfTheParentIsKeptAfterCallingItsInheritedMethod' => [
+                'code' => '<?php
+                    abstract class Form {
+                        private ?string $title = null;
+
+                        protected function reset(): void {
+                            $this->title = null;
+                        }
+
+                        public function formTitle(): ?string {
+                            return $this->title;
+                        }
+                    }
+
+                    final class LoginForm extends Form {
+                        private ?string $title = null;
+
+                        public function render(): string {
+                            $this->title = "Log in";
+                            $this->reset();
+
+                            return $this->title;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'privatePropertyWithTheNameOfAPrivateOneOfTheParentIsKeptAfterCallingAnOverrideCallingTheParent' => [
+                'code' => '<?php
+                    abstract class Form {
+                        private ?string $title = null;
+
+                        protected function reset(): void {
+                            $this->title = null;
+                        }
+
+                        public function formTitle(): ?string {
+                            return $this->title;
+                        }
+                    }
+
+                    final class LoginForm extends Form {
+                        private ?string $title = null;
+
+                        #[Override]
+                        protected function reset(): void {
+                            parent::reset();
+                        }
+
+                        public function render(): string {
+                            $this->title = "Log in";
+                            $this->reset();
+
+                            return $this->title;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'privatePropertyWithTheNameOfAPrivateOneOfTheGrandparentIsKeptAfterCallingAnInheritedMethod' => [
+                'code' => '<?php
+                    class Form {
+                        private ?string $name = null;
+
+                        protected function rename(?string $name): void {
+                            $this->name = $name;
+                        }
+
+                        public function name(): ?string {
+                            return $this->name;
+                        }
+                    }
+
+                    class NamedForm extends Form {
+                        protected function clear(): void {
+                            $this->rename(null);
+                        }
+                    }
+
+                    final class SignupForm extends NamedForm {
+                        private ?string $name = null;
+
+                        public function submit(): string {
+                            $this->name = "signup";
+                            $this->clear();
+
+                            return $this->name;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'propertyAssignedByTheConstructorOfABuiltinParentIsForgottenAfterTheParentCall' => [
                 'code' => '<?php
                     final class InvalidEmail extends Exception {
@@ -16203,6 +16298,102 @@ final class PropertyTypeTest extends TestCase
                     final class PageCounter extends NamedCounter {
                         public function hit(): int {
                             parent::incrementTwice();
+
+                            return $this->count;
+                        }
+                    }',
+                'error_message' => 'UndefinedThisPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:21:36',
+            ],
+            'privatePropertyWrittenByAnOverrideCallingTheParentIsForgotten' => [
+                'code' => '<?php
+                    abstract class Form {
+                        private ?string $title = null;
+
+                        protected function reset(): void {
+                            $this->title = null;
+                        }
+                    }
+
+                    final class LoginForm extends Form {
+                        private ?string $title = null;
+
+                        #[Override]
+                        protected function reset(): void {
+                            parent::reset();
+                            $this->title = null;
+                        }
+
+                        public function render(): string {
+                            $this->title = "Log in";
+                            $this->reset();
+
+                            return $this->title;
+                        }
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'getterOfAPrivatePropertyOfTheParentIsForgottenAfterCallingAnOverrideCallingTheParent' => [
+                'code' => '<?php
+                    abstract class Form {
+                        private ?string $title = null;
+
+                        protected function reset(): void {
+                            $this->title = null;
+                        }
+
+                        public function setTitle(string $title): void {
+                            $this->title = $title;
+                        }
+
+                        public function formTitle(): ?string {
+                            return $this->title;
+                        }
+                    }
+
+                    final class LoginForm extends Form {
+                        #[Override]
+                        protected function reset(): void {
+                            parent::reset();
+                        }
+
+                        public function render(): string {
+                            $this->setTitle("Log in");
+
+                            if ($this->formTitle() === null) {
+                                return "";
+                            }
+
+                            $this->reset();
+
+                            return $this->formTitle();
+                        }
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'privatePropertyOfAnAncestorWrittenByAnInheritedMethodIsNotDefinedInTheChild' => [
+                'code' => '<?php
+                    class Counter {
+                        private int $count = 0;
+
+                        protected function increment(): void {
+                            $this->count++;
+                        }
+                    }
+
+                    class NamedCounter extends Counter {
+                        protected function incrementTwice(): void {
+                            $this->increment();
+                            $this->increment();
+                        }
+                    }
+
+                    final class PageCounter extends NamedCounter {
+                        public function hit(): int {
+                            $this->incrementTwice();
 
                             return $this->count;
                         }

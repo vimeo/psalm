@@ -11,6 +11,7 @@ use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
 use Psalm\Internal\PhpVisitor\Reflector\FunctionLikeDocblockScanner;
@@ -738,8 +739,10 @@ final class Populator
      */
     private function addPropertyMutationsOfCalledMethods(): void
     {
-        // by object id of the method called: the method, and the methods calling it
+        // by object id of the method called: the method, the class it appears in, and the methods calling it with
+        // their classes
         $callees = [];
+        $callee_classes = [];
         $callers = [];
 
         foreach ($this->classlike_storage_provider->getNew() as $class_storage) {
@@ -749,7 +752,8 @@ final class Populator
                 }
 
                 foreach ($method_storage->called_function_like_ids as $function_like_id => $_) {
-                    $callee_storage = $this->getCalledMethodStorage($class_storage, $function_like_id);
+                    [$callee_storage, $callee_class_storage] = $this->getCalledMethod($class_storage, $function_like_id)
+                        ?? [null, null];
 
                     if ($callee_storage !== null
                         && $callee_storage !== $method_storage
@@ -757,7 +761,8 @@ final class Populator
                     ) {
                         $callee_id = spl_object_id($callee_storage);
                         $callees[$callee_id] = $callee_storage;
-                        $callers[$callee_id][] = $method_storage;
+                        $callee_classes[$callee_id] = $callee_class_storage;
+                        $callers[$callee_id][] = [$method_storage, $class_storage];
                     }
                 }
             }
@@ -767,11 +772,38 @@ final class Populator
             $changed_callees = [];
 
             foreach ($callees as $callee_id => $callee_storage) {
-                foreach ($callers[$callee_id] as $method_storage) {
+                foreach ($callers[$callee_id] as [$method_storage, $class_storage]) {
                     $changed = false;
                     $property_mutations = $callee_storage->this_property_mutations ?? [];
 
                     if ($property_mutations !== []) {
+                        $parent_privates = $callee_storage->this_property_mutations_of_parent_privates;
+
+                        if ($callee_classes[$callee_id] !== $class_storage) {
+                            foreach ($property_mutations as $name => $_) {
+                                if (MethodCallPurityAnalyzer::isPrivateToAncestor(
+                                    $this->classlike_storage_provider,
+                                    $callee_classes[$callee_id],
+                                    $class_storage,
+                                    $name,
+                                )) {
+                                    $parent_privates[$name] = true;
+                                }
+                            }
+                        }
+
+                        foreach ($property_mutations as $name => $_) {
+                            if (isset($parent_privates[$name])) {
+                                // a property the method writes itself, or through another call, stays written
+                                if (!isset($method_storage->this_property_mutations[$name])) {
+                                    $method_storage->this_property_mutations_of_parent_privates[$name] = true;
+                                }
+                            } elseif (isset($method_storage->this_property_mutations_of_parent_privates[$name])) {
+                                unset($method_storage->this_property_mutations_of_parent_privates[$name]);
+                                $changed = true;
+                            }
+                        }
+
                         $method_storage->this_property_mutations = self::mergeMutations(
                             $method_storage->this_property_mutations ?? [],
                             $property_mutations,
@@ -1016,7 +1048,12 @@ final class Populator
      * @param lowercase-string $function_like_id
      * @psalm-capabilities read-props
      */
-    private function getCalledMethodStorage(ClassLikeStorage $storage, string $function_like_id): ?MethodStorage
+    /**
+     * The storage of a method of the class or of a parent class it calls, and that of the class it appears in
+     *
+     * @return ?array{MethodStorage, ClassLikeStorage}
+     */
+    private function getCalledMethod(ClassLikeStorage $storage, string $function_like_id): ?array
     {
         $parts = explode('::', $function_like_id, 2);
 
@@ -1036,7 +1073,23 @@ final class Populator
             $storage = $this->classlike_storage_provider->get($fq_class_name);
         }
 
-        return $this->getDeclaringMethodStorage($storage, $method_name);
+        $declaring_method_id = $storage->declaring_method_ids[$method_name] ?? null;
+
+        if ($declaring_method_id === null
+            || !$this->classlike_storage_provider->has($declaring_method_id->fq_class_name)
+        ) {
+            return null;
+        }
+
+        $method_storage = $this->classlike_storage_provider->get($declaring_method_id->fq_class_name)
+            ->methods[$declaring_method_id->method_name] ?? null;
+
+        // the class a method of a trait appears in is the one using it
+        $appearing_class = ($storage->appearing_method_ids[$method_name] ?? $declaring_method_id)->fq_class_name;
+
+        return $method_storage === null || !$this->classlike_storage_provider->has($appearing_class)
+            ? null
+            : [$method_storage, $this->classlike_storage_provider->get($appearing_class)];
     }
 
     /**
