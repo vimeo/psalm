@@ -225,6 +225,7 @@ final class TryAnalyzer
 
         // the code after the try is reached only where the checks of the body were made unless a catch goes on
         $definitely_newly_assigned_var_ids = $newly_assigned_var_ids + $checks_of_try;
+        $defined_var_ids = $definitely_newly_assigned_var_ids;
         $continuing_catch_contexts = [];
 
         // what the catches throw runs the finally and leaves the try
@@ -324,6 +325,15 @@ final class TryAnalyzer
                     $definitely_newly_assigned_var_ids,
                 );
 
+                // the catch assigns them, or makes sure they are set: `if (!isset($x)) { $x = 3; }`
+                foreach ($defined_var_ids as $var_id => $_) {
+                    if (!isset($new_catch_assigned_var_ids[$var_id])
+                        && !self::isDefined($catch_context, $var_id)
+                    ) {
+                        unset($defined_var_ids[$var_id]);
+                    }
+                }
+
                 // an exception thrown after this try takes them to the catches around it, even from a branch that never
                 // reaches the end of their body
                 foreach (array_intersect_key(
@@ -385,7 +395,7 @@ final class TryAnalyzer
             self::setMixedAssignmentOffsets($context, $mixed_assignment_offsets);
         }
 
-        self::defineVars($context, $definitely_newly_assigned_var_ids);
+        self::defineVars($context, $defined_var_ids);
 
         $context->mergeExceptions($old_context);
 
@@ -754,6 +764,16 @@ final class TryAnalyzer
                 }
             }
         }
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private static function isDefined(Context $context, string $var_id): bool
+    {
+        $type = $context->vars_in_scope[$var_id] ?? null;
+
+        return $type !== null && !$type->possibly_undefined && !$type->possibly_undefined_from_try;
     }
 
     /**
@@ -1200,6 +1220,7 @@ final class TryAnalyzer
 
         $try_scope->addChanges($context->parent_remove_vars);
         $finally_context->parent_remove_vars = $try_scope->parent_remove_vars;
+        $vars_possibly_in_scope_before_finally = $finally_context->vars_possibly_in_scope;
 
         // the breaks in the finally record their own state, apart from the ones that still have to go through it
         $pending_breaks = [];
@@ -1317,6 +1338,28 @@ final class TryAnalyzer
                 $context->finally_scope->returns[] = $pending_return;
             } else {
                 $pending_return->record();
+            }
+        }
+
+        // a break or a continue lands with what the finally assigned, after the finally around it if it leaves it too
+        $vars_possibly_assigned_by_finally = array_diff_key(
+            $finally_context->vars_possibly_in_scope,
+            $vars_possibly_in_scope_before_finally,
+        ) + array_intersect_key($finally_context->vars_possibly_in_scope, $finally_assigned_var_ids);
+
+        foreach ($finally_context->has_returned ? [] : $finally_scope->jump_targets as [$target_loop, $continues]) {
+            $target_loop->vars_possibly_in_scope += $vars_possibly_assigned_by_finally;
+
+            if ($continues) {
+                $target_loop->addTypesAssignedAfterContinue(
+                    array_intersect_key($finally_context->vars_in_scope, $vars_possibly_assigned_by_finally),
+                );
+            }
+
+            if ($context->finally_scope !== null
+                && $context->finally_scope !== $target_loop->loop_parent_context->finally_scope
+            ) {
+                $context->finally_scope->jump_targets[] = [$target_loop, $continues];
             }
         }
 
