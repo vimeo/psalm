@@ -1644,7 +1644,7 @@ final class AssertionReconciler extends Reconciler
                                 'Cannot resolve types for '
                                     . CoalesceAnalyzer::getDisplayName($key, $code_location)
                                     . ' - docblock-defined type '
-                                    . $existing_var_type . ' does not contain null',
+                                    . (string) $existing_var_type . ' does not contain null',
                                 $code_location,
                                 $existing_var_type->getId() . ' null',
                             ),
@@ -1655,7 +1655,7 @@ final class AssertionReconciler extends Reconciler
                             new TypeDoesNotContainNull(
                                 'Cannot resolve types for '
                                     . CoalesceAnalyzer::getDisplayName($key, $code_location)
-                                    . ' - ' . $existing_var_type
+                                    . ' - ' . (string) $existing_var_type
                                     . ' does not contain null',
                                 $code_location,
                                 $existing_var_type->getId(),

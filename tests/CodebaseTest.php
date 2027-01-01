@@ -136,13 +136,13 @@ final class CodebaseTest extends TestCase
 
         $this->assertTrue(
             $expected_key_type->equals($actual[0]),
-            'Expected ' . $input->getId() . ' to have ' . $expected_key_type
+            'Expected ' . $input->getId() . ' to have ' . (string) $expected_key_type
             . ' but got ' . $actual[0]->getId(),
         );
 
         $this->assertTrue(
             $expected_value_type->equals($actual[1]),
-            'Expected ' . $input->getId() . ' to have ' . $expected_value_type
+            'Expected ' . $input->getId() . ' to have ' . (string) $expected_value_type
             . ' but got ' . $actual[1]->getId(),
         );
     }

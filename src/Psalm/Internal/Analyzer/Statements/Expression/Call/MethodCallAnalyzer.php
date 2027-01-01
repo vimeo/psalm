@@ -314,7 +314,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
 
             IssueBuffer::maybeAdd(
                 new TooManyArguments(
-                    'Too many arguments for method ' . $error_method_id . ' - saw ' . count($stmt->getArgs()),
+                    'Too many arguments for method ' . (string) $error_method_id . ' - saw ' . count($stmt->getArgs()),
                     new CodeLocation($statements_analyzer, $stmt->name),
                     (string) $error_method_id,
                 ),

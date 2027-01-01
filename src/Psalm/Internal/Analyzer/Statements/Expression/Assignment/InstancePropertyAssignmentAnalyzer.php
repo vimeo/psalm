@@ -1982,7 +1982,7 @@ final class InstancePropertyAssignmentAnalyzer
             IssueBuffer::maybeAdd(
                 new PossiblyNullPropertyAssignment(
                     ExpressionIdentifier::getNameForMessage($lhs_var_id, $stmt->var)
-                        . ' with possibly null type \'' . $lhs_type . '\' cannot be assigned to',
+                        . ' with possibly null type \'' . (string) $lhs_type . '\' cannot be assigned to',
                     new CodeLocation($statements_analyzer, $stmt->var),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
