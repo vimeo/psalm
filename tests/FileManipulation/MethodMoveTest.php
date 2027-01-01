@@ -13,9 +13,7 @@ use Psalm\Tests\DeferredAnalyzerTestCase;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use Psalm\Tests\TestConfig;
 
-use function sprintf;
 use function str_contains;
-use function str_replace;
 
 final class MethodMoveTest extends DeferredAnalyzerTestCase
 {
@@ -423,64 +421,6 @@ final class MethodMoveTest extends DeferredAnalyzerTestCase
      */
     public static function providerValidCodeParse(): array
     {
-        $anonymous_class_input = '<?php
-                    namespace Ns1 {
-                        class D {}
-                        /** @template T */
-                        class Box {}
-
-                        class A {
-                            public static function make(): object {
-                                return new
-                                    /**
-                                     * %s
-                                     * %s
-                                     */
-                                    class extends Box {};
-                            }
-                        }
-                    }
-
-                    namespace Ns2 {
-                        class B {
-                            const X = 1;
-                        }
-                    }';
-        $anonymous_class_output = '<?php
-                    namespace Ns1 {
-                        class D {}
-                        /** @template T */
-                        class Box {}
-
-                        class A {
-
-                        }
-                    }
-
-                    namespace Ns2 {
-                        class B {
-                            const X = 1;
-
-                            public static function make(): object {
-                                return new
-                                    /**
-                                     * %s
-                                     * %s
-                                     */
-                                    class extends \Ns1\Box {};
-                            }
-                        }
-                    }';
-
-        $move_anonymous_class = ['Ns1\A::make' => 'Ns2\B::make'];
-        $qualified_extends = '@extends \Ns1\Box<\Ns1\D>';
-        $target_with_import = "namespace Ns2 {\n                        use Ns1\\D as ImportedD;";
-        $source_with_aliased_import = "namespace Ns1 {\n                        use Ns2\\Imported as DType;";
-        $target_with_shadow = "namespace Ns2 {\n                        class Imported {}\n                    }\n\n"
-            . "                    namespace Ns2 {\n                        use Ns1\\D as Imported;";
-        $target_with_renamed_import = "namespace Ns2 {\n                        use Ns1\\Renamed as D;";
-        $namespaces = ['namespace Ns1 {', 'namespace Ns2 {'];
-
         return [
             'moveSimpleStaticMethodWithForeachIterator' => [
                 'input' => '<?php
@@ -1355,125 +1295,642 @@ public static function bar() : int { return 1; }
                     'Ns1\A::make' => 'Ns2\B::make',
                 ],
             ],
-            'moveAnonymousClassMethodTagAcrossNamespaces' => [
-                'input' => sprintf($anonymous_class_input, '@method D build(D $d)', $qualified_extends),
-                'output' => sprintf($anonymous_class_output, '@method \Ns1\D build(\Ns1\D $d)', $qualified_extends),
-                'migrations' => $move_anonymous_class,
+            'moveAnonymousClassKeepsReservedDocblockTypes' => [
+                'input' => '<?php
+                    namespace Ns1 {
+                        class Resource {}
+                        class Numeric {}
+                        class Scalar {}
+                        class Integer {}
+                        class Boolean {}
+                        class Double {}
+                        class Real {}
+
+                        class A {
+                            public static function make(): object {
+                                return new
+                                    /**
+                                     * @method resource open(numeric $n, scalar $s, integer $i, boolean $b, double $d, real $r)
+                                     * @method Resource realResource(\Ns1\Resource $r)
+                                     */
+                                    class {};
+                            }
+                        }
+                    }
+
+                    namespace Ns2 {
+                        class B {
+                            const X = 1;
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Ns1 {
+                        class Resource {}
+                        class Numeric {}
+                        class Scalar {}
+                        class Integer {}
+                        class Boolean {}
+                        class Double {}
+                        class Real {}
+
+                        class A {
+
+                        }
+                    }
+
+                    namespace Ns2 {
+                        class B {
+                            const X = 1;
+
+                            public static function make(): object {
+                                return new
+                                    /**
+                                     * @method resource open(numeric $n, scalar $s, integer $i, boolean $b, double $d, real $r)
+                                     * @method \Ns1\Resource realResource(\Ns1\Resource $r)
+                                     */
+                                    class {};
+                            }
+                        }
+                    }',
+                'migrations' => ['Ns1\A::make' => 'Ns2\B::make'],
             ],
-            'moveAnonymousClassMixinTagAcrossNamespaces' => [
-                'input' => sprintf($anonymous_class_input, '@mixin D describes a D', $qualified_extends),
-                'output' => sprintf($anonymous_class_output, '@mixin \Ns1\D describes a D', $qualified_extends),
-                'migrations' => $move_anonymous_class,
+            'moveAnonymousClassImplementsAndImportsType' => [
+                'input' => '<?php
+                    namespace Ns1 {
+                        /** @psalm-type X = int */
+                        class D {}
+
+                        class A {
+                            public static function make(): object {
+                                return new
+                                    /**
+                                     * @implements \IteratorAggregate<int, D>
+                                     * @psalm-import-type X from D as Imported
+                                     * @method Imported item(D $d)
+                                     * @see D::class
+                                     */
+                                    class implements \IteratorAggregate {
+                                        public function getIterator(): \Traversable {
+                                            yield new D;
+                                        }
+                                    };
+                            }
+                        }
+                    }
+
+                    namespace Ns2 {
+                        class B {
+                            const X = 1;
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Ns1 {
+                        /** @psalm-type X = int */
+                        class D {}
+
+                        class A {
+
+                        }
+                    }
+
+                    namespace Ns2 {
+                        class B {
+                            const X = 1;
+
+                            public static function make(): object {
+                                return new
+                                    /**
+                                     * @implements \IteratorAggregate<int, \Ns1\D>
+                                     * @psalm-import-type X from \Ns1\D as Imported
+                                     * @method Imported item(\Ns1\D $d)
+                                     * @see \Ns1\D::class
+                                     */
+                                    class implements \IteratorAggregate {
+                                        public function getIterator(): \Traversable {
+                                            yield new \Ns1\D;
+                                        }
+                                    };
+                            }
+                        }
+                    }',
+                'migrations' => ['Ns1\A::make' => 'Ns2\B::make'],
             ],
-            'moveAnonymousClassExtendsTagAcrossNamespaces' => [
-                'input' => sprintf($anonymous_class_input, '@method int flag()', '@extends Box<D>'),
-                'output' => sprintf($anonymous_class_output, '@method int flag()', $qualified_extends),
-                'migrations' => $move_anonymous_class,
+            'moveAnonymousClassDocblockAcrossNamespaces' => [
+                'input' => '<?php
+                    namespace Ns1 {
+                        class D {}
+                        class Covariant {}
+                        class Min {}
+                        class Max {}
+                        /** @template T */
+                        class Box {}
+
+                        class A {
+                            public static function make(): object {
+                                return new
+                                    /**
+                                     * @method D build(D $d)
+                                     * @mixin D describes a D
+                                     * @mixin Box<
+                                     *     covariant D
+                                     * > describes a box
+                                     * @mixin Box<int<min, max>>
+                                     * @extends Box<D>
+                                     */
+                                    class extends Box {};
+                            }
+                        }
+                    }
+
+                    namespace Ns2 {
+                        class B {
+                            const X = 1;
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Ns1 {
+                        class D {}
+                        class Covariant {}
+                        class Min {}
+                        class Max {}
+                        /** @template T */
+                        class Box {}
+
+                        class A {
+
+                        }
+                    }
+
+                    namespace Ns2 {
+                        class B {
+                            const X = 1;
+
+                            public static function make(): object {
+                                return new
+                                    /**
+                                     * @method \Ns1\D build(\Ns1\D $d)
+                                     * @mixin \Ns1\D describes a D
+                                     * @mixin \Ns1\Box<
+                                     *     covariant \Ns1\D
+                                     * > describes a box
+                                     * @mixin \Ns1\Box<int<min, max>>
+                                     * @extends \Ns1\Box<\Ns1\D>
+                                     */
+                                    class extends \Ns1\Box {};
+                            }
+                        }
+                    }',
+                'migrations' => ['Ns1\A::make' => 'Ns2\B::make'],
+            ],
+            'moveAnonymousClassKeepsImportedConstantAndRenamesClass' => [
+                'input' => '<?php
+                    namespace Options {
+                        const Bound = 1;
+                        class Bound {}
+                    }
+
+                    namespace Ns1 {
+                        use const Options\Bound as FLAG;
+
+                        /** @template T */
+                        class Box {}
+
+                        class A {
+                            public static function make(): object {
+                                return new
+                                    /**
+                                     * @mixin Box<int-mask<FLAG>>
+                                     * @method \Options\Bound value()
+                                     */
+                                    class {};
+                            }
+                        }
+                    }
+
+                    namespace Ns2 {
+                        use const Options\Bound as FLAG;
+
+                        class B {
+                            const X = 1;
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Options {
+                        const Bound = 1;
+                        class Renamed {}
+                    }
+
+                    namespace Ns1 {
+                        use const Options\Bound as FLAG;
+
+                        /** @template T */
+                        class Box {}
+
+                        class A {
+
+                        }
+                    }
+
+                    namespace Ns2 {
+                        use const Options\Bound as FLAG;
+
+                        class B {
+                            const X = 1;
+
+                            public static function make(): object {
+                                return new
+                                    /**
+                                     * @mixin \Ns1\Box<int-mask<FLAG>>
+                                     * @method \Options\Renamed value()
+                                     */
+                                    class {};
+                            }
+                        }
+                    }',
+                'migrations' => ['Ns1\A::make' => 'Ns2\B::make', 'Options\Bound' => 'Options\Renamed'],
             ],
             'moveAnonymousClassMethodTagUsingDestinationImport' => [
-                'input' => str_replace('namespace Ns2 {', $target_with_import, sprintf(
-                    $anonymous_class_input,
-                    '@method static ?D create(array<int, D> $ds, string $hint = "D, )") describes D',
-                    $qualified_extends,
-                )),
-                'output' => str_replace('namespace Ns2 {', $target_with_import, sprintf(
-                    $anonymous_class_output,
-                    '@method static ?ImportedD create(array<int, ImportedD> $ds, string $hint = "D, )") describes D',
-                    $qualified_extends,
-                )),
-                'migrations' => $move_anonymous_class,
+                'input' => '<?php
+                    namespace Ns1 {
+                        class D {}
+                        /** @template T */
+                        class Box {}
+
+                        class A {
+                            public static function make(): object {
+                                return new
+                                    /**
+                                     * @method static ?D create(array<int, D> $ds, string $hint = "D, )") describes D
+                                     * @extends \Ns1\Box<\Ns1\D>
+                                     */
+                                    class extends Box {};
+                            }
+                        }
+                    }
+
+                    namespace Ns2 {
+                        use Ns1\D as ImportedD;
+                        class B {
+                            const X = 1;
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Ns1 {
+                        class D {}
+                        /** @template T */
+                        class Box {}
+
+                        class A {
+
+                        }
+                    }
+
+                    namespace Ns2 {
+                        use Ns1\D as ImportedD;
+                        class B {
+                            const X = 1;
+
+                            public static function make(): object {
+                                return new
+                                    /**
+                                     * @method static ?ImportedD create(array<int, ImportedD> $ds, string $hint = "D, )") describes D
+                                     * @extends \Ns1\Box<\Ns1\D>
+                                     */
+                                    class extends \Ns1\Box {};
+                            }
+                        }
+                    }',
+                'migrations' => ['Ns1\A::make' => 'Ns2\B::make'],
             ],
             'moveAnonymousClassMixinTagPastShadowingImport' => [
-                'input' => str_replace($namespaces, [$source_with_aliased_import, $target_with_shadow], sprintf(
-                    $anonymous_class_input,
-                    '@mixin DType',
-                    $qualified_extends,
-                )),
-                'output' => str_replace($namespaces, [$source_with_aliased_import, $target_with_shadow], sprintf(
-                    $anonymous_class_output,
-                    '@mixin \Ns2\Imported',
-                    $qualified_extends,
-                )),
-                'migrations' => $move_anonymous_class,
+                'input' => '<?php
+                    namespace Ns1 {
+                        use Ns2\Imported as DType;
+                        class D {}
+                        /** @template T */
+                        class Box {}
+
+                        class A {
+                            public static function make(): object {
+                                return new
+                                    /**
+                                     * @mixin DType
+                                     * @extends \Ns1\Box<\Ns1\D>
+                                     */
+                                    class extends Box {};
+                            }
+                        }
+                    }
+
+                    namespace Ns2 {
+                        class Imported {}
+                    }
+
+                    namespace Ns2 {
+                        use Ns1\D as Imported;
+                        class B {
+                            const X = 1;
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Ns1 {
+                        use Ns2\Imported as DType;
+                        class D {}
+                        /** @template T */
+                        class Box {}
+
+                        class A {
+
+                        }
+                    }
+
+                    namespace Ns2 {
+                        class Imported {}
+                    }
+
+                    namespace Ns2 {
+                        use Ns1\D as Imported;
+                        class B {
+                            const X = 1;
+
+                            public static function make(): object {
+                                return new
+                                    /**
+                                     * @mixin \Ns2\Imported
+                                     * @extends \Ns1\Box<\Ns1\D>
+                                     */
+                                    class extends \Ns1\Box {};
+                            }
+                        }
+                    }',
+                'migrations' => ['Ns1\A::make' => 'Ns2\B::make'],
             ],
             'moveAnonymousClassDocblockWithinNamespace' => [
-                'input' => str_replace('namespace Ns2 {', 'namespace Ns1 {', sprintf(
-                    $anonymous_class_input,
-                    '@method D build(D $d)',
-                    '@extends Box<D>',
-                )),
-                'output' => str_replace(
-                    ['namespace Ns2 {', 'class extends \Ns1\Box {}'],
-                    ['namespace Ns1 {', 'class extends Box {}'],
-                    sprintf($anonymous_class_output, '@method D build(D $d)', '@extends Box<D>'),
-                ),
+                'input' => '<?php
+                    namespace Ns1 {
+                        class D {}
+                        /** @template T */
+                        class Box {}
+
+                        class A {
+                            public static function make(): object {
+                                return new
+                                    /**
+                                     * @method D build(D $d)
+                                     * @extends Box<D>
+                                     */
+                                    class extends Box {};
+                            }
+                        }
+                    }
+
+                    namespace Ns1 {
+                        class B {
+                            const X = 1;
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Ns1 {
+                        class D {}
+                        /** @template T */
+                        class Box {}
+
+                        class A {
+
+                        }
+                    }
+
+                    namespace Ns1 {
+                        class B {
+                            const X = 1;
+
+                            public static function make(): object {
+                                return new
+                                    /**
+                                     * @method D build(D $d)
+                                     * @extends Box<D>
+                                     */
+                                    class extends Box {};
+                            }
+                        }
+                    }',
                 'migrations' => ['Ns1\A::make' => 'Ns1\B::make'],
             ],
             'moveAnonymousClassDocblockAndRenameItsReferencedClass' => [
-                'input' => sprintf($anonymous_class_input, '@method D build(D $d)', $qualified_extends),
-                'output' => str_replace('class D {}', 'class Renamed {}', sprintf(
-                    $anonymous_class_output,
-                    '@method \Ns1\Renamed build(\Ns1\Renamed $d)',
-                    '@extends \Ns1\Box<\Ns1\Renamed>',
-                )),
-                'migrations' => $move_anonymous_class + ['Ns1\D' => 'Ns1\Renamed'],
+                'input' => '<?php
+                    namespace Ns1 {
+                        class D {}
+                        /** @template T */
+                        class Box {}
+
+                        class A {
+                            public static function make(): object {
+                                return new
+                                    /**
+                                     * @method D build(D $d)
+                                     * @extends \Ns1\Box<\Ns1\D>
+                                     */
+                                    class extends Box {};
+                            }
+                        }
+                    }
+
+                    namespace Ns2 {
+                        class B {
+                            const X = 1;
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Ns1 {
+                        class Renamed {}
+                        /** @template T */
+                        class Box {}
+
+                        class A {
+
+                        }
+                    }
+
+                    namespace Ns2 {
+                        class B {
+                            const X = 1;
+
+                            public static function make(): object {
+                                return new
+                                    /**
+                                     * @method \Ns1\Renamed build(\Ns1\Renamed $d)
+                                     * @extends \Ns1\Box<\Ns1\Renamed>
+                                     */
+                                    class extends \Ns1\Box {};
+                            }
+                        }
+                    }',
+                'migrations' => ['Ns1\A::make' => 'Ns2\B::make', 'Ns1\D' => 'Ns1\Renamed'],
             ],
             'moveAnonymousClassDocblockUsingAnAliasForARenamedClass' => [
-                'input' => str_replace('namespace Ns2 {', $target_with_renamed_import, sprintf(
-                    $anonymous_class_input,
-                    '@method D build(D $d)',
-                    $qualified_extends,
-                )),
-                'output' => str_replace(
-                    ['namespace Ns2 {', 'class D {}'],
-                    [$target_with_renamed_import, 'class Renamed {}'],
-                    sprintf($anonymous_class_output, '@method D build(D $d)', '@extends \Ns1\Box<\Ns1\Renamed>'),
-                ),
-                'migrations' => $move_anonymous_class + ['Ns1\D' => 'Ns1\Renamed'],
+                'input' => '<?php
+                    namespace Ns1 {
+                        class D {}
+                        /** @template T */
+                        class Box {}
+
+                        class A {
+                            public static function make(): object {
+                                return new
+                                    /**
+                                     * @method D build(D $d)
+                                     * @extends \Ns1\Box<\Ns1\D>
+                                     */
+                                    class extends Box {};
+                            }
+                        }
+                    }
+
+                    namespace Ns2 {
+                        use Ns1\Renamed as D;
+                        class B {
+                            const X = 1;
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Ns1 {
+                        class Renamed {}
+                        /** @template T */
+                        class Box {}
+
+                        class A {
+
+                        }
+                    }
+
+                    namespace Ns2 {
+                        use Ns1\Renamed as D;
+                        class B {
+                            const X = 1;
+
+                            public static function make(): object {
+                                return new
+                                    /**
+                                     * @method D build(D $d)
+                                     * @extends \Ns1\Box<\Ns1\Renamed>
+                                     */
+                                    class extends \Ns1\Box {};
+                            }
+                        }
+                    }',
+                'migrations' => ['Ns1\A::make' => 'Ns2\B::make', 'Ns1\D' => 'Ns1\Renamed'],
             ],
             'moveAnonymousClassMethodTagWithIntegerRangeBounds' => [
-                'input' => str_replace(
-                    'class D {}',
-                    "class D {}\n                        class Min {}\n                        class Max {}",
-                    sprintf(
-                        $anonymous_class_input,
-                        '@method list<int<min, 0>> build(integer<1, max> $n, min $lower, Max $upper)',
-                        $qualified_extends,
-                    ),
-                ),
-                'output' => str_replace(
-                    'class D {}',
-                    "class D {}\n                        class Min {}\n                        class Max {}",
-                    sprintf(
-                        $anonymous_class_output,
-                        '@method list<int<min, 0>> build(integer<1, max> $n, \Ns1\min $lower, \Ns1\Max $upper)',
-                        $qualified_extends,
-                    ),
-                ),
-                'migrations' => $move_anonymous_class,
+                'input' => '<?php
+                    namespace Ns1 {
+                        class D {}
+                        class Min {}
+                        class Max {}
+                        /** @template T */
+                        class Box {}
+
+                        class A {
+                            public static function make(): object {
+                                return new
+                                    /**
+                                     * @method list<int<min, 0>> build(integer<1, max> $n, min $lower, Max $upper)
+                                     * @extends \Ns1\Box<\Ns1\D>
+                                     */
+                                    class extends Box {};
+                            }
+                        }
+                    }
+
+                    namespace Ns2 {
+                        class B {
+                            const X = 1;
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Ns1 {
+                        class D {}
+                        class Min {}
+                        class Max {}
+                        /** @template T */
+                        class Box {}
+
+                        class A {
+
+                        }
+                    }
+
+                    namespace Ns2 {
+                        class B {
+                            const X = 1;
+
+                            public static function make(): object {
+                                return new
+                                    /**
+                                     * @method list<int<min, 0>> build(integer<1, max> $n, \Ns1\min $lower, \Ns1\Max $upper)
+                                     * @extends \Ns1\Box<\Ns1\D>
+                                     */
+                                    class extends \Ns1\Box {};
+                            }
+                        }
+                    }',
+                'migrations' => ['Ns1\A::make' => 'Ns2\B::make'],
             ],
             'moveAnonymousClassMethodTagWithConditionalTypes' => [
-                'input' => str_replace(
-                    'class D {}',
-                    "class D {}\n                        class Is {}\n                        class Not {}",
-                    sprintf(
-                        $anonymous_class_input,
-                        '@method ($value is' . "\n                                     * "
-                            . 'not D ? Is : Not) build(D $value)',
-                        '@method ($value is D ? Not : Is) choose(D $value)',
-                    ),
-                ),
-                'output' => str_replace(
-                    'class D {}',
-                    "class D {}\n                        class Is {}\n                        class Not {}",
-                    sprintf(
-                        $anonymous_class_output,
-                        '@method ($value is' . "\n                                     * "
-                            . 'not \Ns1\D ? \Ns1\Is : \Ns1\Not) build(\Ns1\D $value)',
-                        '@method ($value is \Ns1\D ? \Ns1\Not : \Ns1\Is) choose(\Ns1\D $value)',
-                    ),
-                ),
-                'migrations' => $move_anonymous_class,
+                'input' => '<?php
+                    namespace Ns1 {
+                        class D {}
+                        class Is {}
+                        class Not {}
+                        /** @template T */
+                        class Box {}
+
+                        class A {
+                            public static function make(): object {
+                                return new
+                                    /**
+                                     * @method ($value is
+                                     * not D ? Is : Not) build(D $value)
+                                     * @method ($value is D ? Not : Is) choose(D $value)
+                                     */
+                                    class extends Box {};
+                            }
+                        }
+                    }
+
+                    namespace Ns2 {
+                        class B {
+                            const X = 1;
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Ns1 {
+                        class D {}
+                        class Is {}
+                        class Not {}
+                        /** @template T */
+                        class Box {}
+
+                        class A {
+
+                        }
+                    }
+
+                    namespace Ns2 {
+                        class B {
+                            const X = 1;
+
+                            public static function make(): object {
+                                return new
+                                    /**
+                                     * @method ($value is
+                                     * not \Ns1\D ? \Ns1\Is : \Ns1\Not) build(\Ns1\D $value)
+                                     * @method ($value is \Ns1\D ? \Ns1\Not : \Ns1\Is) choose(\Ns1\D $value)
+                                     */
+                                    class extends \Ns1\Box {};
+                            }
+                        }
+                    }',
+                'migrations' => ['Ns1\A::make' => 'Ns2\B::make'],
             ],
             'moveAnonymousClassDocblockAndItsReferencedNamespace' => [
                 'input' => '<?php
@@ -1528,7 +1985,7 @@ public static function bar() : int { return 1; }
                             }
                         }
                     }',
-                'migrations' => $move_anonymous_class + ['Ns1\A' => 'Ns2\A'],
+                'migrations' => ['Ns1\A::make' => 'Ns2\B::make', 'Ns1\A' => 'Ns2\A'],
                 'other_files' => ['otherfile.php' => '<?php namespace Ns1; class OtherFile {}'],
             ],
             'moveAnonymousClassDocblockWithinItsMovedNamespaceBlock' => [

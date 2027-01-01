@@ -18,14 +18,17 @@ use Psalm\Aliases;
 use Psalm\Codebase;
 use Psalm\DocComment;
 use Psalm\Exception\DocblockParseException;
+use Psalm\Exception\TypeParseTreeException;
 use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Codebase\ClassLikes;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\Scanner\DocblockParser;
+use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\StatementsSource;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
+use UnexpectedValueException;
 
 use function array_fill_keys;
 use function array_keys;
@@ -70,6 +73,16 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
 
     /** The tags the analysis migrates, unless one with a stronger prefix hides them */
     private const ANALYSED_TAGS = ['param', 'return', 'var'];
+
+    /** Class tags that ClassLikes migrates separately when moving a method */
+    private const MOVED_CLASS_ANALYSED_TAGS = [
+        'template', 'template-covariant', 'template-contravariant', 'property', 'property-read', 'property-write',
+    ];
+
+    /** Standalone type tags that can use the docblock tokenizer in move mode */
+    private const MOVED_CLASS_TYPE_TAGS = [
+        'mixin', 'extends', 'template-extends', 'inherits', 'implements', 'template-implements',
+    ];
 
     private const NAME = '\\\\?[a-zA-Z_\x80-\xff][\w\x80-\xff]*(?:\\\\[a-zA-Z_\x80-\xff][\w\x80-\xff]*)*';
 
@@ -121,35 +134,22 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
         $destination_storage = $codebase->classlike_storage_provider->get($destination_class);
         $aliases = $destination_storage->aliases;
         if ($aliases === null) {
-            return;
+            throw new UnexpectedValueException('Aliases should not be null');
         }
 
         $migrator = new self($codebase, $source);
-        if ($codebase->classes_to_move !== []) {
-            [$outer_class] = $codebase->classlikes->getCodeAroundAnonymousClasses($source, null);
-            $migrator->class_names = [$outer_class];
+        [$outer_class] = $codebase->classlikes->getCodeAroundAnonymousClasses($source, null);
+        $migrator->class_names = [$outer_class];
 
-            $namespace = $migrator->getMovedNamespace($destination_storage);
-            if ($namespace !== null) {
-                $aliases = clone $aliases;
-                $aliases->namespace = $namespace;
-            }
+        $namespace = $migrator->getMovedNamespace($destination_storage);
+        if ($namespace !== null) {
+            $aliases = clone $aliases;
+            $aliases->namespace = $namespace;
         }
 
         $migrator->destination_aliases = $aliases;
         $migrator->type_names = [self::getTemplateNames($docblock) + ($migrator->type_names[0] ?? [])];
-        $parsed = DocComment::parsePreservingLength($docblock, true);
-        $tags = [
-            'method' => $parsed->combined_tags['method'] ?? [],
-            'mixin' => $parsed->tags['mixin'] ?? [],
-            'extends' => $parsed->combined_tags['extends'] ?? [],
-        ];
-
-        foreach ($tags as $tag => $declarations) {
-            foreach ($declarations as $offset => $_) {
-                $migrator->migrateTag($docblock, $tag, $offset);
-            }
-        }
+        $migrator->migrateDocblock($docblock);
     }
 
     #[Override]
@@ -285,13 +285,19 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
         }
 
         $tags = DocComment::parsePreservingLength($docblock, true)->tags;
-        $hidden_offsets = self::getHiddenOffsets($tags);
+        $moving = $this->destination_aliases !== null;
+        $hidden_offsets = $moving ? [] : self::getHiddenOffsets($tags);
 
         foreach ($tags as $tag => $declarations) {
             $tag = (string) preg_replace('/^(?:psalm|phpstan)-/', '', (string) $tag);
 
+            if ($moving && in_array($tag, self::MOVED_CLASS_ANALYSED_TAGS, true)) {
+                continue;
+            }
+
             foreach ($declarations as $offset => $_) {
-                if (in_array($tag, self::ANALYSED_TAGS, true)
+                if (!$moving
+                    && in_array($tag, self::ANALYSED_TAGS, true)
                     && !isset($hidden_offsets[$offset])
                     && !($migrates_var && $tag === 'var')
                 ) {
@@ -313,7 +319,54 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
         )[0] ?? '';
 
         foreach (self::getTypeRanges($tag, $declaration) as $type_offset => $length) {
-            $this->migrateNames(substr($declaration, $type_offset, $length), $offset + $type_offset);
+            $type = substr($declaration, $type_offset, $length);
+            $start = $offset + $type_offset;
+            if ($this->destination_aliases !== null
+                && in_array($tag, self::MOVED_CLASS_TYPE_TAGS, true)
+            ) {
+                $this->migrateTypeTokens($type, $start);
+            } else {
+                $this->migrateNames($type, $start);
+            }
+        }
+    }
+
+    private function migrateTypeTokens(string $type, int $start): void
+    {
+        // Keep byte offsets while stripping line prefixes and hiding the integer range bounds.
+        $tokenizable_type = (string) preg_replace_callback(
+            '~(' . self::QUOTED . ')|(' . self::INT_RANGE . ')|\R[ \t]*\*|[\r\n\t]~',
+            static function (array $match): string {
+                if (($match[1] ?? '') !== '') {
+                    return $match[1];
+                }
+
+                $int_range = isset($match[2]) ? 'int' : '';
+
+                return $int_range . str_repeat(' ', strlen($match[0]) - strlen($int_range));
+            },
+            self::blankComments($type),
+        );
+
+        try {
+            $tokens = TypeTokenizer::getFullyQualifiedTokens(
+                $tokenizable_type,
+                $this->source->getAliases(),
+                end($this->type_names) ?: [],
+            );
+        } catch (TypeParseTreeException) {
+            // The scanner reports malformed types.
+            return;
+        }
+
+        foreach ($tokens as $token) {
+            $name = $token[2] ?? null;
+            $offset = $token[1];
+
+            // An imported constant can have a synthetic spelling in the tokenizer's metadata.
+            if ($name !== null && substr($type, $offset, strlen($name)) === $name) {
+                $this->migrateName($name, $start + $offset, false);
+            }
         }
     }
 
@@ -477,11 +530,15 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
 
             [$name, $offset] = $match[1];
 
+            if (isset(TypeTokenizer::PSALM_RESERVED_WORDS[$name]) || isset(end($this->type_names)[$name])) {
+                continue;
+            }
+
             $is_shape_key = preg_match('/\G\??\s*:(?!:)/', $type, $_, 0, $offset + strlen($name)) === 1
                 && in_array(substr(rtrim(substr($type, 0, $offset), " \t\r\n*"), -1), ['{', ','], true);
 
-            if (!$is_shape_key && !isset(end($this->type_names)[$name])) {
-                $this->migrateName($name, $start + $offset);
+            if (!$is_shape_key) {
+                $this->migrateName($name, $start + $offset, $this->destination_aliases === null);
             }
         }
     }
@@ -502,8 +559,7 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
         $storage = $class_storage_provider->get($fq_class_name);
         $new_fq_class_name = $this->codebase->class_transforms[strtolower($fq_class_name)] ?? null;
 
-        // The move pass visits type positions only. An anonymous class may know an alias without its written case.
-        if ($this->destination_aliases === null && $may_be_text && !$this->isWrittenLike($name, $storage->name)) {
+        if ($may_be_text && !$this->isWrittenLike($name, $storage->name)) {
             return;
         }
 
@@ -553,8 +609,7 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
 
                 // the new name may already belong to a template, type alias or destination import
                 if (isset(end($this->type_names)[$new_name])
-                    || ($this->destination_aliases !== null
-                        && strtolower(Type::getFQCLNFromString($new_name, $aliases)) !== strtolower($new_fq_class_name))
+                    || strtolower(Type::getFQCLNFromString($new_name, $aliases)) !== strtolower($new_fq_class_name)
                 ) {
                     $new_name = '\\' . $new_fq_class_name;
                 }
