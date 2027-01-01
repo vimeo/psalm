@@ -1374,6 +1374,13 @@ final class ClassLikeNodeScanner
 
         $converted_aliases = [];
         foreach ($this->classlike_type_aliases as $key => $type) {
+            $used_type = $this->type_aliases[$key] ?? null;
+
+            // the class uses an import of this name instead of a refused alias
+            if ($type->is_refused && $used_type instanceof LinkableTypeAlias && $used_type->line_number !== 0) {
+                continue;
+            }
+
             try {
                 $template_type_map = self::getTypeAliasTemplateTypeMap(
                     $type,
@@ -1449,13 +1456,6 @@ final class ClassLikeNodeScanner
 
                 $import = new TTypeAlias($type_alias->declaring_fq_classlike_name, $type_alias->alias_name);
                 $imports[$alias_name] = new ClassTypeAlias([$import], import: $import);
-
-                // the class uses the import instead of its own alias of this name, if that one is refused
-                if (isset($this->classlike_type_aliases[$alias_name])
-                    && self::isRefusedTypeAlias($this->classlike_type_aliases[$alias_name])
-                ) {
-                    unset($converted_aliases[$alias_name]);
-                }
             }
         }
 
