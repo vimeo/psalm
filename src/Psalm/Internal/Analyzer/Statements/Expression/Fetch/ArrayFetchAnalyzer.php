@@ -244,7 +244,7 @@ final class ArrayFetchAnalyzer
     /**
      * Whether an offset of a value of this type is read without a call: it holds no object, whose offsetGet() would run
      *
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function isReadWithoutCall(Union $type): bool
     {
