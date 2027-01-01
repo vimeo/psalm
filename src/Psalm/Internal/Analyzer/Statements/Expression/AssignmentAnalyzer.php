@@ -153,7 +153,6 @@ use function reset;
 use function spl_object_id;
 use function str_contains;
 use function str_starts_with;
-use function strpbrk;
 use function strpos;
 use function strtolower;
 use function substr;
@@ -4681,8 +4680,7 @@ final class AssignmentAnalyzer
     }
 
     /**
-     * Each variable `$$name = ...` may write, those the name may be or every variable when it isn't known, may hold
-     * the value afterwards
+     * Each variable `$$name = ...` may write (see getVariablesAVariableVariableMayBe()) may hold the value afterwards
      */
     private static function widenVariablesAVariableVariableMayWrite(
         StatementsAnalyzer $statements_analyzer,
@@ -4691,34 +4689,51 @@ final class AssignmentAnalyzer
         Union $assign_value_type,
         Context $context,
     ): void {
-        $name_type = $statements_analyzer->node_data->getType($name);
-        $written_var_ids = null;
-
-        if ($name_type !== null && $name_type->allStringLiterals()) {
-            $written_var_ids = [];
-
-            foreach ($name_type->getLiteralStrings() as $literal) {
-                $written_var_ids['$' . $literal->value] = true;
-            }
-        }
-
-        foreach ($context->vars_in_scope as $var_id => $existing_type) {
-            // only variables: no constant, call, item, property or static property; `$this` can't be written
-            if ($var_id === '$this'
-                || !str_starts_with($var_id, '$')
-                || strpbrk($var_id, '[>:(') !== false
-                || VariableFetchAnalyzer::isSuperGlobal($var_id)
-                || ($written_var_ids !== null && !isset($written_var_ids[$var_id]))
-            ) {
-                continue;
-            }
-
+        foreach (self::getVariablesAVariableVariableMayBe($statements_analyzer, $name, $context) as $var_id) {
+            $existing_type = $context->vars_in_scope[$var_id];
             $new_type = Type::combineUnionTypes($existing_type, $assign_value_type, $codebase);
 
             $context->removeDescendents($var_id, $existing_type, $new_type, $statements_analyzer);
             $context->vars_in_scope[$var_id] = $new_type;
             $context->possibly_assigned_var_ids[$var_id] = true;
         }
+    }
+
+    /**
+     * The variables in scope `$$name` may be: those the name may be, or every variable when it isn't known
+     *
+     * @return list<string>
+     */
+    public static function getVariablesAVariableVariableMayBe(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $name,
+        Context $context,
+    ): array {
+        $name_type = $statements_analyzer->node_data->getType($name);
+        $names = null;
+
+        if ($name_type !== null && $name_type->allStringLiterals()) {
+            $names = [];
+
+            foreach ($name_type->getLiteralStrings() as $literal) {
+                $names['$' . $literal->value] = true;
+            }
+        }
+
+        $var_ids = [];
+
+        foreach ($context->vars_in_scope as $var_id => $_) {
+            // `$this` can't be written
+            if ($var_id !== '$this'
+                && ExpressionIdentifier::isPlainVarId($var_id)
+                && !VariableFetchAnalyzer::isSuperGlobal($var_id)
+                && ($names === null || isset($names[$var_id]))
+            ) {
+                $var_ids[] = $var_id;
+            }
+        }
+
+        return $var_ids;
     }
 
     /**
