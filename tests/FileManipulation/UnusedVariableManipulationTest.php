@@ -1913,6 +1913,95 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['UnusedVariable'],
                 'safe_types' => true,
             ],
+            'keepTheExpressionsThatRunAMagicMethodThatMayChangeSomething' => [
+                'input' => '<?php
+                    final class Connection
+                    {
+                        public function __clone() { echo "cloned "; }
+                        public function __get(string $name): string { echo "read $name "; return $name; }
+                        public function __isset(string $name): bool { echo "isset "; return true; }
+                        public function __toString(): string { echo "string "; return "a"; }
+                    }
+
+                    function copyIt(Connection $c): void { $copy = clone $c; }
+                    function readIt(Connection $c): void { $value = $c->name; }
+                    function issetIt(Connection $c): void { $value = isset($c->name); }
+                    function defaultIt(Connection $c): void { $value = $c->name ?? "x"; }
+                    function interpolateIt(Connection $c): void { $value = "a $c"; }
+                    function concatIt(Connection $c): void { $value = "a" . $c; }',
+                'output' => '<?php
+                    final class Connection
+                    {
+                        public function __clone() { echo "cloned "; }
+                        public function __get(string $name): string { echo "read $name "; return $name; }
+                        public function __isset(string $name): bool { echo "isset "; return true; }
+                        public function __toString(): string { echo "string "; return "a"; }
+                    }
+
+                    function copyIt(Connection $c): void { clone $c; }
+                    function readIt(Connection $c): void { $c->name; }
+                    function issetIt(Connection $c): void { isset($c->name); }
+                    function defaultIt(Connection $c): void { $c->name ?? "x"; }
+                    function interpolateIt(Connection $c): void { "a $c"; }
+                    function concatIt(Connection $c): void { "a" . $c; }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'keepTheUnpackingOfAGenerator' => [
+                'input' => '<?php
+                    /** @param Generator<int, int, mixed, void> $g */
+                    function unpackIt(Generator $g): void { $values = [...$g]; }
+
+                    /** @param Generator<int, int, mixed, void> $g */
+                    function unpackArgumentsOf(Generator $g): void { $max = max(0, ...$g); }',
+                'output' => '<?php
+                    /** @param Generator<int, int, mixed, void> $g */
+                    function unpackIt(Generator $g): void { [...$g]; }
+
+                    /** @param Generator<int, int, mixed, void> $g */
+                    function unpackArgumentsOf(Generator $g): void { max(0, ...$g); }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'removeTheExpressionsThatRunNoMagicMethodThatMayChangeSomething' => [
+                'input' => '<?php
+                    final class Plain
+                    {
+                        public string $name = "";
+
+                        /** @psalm-pure */
+                        public function __toString(): string { return "a"; }
+                    }
+
+                    function copyIt(Plain $p): void { $copy = clone $p; }
+                    function readIt(Plain $p): void { $value = $p->name; }
+                    function issetIt(Plain $p): void { $value = isset($p->name); }
+                    function interpolateIt(Plain $p): void { $value = "a $p"; }
+
+                    /** @param list<int> $l */
+                    function unpackIt(array $l): void { $values = [...$l]; }',
+                'output' => '<?php
+                    final class Plain
+                    {
+                        public string $name = "";
+
+                        /** @psalm-pure */
+                        public function __toString(): string { return "a"; }
+                    }
+
+                    function copyIt(Plain $p): void {  }
+                    function readIt(Plain $p): void {  }
+                    function issetIt(Plain $p): void {  }
+                    function interpolateIt(Plain $p): void {  }
+
+                    /** @param list<int> $l */
+                    function unpackIt(array $l): void {  }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
             'dontRemoveUnusedClosureUse' => [
                 'input' => '<?php
                     $b = 5;

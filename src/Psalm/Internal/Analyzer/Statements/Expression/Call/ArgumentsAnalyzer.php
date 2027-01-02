@@ -12,6 +12,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
+use Psalm\Internal\Analyzer\Statements\Block\ForeachAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayCreationInfo;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
@@ -2855,6 +2856,12 @@ final class ArgumentsAnalyzer
 
         $context->inside_isset = $was_inside_isset;
         $context->inside_call = $was_inside_call;
+
+        $unpacked_type = $arg->unpack ? $statements_analyzer->node_data->getType($arg->value) : null;
+
+        if ($analyzed && $unpacked_type !== null) {
+            ForeachAnalyzer::signalIteration($statements_analyzer, $unpacked_type, $arg->value, $context);
+        }
 
         return $analyzed;
     }

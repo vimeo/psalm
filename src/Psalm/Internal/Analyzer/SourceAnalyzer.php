@@ -10,6 +10,7 @@ use Psalm\Aliases;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\Statements\UnusedAssignmentRemover;
 use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Issue\CodeIssue;
 use Psalm\IssueBuffer;
@@ -352,6 +353,8 @@ abstract class SourceAnalyzer implements StatementsSource
         if ($context->inside_attribute || $context->inside_type_only_call) {
             return;
         }
+
+        UnusedAssignmentRemover::markEffect($this, $node, $mutation_level);
 
         $this->signalMutationOnlyInferred(
             $inferred_mutation_level ?? $mutation_level,
