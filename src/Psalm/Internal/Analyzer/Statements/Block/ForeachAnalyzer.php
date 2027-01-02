@@ -422,6 +422,7 @@ final class ForeachAnalyzer
         );
 
         self::addOffsetsOfEveryItem($statements_analyzer, $stmt, $inner_loop_context, $loop_scope);
+        KeysWrittenByForeach::markAsSet($statements_analyzer, $stmt, $inner_loop_context, $loop_scope);
 
         LoopAnalyzer::leaveLoop(
             $statements_analyzer,
@@ -952,7 +953,7 @@ final class ForeachAnalyzer
     /**
      * @psalm-capabilities read-props
      */
-    private static function isSharedByReference(
+    public static function isSharedByReference(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         string $var_id,
@@ -1220,13 +1221,7 @@ final class ForeachAnalyzer
         }
 
         // a goto may leave the loop early
-        if ($offset_types === []
-            || (new NodeFinder())->findFirst(
-                $stmt->stmts,
-                static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Stmt\Goto_
-                    || ExpressionIdentifier::mayWriteAnyVariable($node),
-            ) !== null
-        ) {
+        if ($offset_types === [] || KeysWrittenByForeach::mayJumpOrWriteAnyVariable($stmt->stmts)) {
             return;
         }
 

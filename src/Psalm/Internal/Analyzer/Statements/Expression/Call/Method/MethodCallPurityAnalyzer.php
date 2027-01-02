@@ -675,6 +675,13 @@ final class MethodCallPurityAnalyzer
             $method_storage,
         ) ?? self::getBuiltinPropertyMutations($method_storage, $class_storage, $callee_capabilities);
 
+        $result->target_capabilities = $method_storage->writes_only_this_properties
+            && ($this_property_mutations ?? []) === []
+            && !$method_storage->overridden_downstream
+            && !$method_storage->abstract
+                ? Capabilities::NONE
+                : $method_capabilities;
+
         if (!$config->remember_property_assignments_after_call) {
             // a method that cannot write properties may still write static ones
             $context->removeMutableObjectVars(false, $method_capabilities);

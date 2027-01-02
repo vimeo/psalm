@@ -3689,6 +3689,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     'function ' . ($function_call_info->function_id ?? 'unknown function'),
                 );
 
+                NewAnalyzer::addCalleeCapabilities($real_stmt, $has_other_callees ? Capabilities::ALL : $mutations);
+
                 if (!$config->remember_property_assignments_after_call) {
                     $context->removeMutableObjectVars(false, $mutations);
                 }

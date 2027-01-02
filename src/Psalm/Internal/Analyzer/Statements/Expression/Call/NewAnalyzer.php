@@ -935,6 +935,10 @@ final class NewAnalyzer extends CallAnalyzer
         $keeps_no_reference = true;
         $method_storage = null;
 
+        if (!$can_extend && $codebase->methods->getDeclaringMethodId($method_id) === null) {
+            self::addCalleeCapabilities($stmt, Capabilities::NONE);
+        }
+
         if ($codebase->methodExists(
             $method_id,
             $context->calling_method_id,
@@ -1528,8 +1532,7 @@ final class NewAnalyzer extends CallAnalyzer
     }
 
     /**
-     * The capabilities recorded in the CALLEE_CAPABILITIES_ATTRIBUTE of a `new` or static call,
-     * null when none were.
+     * The capabilities recorded in the CALLEE_CAPABILITIES_ATTRIBUTE of a call, null when none were.
      *
      * @return CapabilitySet|null
      * @psalm-pure
@@ -1709,7 +1712,7 @@ final class NewAnalyzer extends CallAnalyzer
     }
 
     public static function addCalleeCapabilities(
-        PhpParser\Node\Expr\New_|PhpParser\Node\Expr\StaticCall $stmt,
+        PhpParser\Node\Expr\CallLike $stmt,
         int $capabilities,
     ): void {
         $stmt->setAttribute(
