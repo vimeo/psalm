@@ -642,6 +642,7 @@ final class PreloaderList {
         \Psalm\Internal\Analyzer\ConditionIssueFactory::class,
         \Psalm\Internal\Analyzer\ConstructorExits::class,
         \Psalm\Internal\Analyzer\DataFlowNodeData::class,
+        \Psalm\Internal\Analyzer\ExperimentalCodeUse::class,
         \Psalm\Internal\Analyzer\ExtensionRequirementAnalyzer::class,
         \Psalm\Internal\Analyzer\FileAnalyzer::class,
         \Psalm\Internal\Analyzer\FunctionAnalyzer::class,
