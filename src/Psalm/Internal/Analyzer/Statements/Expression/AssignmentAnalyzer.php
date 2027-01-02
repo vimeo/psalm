@@ -146,6 +146,7 @@ use function array_values;
 use function count;
 use function end;
 use function implode;
+use function in_array;
 use function is_int;
 use function is_string;
 use function preg_match;
@@ -2194,20 +2195,52 @@ final class AssignmentAnalyzer
 
     /**
      * A write to a variable variable (`$$name = ...`, `$$name[] = ...`, `f($$name)` by reference) may define any
-     * variable, so as after `extract()` a variable read later may be defined
+     * variable, so a variable read later that isn't in scope may be defined. A name that is one of a few literals
+     * defines only the variables it names.
+     *
+     * @param ?Union $value_type what `$$name = ...` assigns
      */
     public static function analyzeWriteToVariableVariable(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         PhpParser\Node\Expr $target,
+        ?Union $value_type = null,
     ): void {
+        $writes_whole_variable = true;
+
         while ($target instanceof ArrayDimFetch) {
             $target = $target->var;
+            $writes_whole_variable = false;
         }
 
-        if ($target instanceof PhpParser\Node\Expr\Variable && !is_string($target->name)) {
-            self::markAllCapturedByRefWritten($statements_analyzer, $context);
-            $context->check_variables = false;
+        if (!$target instanceof PhpParser\Node\Expr\Variable || is_string($target->name)) {
+            return;
+        }
+
+        self::markAllCapturedByRefWritten($statements_analyzer, $context);
+
+        $name_type = $statements_analyzer->node_data->getType($target->name);
+        $names = $name_type ? ExpressionIdentifier::getLiteralPropertyNames($name_type) : [];
+
+        if ($names === [] || in_array('this', $names, true)) {
+            $context->any_variable_may_be_defined = true;
+
+            return;
+        }
+
+        $written_type = ($writes_whole_variable ? $value_type : null) ?? Type::getMixed();
+
+        foreach ($names as $name) {
+            $var_id = '$' . $name;
+
+            // with several names, each variable may keep what it held, or stay undefined
+            $context->vars_in_scope[$var_id] = count($names) === 1
+                ? $written_type
+                : Type::combineUnionTypes(
+                    $context->vars_in_scope[$var_id] ?? null,
+                    $written_type->setPossiblyUndefined(!$context->hasVariable($var_id)),
+                );
+            $context->vars_possibly_in_scope[$var_id] = true;
         }
     }
 
@@ -3049,7 +3082,7 @@ final class AssignmentAnalyzer
             $root_type = $context->vars_in_scope[$root_id] ?? null;
 
             // the binding creates the array where the variable is not defined, unless extract() may have defined it
-            if ($context->check_variables
+            if (!$context->mayHoldUndefinedVariables()
                 && ($root_type?->possibly_undefined || $root_type?->possibly_undefined_from_try)
             ) {
                 $root_type = $root_type->setPossiblyUndefined(false, false);
@@ -4681,7 +4714,7 @@ final class AssignmentAnalyzer
                 }
             }
 
-            self::analyzeWriteToVariableVariable($statements_analyzer, $context, $assign_var);
+            self::analyzeWriteToVariableVariable($statements_analyzer, $context, $assign_var, $assign_value_type);
         }
     }
 

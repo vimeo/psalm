@@ -3474,6 +3474,36 @@ final class FunctionCallTest extends TestCase
                         global $$name;
 
                         return isset($id);
+                    }
+
+                    function concatenated(string $name): bool {
+                        $$name .= "a";
+
+                        return isset($id);
+                    }
+
+                    function incremented(string $name): bool {
+                        $$name++;
+
+                        return isset($id);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment', 'MixedOperand'],
+            ],
+            'variableNamedByTheLiteralNameOfAVariableVariableIsDefined' => [
+                'code' => '<?php
+                    function assigned(string $v): string {
+                        $name = "id";
+                        $$name = $v;
+
+                        return $id;
+                    }
+
+                    function bound(): bool {
+                        $name = "id";
+                        global $$name;
+
+                        return isset($id);
                     }',
             ],
             'variableReadAfterAReferenceToAVariableVariableMayBeDefined' => [
@@ -11492,6 +11522,26 @@ final class FunctionCallTest extends TestCase
                     }',
                 'error_message' => 'UndefinedVariable',
                 'error_levels' => ['MixedArgument'],
+            ],
+            'otherVariableThanTheLiteralNameOfAVariableVariableIsUndefined' => [
+                'code' => '<?php
+                    function f(string $v): string {
+                        $name = "id";
+                        $$name = $v;
+
+                        return $typo;
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:32 - Cannot find referenced variable $typo',
+            ],
+            'otherVariableThanTheLiteralNameOfAGlobalVariableVariableIsUndefined' => [
+                'code' => '<?php
+                    function f(): bool {
+                        $name = "id";
+                        global $$name;
+
+                        return isset($typo);
+                    }',
+                'error_message' => 'UndefinedVariable',
             ],
             'variableReadAfterUnsettingAnItemOfAVariableVariableIsUndefined' => [
                 'code' => '<?php

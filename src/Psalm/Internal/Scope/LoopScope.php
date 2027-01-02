@@ -258,11 +258,18 @@ final class LoopScope
     public bool $jumps_skip_variable_checks = false;
 
     /**
+     * Whether a break or continue ran where a `$$name` write may have defined variables
+     */
+    public bool $jumps_may_define_any_variable = false;
+
+    /**
      * @psalm-external-mutation-free
      */
     private function addJump(Context $context): void
     {
         $this->jumps_skip_variable_checks = $this->jumps_skip_variable_checks || !$context->check_variables;
+        $this->jumps_may_define_any_variable = $this->jumps_may_define_any_variable
+            || $context->any_variable_may_be_defined;
         $this->vars_possibly_in_scope += $context->vars_possibly_in_scope;
         $this->null_array_offsets_read_at_jumps = $this->null_array_offsets_read_at_jumps === null
             ? $context->null_array_offsets_read

@@ -1796,9 +1796,11 @@ final class UnusedVariableTest extends TestCase
                         global $$name;
                     }
 
-                    function bindByExpression(): void {
+                    function bindByExpression(): bool {
                         $prefix = "x";
                         global ${$prefix . "y"};
+
+                        return isset($xy);
                     }',
             ],
             'globalReadInAFileWithANamespace' => [
@@ -6355,6 +6357,32 @@ final class UnusedVariableTest extends TestCase
                         global $$missing;
                     }',
                 'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:33 - Cannot find referenced variable $missing',
+            ],
+            'variableAssignedAroundAWriteToAVariableVariableIsUnused' => [
+                'code' => '<?php
+                    function f(string $name): void {
+                        $before = 1;
+                        $$name = 2;
+                        $after = 1;
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - $before',
+            ],
+            'variableAssignedAroundAGlobalVariableVariableIsUnused' => [
+                'code' => '<?php
+                    function f(string $name): void {
+                        $before = 1;
+                        global $$name;
+                        $after = 1;
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - $before',
+            ],
+            'unusedGlobalNamedByALiteral' => [
+                'code' => '<?php
+                    function bind(): void {
+                        $prefix = "x";
+                        global ${$prefix . "y"};
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - $xy',
             ],
             'unusedLocalVariableNamedLikeAGlobal' => [
                 'code' => '<?php

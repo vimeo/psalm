@@ -1404,7 +1404,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
 
             if (!$context->hasVariable($use_var_id)) {
                 // `extract()` may have defined it
-                if (!$context->check_variables && !VariableFetchAnalyzer::isSuperGlobal($use_var_id)) {
+                if ($context->mayHoldUndefinedVariables() && !VariableFetchAnalyzer::isSuperGlobal($use_var_id)) {
                     $use_context->vars_in_scope[$use_var_id] = Type::getMixed();
                 }
 
@@ -1721,7 +1721,8 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                 continue;
             }
 
-            $first_appearance = isset($context->vars_possibly_in_scope[$use_var_id]) || !$context->check_variables
+            $first_appearance = isset($context->vars_possibly_in_scope[$use_var_id])
+                || $context->mayHoldUndefinedVariables()
                 ? $statements_analyzer->getFirstAppearance($use_var_id)
                 : null;
 
@@ -1747,7 +1748,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                         }
                     }
                 }
-            } elseif ($context->check_variables) {
+            } elseif (!$context->mayHoldUndefinedVariables()) {
                 IssueBuffer::maybeAdd(
                     new UndefinedVariable(
                         'Cannot find referenced variable ' . $use_var_id,

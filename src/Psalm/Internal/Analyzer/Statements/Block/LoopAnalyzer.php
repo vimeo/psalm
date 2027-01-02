@@ -1859,6 +1859,10 @@ final class LoopAnalyzer
             $context->check_variables = false;
         }
 
+        if ($loop_scope->jumps_may_define_any_variable) {
+            $context->any_variable_may_be_defined = true;
+        }
+
         if ($context->collect_exceptions) {
             $context->mergeExceptions($loop_scope->loop_context);
             $context->mergeExceptions($inner_loop_context);
@@ -2532,7 +2536,7 @@ final class LoopAnalyzer
 
                 // a variable a function never defined, and what is read from it, is null
                 if (!$statements_analyzer->getSource() instanceof FunctionLikeAnalyzer
-                    || !$context->check_variables
+                    || $context->mayHoldUndefinedVariables()
                     || !str_starts_with($root_var_id, '$')
                     || isset($vars_in_scope[$root_var_id])
                     || isset($vars_possibly_in_scope[$root_var_id])

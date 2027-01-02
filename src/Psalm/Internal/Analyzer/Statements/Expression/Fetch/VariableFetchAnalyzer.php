@@ -99,8 +99,8 @@ final class VariableFetchAnalyzer
                 $array_assignment,
                 $assigned_to_reference,
             );
-        } elseif (!$context->check_variables) {
-            // extract() or the including scope may have defined it
+        } elseif ($context->mayHoldUndefinedVariables()) {
+            // extract(), a `$$name` write or the including scope may have defined it
             $type = self::getUndefinedType($statements_analyzer, $stmt, $var_name, $context);
             $context->vars_in_scope[$var_name] = $type;
             $context->vars_possibly_in_scope[$var_name] = true;
@@ -317,7 +317,7 @@ final class VariableFetchAnalyzer
         $context->vars_in_scope[$var_name] = $type;
         $statements_analyzer->node_data->setType($stmt, self::getReadType($type, $context, $array_assignment));
 
-        if ($context->check_variables
+        if (!$context->mayHoldUndefinedVariables()
             && !$context->inside_isset
             // assigning it by reference or an item to it defines it
             && !$assigned_to_reference
@@ -407,7 +407,7 @@ final class VariableFetchAnalyzer
             return $type;
         }
 
-        if (!$context->check_variables && $type->possibly_undefined) {
+        if ($context->mayHoldUndefinedVariables() && $type->possibly_undefined) {
             // where the variable isn't assigned, it holds a value from elsewhere (extract(), the including scope),
             // so it can be anything
             return Type::getMixed()->setParentNodes($type->parent_nodes);
