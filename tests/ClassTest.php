@@ -5773,6 +5773,17 @@ final class ClassTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.4',
             ],
+            'unimplementedAbstractPropertyWithOneImplementedHook' => [
+                'code' => '<?php
+                    abstract class A {
+                        abstract public string $a { get => "x"; set; }
+                    }
+
+                    final class B extends A {}',
+                'error_message' => 'Method A::$a::set is not defined on class B, defined abstract in A',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
             'abstractReflectedClassMethod' => [
                 'code' => '<?php
                     /**

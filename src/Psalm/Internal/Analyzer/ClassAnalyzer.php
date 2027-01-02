@@ -4628,7 +4628,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     }
 
     /**
-     * The methods PHP names the hooks of the property: `A::$name::get`
+     * The methods PHP names the abstract hooks of the property: `A::$name::get`
      *
      * @return list<string>
      * @psalm-mutation-free
@@ -4637,11 +4637,11 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     {
         $hook_ids = [];
 
-        if ($storage->hook_get !== null) {
+        if ($storage->hook_get?->is_abstract) {
             $hook_ids[] = $class_name . '::$' . $property_name . '::get';
         }
 
-        if ($storage->hook_set !== null) {
+        if ($storage->hook_set?->is_abstract) {
             $hook_ids[] = $class_name . '::$' . $property_name . '::set';
         }
 
