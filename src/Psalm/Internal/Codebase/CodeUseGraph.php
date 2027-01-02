@@ -592,9 +592,11 @@ final class CodeUseGraph
             $existing_type = $this->forward_edges[$source_node][$target_node];
 
             // a write never downgrades a read, nor a replayed use another one, nor a use from a closure one from
-            // anywhere else
+            // anywhere else, nor an implicit call a use
             if ($existing_type === $type
                 || $type === self::EDGE_WRITE
+                || ($type === self::EDGE_IMPLICIT_CALL
+                    && ($existing_type === self::EDGE_USE || $existing_type === self::EDGE_ESCAPE))
                 || ($type === self::EDGE_REPLAY && $existing_type !== self::EDGE_WRITE)
                 || (($type === self::EDGE_USE || $type === self::EDGE_REPLAY_ESCAPE)
                     && $existing_type === self::EDGE_ESCAPE)

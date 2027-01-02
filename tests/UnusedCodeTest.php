@@ -2069,6 +2069,25 @@ final class UnusedCodeTest extends TestCase
                     new Widget();',
                 ['UndefinedTrait'],
             ],
+            'discardedReturnWithMissingTrait' => [
+                '<?php
+                    final class Widget {
+                        use \Missing\SomeTrait;
+
+                        public function label(): int {
+                            echo "label";
+
+                            return 1;
+                        }
+                    }
+
+                    function callLabel(Widget $widget): void {
+                        $widget->label();
+                    }
+
+                    callLabel(new Widget());',
+                ['UndefinedTrait'],
+            ],
             'missingGrandparent' => [
                 '<?php
                     class Base extends Missing\Model {}
@@ -2124,6 +2143,37 @@ final class UnusedCodeTest extends TestCase
 
                     echo Child::class;',
                 ['MissingDependency', 'UndefinedClass'],
+            ],
+            'discardedInheritedReturnWithMissingInterface' => [
+                '<?php
+                    class Base {
+                        public function label(): int {
+                            echo "label";
+
+                            return 1;
+                        }
+                    }
+
+                    final class Child extends Base implements \Missing\HookInterface {}
+
+                    (new Base())->label();
+                    echo Child::class;',
+                ['MissingDependency', 'UndefinedClass'],
+            ],
+            'discardedReturnOfInvokeWithMissingTrait' => [
+                '<?php
+                    final class Widget {
+                        use \Missing\SomeTrait;
+
+                        public function __invoke(): int {
+                            echo "label";
+
+                            return 1;
+                        }
+                    }
+
+                    (new Widget())->__invoke();',
+                ['UndefinedTrait'],
             ],
             'inheritedTraitMethodVisibilityWithMissingTrait' => [
                 '<?php

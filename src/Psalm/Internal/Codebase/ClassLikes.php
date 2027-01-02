@@ -1042,7 +1042,7 @@ final class ClassLikes
 
         $code_use_graph = $codebase->code_use_graph;
 
-        $classlikes_with_missing_dependencies = $this->rebuildStructuralEdges($code_use_graph);
+        $this->rebuildStructuralEdges($code_use_graph);
 
         // A method called with a dynamic name is only possibly called, but what
         // it uses must not be reported as definitely unused.
@@ -1114,10 +1114,8 @@ final class ClassLikes
                         );
                     }
 
-                    // the uses of the params are only recorded then
-                    if ($codebase->find_unused_variables
-                        && !isset($classlikes_with_missing_dependencies[$fq_class_name_lc])
-                    ) {
+                    // the uses of the params are only recorded then, and a missing dependency may require the signature
+                    if ($codebase->find_unused_variables && !$this->hasMissingDependency($classlike_storage)) {
                         $this->checkMethodParamReferences($classlike_storage);
                     }
                 }
@@ -1292,13 +1290,10 @@ final class ClassLikes
         return isset($parent_storage->parent_classes[$fq_class_name_lc]) ? null : $parent_storage;
     }
 
-    /**
-     * @return array<lowercase-string, true> class-likes with missing dependencies
-     */
-    private function rebuildStructuralEdges(CodeUseGraph $code_use_graph): array
+    private function rebuildStructuralEdges(CodeUseGraph $code_use_graph): void
     {
         if (!$code_use_graph->record_edges) {
-            return [];
+            return;
         }
 
         // the class hierarchy and the public API may have changed since the graph was cached
@@ -1327,29 +1322,13 @@ final class ClassLikes
             }
         }
 
-        $missing_dependencies = [];
-        $missing_traits = [];
         foreach ($this->getProjectClassLikes() as $fq_class_name_lc => $classlike_storage) {
             $class_node = CodeUseGraph::classNode($fq_class_name_lc);
             $parent_storage = $this->getProjectParent($classlike_storage, $fq_class_name_lc);
 
-            $has_own_missing_trait = $missing_traits[$fq_class_name_lc] ??= $this->hasMissingTrait($classlike_storage);
-            $has_missing_dependency = $has_own_missing_trait || $classlike_storage->invalid_dependencies !== [];
-
-            if (!$has_missing_dependency) {
-                foreach ($classlike_storage->parent_classes as $parent_name_lc => $parent_name) {
-                    $has_missing_dependency = $missing_traits[$parent_name_lc]
-                        ??= $this->hasMissingTrait($this->getStorageFor($parent_name));
-                    if ($has_missing_dependency) {
-                        break;
-                    }
-                }
-            }
-
-            if ($has_missing_dependency) {
-                $missing_dependencies[$fq_class_name_lc] = true;
+            if ($this->hasMissingDependency($classlike_storage)) {
                 // Missing code can use inherited members even when the class adds no overrides.
-                $this->addImplicitMemberUses($code_use_graph, $classlike_storage, $class_node, $has_own_missing_trait);
+                $this->addImplicitMemberUses($code_use_graph, $classlike_storage, $class_node);
             }
 
             // calls to an overridden parent or interface method may end up in the overriding method
@@ -1481,21 +1460,16 @@ final class ClassLikes
                 );
             }
         }
-
-        return $missing_dependencies;
     }
 
     private function addImplicitMemberUses(
         CodeUseGraph $code_use_graph,
         ClassLikeStorage $classlike_storage,
         string $class_node,
-        bool $has_own_missing_trait,
     ): void {
-        foreach ($classlike_storage->declaring_method_ids as $method_name => $declaring_id) {
-            if (isset(self::IMPLICITLY_CALLED_METHODS[$method_name])) {
-                continue;
-            }
+        $has_own_missing_trait = $this->hasMissingTrait($classlike_storage);
 
+        foreach ($classlike_storage->declaring_method_ids as $method_name => $declaring_id) {
             $appearing_class = $classlike_storage->appearing_method_ids[$method_name]->fq_class_name
                 ?? $declaring_id->fq_class_name;
             $visibility = $this->getStorageFor($appearing_class)->trait_visibility_map[$method_name]
@@ -1509,10 +1483,12 @@ final class ClassLikes
                 continue;
             }
 
-            $method_node = CodeUseGraph::functionLikeNode(strtolower((string) $declaring_id));
-            if (!$code_use_graph->hasUse($class_node, $method_node)) {
-                $code_use_graph->addEdge($class_node, $method_node, CodeUseGraph::EDGE_IMPLICIT_CALL);
-            }
+            $method_id_lc = strtolower((string) $declaring_id);
+            $method_node = CodeUseGraph::functionLikeNode($method_id_lc);
+            $code_use_graph->addEdge($class_node, $method_node, CodeUseGraph::EDGE_IMPLICIT_CALL);
+
+            $return_node = CodeUseGraph::functionLikeReturnNode($method_id_lc);
+            $code_use_graph->addEdge($class_node, $return_node, CodeUseGraph::EDGE_IMPLICIT_CALL);
         }
 
         foreach ($classlike_storage->declaring_property_ids as $property_name => $declaring_class) {
@@ -1528,9 +1504,7 @@ final class ClassLikes
             }
 
             $property_node = CodeUseGraph::propertyNode(strtolower($declaring_class), $property_name);
-            if (!$code_use_graph->hasUse($class_node, $property_node)) {
-                $code_use_graph->addEdge($class_node, $property_node, CodeUseGraph::EDGE_IMPLICIT_CALL);
-            }
+            $code_use_graph->addEdge($class_node, $property_node, CodeUseGraph::EDGE_IMPLICIT_CALL);
         }
     }
 
@@ -2982,6 +2956,19 @@ final class ClassLikes
                 $declaring_classlike_storage,
             ];
         }
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private function hasMissingDependency(ClassLikeStorage $storage): bool
+    {
+        return $storage->invalid_dependencies !== []
+            || $this->hasMissingTrait($storage)
+            || array_any(
+                $storage->parent_classes,
+                fn(string $parent): bool => $this->hasMissingTrait($this->getStorageFor($parent)),
+            );
     }
 
     /**
