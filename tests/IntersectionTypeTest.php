@@ -1628,6 +1628,76 @@ final class IntersectionTypeTest extends TestCase
                         return $row;
                     }',
             ],
+            'propertiesOfATemplateIntersectionAreReadWhicheverOrder' => [
+                'code' => '<?php
+                    /** @property-read string $email */
+                    class Profile {
+                        public function __get(string $n): string {
+                            return $n;
+                        }
+                    }
+
+                    class User {
+                        public string $name = "";
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param T&Profile $p
+                     */
+                    function emailFirst(object $p): string {
+                        return $p->email;
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param Profile&T $p
+                     */
+                    function emailLast(object $p): string {
+                        return $p->email;
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param T&User $u
+                     */
+                    function name(object $u): string {
+                        return $u->name;
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param T&object{id: int} $v
+                     */
+                    function shapeProperty(object $v): int {
+                        return $v->id;
+                    }',
+            ],
+            'propertiesOfEachBoundTypeOfATemplateIntersectionAreRead' => [
+                'code' => '<?php
+                    class Doc {
+                        public string $title = "";
+                    }
+
+                    class Sheet {
+                        public string $title = "";
+                    }
+
+                    /** @property-read int $id */
+                    class Tagged {
+                        public function __get(string $n): int {
+                            return 1;
+                        }
+                    }
+
+                    /**
+                     * @template T of Doc|Sheet
+                     * @param T&Tagged $tagged
+                     */
+                    function describe(object $tagged): string {
+                        return $tagged->title . $tagged->id;
+                    }',
+            ],
             'staticIsTheClassOfTheObjectInWhatAShapeIsIntersectedWith' => [
                 'code' => '<?php
                     /** @template T */

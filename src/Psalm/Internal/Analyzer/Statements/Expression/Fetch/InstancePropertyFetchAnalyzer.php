@@ -35,13 +35,17 @@ use Psalm\Issue\UninitializedProperty;
 use Psalm\IssueBuffer;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
+use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateValueOf;
@@ -334,6 +338,13 @@ final class InstancePropertyFetchAnalyzer
 
             while ($lhs_type_part = array_shift($var_atomic_types)) {
                 if ($lhs_type_part instanceof TTemplateParam) {
+                    $intersections = self::templateWithExtras($lhs_type_part);
+
+                    if ($intersections !== null) {
+                        $var_atomic_types = array_merge($var_atomic_types, $intersections);
+                        continue;
+                    }
+
                     $var_atomic_types = array_merge($var_atomic_types, $lhs_type_part->as->getAtomicTypes());
                     continue;
                 }
@@ -469,6 +480,72 @@ final class InstancePropertyFetchAnalyzer
         }
 
         return true;
+    }
+
+    /**
+     * The types a template intersected with extra types stands for: each bound type with the extra types, as
+     * `T&Foo` with `T of A|B` is `(A&Foo)|(B&Foo)`, null when the bound cannot be intersected with the extra types
+     *
+     * @return list<Atomic>|null
+     */
+    private static function templateWithExtras(TTemplateParam $template): ?array
+    {
+        $extra_types = $template->extra_types;
+
+        if ($extra_types === []) {
+            return null;
+        }
+
+        $types = [];
+
+        foreach ($template->as->getAtomicTypes() as $bound_type) {
+            if ($bound_type instanceof TNamedObject || $bound_type instanceof TObjectWithProperties) {
+                $types[] = $bound_type->setIntersectionTypes([
+                    ...$bound_type->getIntersectionTypes(),
+                    ...$extra_types,
+                ]);
+                continue;
+            }
+
+            if ($bound_type instanceof TTemplateParam) {
+                $types[] = $bound_type->setIntersectionTypes([
+                    ...$bound_type->getIntersectionTypes(),
+                    ...$extra_types,
+                ]);
+                continue;
+            }
+
+            if ($bound_type instanceof TIterable
+                || $bound_type instanceof TCallableObject
+                || $bound_type instanceof TObject
+                || $bound_type instanceof TMixed
+            ) {
+                $primary = null;
+                $remaining = $extra_types;
+
+                foreach ($remaining as $key => $extra_type) {
+                    if ($extra_type instanceof TNamedObject || $extra_type instanceof TObjectWithProperties) {
+                        $primary = $extra_type;
+                        unset($remaining[$key]);
+                        break;
+                    }
+                }
+
+                if ($primary === null) {
+                    $types[] = $bound_type;
+                    continue;
+                }
+
+                if ($bound_type instanceof TIterable || $bound_type instanceof TCallableObject) {
+                    $remaining[$bound_type->getKey()] = $bound_type;
+                }
+
+                $types[] = $primary->setIntersectionTypes([...$primary->getIntersectionTypes(), ...$remaining]);
+                continue;
+            }
+        }
+
+        return $types === [] ? null : $types;
     }
 
     /**
