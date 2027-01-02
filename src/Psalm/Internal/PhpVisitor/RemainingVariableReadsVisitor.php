@@ -115,6 +115,8 @@ final class RemainingVariableReadsVisitor extends PhpParser\NodeVisitorAbstract
 
     /**
      * Marks the variables $target writes as such: itself, or those a destructuring writes
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private function addWrites(PhpParser\Node\Expr $target): void
     {
