@@ -141,7 +141,6 @@ final class LoopAnalyzer
             $loop_context->self,
         );
 
-        $assignment_map = $assignment_mapper->getAssignmentMap();
 
         // a remembered call (`strpos($s, 'a')`) given what the loop writes is made again with what an iteration left,
         // even when the type of what it wrote stays the same
@@ -220,8 +219,7 @@ final class LoopAnalyzer
             : [];
 
         // what an iteration defines otherwise, or a call changes (`self::set()`), is seen by the next one
-        $may_change_variables = $assignment_map !== []
-            || $assignment_mapper->getDefinedVarIds() !== []
+        $may_change_variables = $assignment_mapper->getAssignedVarIds() !== []
             || $assignment_mapper->hasUnfollowedWrites();
 
         if (!$may_change_variables || $does_always_break || $loop_scope->runs_once) {
@@ -310,16 +308,13 @@ final class LoopAnalyzer
             // what the iterations added so far is seen where a jump or an exception goes, before the loop is left
             $is_left_by_exceptions = $loop_parent_context->try_scope !== null
                 || $loop_parent_context->finally_scope !== null;
-            $assigned_at_outer_jumps = $carried_vars?->assigned_at_outer_jumps;
+            $assigned_at_exits = $carried_vars?->assigned_at_exits;
             // what the next iteration assigns before it reads it: what a pass leaves in it starts no other one
             $is_carried = static fn(string $var_id): bool => $carried_vars === null
                 || $is_left_by_exceptions
                 || !str_starts_with($var_id, '$')
                 || ($carried_vars->read[self::getRootVarId($var_id)] ?? false)
-                || ($assigned_at_outer_jumps !== null
-                    && !isset($assigned_at_outer_jumps[self::getRootVarId($var_id)]))
-                || ($carried_vars->assigned_at_breaks !== null
-                    && !isset($carried_vars->assigned_at_breaks[self::getRootVarId($var_id)]))
+                || ($assigned_at_exits !== null && !isset($assigned_at_exits[self::getRootVarId($var_id)]))
                 || isset($loop_context->references_in_scope['$' . self::getRootVarId($var_id)])
                 || isset($loop_context->references_to_external_scope['$' . self::getRootVarId($var_id)])
                 || in_array('$' . self::getRootVarId($var_id), $loop_context->references_in_scope, true);
@@ -361,6 +356,7 @@ final class LoopAnalyzer
                     if ($is_carried($var_id)
                         && isset($loop_context->vars_in_scope[$var_id])
                         && !in_array($var_id, $always_assigned_before_loop_body_vars, true)
+                        && !$carried_vars->mayNeverWrite($name, $loop_context->vars_in_scope[$var_id])
                     ) {
                         $predicted_types[$var_id] = LoopStartTypes::predict(
                             $statements_analyzer,
@@ -384,9 +380,7 @@ final class LoopAnalyzer
                 && !isset(($carried_vars->writes + $carried_vars->given)[$matches[1]])
                 && !isset(($carried_vars->writes + $carried_vars->given)[substr($var_id, 1)]);
 
-            $clamps = self::getClamps($loop_nodes);
             $flag_var_ids = $carried_vars?->getFlagVarIds() ?? [];
-            $uncalculated_var_ids = $carried_vars?->getUncalculatedVarIds() ?? [];
 
             // record all the vars that existed before we did the first pass through the loop
             $pre_loop_context = clone $loop_context;
@@ -456,6 +450,9 @@ final class LoopAnalyzer
                 self::$is_draft = $is_in_draft;
             }
 
+            // the loops of a closure in the conditions have their own draft
+            $is_draft_partial = $starts_with_draft && self::$is_draft_partial;
+
             $continue_context->protected_var_ids = $original_protected_var_ids;
 
             self::analyzeLoopEnd(
@@ -481,8 +478,9 @@ final class LoopAnalyzer
             // iterations start with: the others are for what the last one is the first to find (see isProgress())
             $max_passes = 12;
             $changed_start_types = [];
+            $growing_var_ids = [];
             // what the code not analysed writes may no longer be in the context, which is no change of its own
-            $force_pass = $statements_analyzer->analysis_stopped || ($starts_with_draft && self::$is_draft_partial);
+            $force_pass = $statements_analyzer->analysis_stopped || $is_draft_partial;
             // what the variables held where the pass being checked started, before the conditions
             $pass_start_types = Context::copyVarsWithoutReferences($pre_loop_context->vars_in_scope);
             $settled = false;
@@ -496,6 +494,7 @@ final class LoopAnalyzer
                 $next_pass_types = [];
                 // what this pass leaves in the variables an iteration reads that is not what it started with
                 $previous_changed_types = $changed_start_types;
+                $growing_var_ids = $i > 3 ? $growing_var_ids + $previous_changed_types : $previous_changed_types;
                 $changed_start_types = [];
 
                 $loop_scope->iteration_count++;
@@ -846,11 +845,12 @@ final class LoopAnalyzer
                     $carried_vars->copies ?? [],
                     $carried_vars->tested ?? [],
                     // one of another variable may stop this one too early
-                    $i === 0 ? $clamps : null,
-                    $i === 0 ? $uncalculated_var_ids : [],
+                    $i === 0 ? self::getClamps($loop_nodes) : [0],
+                    $i === 0 ? $carried_vars?->getUncalculatedVarIds() ?? [] : [],
                     $flag_var_ids,
                     $type_variable_tracker,
-                    $i > 0,
+                    // a literal may reach a variable one pass after another one did
+                    $i > 1 ? $growing_var_ids : [],
                     $i > 1,
                 );
                 $pass_start_types = Context::copyVarsWithoutReferences($continue_context->vars_in_scope);
@@ -956,7 +956,7 @@ final class LoopAnalyzer
                         [],
                         $flag_var_ids,
                         $type_variable_tracker,
-                        $i > 0,
+                        $i > 0 ? null : [],
                         true,
                     );
                 }
@@ -1362,7 +1362,7 @@ final class LoopAnalyzer
             // continues, so they must not be merged back to their pre-loop type.
             $always_assigned_unmodified_vars = array_values(array_filter(
                 $always_assigned_before_loop_body_vars,
-                static fn(string $var_id): bool => !isset($assignment_map[$var_id]),
+                $assignment_mapper->isOnlyDefined(...),
             ));
 
             self::setLoopVars(
@@ -2696,10 +2696,11 @@ final class LoopAnalyzer
      * @param list<string> $not_carried_var_ids
      * @param array<string, array<string, true>> $copies the variables each variable is a copy of
      * @param array<string, true> $tested the variables a condition may narrow before they are copied
-     * @param list<int>|null $clamps the ints the loop keeps others below or above
+     * @param list<int>|null $clamps the ints the loop keeps others below or above, which another pass is to confirm
      * @param array<string, true> $bounded_var_ids those whose int ranges aren't widened
      * @param array<string, true> $flag_var_ids
-     * @param bool $widens_literals whether the values of a second pass were new too (`$flags = $flags | $flag`)
+     * @param array<string, mixed>|null $growing_var_ids the variables whose literals are widened, null for all: those
+     *                                                  two passes in a row change (`$flags = $flags | $flag`)
      * @param bool $widens_nested_arrays false when a pass can still nest them once more (`$node = ['next' => $node]`)
      */
     private static function widenStartTypes(
@@ -2712,7 +2713,7 @@ final class LoopAnalyzer
         array $bounded_var_ids,
         array $flag_var_ids,
         TypeVariableTracker $type_variable_tracker,
-        bool $widens_literals,
+        ?array $growing_var_ids,
         bool $widens_nested_arrays,
     ): void {
         // each iteration moves a value one variable further (`$a = $b; $b = $c;`)
@@ -2793,8 +2794,10 @@ final class LoopAnalyzer
             }
         }
 
-        if ($widens_literals) {
-            foreach ($vars_at_start as $var_id => $start_type) {
+        if ($growing_var_ids !== []) {
+            foreach ($growing_var_ids === null
+                ? $vars_at_start
+                : array_intersect_key($vars_at_start, $growing_var_ids) as $var_id => $start_type) {
                 $type = $widened[$var_id] ?? $context->vars_in_scope[$var_id] ?? null;
 
                 if ($type !== null) {
@@ -2818,7 +2821,8 @@ final class LoopAnalyzer
      */
     private static function getClamps(array $nodes): array
     {
-        $clamps = [];
+        // most ints stay on the same side of it
+        $clamps = [0];
 
         foreach ((new PhpParser\NodeFinder())->findInstanceOf($nodes, PhpParser\Node\Expr::class) as $expr) {
             if ($expr instanceof PhpParser\Node\Expr\BinaryOp) {

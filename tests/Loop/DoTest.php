@@ -416,6 +416,51 @@ final class DoTest extends TestCase
                     '$afterLoop===' => '-1',
                 ],
             ],
+            'doCounterIsAnOffsetUntilTheLimitOfItsCondition' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $letters = ["a", "b", "c"];
+                    $i = 0;
+                    do {
+                        echo $letters[$i];
+                        $i++;
+                    } while ($i < 3);
+                    $j = 2;
+                    do {
+                        echo $letters[$j];
+                        $j--;
+                    } while ($j >= 0);
+                    $k = 0;
+                    do {
+                        if ($k === 10) {
+                            echo "last";
+                        }
+                        if ($k < 10) {
+                            $k++;
+                        }
+                    } while (rand(0, 1));
+                    PHP,
+            ],
+            'doCounterStopsAtTheLimitOfItsCondition' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $i = $j = $k = 0;
+                    do {
+                        $i++;
+                    } while ($i < 10);
+                    do {
+                        echo "a";
+                    } while (++$j < 10);
+                    do {
+                        echo "a";
+                    } while ($k++ < 10);
+                    PHP,
+                'assertions' => [
+                    '$i===' => '10',
+                    '$j===' => '10',
+                    '$k===' => '11',
+                ],
+            ],
             'doCounterIncrementedThroughAReferenceIsWidened' => [
                 'code' => <<<'PHP'
                     <?php

@@ -19,23 +19,17 @@ use function str_starts_with;
 /**
  * @internal
  *
- * This produces a graph of probably assignments inside a loop
- *
- * With this map we can calculate how many times the loop analysis must
- * be run before all variables have the correct types
+ * This finds the variables a loop may change
  */
 final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
 {
     /**
-     * What goes into each variable; the variable itself for what has no id of its own
-     *
-     * @var array<string, array<string, true>>
+     * @var array<string, true>
      */
-    private array $assignment_map = [];
+    private array $assigned_var_ids = [];
 
     /**
-     * The variables defined otherwise than by an assignment (foreach, catch, static, global, reference): the
-     * passes the loop analysis needs are counted from the assignments only
+     * The variables defined otherwise than by an assignment (foreach, catch, static, global, reference)
      *
      * @var array<string, true>
      */
@@ -151,12 +145,12 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
             $yielded = $node instanceof PhpParser\Node\Expr\Yield_ ? [$node->key, $node->value] : [$node->expr];
 
             foreach ($this->getReadVarIds(array_values(array_filter($yielded))) as $var_id => $_) {
-                $this->assignment_map[$var_id][$var_id] = true;
+                $this->assigned_var_ids[$var_id] = true;
             }
         } elseif ($node instanceof PhpParser\Node\Stmt\Unset_) {
             foreach ($node->vars as $var) {
                 foreach ($this->getAssignedRootVarIds($var) as $var_id) {
-                    $this->assignment_map[$var_id][$var_id] = true;
+                    $this->assigned_var_ids[$var_id] = true;
                     $this->addWrittenVarId($var_id, assigns_value: false);
                 }
             }
@@ -199,15 +193,14 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
 
     private function addAssignment(PhpParser\Node\Expr\Assign $node): void
     {
-        $right_var_id = ExpressionIdentifier::getRootVarId($node->expr, $this->this_class_name);
         $left_var_ids = $this->getAssignedRootVarIds($node->var);
 
         foreach ($left_var_ids as $left_var_id) {
-            $this->assignment_map[$left_var_id][$right_var_id ?? $left_var_id] = true;
+            $this->assigned_var_ids[$left_var_id] = true;
             $this->addWrittenVarId($left_var_id);
         }
 
-        // what the sides change themselves (`$x = $counts['one']++`, `$a[$i++] = 1`) is in the map too
+        // what the sides change themselves (`$x = $counts['one']++`, `$a[$i++] = 1`) is found too
         $this->visitSides([$node->expr, $node->var]);
     }
 
@@ -227,7 +220,7 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
         $var_ids = $this->getAssignedRootVarIds($node->var);
 
         foreach ($var_ids as $var_id) {
-            $this->assignment_map[$var_id][$var_id] = true;
+            $this->assigned_var_ids[$var_id] = true;
             $this->addWrittenVarId($var_id);
         }
     }
@@ -249,7 +242,7 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
                 // left out of the map for constructors, which rarely write their arguments: the propagation
                 // passes follow such a write
                 if (!$node instanceof PhpParser\Node\Expr\New_) {
-                    $this->assignment_map[$arg_var_id][$arg_var_id] = true;
+                    $this->assigned_var_ids[$arg_var_id] = true;
                 }
 
                 // possibly passed by reference
@@ -263,7 +256,7 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
             $var_id = ExpressionIdentifier::getRootVarId($node->var, $this->this_class_name);
 
             if ($var_id !== null) {
-                $this->assignment_map[$var_id][$var_id] = true;
+                $this->assigned_var_ids[$var_id] = true;
             }
         }
     }
@@ -373,16 +366,15 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
     }
 
     /**
-     * @return array<string, array<string, true>>
      * @psalm-mutation-free
      */
-    public function getAssignmentMap(): array
+    public function isOnlyDefined(string $var_id): bool
     {
-        return $this->assignment_map;
+        return !isset($this->assigned_var_ids[$var_id]);
     }
 
     /**
-     * Whether the code may change more than the variables of the map: a call may write properties and references, an
+     * Whether the code may change more than the variables found: a call may write properties and references, an
      * included file any variable, and `$a->{'b'} = 1` a property without an id
      *
      * @psalm-mutation-free
@@ -486,6 +478,6 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
      */
     public function getAssignedVarIds(): array
     {
-        return array_map(static fn(array $_): bool => true, $this->assignment_map) + $this->defined_var_ids;
+        return $this->assigned_var_ids + $this->defined_var_ids;
     }
 }

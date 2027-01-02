@@ -957,7 +957,7 @@ final class WhileTest extends TestCase
                             $c = "s";
                         }
                         $z1 = $z[1] ?? 0;
-                        /** @psalm-check-type-exact $z1 = 0|non-empty-literal-string */;
+                        /** @psalm-check-type-exact $z1 = 0|'s' */;
                     }
                     PHP,
             ],
@@ -1365,7 +1365,7 @@ final class WhileTest extends TestCase
                         $z = null;
                         while (r()) {
                             $n = compact('z');
-                            /** @psalm-check-type-exact $n = array{z: non-empty-literal-string|null} */;
+                            /** @psalm-check-type-exact $n = array{z: 'a'|null} */;
                             if (r()) {
                                 $x = 'a';
                                 continue;
@@ -1708,7 +1708,7 @@ final class WhileTest extends TestCase
                             $b = $c;
                             $c = "s";
                         }
-                        /** @psalm-check-type-exact $a = 0|non-empty-literal-string|null */;
+                        /** @psalm-check-type-exact $a = 0|'s'|null */;
                     }
                     PHP,
             ],
@@ -1811,7 +1811,7 @@ final class WhileTest extends TestCase
                             $b = $c;
                             $c = "s";
                         }
-                        /** @psalm-check-type-exact $a = 0|non-empty-literal-string */;
+                        /** @psalm-check-type-exact $a = 0|'s' */;
                     }
                     PHP,
             ],

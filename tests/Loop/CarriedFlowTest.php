@@ -242,7 +242,7 @@ final class CarriedFlowTest extends TestCase
                         }
                         $y = $w->p;
                     }
-                    /** @psalm-check-type-exact $y = int|\'i\'|null|list{int|\'i\'|null|list{int|\'i\'|null|list{int|\'i\'|null|array<array-key, mixed>}}} */;
+                    /** @psalm-check-type-exact $y = 0|1|\'i\'|null|list{int|\'i\'|null|list{int|\'i\'|null|list{int|\'i\'|null|array<array-key, mixed>}}} */;
                 }'],
             'keyOfAListTheInnerLoopShortens' => ['<?php
                 /**

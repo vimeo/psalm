@@ -3093,7 +3093,7 @@ final class ReferenceTest extends TestCase
                     }
                     $r = "x";
                     echo $b;',
-                'assertions' => ['$a===' => "'x'|int"],
+                'assertions' => ['$a===' => "'x'|1|2"],
             ],
             'referenceBoundToTheReturnOfACallWritesToTheVariableItWasBoundTo' => [
                 'code' => '<?php
@@ -3294,7 +3294,7 @@ final class ReferenceTest extends TestCase
                     }
                     $r = "x";
                     echo $b . $c;',
-                'assertions' => ['$a===' => "'x'|int"],
+                'assertions' => ['$a===' => "'x'|1|2|3"],
             ],
             'referenceBoundToAnotherOneThatAContinueRebindsWritesToTheVariableItWasBoundTo' => [
                 'code' => '<?php

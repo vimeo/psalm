@@ -117,7 +117,7 @@ final class LoopPassesTest extends TestCase
                     }
                     return $catalog;
                 }',
-            3,
+            2,
         );
     }
 
@@ -234,7 +234,7 @@ final class LoopPassesTest extends TestCase
                         }
                     }
                 }',
-            2,
+            4,
         ];
         yield 'nestedLoopsWritingThroughAReference' => [
             '<?php

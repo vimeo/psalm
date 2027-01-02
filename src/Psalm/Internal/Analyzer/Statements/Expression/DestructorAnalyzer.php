@@ -324,13 +324,8 @@ final class DestructorAnalyzer
                 continue;
             }
 
-            foreach ($type->getAtomicTypes() as $atomic_type) {
-                if ($atomic_type instanceof TNamedObject
-                    && self::getDestructorId($codebase, $atomic_type->value) !== null
-                ) {
-                    $candidates[$var_id] = $type;
-                    break;
-                }
+            if (self::mayHoldObjectWithDestructor($codebase, $type)) {
+                $candidates[$var_id] = $type;
             }
         }
 

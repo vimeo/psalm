@@ -1829,7 +1829,7 @@ final class BinaryOperationTest extends TestCase
                         /** @psalm-check-type-exact $shift = int */;
                         /** @psalm-check-type-exact $power = int<0, max> */;
                         /** @psalm-check-type-exact $difference = int */;
-                        /** @psalm-check-type-exact $modulo = 7|int<-2, 2> */;
+                        /** @psalm-check-type-exact $modulo = 7|int<0, 2> */;
                         /** @psalm-check-type-exact $string = int<1, max> */;
                     }',
             ],

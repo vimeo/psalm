@@ -8,11 +8,13 @@ use PhpParser\Node;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Stmt;
 use PhpParser\NodeFinder;
+use Psalm\Type\Union;
 
 use function array_all;
 use function array_any;
 use function array_filter;
 use function array_intersect_key;
+use function array_map;
 use function array_pop;
 use function count;
 use function in_array;
@@ -95,23 +97,36 @@ final class LoopCarriedVars
     public array $limits = [];
 
     /**
-     * The variables every break leaves with what its own iteration assigned, null without a break
+     * The conditions of the `if`s around the current statement, and of those before it that end with a jump, with what
+     * they are for it to be reached
      *
-     * @var array<string, true>|null
+     * @var list<array{Expr, bool}>
      */
-    public ?array $assigned_at_breaks = null;
+    private array $conditions = [];
 
     /**
-     * The variables every jump out of a statement around the loop (`break 2`) leaves with what its own iteration
-     * assigned, null without one
+     * Those of each write (see getWriteKey())
+     *
+     * @var array<string, list<array{Expr, bool}>>
+     */
+    private array $write_conditions = [];
+
+    /**
+     * The variables every break, and every jump out of a statement around the loop (`break 2`), leaves with what its
+     * own iteration assigned, null without one
      *
      * @var array<string, true>|null
      */
-    public ?array $assigned_at_outer_jumps = null;
+    public ?array $assigned_at_exits = null;
 
     private bool $reads_any = false;
 
     private bool $has_continue = false;
+
+    /**
+     * Whether the condition of the do-while itself is read: the next iteration starts with what it compares
+     */
+    private bool $is_at_end_of_do = false;
 
     /**
      * The writes the next iteration may start with (see getWriteKey())
@@ -156,12 +171,17 @@ final class LoopCarriedVars
         $self->breaks[] = [];
         $at_end = $self->stmts($stmts, $state);
         $self->left_writes += $at_end ?? [];
-        $self->assigned_at_breaks = $reads_at_breaks ? self::merge($self->breaks[0] ?? []) : null;
+        $self->assigned_at_exits = self::merge([
+            $self->assigned_at_exits,
+            ...($reads_at_breaks ? $self->breaks[0] ?? [] : []),
+        ]);
         $self->breaks = [];
         $self->leaves_writes = true;
 
         // a `continue` gets there without what the rest of the body assigns
         $state = $self->has_continue ? $state : $at_end ?? $state;
+
+        $self->is_at_end_of_do = $is_do;
 
         foreach ($is_do ? $conditions : [] as $condition) {
             $self->condition($condition, $state);
@@ -313,10 +333,12 @@ final class LoopCarriedVars
      */
     private function stmts(array $stmts, ?array $state): ?array
     {
+        $conditions = $this->conditions;
+
         foreach ($stmts as $stmt) {
             // what follows a jump isn't reached
             if ($state === null) {
-                return null;
+                break;
             }
 
             $comment = $stmt->getDocComment()?->getText() ?? '';
@@ -333,6 +355,8 @@ final class LoopCarriedVars
 
             $state = $this->stmt($stmt, $state);
         }
+
+        $this->conditions = $conditions;
 
         return $state;
     }
@@ -355,14 +379,24 @@ final class LoopCarriedVars
 
         if ($stmt instanceof Stmt\If_) {
             [$if_true, $if_false] = $this->condition($stmt->cond, $state);
+            $conditions = $this->conditions;
+            $this->conditions = [...$conditions, [$stmt->cond, true]];
             $ends = [$this->stmts($stmt->stmts, $if_true)];
+            $this->conditions = $conditions;
 
             foreach ($stmt->elseifs as $elseif) {
                 [$if_true, $if_false] = $this->condition($elseif->cond, $if_false);
+                $this->conditions = [...$conditions, [$elseif->cond, true]];
                 $ends[] = $this->stmts($elseif->stmts, $if_true);
+                $this->conditions = $conditions;
             }
 
+            $this->conditions = [...$conditions, [$stmt->cond, false]];
             $ends[] = $this->stmts($stmt->else->stmts ?? [], $if_false);
+
+            if ($ends[0] !== null) {
+                $this->conditions = $conditions;
+            }
 
             return self::merge($ends);
         }
@@ -379,10 +413,10 @@ final class LoopCarriedVars
         }
 
         if ($stmt instanceof Stmt\Do_) {
-            [$at_end, $breaks, $has_continue] = $this->loopBody($stmt->stmts, $state);
+            [$at_end, $breaks] = $this->loopBody($stmt->stmts, $state);
             [, $if_false] = $this->condition(
                 $stmt->cond,
-                self::addWritesOf($has_continue ? $state : $at_end ?? $state, [$at_end, ...$breaks]),
+                self::addWritesOf($breaks !== [] ? $state : $at_end ?? $state, [$at_end, ...$breaks]),
             );
 
             return self::merge([$if_false, ...$breaks]);
@@ -399,8 +433,8 @@ final class LoopCarriedVars
                 [$if_true, $if_false] = $this->condition($condition, $if_true);
             }
 
-            [$at_end, $breaks, $has_continue] = $this->loopBody($stmt->stmts, $if_true);
-            $at_end = $has_continue ? self::addWritesOf($if_true, [$at_end, ...$breaks]) : $at_end;
+            [$at_end, $breaks] = $this->loopBody($stmt->stmts, $if_true);
+            $at_end = $breaks !== [] ? self::addWritesOf($if_true, [$at_end, ...$breaks]) : $at_end;
 
             if ($at_end !== null) {
                 foreach ($stmt->loop as $expr) {
@@ -452,7 +486,7 @@ final class LoopCarriedVars
                     $this->has_continue = true;
                 }
             } else {
-                $this->assigned_at_outer_jumps = self::merge([$this->assigned_at_outer_jumps, $state]);
+                $this->assigned_at_exits = self::merge([$this->assigned_at_exits, $state]);
             }
 
             return null;
@@ -501,17 +535,15 @@ final class LoopCarriedVars
     /**
      * @param array<Stmt> $stmts
      * @param array<string, true> $state
-     * @return array{array<string, true>|null, list<array<string, true>>, bool} what the end of the body and the jumps
-     *                                                                         out of it have assigned
+     * @return array{array<string, true>|null, list<array<string, true>>} what the end of the body and the jumps out of
+     *                                                                   it, continues included, have assigned
      */
     private function loopBody(array $stmts, array $state): array
     {
         $this->breaks[] = [];
         $at_end = $this->stmts($stmts, $state);
-        $jumps = array_pop($this->breaks) ?? [];
 
-        // the continues are in there too, which only leaves out of the states what they don't assign
-        return [$at_end, $jumps, $jumps !== []];
+        return [$at_end, array_pop($this->breaks) ?? []];
     }
 
     /**
@@ -532,10 +564,10 @@ final class LoopCarriedVars
             $this->readAll($stmt->valueVar);
         }
 
-        [$at_end, $breaks, $has_continue] = $this->loopBody($stmt->stmts, $in_body);
+        [$at_end, $breaks] = $this->loopBody($stmt->stmts, $in_body);
 
         // the body runs at least once
-        if (!$has_continue && $stmt->expr instanceof Expr\Array_
+        if ($breaks === [] && $stmt->expr instanceof Expr\Array_
             && array_any($stmt->expr->items, static fn(Node\ArrayItem $item): bool => !$item->unpack)
         ) {
             return $at_end;
@@ -627,7 +659,8 @@ final class LoopCarriedVars
         foreach ([1 => [$lower, $higher], -1 => [$higher, $lower]] as $direction => [$counter, $limit]) {
             $limit = self::getInt($limit);
             // the value compared is the one the step gave
-            $is_stepped = $counter instanceof Expr\PreInc || $counter instanceof Expr\PreDec;
+            $is_stepped = $counter instanceof Expr\PreInc || $counter instanceof Expr\PreDec
+                || ($this->is_at_end_of_do && $counter instanceof Expr\Variable);
 
             if ($counter instanceof Expr\PreInc || $counter instanceof Expr\PreDec
                 || $counter instanceof Expr\PostInc || $counter instanceof Expr\PostDec
@@ -646,6 +679,78 @@ final class LoopCarriedVars
                 $this->limits[$counter->name][$direction] = [$last, $is_stepped];
             }
         }
+    }
+
+    /**
+     * Whether conditions may keep every iteration from writing to a variable, for what it holds before the loop
+     * (`$a = 0; while ($b) { if ($a > 0) $a++; }`)
+     *
+     * @psalm-mutation-free
+     */
+    public function mayNeverWrite(string $name, Union $type): bool
+    {
+        $start = match (true) {
+            $type->isSingleIntLiteral() => $type->getSingleIntLiteral()->value,
+            $type->isEmptyArray() => [],
+            default => null,
+        };
+
+        return $start !== null && array_all(
+            $this->writes[$name] ?? [],
+            fn(array $_, int $index): bool => array_any(
+                $this->write_conditions[self::getWriteKey($name, $index)] ?? [],
+                static fn(array $condition): bool => self::contradicts($condition[0], $condition[1], $name, $start),
+            ),
+        );
+    }
+
+    /**
+     * Whether a part of a condition that is to be true or false isn't, for a value of a variable
+     *
+     * @param int|array<never, never> $value
+     * @psalm-pure
+     */
+    private static function contradicts(Expr $condition, bool $expected, string $name, int|array $value): bool
+    {
+        if ($condition instanceof Expr\BooleanNot) {
+            return self::contradicts($condition->expr, !$expected, $name, $value);
+        }
+
+        if ($condition instanceof Expr\Variable) {
+            return $condition->name === $name && (bool) $value !== $expected;
+        }
+
+        if (!$condition instanceof Expr\BinaryOp) {
+            return false;
+        }
+
+        $sigil = $condition->getOperatorSigil();
+
+        if (in_array($sigil, ['&&', '||', 'and', 'or'], true)) {
+            return self::contradicts($condition->left, $expected, $name, $value)
+                || self::contradicts($condition->right, $expected, $name, $value);
+        }
+
+        [$left, $right] = array_map(
+            static fn(Expr $side): int|array|null => match (true) {
+                $side instanceof Expr\Variable && $side->name === $name => $value,
+                $side instanceof Expr\Array_ && $side->items === [] => [],
+                default => self::getInt($side),
+            },
+            [$condition->left, $condition->right],
+        );
+
+        $is_true = $left === null || $right === null ? null : match ($sigil) {
+            '===', '==' => $left === $right,
+            '!==', '!=' => $left !== $right,
+            '<' => $left < $right,
+            '<=' => $left <= $right,
+            '>' => $left > $right,
+            '>=' => $left >= $right,
+            default => null,
+        };
+
+        return $is_true !== null && $is_true !== $expected;
     }
 
     /**
@@ -977,6 +1082,7 @@ final class LoopCarriedVars
         if ($name !== null) {
             $key = self::getWriteKey($name, count($this->writes[$name] ?? []));
             $this->writes[$name][] = [$target, $value];
+            $this->write_conditions[$key] = $this->conditions;
             $state[$key] = true;
 
             if ($this->leaves_writes) {
