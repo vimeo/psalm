@@ -7,6 +7,7 @@ namespace Psalm\Internal\Analyzer\Statements\Expression;
 use PhpParser;
 use PhpParser\Node\Arg;
 use PhpParser\Node\Expr;
+use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
@@ -14,6 +15,8 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Issue\CodeIssue;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
+use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Union;
 
 use function is_string;
 
@@ -103,6 +106,45 @@ final class GlobalStateAnalyzer
         }
     }
 
+    /**
+     * The type of an item of $holder, which is reached from global state if $holder is: its objects are, and the item
+     * itself if it is taken by reference
+     *
+     * @psalm-pure
+     */
+    public static function propagateToItem(Union $item, ?Union $holder, bool $by_ref = false): Union
+    {
+        return $holder !== null
+            && $holder->from_global_state
+            && !$item->from_global_state
+            && ($by_ref || !$item->holdsNoObject())
+            ? $item->setProperties(['from_global_state' => true])
+            : $item;
+    }
+
+    /**
+     * Whether the value holds an object that is no enum case
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function mayBeMutated(Union $type, Codebase $codebase): bool
+    {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TNamedObject
+                && $codebase->classlike_storage_provider->has($atomic_type->value)
+                && $codebase->classlike_storage_provider->get($atomic_type->value)->is_enum
+            ) {
+                continue;
+            }
+
+            if (!(new Union([$atomic_type]))->holdsNoObject()) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static function mark(StatementsAnalyzer $statements_analyzer, Expr $stmt, Context $context): void
     {
         $type = $statements_analyzer->node_data->getType($stmt);
@@ -130,7 +172,7 @@ final class GlobalStateAnalyzer
     /**
      * A callee that may write properties may mutate the objects it is given: passing it one
      * reached from global state lets it mutate global state. A value without objects is copied,
-     * unless it is passed by reference.
+     * unless it is passed by reference, and an enum case has nothing to mutate.
      *
      * @param array<int, Arg|PhpParser\Node\VariadicPlaceholder> $args
      * @param array<int, FunctionLikeParameter>|null $params the callee's parameters, null when unknown
@@ -162,7 +204,7 @@ final class GlobalStateAnalyzer
 
             if ($arg_type !== null && $arg_type->from_global_state) {
                 $may_be_mutated = $params === null
-                    || !$arg_type->holdsNoObject()
+                    || self::mayBeMutated($arg_type, $statements_analyzer->codebase)
                     || ArgumentsAnalyzer::passesByReference($params, [$offset => $arg]);
 
                 $statements_analyzer->signalMutation(

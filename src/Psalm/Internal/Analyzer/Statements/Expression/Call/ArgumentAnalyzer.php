@@ -98,6 +98,7 @@ use UnexpectedValueException;
 
 use function array_any;
 use function array_filter;
+use function array_key_last;
 use function array_keys;
 use function array_map;
 use function array_shift;
@@ -1562,6 +1563,26 @@ final class ArgumentAnalyzer
     }
 
     /**
+     * The arguments a variadic parameter takes after the first are numbered after it, but their types belong to it
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getVariadicParamOffset(
+        Codebase $codebase,
+        MethodIdentifier $declaring_method_id,
+        int $argument_offset,
+    ): int {
+        if (!$codebase->methods->hasStorage($declaring_method_id)) {
+            return $argument_offset;
+        }
+
+        $params = $codebase->methods->getStorage($declaring_method_id)->params;
+        $last_offset = array_key_last($params);
+
+        return $last_offset !== null && $params[$last_offset]->is_variadic ? $last_offset : $argument_offset;
+    }
+
+    /**
      * @param (Closure(): Union)|null $signature_param_type
      * @param ?int $unpacked_argument_offset the position of the parameter among those an unpacked argument fills
      * @param TKeyedArray|TArray|TClassStringMap|null $unpacked_array the unpacked array, if the parameter takes all
@@ -1603,7 +1624,9 @@ final class ArgumentAnalyzer
                     $codebase->analyzer->addPossibleMethodParamType(
                         $codebase,
                         $declaring_method_id,
-                        $argument_offset,
+                        $function_param->is_variadic
+                            ? self::getVariadicParamOffset($codebase, $declaring_method_id, $argument_offset)
+                            : $argument_offset,
                         $input_type,
                     );
                 }
@@ -2678,13 +2701,35 @@ final class ArgumentAnalyzer
             return true;
         }
 
-        $accepts_null = static fn(?Union $type): bool => $type === null || $type->isNullable() || $type->hasMixed();
-
         return array_any(
             $param_type->getAtomicTypes(),
             static fn(Atomic $atomic_type): bool => $atomic_type instanceof TTypeVariable
-                && $accepts_null($atomic_type->bounds->upper_bounds[0]->type ?? null),
-        ) && $accepts_null($signature_param_type ? $signature_param_type() : null);
+                && self::acceptsNull($atomic_type->bounds->upper_bounds[0]->type ?? null),
+        ) && self::acceptsNull($signature_param_type ? $signature_param_type() : null);
+    }
+
+    /**
+     * Whether a type, or a missing one, lets a value be null
+     *
+     * @psalm-pure
+     */
+    private static function acceptsNull(?Union $type): bool
+    {
+        return $type === null || $type->isNullable() || $type->hasMixed();
+    }
+
+    /**
+     * Whether PHP throws a TypeError for the null the argument may hold: the native type of the param is checked at
+     * runtime, whatever its docblock says
+     *
+     * @param (Closure[_](): Union)|null $signature_param_type
+     * @psalm-pure
+     */
+    private static function nativeTypeRejectsNull(Union $input_type, ?Closure $signature_param_type): bool
+    {
+        return $signature_param_type !== null
+            && $input_type->isNullable()
+            && !self::acceptsNull($signature_param_type());
     }
 
     /**
@@ -2756,11 +2801,11 @@ final class ArgumentAnalyzer
                 }
             }
 
-            if (!$input_type_changed) {
+            if ($input_type_changed) {
+                $input_type = new Union($types);
+            } elseif (!self::nativeTypeRejectsNull($input_type, $signature_param_type)) {
                 return;
             }
-
-            $input_type = new Union($types);
         }
 
 
@@ -2778,7 +2823,8 @@ final class ArgumentAnalyzer
         }
 
         if ($input_type->getId() === $param_type->getId()) {
-            if ($input_type->from_docblock) {
+            // PHP doesn't check the type of a param that only a docblock gives, as `int<1, 10>`
+            if ($input_type->from_docblock && !$param_type->from_docblock) {
                 $input_type = $input_type->setFromDocblock(false);
             }
         } elseif ($input_type->hasMixed() && $signature_param_type) {

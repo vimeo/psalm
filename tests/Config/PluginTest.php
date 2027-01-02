@@ -15,6 +15,7 @@ use Psalm\Exception\CodeException;
 use Psalm\Exception\ConfigException;
 use Psalm\Exception\UnsupportedIssueToFixException;
 use Psalm\FileManipulation;
+use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
@@ -1036,12 +1037,10 @@ final class PluginTest extends DeferredAnalyzerTestCase
 
         $hook = new class implements AfterCodebasePopulatedInterface {
             /**
-             * @return void
-             * @phpcsSuppress SlevomatCodingStandard.TypeHints.ReturnTypeHint
              * @psalm-mutation-free
              */
             #[Override]
-            public static function afterCodebasePopulated(AfterCodebasePopulatedEvent $event)
+            public static function afterCodebasePopulated(AfterCodebasePopulatedEvent $event): void
             {
             }
         };
@@ -2333,10 +2332,10 @@ final class PluginTest extends DeferredAnalyzerTestCase
         $this->project_analyzer->consolidateAnalyzedData();
 
         $suggestions = array_map(
-            static fn($issue): string => $issue->message,
+            static fn(IssueData $issue): string => $issue->message,
             array_values(array_filter(
                 IssueBuffer::getIssuesDataForFile($file_path),
-                static fn($issue): bool => $issue->type === 'MissingPureAnnotation',
+                static fn(IssueData $issue): bool => $issue->type === 'MissingPureAnnotation',
             )),
         );
         sort($suggestions);

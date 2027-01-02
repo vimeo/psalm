@@ -6187,6 +6187,113 @@ final class ForeachTest extends TestCase
                     }
                 PHP,
             ],
+            'itemAtTheKeyOfTheIterationIsSet' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array{adults?: int, children?: int} $tickets */
+                    function countTickets(array $tickets): int
+                    {
+                        $total = 0;
+                        foreach ($tickets as $category => $_count) {
+                            $total += $tickets[$category];
+                        }
+
+                        return $total;
+                    }
+                PHP,
+            ],
+            'itemAtTheKeyOfTheIterationIsSetUnderANarrowedKey' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array{a?: int, b?: string} $row */
+                    function f(array $row): void {
+                        foreach ($row as $k => $_) {
+                            if ($k === 'a') {
+                                $a = $row[$k];
+                                /** @psalm-check-type-exact $a = int */;
+                            }
+                            $any = $row[$k];
+                            /** @psalm-check-type-exact $any = int|string */;
+                        }
+                    }
+                PHP,
+            ],
+            'itemAtTheKeyOfTheIterationIsSetWhenTheBodyWritesOrUnsetsItAfterwards' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array{a?: int, b?: int} $row */
+                    function f(array $row): void {
+                        foreach ($row as $k => $_) {
+                            $row[$k] = $row[$k] * 2;
+                            printf('%s: %d', $k, $row[$k]);
+                            unset($row[$k]);
+                        }
+                    }
+                PHP,
+            ],
+            'itemAtTheKeyOfTheIterationIsSetWhenTheBodyPassesTheArrayByValue' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, int> $row */
+                    function size(array $row): int {
+                        return count($row);
+                    }
+
+                    /** @param array{a?: int, b?: int} $row */
+                    function f(array $row): void {
+                        foreach ($row as $k => $_) {
+                            echo $row[$k] / count($row), $k === array_key_last($row) ? '' : ',', size($row);
+                        }
+                    }
+                PHP,
+            ],
+            'itemAtTheKeyOfTheIterationOverAnItemOrAPropertyIsSet' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        /** @var array{a?: int, b?: int} */
+                        private array $row = [];
+
+                        private int $total = 0;
+
+                        private static int $grand_total = 0;
+
+                        /** @param array{row: array{a?: int, b?: int}} $data */
+                        public function sum(array $data): int {
+                            $sum = 0;
+                            foreach ($this->row as $k => $_) {
+                                $sum += $this->row[$k];
+                                $this->total += $this->row[$k];
+                                self::$grand_total += $this->row[$k];
+                            }
+                            foreach ($data['row'] as $k => $_) {
+                                $sum += $data['row'][$k];
+                            }
+                            return $sum;
+                        }
+                    }
+                PHP,
+            ],
+            'checkOfTheItemAtTheKeyOfTheIterationIsNotRedundant' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array{a?: int, b?: int} $row */
+                    function f(array $row): void {
+                        foreach ($row as $k => $_) {
+                            if ($k === 'a' && isset($row[$k])) {
+                                echo 'a';
+                            }
+                            if (isset($row[$k])) {
+                                echo 'set';
+                            }
+                            echo $row[$k] ?? 'none';
+                            if (array_key_exists($k, $row)) {
+                                echo 'exists';
+                            }
+                        }
+                    }
+                PHP,
+            ],
             'foreachOverAListTheCovariantTemplateOfNewInferredAsNeverHasNoItem' => [
                 'code' => <<<'PHP'
                     <?php
@@ -6845,6 +6952,379 @@ final class ForeachTest extends TestCase
                         }
                         echo $row["A"];
                     }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'itemAtTheKeyOfTheIterationUnsetBeforeTheReadIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param array{a?: int, b?: int} $row
+                     * @param array{a?: int, b?: int} $others
+                     * @param 'a'|'b' $other
+                     */
+                    function f(array $row, array $others, string $other): void {
+                        foreach ($row as $k => $_) {
+                            if (rand(0, 1)) {
+                                unset($row[$k]);
+                            }
+                            echo $row[$k];
+                        }
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'itemAtTheKeyOfTheIterationUnsetByAnEarlierIterationIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param array{a?: int, b?: int} $row
+                     * @param array{a?: int, b?: int} $others
+                     * @param 'a'|'b' $other
+                     */
+                    function f(array $row, array $others, string $other): void {
+                        foreach ($row as $k => $_) {
+                            echo $row[$k];
+                            unset($row['b']);
+                        }
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'itemAtTheKeyOfTheIterationUnsetAtAnUnknownKeyIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param array{a?: int, b?: int} $row
+                     * @param array{a?: int, b?: int} $others
+                     * @param 'a'|'b' $other
+                     */
+                    function f(array $row, array $others, string $other): void {
+                        foreach ($row as $k => $_) {
+                            unset($row[$other]);
+                            echo $row[$k];
+                        }
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'itemAtTheKeyOfTheIterationUnsetAfterTheKeyChangedIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param array{a?: int, b?: int} $row
+                     * @param array{a?: int, b?: int} $others
+                     * @param 'a'|'b' $other
+                     */
+                    function f(array $row, array $others, string $other): void {
+                        foreach ($row as $k => $_) {
+                            echo $row[$k];
+                            $k = $other;
+                            unset($row[$k]);
+                        }
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'itemAtTheKeyOfTheIterationOfAnArrayReplacedByAnEarlierIterationIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param array{a?: int, b?: int} $row
+                     * @param array{a?: int, b?: int} $others
+                     * @param 'a'|'b' $other
+                     */
+                    function f(array $row, array $others, string $other): void {
+                        foreach ($row as $k => $_) {
+                            echo $row[$k];
+                            $row = $others;
+                        }
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'itemAtTheKeyOfTheIterationOfAnArrayPassedByReferenceIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param-out array{a?: int, b?: int} $row */
+                    function clear(array &$row): void {
+                        $row = [];
+                    }
+
+                    /**
+                     * @param array{a?: int, b?: int} $row
+                     * @param array{a?: int, b?: int} $others
+                     * @param 'a'|'b' $other
+                     */
+                    function f(array $row, array $others, string $other): void {
+                        foreach ($row as $k => $_) {
+                            echo $row[$k];
+                            clear($row);
+                        }
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'itemAtAnotherKeyThanTheOneOfTheIterationIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param array{a?: int, b?: int} $row
+                     * @param array{a?: int, b?: int} $others
+                     * @param 'a'|'b' $other
+                     */
+                    function f(array $row, array $others, string $other): void {
+                        foreach ($row as $k => $_) {
+                            $k = $other;
+                            echo $row[$k];
+                        }
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'itemOfAnotherArrayAtTheKeyOfTheIterationIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param array{a?: int, b?: int} $row
+                     * @param array{a?: int, b?: int} $others
+                     * @param 'a'|'b' $other
+                     */
+                    function f(array $row, array $others, string $other): void {
+                        foreach ($row as $k => $_) {
+                            echo $others[$k];
+                        }
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'itemAtTheKeyOfTheIterationOfAnArrayWrittenThroughAReferenceIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param array{a?: int, b?: int} $row
+                     * @param array{a?: int, b?: int} $others
+                     * @param 'a'|'b' $other
+                     */
+                    function f(array $row, array $others, string $other): void {
+                        $reference = &$row;
+                        foreach ($row as $k => $_) {
+                            echo $row[$k];
+                            $reference = [];
+                        }
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'foreachKeyThatIsAlsoAnOffsetOfTheIteratedArrayReadsAnotherArray' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function takesInt(int $_i): void {}
+
+                    /** @param array{a: array{a?: int, b?: int}, b: array{a?: string, b?: string}} $data */
+                    function f(array $data): void {
+                        $k = 'a';
+                        foreach ($data[$k] as $k => $_) {
+                            takesInt($data[$k][$k] ?? 0);
+                        }
+                    }
+                PHP,
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'foreachValueAssignedToTheIteratedArrayHasNoItem' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array{row: array{a?: int, b?: int}} $data */
+                    function f(array $data): void {
+                        foreach ($data['row'] as $k => $data['row']) {
+                            echo $data['row'][$k];
+                        }
+                    }
+                PHP,
+                'error_message' => 'InvalidArrayAccess',
+            ],
+            'foreachValueBoundToTheIteratedArrayHasNoItem' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array{a?: int, b?: int} $row */
+                    function f(array $row): void {
+                        $v = &$row;
+                        foreach ($row as $k => $v) {
+                            echo $row[$k];
+                        }
+                    }
+                PHP,
+                'error_message' => 'InvalidArrayAccess',
+            ],
+            'itemAtTheKeyOfTheIterationOverAnOffsetTheBodyChangesIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, array{a?: int, b?: int}> $data */
+                    function f(array $data, string $i): void {
+                        foreach ($data[$i] as $k => $_) {
+                            echo $data[$i][$k];
+                            $i = 'y';
+                        }
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'itemAtTheKeyOfTheIterationOverAnOffsetNamedLikeTheStartOfTheArrayIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, array{a?: int, b?: int}> $items */
+                    function f(array $items, string $i): void {
+                        foreach ($items[$i] as $k => $_) {
+                            echo $items[$i][$k];
+                            $i = 'y';
+                        }
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'itemAtTheKeyOfTheIterationOverAPropertyOfAReplacedObjectIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        /** @var array{a?: int, b?: int} */
+                        public array $row = [];
+                    }
+
+                    function f(A $a, A $other): void {
+                        foreach ($a->row as $k => $_) {
+                            echo $a->row[$k];
+                            $a = $other;
+                        }
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'itemAtTheKeyOfTheIterationOverAPropertyWrittenThroughAnotherVariableIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        /** @var array{a?: int, b?: int} */
+                        public array $row = [];
+                    }
+
+                    function f(A $a, A $same): void {
+                        foreach ($a->row as $k => $_) {
+                            echo $a->row[$k];
+                            $same->row = [];
+                        }
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'itemAtTheKeyOfTheIterationOverAGlobalAFunctionWritesIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function resetRow(): void {
+                        global $row;
+                        $row = [];
+                    }
+
+                    /** @var array{a?: int, b?: int} $row */
+                    $row = json_decode('{}', true);
+                    foreach ($row as $k => $_) {
+                        echo $row[$k];
+                        resetRow();
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'itemAtTheKeyOfTheIterationOverAGlobalWrittenThroughGlobalsIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @var array{a?: int, b?: int} $row */
+                    $row = json_decode('{}', true);
+                    foreach ($row as $k => $_) {
+                        echo $row[$k];
+                        $GLOBALS['row'] = [];
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'itemAtTheKeyOfTheIterationUnsetAfterTheKeyWasPassedByReferenceIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function nextKey(string &$k): void {
+                        $k = 'b';
+                    }
+
+                    /** @param array{a?: int, b?: int} $row */
+                    function f(array $row): void {
+                        foreach ($row as $k => $_) {
+                            echo $row[$k];
+                            nextKey($k);
+                            unset($row[$k]);
+                        }
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'itemAtTheKeyOfTheIterationUnsetAfterACharacterOfTheKeyWasWrittenIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array{a?: int, b?: int} $row */
+                    function f(array $row): void {
+                        foreach ($row as $k => $_) {
+                            echo $row[$k];
+                            $k[0] = 'b';
+                            unset($row[$k]);
+                        }
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'itemAtTheKeyOfTheIterationUnsetAfterAReferenceToTheKeyWasWrittenIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array{a?: int, b?: int} $row */
+                    function f(array $row): void {
+                        $k = 'a';
+                        $reference = &$k;
+                        foreach ($row as $k => $_) {
+                            echo $row[$k];
+                            $reference = 'b';
+                            unset($row[$k]);
+                        }
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'itemAtTheKeyOfTheIterationOverAStaticPropertyWrittenThroughStaticIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class A {
+                        /** @var array{a?: int, b?: int} */
+                        public static array $row = [];
+
+                        public function f(): void {
+                            foreach (self::$row as $k => $_) {
+                                echo self::$row[$k];
+                                static::$row = [];
+                            }
+                        }
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'itemAtTheKeyOfTheIterationOverAPropertyIsPossiblyUndefinedAfterAYield' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        /** @var array{a?: int, b?: int} */
+                        public array $row = [];
+
+                        /** @return Generator<int, int> */
+                        public function f(): Generator {
+                            foreach ($this->row as $k => $_) {
+                                yield 1;
+                                echo $this->row[$k];
+                            }
+                        }
+                    }
+                PHP,
                 'error_message' => 'PossiblyUndefinedArrayOffset',
             ],
             'undefinedVariableReadInALoopIsMixedOnEveryIteration' => [
