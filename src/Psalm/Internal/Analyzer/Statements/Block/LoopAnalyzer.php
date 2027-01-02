@@ -94,11 +94,6 @@ use const PHP_INT_MAX;
 final class LoopAnalyzer
 {
     /**
-     * The attribute of the first statement of a loop body telling whether the body has a loop
-     */
-    private const HAS_LOOP_ATTRIBUTE = 'psalmHasLoop';
-
-    /**
      * Checks an array of statements in a loop
      *
      * @param  list<PhpParser\Node\Stmt>    $stmts
@@ -385,7 +380,7 @@ final class LoopAnalyzer
             $starts_with_draft = !$is_in_draft
                 && $known_first_pass === null
                 && !$loop_scope->iterations_are_closure_calls
-                && self::hasLoop($stmts);
+                && $assignment_mapper->hasNestedLoop();
 
             if ($known_first_pass !== null) {
                 foreach ($known_first_pass['types_left'] as $var_id => $type) {
@@ -2900,32 +2895,6 @@ final class LoopAnalyzer
             'references_to_external_scope' => $pre_loop_context->references_to_external_scope,
             'mixed_var_ids' => $mixed_var_ids,
         ];
-    }
-
-    /**
-     * @param list<PhpParser\Node\Stmt> $stmts
-     */
-    private static function hasLoop(array $stmts): bool
-    {
-        if ($stmts === []) {
-            return false;
-        }
-
-        /** @var bool|null $has_loop */
-        $has_loop = $stmts[0]->getAttribute(self::HAS_LOOP_ATTRIBUTE);
-
-        if ($has_loop === null) {
-            $has_loop = (new NodeFinder())->findFirst(
-                $stmts,
-                static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Stmt\Foreach_
-                    || $node instanceof PhpParser\Node\Stmt\For_
-                    || $node instanceof PhpParser\Node\Stmt\While_
-                    || $node instanceof PhpParser\Node\Stmt\Do_,
-            ) !== null;
-            $stmts[0]->setAttribute(self::HAS_LOOP_ATTRIBUTE, $has_loop);
-        }
-
-        return $has_loop;
     }
 
     /**

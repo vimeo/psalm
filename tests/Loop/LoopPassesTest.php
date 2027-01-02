@@ -258,6 +258,26 @@ final class LoopPassesTest extends TestCase
                 }',
             2,
         ];
+        yield 'loopInAClosureOfTheBody' => [
+            '<?php
+                function counted(): void {}
+
+                /** @param Closure(): void $c */
+                function run(Closure $c): void { $c(); }
+
+                /** @param list<list<int>> $list */
+                function f(array $list): void {
+                    foreach ($list as $l) {
+                        counted();
+                        run(static function () use ($l): void {
+                            foreach ($l as $i) {
+                                echo $i;
+                            }
+                        });
+                    }
+                }',
+            1,
+        ];
         yield 'nestedForeachDefiningAVariable' => [
             '<?php
                 function counted(): void {}
