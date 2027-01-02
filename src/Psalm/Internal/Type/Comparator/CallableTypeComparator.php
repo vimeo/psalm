@@ -11,6 +11,8 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\MethodComparator;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallableStringResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFetcher;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\MethodIdentifier;
@@ -52,6 +54,7 @@ use Psalm\Type\Union;
 use UnexpectedValueException;
 
 use function array_all;
+use function array_any;
 use function array_filter;
 use function array_find;
 use function array_intersect_key;
@@ -206,9 +209,17 @@ final class CallableTypeComparator
                     return false;
                 }
 
+                // a variadic parameter takes all the arguments left
+                $passed_params = $input_param->is_variadic
+                    ? [$container_param, ...array_slice($container_params, $i + 1)]
+                    : [$container_param];
+
                 // a callee that takes the argument by reference can't be called with a value: it is a subtype all the
                 // same, and reported where the type is checked
-                if ($input_param->by_ref && !$container_param->by_ref && $atomic_comparison_result) {
+                if ($input_param->by_ref
+                    && $atomic_comparison_result
+                    && array_any($passed_params, static fn(FunctionLikeParameter $param): bool => !$param->by_ref)
+                ) {
                     $atomic_comparison_result->callable_by_reference_mismatch = true;
                 }
 
@@ -220,11 +231,6 @@ final class CallableTypeComparator
                 ) {
                     return false;
                 }
-
-                // a variadic parameter takes all the arguments left
-                $passed_params = $input_param->is_variadic
-                    ? [$container_param, ...array_slice($container_params, $i + 1)]
-                    : [$container_param];
 
                 foreach ($passed_params as $passed_param) {
                     if (!self::isParamContainedBy($codebase, $passed_param, $input_param, $atomic_comparison_result)) {
@@ -415,6 +421,64 @@ final class CallableTypeComparator
             || $key_type->hasTemplate();
     }
 
+    /**
+     * The callable arrays among those of a shape that may have other items or lack one of the two: `array{A, string}`
+     * for `array{0: A, 2?: int, ...<int, string>}`
+     *
+     * @return list<TKeyedArray>
+     */
+    public static function getPossibleCallableArrays(Codebase $codebase, TKeyedArray $shape): array
+    {
+        $callable_arrays = [];
+
+        foreach ($shape->getDisjointMembers() as $member) {
+            if (!$member instanceof TKeyedArray) {
+                continue;
+            }
+
+            $class = self::getPossibleItemAt($codebase, $member, 0);
+            $method = self::getPossibleItemAt($codebase, $member, 1);
+
+            if ($class === null || $method === null) {
+                continue;
+            }
+
+            foreach ($member->properties as $offset => $property) {
+                if ($offset !== 0 && $offset !== 1 && !$property->possibly_undefined) {
+                    continue 2;
+                }
+            }
+
+            $pair = $member->withItems([$class, $method], null);
+
+            if ($pair instanceof TKeyedArray
+                && self::getCallableMethodIdFromTKeyedArray($pair, $codebase) !== 'not-callable'
+            ) {
+                $callable_arrays[] = $pair;
+            }
+        }
+
+        return $callable_arrays;
+    }
+
+    private static function getPossibleItemAt(Codebase $codebase, TKeyedArray $shape, int $offset): ?Union
+    {
+        $item = $shape->properties[$offset] ?? null;
+
+        if ($item === null
+            && $shape->fallback_params !== null
+            && UnionTypeComparator::isContainedBy(
+                $codebase,
+                Type::getInt(false, $offset),
+                ArrayFetchAnalyzer::replaceTemplatesWithBounds($shape->fallback_params[0]),
+            )
+        ) {
+            $item = $shape->fallback_params[1];
+        }
+
+        return $item?->setPossiblyUndefined(false);
+    }
+
     public static function isNotExplicitlyCallableTypeCallable(
         Codebase $codebase,
         Atomic $input_type_part,
@@ -471,6 +535,28 @@ final class CallableTypeComparator
             $method_id = self::getCallableMethodIdFromTKeyedArray($input_type_part, $codebase);
 
             if ($method_id === 'not-callable') {
+                if (!$atomic_comparison_result) {
+                    return false;
+                }
+
+                foreach (self::getPossibleCallableArrays($codebase, $input_type_part) as $callable_array) {
+                    if (self::isNotExplicitlyCallableTypeCallable(
+                        $codebase,
+                        $callable_array,
+                        $container_type_part,
+                        null,
+                    )) {
+                        $atomic_comparison_result->type_coerced = true;
+
+                        if (array_any(
+                            $callable_array->properties,
+                            static fn(Union $item): bool => $item->hasMixed() || $item->hasScalar(),
+                        )) {
+                            $atomic_comparison_result->type_coerced_from_mixed = true;
+                        }
+                    }
+                }
+
                 return false;
             }
 
@@ -1095,8 +1181,7 @@ final class CallableTypeComparator
             return new TClosure();
         } elseif ($input_type_part instanceof TNamedObject
             && ($invokable = self::getInvokeMember($codebase, $input_type_part)) !== null
-            && ($codebase->classExists($invokable->value, null, $context)
-                || $codebase->classlikes->enumExists($invokable->value))
+            && $codebase->classOrInterfaceOrEnumExists($invokable->value, null, $context)
         ) {
             return self::getCallableFromMethodId(
                 $codebase,
@@ -1268,7 +1353,7 @@ final class CallableTypeComparator
 
         foreach ($object->getIntersectionTypes() as $member) {
             if ($member instanceof TNamedObject
-                && ($codebase->classExists($member->value) || $codebase->classlikes->enumExists($member->value))
+                && $codebase->classOrInterfaceOrEnumExists($member->value)
                 && $codebase->methodExists(new MethodIdentifier($member->value, '__invoke'))
             ) {
                 return $member;
@@ -1349,7 +1434,9 @@ final class CallableTypeComparator
         $rhs_low_info = $rhs->hasMixed() || $rhs->hasScalar();
 
         if ($rhs_low_info || !$rhs->isSingleStringLiteral()) {
-            if (!$rhs_low_info && !$rhs->hasString()) {
+            $method_type = ArrayFetchAnalyzer::replaceTemplatesWithBounds($rhs);
+
+            if (!$method_type->hasMixed() && !$method_type->hasScalar() && !$method_type->hasString()) {
                 return 'not-callable';
             }
 
@@ -1739,7 +1826,13 @@ final class CallableTypeComparator
 
         return new TCallable(
             $matching_callable->params,
-            $matching_callable->return_type,
+            $matching_callable->return_type === null
+                ? null
+                : FunctionCallReturnTypeFetcher::ignoreFalse(
+                    $codebase,
+                    $function_id,
+                    $matching_callable->return_type,
+                ),
             $codebase->functions->getCallMapFunctionCapabilities(
                 $statements_analyzer,
                 $codebase,

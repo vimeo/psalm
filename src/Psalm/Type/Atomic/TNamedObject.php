@@ -43,8 +43,8 @@ class TNamedObject extends Atomic
     public ?string $imported_constant = null;
 
     /**
-     * The scalar (`bool`, `int` or `float`) a name like `Boolean` written in a docblock is if no class has it, unless
-     * the file imports the name
+     * The type (`bool`, `int`, `float`, `int|float` or `callable`) a name like `Boolean`, `number` or `callback`
+     * written in a docblock is if no class has it, unless the file imports the name
      */
     public ?string $scalar = null;
 
@@ -84,6 +84,39 @@ class TNamedObject extends Atomic
         $cloned = clone $this;
         $cloned->from_checked_offset = $from_checked_offset;
         return $cloned;
+    }
+
+    /**
+     * The member and method that handle an offset read, for the DOM collections and ResourceBundle: PHP reads their
+     * offsets, but they don't implement ArrayAccess.
+     *
+     * @return array{type: TNamedObject, method: 'item'|'getNamedItem'|'namedItem'|'get'}|null
+     * @internal
+     * @psalm-mutation-free
+     */
+    final public function getNativeOffsetAccessor(bool $by_name = false): ?array
+    {
+        $method = match (strtolower($this->value)) {
+            'domnodelist', 'dom\\nodelist' => 'item',
+            'domnamednodemap', 'dom\\namednodemap', 'dom\\dtdnamednodemap' => $by_name ? 'getNamedItem' : 'item',
+            'dom\\htmlcollection' => $by_name ? 'namedItem' : 'item',
+            'resourcebundle' => 'get',
+            default => null,
+        };
+
+        if ($method !== null) {
+            return ['type' => $this, 'method' => $method];
+        }
+
+        foreach ($this->extra_types as $extra_type) {
+            if ($extra_type instanceof self
+                && ($accessor = $extra_type->getNativeOffsetAccessor($by_name)) !== null
+            ) {
+                return $accessor;
+            }
+        }
+
+        return null;
     }
 
     /**

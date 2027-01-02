@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Analyzer\Statements;
 
-use Override;
 use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
@@ -30,6 +29,7 @@ use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\PropertyWrites;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\PhpVisitor\ReturnVisitor;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
@@ -168,6 +168,8 @@ final class ReturnAnalyzer
         $source = $statements_analyzer->getSource();
 
         if (!$source instanceof FunctionLikeAnalyzer) {
+            $statements_analyzer->markVariablesLeftToIncludersUsed($context);
+
             return;
         }
 
@@ -614,13 +616,22 @@ final class ReturnAnalyzer
             true,
         );
 
-        return $found_generic_params
-            ? TemplateInferredTypeReplacer::replace(
+        if ($found_generic_params === null || $found_generic_params === []) {
+            return $local_return_type;
+        }
+
+        // `key-of<T>`, `value-of<T>` and `properties-of<T>` can only be expanded once T is replaced
+        return TypeExpander::expandUnion(
+            $codebase,
+            TemplateInferredTypeReplacer::replace(
                 $local_return_type,
                 new TemplateResult([], $found_generic_params),
                 $codebase,
-            )
-            : $local_return_type;
+            ),
+            null,
+            null,
+            null,
+        );
     }
 
     /**
@@ -904,7 +915,10 @@ final class ReturnAnalyzer
         return match (true) {
             $expr instanceof PhpParser\Node\Expr\Ternary => [$expr->if ?? $expr->cond, $expr->else],
             $expr instanceof PhpParser\Node\Expr\BinaryOp\Coalesce => [$expr->left, $expr->right],
-            $expr instanceof PhpParser\Node\Expr\Match_ => array_map(static fn($arm) => $arm->body, $expr->arms),
+            $expr instanceof PhpParser\Node\Expr\Match_ => array_map(
+                static fn(PhpParser\Node\MatchArm $arm): PhpParser\Node\Expr => $arm->body,
+                $expr->arms,
+            ),
             default => null,
         };
     }
@@ -1094,10 +1108,17 @@ final class ReturnAnalyzer
                 );
 
                 if ($found_generic_params !== null) {
-                    $declared_type = TemplateInferredTypeReplacer::replace(
-                        $declared_type,
-                        new TemplateResult([], $found_generic_params),
+                    // `key-of<T>`, `value-of<T>` and `properties-of<T>` can only be expanded once T is replaced
+                    $declared_type = TypeExpander::expandUnion(
                         $codebase,
+                        TemplateInferredTypeReplacer::replace(
+                            $declared_type,
+                            new TemplateResult([], $found_generic_params),
+                            $codebase,
+                        ),
+                        null,
+                        null,
+                        null,
                     );
                 }
             }
@@ -1670,32 +1691,7 @@ final class ReturnAnalyzer
             return true;
         }
 
-        $visitor = new class extends PhpParser\NodeVisitorAbstract {
-            public bool $returns_a_value = false;
-
-            /**
-             * @psalm-external-mutation-free
-             */
-            #[Override]
-            public function enterNode(PhpParser\Node $node): ?int
-            {
-                if ($node instanceof PhpParser\Node\FunctionLike || $node instanceof PhpParser\Node\Stmt\ClassLike) {
-                    return self::DONT_TRAVERSE_CHILDREN;
-                }
-
-                if ($node instanceof PhpParser\Node\Stmt\Return_ && $node->expr !== null) {
-                    $this->returns_a_value = true;
-
-                    return self::STOP_TRAVERSAL;
-                }
-
-                return null;
-            }
-        };
-
-        (new PhpParser\NodeTraverser($visitor))->traverse($closure->getStmts() ?? []);
-
-        return $visitor->returns_a_value;
+        return ReturnVisitor::visit($closure->getStmts() ?? [])->returns_a_value;
     }
 
     /**

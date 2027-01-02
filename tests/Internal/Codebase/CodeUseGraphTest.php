@@ -147,6 +147,118 @@ final class CodeUseGraphTest extends TestCase
         self::assertFalse($graph->isUsed($override));
     }
 
+    public function testReplayedUseWaitsForTheClassOfItsTarget(): void
+    {
+        $graph = new CodeUseGraph();
+        $class_node = CodeUseGraph::classNode('child');
+        $method_node = CodeUseGraph::functionLikeNode('child::boot');
+
+        $graph->enterReplayedCode();
+        $graph->addReference($class_node, null, file_path: 'a.php');
+        $graph->addReference($method_node, null, file_path: 'a.php');
+        $graph->leaveReplayedCode();
+
+        $graph->resolve(self::notExternal());
+        self::assertFalse($graph->isUsed($class_node));
+        self::assertFalse($graph->isUsed($method_node));
+
+        $graph->addReference($class_node, null, file_path: 'b.php');
+        $graph->resolve(self::notExternal());
+        self::assertTrue($graph->isUsed($class_node));
+        self::assertTrue($graph->isUsed($method_node));
+    }
+
+    public function testReplayedUseGivesWayToAnotherUseButNotToAWrite(): void
+    {
+        $class_node = CodeUseGraph::classNode('child');
+        $property_node = CodeUseGraph::propertyNode('child', 'name');
+
+        foreach ([[true, false], [false, true]] as $replayed_in_turn) {
+            $graph = new CodeUseGraph();
+
+            foreach ($replayed_in_turn as $replayed) {
+                if ($replayed) {
+                    $graph->enterReplayedCode();
+                    $graph->addReference($class_node, null, file_path: 'a.php');
+                    $graph->addReference($property_node, null, file_path: 'a.php');
+                    $graph->leaveReplayedCode();
+                } else {
+                    $graph->addReference($class_node, null, file_path: 'a.php');
+                    $graph->addReference($property_node, null, null, CodeUseGraph::EDGE_WRITE, 'a.php');
+                }
+            }
+
+            $graph->resolve(self::notExternal());
+            self::assertTrue($graph->isUsed($class_node));
+            self::assertTrue($graph->isUsed($property_node));
+        }
+    }
+
+    public function testReplayedUseIsAReferenceToTheMember(): void
+    {
+        $graph = new CodeUseGraph();
+        $context = new Context('Base');
+        $context->calling_method_id = 'base::greet';
+
+        $graph->enterReplayedCode();
+        $graph->addReference(CodeUseGraph::functionLikeNode('child::sign'), $context);
+        $graph->leaveReplayedCode();
+
+        self::assertSame(['child::sign' => ['base::greet' => true]], $graph->getFunctionLikeReferencesToMembers());
+    }
+
+    public function testReplayedUseFromAClosureIsAnEscapeWhateverTheOrder(): void
+    {
+        $run = CodeUseGraph::functionLikeNode('base::run');
+        $show = CodeUseGraph::functionLikeNode('base::show');
+        $context = new Context('Base');
+        $context->calling_method_id = 'base::run';
+
+        foreach ([[false], [true], [true, false], [false, true]] as $escapes) {
+            $graph = new CodeUseGraph();
+
+            foreach ($escapes as $is_replayed_escape) {
+                if ($is_replayed_escape) {
+                    $graph->enterReplayedCode();
+                    $graph->enterEscapingCode();
+                    $graph->addReference($show, $context);
+                    $graph->leaveEscapingCode();
+                    $graph->leaveReplayedCode();
+                } else {
+                    $graph->addReference($show, $context);
+                }
+            }
+
+            self::assertSame(
+                $escapes === [false] ? [$show => true] : [],
+                $graph->getOnlyReachableThrough([$run => true], static fn(string $_): bool => false, []),
+            );
+        }
+    }
+
+    public function testDynamicNameIsOnlyReachedFromItsCallers(): void
+    {
+        $graph = new CodeUseGraph();
+        $cli = CodeUseGraph::functionLikeNode('a::cli');
+        $web = CodeUseGraph::functionLikeNode('a::web');
+        $target = CodeUseGraph::functionLikeNode('t::target');
+        $name = CodeUseGraph::dynamicNameNode('a::');
+        $is_entry_point = static fn(string $node_id): bool => $node_id !== $target;
+        $graph->addEdge($cli, $target);
+
+        $calls = [
+            $name => [CodeUseGraph::classNode('a') => [$target => true]],
+            $cli => [CodeUseGraph::PUBLIC_API => [$name => true]],
+        ];
+        self::assertSame(
+            [$target => true],
+            $graph->getOnlyReachableThrough([$cli => true], $is_entry_point, $calls),
+        );
+
+        $calls[$web] = [CodeUseGraph::PUBLIC_API => [$name => true]];
+        self::assertSame([], $graph->getOnlyReachableThrough([$cli => true], $is_entry_point, $calls));
+    }
+
     public function testPotentialCallFromDeadMethodReachesNothing(): void
     {
         $graph = new CodeUseGraph();
@@ -467,7 +579,7 @@ final class CodeUseGraphTest extends TestCase
         self::assertSame([], $graph->getAllReferences());
     }
 
-    public function testGraphWithEdgesNotesTheFilesOfItsReferencesOnly(): void
+    public function testGraphWithEdgesNotesTheFilesOfItsReferencesAndMutationInfo(): void
     {
         $method = CodeUseGraph::functionLikeNode('a\\c::m');
         $graph = new CodeUseGraph();
@@ -475,11 +587,10 @@ final class CodeUseGraphTest extends TestCase
 
         self::assertTrue($graph->getCacheData()['edges_recorded']);
 
-        // the file of a node with mutation info comes from its references
         $other_method = CodeUseGraph::functionLikeNode('b\\c::m');
         $graph->addMutationInfo($other_method, self::mutationInfo('/b.php'));
         self::assertSame('/a.php', $graph->getNodeFile($method));
-        self::assertNull($graph->getNodeFile($other_method));
+        self::assertSame('/b.php', $graph->getNodeFile($other_method));
     }
 
     public function testCachedEdgesAreNotLoadedIntoAGraphWithoutEdges(): void
@@ -520,6 +631,20 @@ final class CodeUseGraphTest extends TestCase
         $graph->removeReferencesFromFile('/a.php');
 
         self::assertSame([$other_method], array_keys($graph->getMutationInfo()));
+    }
+
+    public function testMutationInfoOfAGraphWithEdgesIsRemovedWithItsFile(): void
+    {
+        $fn_a = CodeUseGraph::functionLikeNode('show@aaaaaaaaaaaaaaaa');
+        $fn_b = CodeUseGraph::functionLikeNode('show@bbbbbbbbbbbbbbbb');
+        $graph = new CodeUseGraph(record_edges: true);
+
+        $graph->addMutationInfo($fn_a, self::mutationInfo('/a.php'));
+        $graph->addMutationInfo($fn_b, self::mutationInfo('/b.php'));
+
+        $graph->removeReferencesFromFile('/a.php');
+
+        self::assertSame([$fn_b], array_keys($graph->getMutationInfo()));
     }
 
     public function testMutationInfosOfOneRunAreMergedAcrossWorkers(): void

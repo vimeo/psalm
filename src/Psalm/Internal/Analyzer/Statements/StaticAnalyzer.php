@@ -69,7 +69,12 @@ final class StaticAnalyzer
                     $statements_analyzer->getSuppressedIssues(),
                 );
 
-                if (ExpressionAnalyzer::analyze($statements_analyzer, $var->default, $context) === false) {
+                $was_inside_general_use = $context->inside_general_use;
+                $context->inside_general_use = true;
+                $analyzed = ExpressionAnalyzer::analyze($statements_analyzer, $var->default, $context);
+                $context->inside_general_use = $was_inside_general_use;
+
+                if ($analyzed === false) {
                     return;
                 }
 
@@ -241,7 +246,7 @@ final class StaticAnalyzer
             return $type;
         }
 
-        $static_node = DataFlowNode::getForStaticVariable($source->getId(), $var_id);
+        $static_node = DataFlowNode::getForStaticVariable($source->getId(), $var_id, $source->getStorage());
 
         $taint_flow_graph->addNode($static_node);
         $taint_flow_graph->addSharedState($static_node);

@@ -268,24 +268,17 @@ final class IfScope
     }
 
     /**
-     * What a branch possibly defines is possibly defined after the if when the branch reaches its end, and after the
-     * loop when it leaves for there
+     * What a branch that reaches its end possibly defines is possibly defined after the if. A break or a continue
+     * gives it to the loop it lands in itself
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    public function recordVarsPossiblyInScope(
-        Context $branch_context,
-        Context $outer_context,
-        bool $has_leaving_statements,
-    ): void {
-        $vars_possibly_in_scope = array_diff_key(
+    public function recordVarsPossiblyInScope(Context $branch_context, Context $outer_context): void
+    {
+        $this->new_vars_possibly_in_scope += array_diff_key(
             $branch_context->vars_possibly_in_scope,
             $outer_context->vars_possibly_in_scope,
         );
-
-        if (!$has_leaving_statements) {
-            $this->new_vars_possibly_in_scope += $vars_possibly_in_scope;
-        } elseif ($branch_context->loop_scope) {
-            $branch_context->loop_scope->vars_possibly_in_scope += $vars_possibly_in_scope;
-        }
     }
 
     /**

@@ -146,6 +146,9 @@ final class ClassLikeDocblockParser
             }
         }
 
+        $info->explicitly_sealed_properties = $info->sealed_properties === true;
+        $info->explicitly_sealed_methods = $info->sealed_methods === true;
+
         $inheritors = $read_types($parsed_docblock->combined_tags['psalm-inheritors'] ?? []);
         $info->inheritors = $inheritors[count($inheritors) - 1] ?? null;
 

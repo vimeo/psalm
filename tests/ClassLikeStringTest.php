@@ -671,6 +671,65 @@ final class ClassLikeStringTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'templatedClassStringNarrowedToSeveralClassesHasNoKnownConstructor' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    class A {
+                        /** @param-out string $out */
+                        public function __construct(mixed &$out) { $out = "x"; }
+                    }
+
+                    /** @psalm-consistent-constructor */
+                    class B {
+                        /** @param-out int $out */
+                        public function __construct(mixed &$out) { $out = 1; }
+                    }
+
+                    /** @psalm-consistent-constructor */
+                    class Z {
+                        public function __construct(bool $val) {}
+                    }
+
+                    /**
+                     * @template T of A|B|Z
+                     * @param class-string<T> $c
+                     */
+                    function create(string $c): void {
+                        if (!is_a($c, Z::class, true)) {
+                            $out = null;
+                            new $c($out);
+                            if (is_int($out)) {
+                                echo "B was created";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'newTemplatedClassStringWithTheArgumentsOfItsBoundIsTheTemplate' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    class C {
+                        public function __construct(string $val) {}
+                    }
+
+                    class D extends C {}
+
+                    /**
+                     * @template T of C
+                     * @param class-string<T> $c
+                     * @return T
+                     */
+                    function create(string $c): C {
+                        return new $c("a");
+                    }
+
+                    $d = create(D::class);',
+                'assertions' => [
+                    '$d===' => 'D',
+                ],
+            ],
             'isAWithStringsNarrowsBothTheObjectsAndTheClassStringsOfAUnion' => [
                 'code' => '<?php
                     interface X {
@@ -3550,6 +3609,54 @@ final class ClassLikeStringTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'constructorArgumentOfATemplatedClassString' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    class C {
+                        public function __construct(string $val) {}
+                    }
+
+                    /**
+                     * @template T of C
+                     * @param class-string<T> $c
+                     * @return T
+                     */
+                    function create(string $c): C {
+                        return new $c(5);
+                    }',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'argumentOfATemplatedClassStringOfAClassWithoutAConstructor' => [
+                'code' => '<?php
+                    final class C {}
+
+                    /**
+                     * @template T of C
+                     * @param class-string<T> $c
+                     * @return T
+                     */
+                    function create(string $c): C {
+                        return new $c(5);
+                    }',
+                'error_message' => 'TooManyArguments',
+            ],
+            'missingConstructorArgumentOfATemplatedClassString' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    class C {
+                        public function __construct(string $val) {}
+                    }
+
+                    /**
+                     * @template T of C
+                     * @param class-string<T> $c
+                     * @return T
+                     */
+                    function create(string $c): C {
+                        return new $c();
+                    }',
+                'error_message' => 'TooFewArguments',
+            ],
             'classStringOfUnionTypeParameterRejectsAClassOutsideTheBound' => [
                 'code' => '<?php
                     final class A {}
@@ -3891,6 +3998,28 @@ final class ClassLikeStringTest extends TestCase
 
                     (new Foo)->object(new Foo);',
                 'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:39 - Argument 1 of Foo::object expects Foo&static, but parent type Foo provided',
+            ],
+            'classStringOfAMissingClassAndStaticOfAFinalClassIsCheckedAgainstTheReturn' => [
+                'code' => '<?php
+                    final class Mailer {
+                        /** @return class-string<Missing&static> */
+                        public function getName(): string {
+                            return static::class;
+                        }
+                    }',
+                'error_message' => "InvalidReturnStatement - src" . DIRECTORY_SEPARATOR . "somefile.php:5:36 - The inferred type 'class-string<Mailer&static>' does not match the declared return type 'class-string<Missing&Mailer>' for Mailer::getName",
+                'error_levels' => ['UndefinedDocblockClass'],
+            ],
+            'missingClassAndStaticOfAFinalClassIsCheckedAgainstTheReturn' => [
+                'code' => '<?php
+                    final class Mailer {
+                        /** @return Missing&static */
+                        public function self(): object {
+                            return $this;
+                        }
+                    }',
+                'error_message' => "InvalidReturnStatement - src" . DIRECTORY_SEPARATOR . "somefile.php:5:36 - The inferred type 'Mailer' does not match the declared return type 'Missing&Mailer' for Mailer::self",
+                'error_levels' => ['UndefinedDocblockClass'],
             ],
             'literalNameOfATraitNeverPassesClassExists' => [
                 'code' => '<?php
