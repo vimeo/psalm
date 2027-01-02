@@ -118,11 +118,8 @@ final class UnusedAssignmentRemover
             if ($var instanceof PhpParser\Node\Expr\Variable
                 && $var->getStartFilePos() === $var_location->raw_file_start
             ) {
-                // binding a reference creates the item or property (`$tree[]` can't even be read without it)
-                if ($assignment instanceof AssignRef
-                    && ($assignment->expr instanceof PhpParser\Node\Expr\ArrayDimFetch
-                        || $assignment->expr instanceof PhpParser\Node\Expr\PropertyFetch)
-                ) {
+                // binding a reference to a new item creates it, and `$tree[]` can't be read without binding it
+                if ($assignment instanceof AssignRef && self::bindsANewItem($assignment->expr)) {
                     return;
                 }
 
@@ -160,6 +157,22 @@ final class UnusedAssignmentRemover
 
             $assignment = $assignment->expr;
         }
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function bindsANewItem(PhpParser\Node\Expr $expr): bool
+    {
+        while ($expr instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+            if ($expr->dim === null) {
+                return true;
+            }
+
+            $expr = $expr->var;
+        }
+
+        return false;
     }
 
     /**
