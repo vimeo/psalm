@@ -435,7 +435,7 @@ final class WhileTest extends TestCase
                 'assertions' => [
                     '$written===' => 'array{s: literal-string}',
                     '$rebuilt===' => 'array{n: array{s: literal-string&non-falsy-string}}',
-                    '$map===' => 'array<int, non-empty-literal-string>',
+                    '$map===' => 'array<int, literal-string&non-falsy-string>',
                     '$kept===' => "array{s: 'a'|'b'}",
                 ],
             ],
@@ -1440,7 +1440,7 @@ final class WhileTest extends TestCase
                             $b = [$c];
                             $c = "s";
                         }
-                        /** @psalm-check-type-exact $a = list{0?: list{0?: 0|'s'}} */;
+                        /** @psalm-check-type-exact $a = list{0?: list<0|'s'>} */;
                     }
                     PHP,
             ],
@@ -2168,7 +2168,7 @@ final class WhileTest extends TestCase
                             for ($j = 0; $j < 3; $j++) {
                                 $previous = [$previous ?? 0];
                             }
-                            /** @psalm-check-type-exact $previous = list{0|list{0|list{0|list{0|array<array-key, mixed>}}}} */;
+                            /** @psalm-check-type-exact $previous = list{0|list{0|list{0|list{int|array<array-key, mixed>}}}} */;
                             unset($previous);
                         }
                     }',
@@ -3043,9 +3043,9 @@ final class WhileTest extends TestCase
                         $c += -3;
                     }',
                 'assertions' => [
-                    '$a===' => 'int<0, 1>|int<3, max>',
-                    '$b===' => 'int<0, 1>|int<min, -2>',
-                    '$c===' => 'int<0, 1>|int<min, -2>',
+                    '$a===' => 'int<0, max>',
+                    '$b===' => 'int<min, 1>',
+                    '$c===' => 'int<min, 1>',
                 ],
             ],
             'variableAssignedInTheBodyOfALoopWhoseConditionHoldsForTheInitialLiteral' => [

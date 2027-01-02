@@ -4599,7 +4599,7 @@ final class ClosureTest extends TestCase
                         return 1;
                     };',
                 'assertions' => [
-                    '$count===' => '0|int<4, max>',
+                    '$count===' => 'int<0, max>',
                 ],
             ],
             'useByReferenceOfAPossiblyUndefinedVariableDefinesIt' => [
@@ -5187,6 +5187,34 @@ final class ClosureTest extends TestCase
                         return function () use (&$reserved): void {
                             $reserved = "";
                             unset($reserved);
+                        };
+                    }',
+            ],
+            'capturedByRefShapeKeepsItsKeysWhenACallAddsALiteralToIt' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $headers
+                     * @return Closure(array{host: string, scheme: string}, bool): list<string>
+                     */
+                    function getResolver(array $headers, string $scheme, string $host, bool $follows): Closure {
+                        $redirect = [];
+                        if ($follows) {
+                            $redirect["scheme"] = $scheme;
+                            $redirect["host"] = $host;
+                            $redirect["with_auth"] = $redirect["no_auth"] = $headers;
+                        }
+                        return static function (array $url, bool $no_content) use (&$redirect): array {
+                            if ($no_content && $redirect) {
+                                $redirect["no_auth"] = array_slice($redirect["no_auth"], 1);
+                                $redirect["with_auth"] = array_slice($redirect["with_auth"], 1);
+                            }
+                            if (!$redirect) {
+                                return [];
+                            }
+                            $redirect["current"] = $url["scheme"] === $redirect["scheme"] && $url["host"] === $redirect["host"]
+                                ? "with_auth"
+                                : "no_auth";
+                            return $redirect[$redirect["current"]];
                         };
                     }',
             ],

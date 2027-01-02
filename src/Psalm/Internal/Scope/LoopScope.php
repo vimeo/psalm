@@ -16,16 +16,6 @@ use function str_ends_with;
 
 /**
  * @internal
- * @psalm-type KnownFirstPass = array{
- *     types_left: array<string, Union>,
- *     forgotten_var_ids: array<string, true>,
- *     changed_var_ids: array<string, true>,
- *     references_in_scope: array<string, string>,
- *     references_to_external_scope: array<string, bool>,
- *     mixed_var_ids: list<string>,
- * } what a pass over the body of a loop left in the variables it changed, the variables it forgot or unset, those
- *   whose clauses no longer hold (see Context::$parent_remove_vars), the references it started and ended with, and the
- *   variables it changed that were mixed before the loop
  */
 final class LoopScope
 {
@@ -252,30 +242,6 @@ final class LoopScope
      * @var array<string, array{string, string}>|null
      */
     public ?array $released_references = null;
-
-    /**
-     * Kept by the outermost loop while it is analysed: what the variables each inner loop (by the id of its first
-     * node) defines held where its last pass started, and the ones only possibly defined there
-     *
-     * @var array<int, array{array<string, Union>, array<string, true>}>
-     */
-    public array $inner_loop_start_vars = [];
-
-    /**
-     * Kept by the outermost loop while it is analysed, by the id of the first node of each inner loop: what a pass
-     * over its body leaves. The next analysis of the loop starts from there.
-     *
-     * @var array<int, KnownFirstPass|null>
-     */
-    public array $inner_loop_first_passes = [];
-
-    /**
-     * Whether what is analysed is the draft of the body: the first pass over a body with loops, always followed by
-     * another one starting with the types it leaves. The loops in it are analysed once: the next pass finds what
-     * their other iterations change. A function analysed from there is not in the draft, as what its analysis finds
-     * may be remembered.
-     */
-    public bool $is_draft;
 
     /**
      * Whether a break or continue ran where an `extract()` or an include may have defined variables, which the code
@@ -565,6 +531,5 @@ final class LoopScope
      */
     public function __construct(public Context $loop_context, public Context $loop_parent_context)
     {
-        $this->is_draft = $loop_parent_context->loop_scope->is_draft ?? false;
     }
 }

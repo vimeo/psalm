@@ -1731,6 +1731,188 @@ final class UnusedVariableTest extends TestCase
 
                     echo $a;',
             ],
+            'valueOfAnIterationReadByTheNextOneAfterAContinue' => [
+                'code' => '<?php
+                    /** @param list<string> $tokens */
+                    function f(array $tokens): void {
+                        $line = "";
+                        foreach ($tokens as $token) {
+                            echo $line;
+                            $line = "a";
+                            if ($token === "b") {
+                                continue;
+                            }
+                            $line = $token;
+                        }
+                    }',
+            ],
+            'valueOfAnIterationReadByTheNextOneAfterAnException' => [
+                'code' => '<?php
+                    /** @param list<string> $tokens */
+                    function f(array $tokens): void {
+                        $line = "";
+                        foreach ($tokens as $token) {
+                            echo $line;
+                            try {
+                                $line = "a";
+                                g($token);
+                                $line = $token;
+                            } catch (Exception) {
+                            }
+                        }
+                    }
+                    /** @throws Exception */
+                    function g(string $token): void {
+                        if ($token === "b") {
+                            throw new Exception();
+                        }
+                        echo $token;
+                    }',
+            ],
+            'valueOfAnIterationReadByTheNextOneAfterAnInnerLoop' => [
+                'code' => '<?php
+                    /** @param list<list<string>> $lines */
+                    function f(array $lines): void {
+                        $last = "";
+                        foreach ($lines as $tokens) {
+                            echo $last;
+                            $last = "none";
+                            foreach ($tokens as $token) {
+                                $last = "one";
+                                if ($token === "b") {
+                                    break;
+                                }
+                                $last = $token;
+                            }
+                        }
+                    }',
+            ],
+            'valueOfAnIterationReadByTheNextOneAfterASwitch' => [
+                'code' => '<?php
+                    /** @param list<string> $tokens */
+                    function f(array $tokens): void {
+                        $state = "start";
+                        foreach ($tokens as $token) {
+                            echo $state;
+                            switch ($token) {
+                                case "a":
+                                    $state = "a";
+                                    // no break
+                                case "b":
+                                    echo $token;
+                                    break;
+                                default:
+                                    $state = "other";
+                            }
+                        }
+                    }',
+            ],
+            'valueAssignedInATryOfANestedLoopAndTakenFromAListIsDefined' => [
+                'code' => '<?php
+                    final class Job { public string $name = ""; }
+                    final class Alias {}
+                    final class Group {
+                        /** @return list<Job|Alias> */
+                        public function getJobs(): array { return []; }
+                    }
+                    final class Names {
+                        public function normalize(string $name): string { return strtolower($name); }
+                    }
+                    final class Jobs {
+                        /** @return array<string, Job> */
+                        public function getNew(): array { return []; }
+                        /** @throws InvalidArgumentException */
+                        public function get(string $name): Job {
+                            if ($name === "") {
+                                throw new InvalidArgumentException();
+                            }
+                            return new Job();
+                        }
+                    }
+                    final class Groups {
+                        /** @return iterable<int, Group> */
+                        public static function of(Names $names, Job $job): iterable {
+                            echo $names->normalize($job->name);
+                            yield new Group();
+                        }
+                    }
+                    final class Runner {
+                        public function __construct(private readonly Jobs $jobs, private readonly Names $names) {}
+
+                        public function run(): void {
+                            foreach ($this->jobs->getNew() as $job) {
+                                $visited = [strtolower($job->name) => true];
+                                $pending = [$job];
+                                while ($pending) {
+                                    $current = array_pop($pending);
+                                    foreach (Groups::of($this->names, $current) as $group) {
+                                        foreach ($group->getJobs() as $next) {
+                                            if (!$next instanceof Job) {
+                                                continue;
+                                            }
+                                            $name = $this->names->normalize($next->name);
+                                            if (isset($visited[$name])) {
+                                                continue;
+                                            }
+                                            $visited[$name] = true;
+                                            try {
+                                                $found = $this->jobs->get($name);
+                                            } catch (InvalidArgumentException) {
+                                                continue;
+                                            }
+                                            $pending[] = $found;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'nullAConditionExcludedBeforeACopyInANestedLoopDoesNotReachTheNextIteration' => [
+                'code' => '<?php
+                    final class Node { public ?Node $parent = null; }
+                    function change(Node $node, int $key): ?Node { return $key === 1 ? $node : null; }
+                    function typeOf(Node $node): ?Node { return $node->parent; }
+
+                    /** @param list<int> $keys */
+                    function f(Node $node, Node $type, array $keys): void {
+                        while (true) {
+                            echo spl_object_id($type);
+                            if ($node->parent === null) {
+                                break;
+                            }
+                            $parent_type = typeOf($node->parent);
+                            if ($parent_type === null) {
+                                return;
+                            }
+                            foreach ($keys as $key) {
+                                $new = change($parent_type, $key);
+                                if ($new !== null) {
+                                    $parent_type = $new;
+                                }
+                            }
+                            $type = $parent_type;
+                            $node = $node->parent;
+                        }
+                    }',
+            ],
+            'valueOfAnIterationReadByTheNextOneAfterAShortCircuit' => [
+                'code' => '<?php
+                    /** @param list<string> $tokens */
+                    function f(array $tokens): void {
+                        $last = "";
+                        $length = 0;
+                        foreach ($tokens as $token) {
+                            echo $last, $length;
+                            $last = "a";
+                            $token !== "" && ($last = $token) !== "b" && print("c");
+                            $length = $token === "d" ? ($last = "e") : "f";
+                        }
+                    }',
+            ],
             'ifVarReassignedInBranchWithUse' => [
                 'code' => '<?php
                     $a = true;
@@ -6184,6 +6366,99 @@ final class UnusedVariableTest extends TestCase
                         }
                     }',
                 'error_message' => 'UnusedForeachValue',
+            ],
+            'valueNotReadBeforeTheEndOfAForAssignsIt' => [
+                'code' => '<?php
+                    function f(): void {
+                        $a = 1;
+                        $b = 2;
+                        for (; rand(0, 1); $a = $b) {
+                            echo $a;
+                            $b = rand(0, 5);
+                        }
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25',
+            ],
+            'valueNotReadBeforeAForeachOverItemsAssignsIt' => [
+                'code' => '<?php
+                    function f(): void {
+                        $a = 1;
+                        $b = 2;
+                        for (; rand(0, 1); $a = $b) {
+                            echo $a;
+                            foreach ([1, 2] as $x) {
+                                $b = $x;
+                            }
+                        }
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25',
+            ],
+            'valueNotReadBeforeTheBodyAssignsAndCopiesIt' => [
+                'code' => '<?php
+                    function f(): void {
+                        $a = 1;
+                        $b = 2;
+                        while (rand(0, 1)) {
+                            echo $a;
+                            $b = rand(0, 5);
+                            $a = $b;
+                        }
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25',
+            ],
+            'valueOverwrittenLaterInTheSameIteration' => [
+                'code' => '<?php
+                    /** @param list<string> $tokens */
+                    function wrap(array $tokens, int $width): string {
+                        $line = "";
+                        foreach ($tokens as $token) {
+                            if (strlen($token) > $width) {
+                                if ("" !== $line) {
+                                    echo $line;
+                                    $line = "";
+                                }
+                                $line = substr($token, 1);
+                                continue;
+                            }
+                            $line .= $token;
+                        }
+                        return $line;
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:37 - $line is never',
+            ],
+            'decrementOverwrittenLaterInTheSameIteration' => [
+                'code' => '<?php
+                    /** @param list<string> $tokens */
+                    function f(array $tokens): int {
+                        $stack = [];
+                        $size = 0;
+                        foreach ($tokens as $token) {
+                            if ($size > 0 && $stack[$size - 1] === $token) {
+                                array_pop($stack);
+                                --$size;
+                            }
+                            $size = array_push($stack, $token);
+                        }
+                        return $size;
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:35 - $size is never',
+            ],
+            'valueOverwrittenOnEveryPathOfTheSameIteration' => [
+                'code' => '<?php
+                    /** @param list<string> $tokens */
+                    function f(array $tokens): void {
+                        $last = "";
+                        foreach ($tokens as $token) {
+                            echo $last;
+                            $last = "a";
+                            if ($token === "b") {
+                                $last = "c";
+                            } else {
+                                $last = $token;
+                            }
+                        }
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29 - $last is never',
             ],
             'detectUnusedVariableInsideLoopCalledInFunction' => [
                 'code' => '<?php

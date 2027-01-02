@@ -16,15 +16,20 @@ use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
+use Psalm\Type\Atomic\TNonFalsyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonspecificLiteralString;
 use Psalm\Type\Atomic\TTypeVariable;
+use Psalm\Type\RecursiveUnion;
 use Psalm\Type\Union;
 
 use function array_any;
+use function array_diff_key;
 use function array_filter;
 use function array_intersect_key;
+use function array_keys;
 use function array_map;
 use function array_reverse;
+use function array_values;
 use function count;
 use function in_array;
 use function max;
@@ -40,6 +45,8 @@ use const PHP_INT_MAX;
  */
 final class LoopTypeWidener
 {
+    private const MAX_FLAG_SETS = 128;
+
     /**
      * The variables whose int range at the end of an iteration, or that of an array value they hold, goes past the
      * ints it started it with, with that side moved to the next of the bounds, or unbounded
@@ -86,7 +93,7 @@ final class LoopTypeWidener
      * @return array<string, Union>
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    public static function getWidenedStrings(array $vars_at_start, array $vars_at_end): array
+    public static function getWidenedStrings(array $vars_at_start, array $vars_at_end, bool $only_extended): array
     {
         $widened_var_types = [];
 
@@ -95,7 +102,7 @@ final class LoopTypeWidener
                 continue;
             }
 
-            $widened_type = self::widenGrowingStrings($vars_at_start[$var_id], $end_type, false);
+            $widened_type = self::widenGrowingStrings($vars_at_start[$var_id], $end_type, $only_extended);
 
             if ($widened_type !== $end_type) {
                 $widened_var_types[$var_id] = $widened_type;
@@ -110,18 +117,23 @@ final class LoopTypeWidener
      *                            of a finite set (`$token["state"] = "end"`)
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    private static function widenGrowingStrings(Union $start_type, Union $end_type, bool $only_extended): Union
-    {
+    private static function widenGrowingStrings(
+        Union $start_type,
+        Union $end_type,
+        bool $only_extended,
+        ?Union $start_items = null,
+    ): Union {
         // what is below a recursive alias is written in it: no pass makes it grow
         if ($start_type->getRecursiveParts() !== null || $end_type->getRecursiveParts() !== null) {
             return $end_type;
         }
 
+        $items = self::getListItems($start_type);
         $end_type = self::widenArrayValues(
             $start_type,
             $end_type,
             static fn(Union $start_value, Union $end_value): Union
-                => self::widenGrowingStrings($start_value, $end_value, true),
+                => self::widenGrowingStrings($start_value, $end_value, true, $items),
         );
 
         $start_values = [];
@@ -137,8 +149,10 @@ final class LoopTypeWidener
         }
 
         $grows = false;
+        $end_values = [];
         $non_empty_start_values = array_filter($start_values, static fn(string $value): bool => $value !== '');
-        $non_empty = !in_array('', $start_values, true);
+        // otherwise, what is left after an iteration
+        $non_empty = !$only_extended || !in_array('', $start_values, true);
         $types = [];
 
         foreach ($end_type->getAtomicTypes() as $atomic) {
@@ -148,9 +162,11 @@ final class LoopTypeWidener
                 continue;
             }
 
+            $end_values[] = $atomic->value;
             $non_empty = $non_empty && $atomic->value !== '';
 
             $grows = $grows || (!in_array($atomic->value, $start_values, true)
+                && !isset($start_items?->getAtomicTypes()[$atomic->getKey()])
                 && (!$only_extended
                     || $non_empty_start_values === []
                     || array_any(
@@ -163,7 +179,12 @@ final class LoopTypeWidener
             return $end_type;
         }
 
-        $types[] = $non_empty ? new TNonEmptyNonspecificLiteralString() : new TNonspecificLiteralString();
+        $types[] = match (true) {
+            !$non_empty => new TNonspecificLiteralString(),
+            in_array('0', $only_extended ? [...$start_values, ...$end_values] : $end_values, true)
+                => new TNonEmptyNonspecificLiteralString(),
+            default => new TNonFalsyNonspecificLiteralString(),
+        };
 
         return $end_type->setTypes($types);
     }
@@ -262,7 +283,7 @@ final class LoopTypeWidener
                 } else {
                     $widened_value = Type::combineUnionTypes(
                         $widened_value,
-                        $value->setPossiblyUndefined(false),
+                        $value->setPossiblyUndefined(false, false),
                     );
                 }
             }
@@ -281,6 +302,289 @@ final class LoopTypeWidener
             : TKeyedArray::make($kept_properties, null, [Type::getListKey(), $widened_value], true);
 
         return $end_type->setTypes($other_types);
+    }
+
+    /**
+     * What the arrays of the type hold, null without one
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public static function getArrayItems(Union $type): ?Union
+    {
+        $items = null;
+
+        foreach (self::getArrayValues($type) as $value) {
+            $items = Type::combineUnionTypes($items, $value->setPossiblyUndefined(false, false));
+        }
+
+        return $items;
+    }
+
+    /**
+     * What the lists of the type hold: a literal that only moves to another item (`$l = ['a', ...$l]`) is not a new one
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function getListItems(Union $type): ?Union
+    {
+        return array_any(
+            $type->getAtomicTypes(),
+            static fn(Atomic $atomic): bool => $atomic instanceof TKeyedArray && !$atomic->is_list,
+        ) ? null : self::getArrayItems($type);
+    }
+
+    /**
+     * Whether the type is made of shapes kept apart, at any level
+     *
+     * @psalm-capabilities read-props|write-this-props
+     */
+    public static function hasDisjointShapes(Union $type): bool
+    {
+        return array_any(
+            $type->getAtomicTypes(),
+            static fn(Atomic $atomic): bool => $atomic instanceof TKeyedArray && $atomic->hasDisjointMembers(),
+        ) || array_any(
+            $type instanceof RecursiveUnion ? [] : self::getArrayValues($type),
+            self::hasDisjointShapes(...),
+        );
+    }
+
+    /**
+     * Any value instead of the literals the variable did not start with
+     */
+    public static function widenNewLiterals(Union $start_type, Union $end_type): Union
+    {
+        $start_items = self::getListItems($start_type);
+        $end_type = self::widenArrayValues(
+            $start_type,
+            $end_type,
+            static fn(Union $start_value, Union $end_value): Union => self::widenNewLiterals(
+                Type::combineUnionTypes($start_value, $start_items),
+                $end_value,
+            ),
+        );
+        $types = [];
+        $has_new_literals = false;
+
+        foreach ($end_type->getAtomicTypes() as $key => $atomic) {
+            $is_new = !isset($start_type->getAtomicTypes()[$key]);
+            $types[] = match (true) {
+                $is_new && $atomic instanceof TLiteralInt => new TInt(),
+                $is_new && $atomic instanceof TLiteralString => $atomic->value !== ''
+                    ? new TNonEmptyNonspecificLiteralString()
+                    : new TNonspecificLiteralString(),
+                default => $atomic,
+            };
+            $has_new_literals = $has_new_literals || ($is_new
+                && ($atomic instanceof TLiteralInt || $atomic instanceof TLiteralString));
+        }
+
+        return $has_new_literals
+            ? $end_type->setTypes(Type::combineUnionTypes(new Union($types), null)->getAtomicTypes())
+            : $end_type;
+    }
+
+    /**
+     * What a loop that only adds to a variable leaves in it: any number of what one iteration adds
+     *
+     * @param array<int, true> $pushed_levels the levels at which it is pushed to, 1 for the variable itself
+     * @param bool $is_settled whether another iteration leaves nothing else in the shapes kept apart
+     */
+    public static function getTypeAddedTo(
+        Union $start_type,
+        Union $end_type,
+        array $pushed_levels,
+        bool $is_settled,
+        TypeVariableTracker $type_variable_tracker,
+    ): Union {
+        if ($end_type->hasArray()) {
+            return self::widenPushedLists($end_type, $pushed_levels, 1, $is_settled, $start_type);
+        }
+
+        $start_int = $start_type->isSingleAtomic() ? $start_type->getSingleAtomic() : null;
+        $end_range = $end_type->isSingleAtomic() ? $end_type->getSingleAtomic() : null;
+
+        if ($start_int instanceof TInt && $end_range instanceof TIntRange) {
+            $start_range = TIntRange::convertToIntRange($start_int);
+
+            // the next iterations go on from there the same way
+            if ($start_range->min_bound !== null && $end_range->min_bound !== null
+                && $end_range->min_bound >= $start_range->min_bound
+            ) {
+                return $end_type->setTypes([new TIntRange($end_range->min_bound, null)]);
+            }
+
+            if ($start_range->max_bound !== null && $end_range->max_bound !== null
+                && $end_range->max_bound <= $start_range->max_bound
+            ) {
+                return $end_type->setTypes([new TIntRange(null, $end_range->max_bound)]);
+            }
+        }
+
+        $start = ['' => $start_type];
+        $end = ['' => $end_type];
+
+        return self::getWidenedIntRanges($start, $end, null, $type_variable_tracker)['']
+            ?? self::getWidenedStrings($start, $end, false)['']
+            ?? ($end_type->allIntLiterals() && !$end_type->equals($start_type)
+                ? self::getTypeOfFlags($start_type, $end_type)
+                : self::widenNewStrings($start_type, $end_type));
+    }
+
+    /**
+     * The strings the next iterations add to when the variable started as none (`$a = 5; while ($b) { $a .= 'x'; }`)
+     */
+    private static function widenNewStrings(Union $start_type, Union $end_type): Union
+    {
+        return $start_type->hasString() || !$end_type->hasLiteralString()
+            ? $end_type
+            : self::widenNewLiterals($start_type, $end_type);
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public static function widenFlags(Union $start_type, Union $end_type): Union
+    {
+        $end_type = self::widenArrayValues($start_type, $end_type, self::widenFlags(...));
+
+        return $start_type->allIntLiterals() && $end_type->allIntLiterals()
+            && array_diff_key($end_type->getAtomicTypes(), $start_type->getAtomicTypes()) !== []
+            ? self::getTypeOfFlags($start_type, $end_type)
+            : $end_type;
+    }
+
+    /**
+     * What any number of iterations changing flags may leave (`$flags |= 1`, `$flags ^= 5`): any set of their bits
+     *
+     * @psalm-capabilities read-props|write-this-props
+     */
+    private static function getTypeOfFlags(Union $start_type, Union $end_type): Union
+    {
+        if (!$start_type->allIntLiterals()) {
+            return $end_type->setTypes([new TInt()]);
+        }
+
+        $all_bits = 0;
+        $sets_held = [];
+
+        foreach ([...$start_type->getLiteralInts(), ...$end_type->getLiteralInts()] as $int) {
+            $all_bits |= $int->value;
+            $sets_held[$int->value] = true;
+        }
+
+        $bits = [];
+
+        for ($bit = 1; $bit > 0 && $bit <= $all_bits; $bit <<= 1) {
+            if (($all_bits & $bit) !== 0) {
+                $bits[] = $bit;
+            }
+        }
+
+        // an int mask holds all of them already
+        if ($all_bits >= 0 && count($sets_held) === 2 ** count($bits)) {
+            return Type::combineUnionTypes($end_type, $start_type);
+        }
+
+        $sets = $all_bits >= 0 && $bits !== []
+            ? TypeParser::getComputedIntsFromMask($bits, max_sets: self::MAX_FLAG_SETS)
+            : null;
+
+        return $end_type->setTypes($sets ?? [new TInt()]);
+    }
+
+    /**
+     * @param array<int, true> $pushed_levels
+     */
+    private static function widenPushedLists(
+        Union $type,
+        array $pushed_levels,
+        int $level,
+        bool $is_settled,
+        ?Union $start_type = null,
+    ): Union {
+        $types = [];
+        $has_deeper_levels = $pushed_levels !== [] && max(array_keys($pushed_levels)) > $level;
+
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TKeyedArray) {
+                $properties = $atomic->properties;
+                $fallback_params = $atomic->fallback_params;
+
+                if ($has_deeper_levels) {
+                    $properties = array_map(
+                        static fn(Union $value): Union
+                            => self::widenPushedLists($value, $pushed_levels, $level + 1, $is_settled),
+                        $properties,
+                    );
+
+                    if ($fallback_params !== null) {
+                        $fallback_params[1] = self::widenPushedLists(
+                            $fallback_params[1],
+                            $pushed_levels,
+                            $level + 1,
+                            $is_settled,
+                        );
+                    }
+                }
+
+                if ($atomic->is_list && !$atomic->is_callable && isset($pushed_levels[$level])) {
+                    $value = $fallback_params[1] ?? null;
+                    $start_list = $start_type?->isSingleAtomic() === true ? $start_type->getSingleAtomic() : null;
+                    $start_items = $start_list instanceof TKeyedArray && $start_list->is_list
+                        ? array_filter(
+                            $start_list->properties,
+                            static fn(Union $property): bool
+                                => !$property->possibly_undefined,
+                        )
+                        : [];
+
+                    foreach (array_diff_key($properties, $start_items) as $property) {
+                        $value = Type::combineUnionTypes($value, $property->setPossiblyUndefined(false, false));
+                    }
+
+                    $kept_items = array_intersect_key($properties, $start_items);
+                    // the items before those pushed stay known
+                    $atomic = match (true) {
+                        $value === null => $atomic,
+                        $kept_items !== [] && !$atomic->hasDisjointMembers() => TKeyedArray::make(
+                            $kept_items,
+                            null,
+                            [Type::getListKey(), $value],
+                            true,
+                        ),
+                        $atomic->isNonEmpty() => Type::getNonEmptyListAtomic($value),
+                        default => Type::getListAtomic($value),
+                    };
+                } elseif ($has_deeper_levels || (!$is_settled && $atomic->hasDisjointMembers())) {
+                    $widened_atomic = TKeyedArray::make(
+                        $properties,
+                        $atomic->class_strings,
+                        $fallback_params,
+                        $atomic->is_list,
+                    );
+                    // another iteration may add what this one did not when the loop has not settled: the shapes are
+                    // no longer disjoint
+                    $atomic = $is_settled
+                        ? self::keepShapesApart(
+                            $atomic,
+                            $widened_atomic,
+                            static fn(Union $shape): Union
+                                => self::widenPushedLists($shape, $pushed_levels, $level, $is_settled),
+                        )
+                        : $widened_atomic;
+                }
+            } elseif ($atomic instanceof TArray && $has_deeper_levels) {
+                $atomic = $atomic->setTypeParams([
+                    $atomic->type_params[0],
+                    self::widenPushedLists($atomic->type_params[1], $pushed_levels, $level + 1, $is_settled),
+                ]);
+            }
+
+            $types[] = $atomic;
+        }
+
+        return $type->setTypes($types);
     }
 
     /**
@@ -306,7 +610,8 @@ final class LoopTypeWidener
             $type = $widened_var_types[$var_id] ?? $end_type;
             $start_depth = self::getArrayDepth($vars_at_start[$var_id]);
 
-            if ($start_depth === null) {
+            // an empty array the end holds may be any other one
+            if ($start_depth === null || $vars_at_start[$var_id]->isEmptyArray()) {
                 continue;
             }
 
@@ -676,12 +981,54 @@ final class LoopTypeWidener
     }
 
     /**
+     * @param Closure[_](Union): Union $widen given each of the shapes $array keeps apart
+     * @psalm-capabilities read-props
+     */
+    private static function keepShapesApart(
+        TKeyedArray $array,
+        TKeyedArray|TArray $widened_array,
+        Closure $widen,
+    ): TKeyedArray|TArray {
+        if ($widened_array === $array || !$widened_array instanceof TKeyedArray || !$array->hasDisjointMembers()) {
+            return $widened_array;
+        }
+
+        $shapes = [];
+        $may_be_empty = false;
+
+        foreach ($array->getDisjointMembers() as $member) {
+            if ($member instanceof TArray) {
+                $may_be_empty = true;
+
+                continue;
+            }
+
+            $shape = $widen(new Union([$member]))->getSingleAtomic();
+
+            if (!$shape instanceof TKeyedArray) {
+                return $widened_array;
+            }
+
+            $shapes[$shape->getId()] = $shape;
+        }
+
+        return $may_be_empty
+            ? $widened_array->setDisjointShapesBesideEmpty(array_values($shapes))
+            : $widened_array->setDisjointShapes(array_values($shapes));
+    }
+
+    /**
      * @param Closure[_](Union, Union): Union $widen given what an array value started the pass with, and what it ended
      *                                               with
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function widenArrayValues(Union $start_type, Union $end_type, Closure $widen): Union
     {
+        // the types declared by reference to themselves have no end
+        if ($end_type instanceof RecursiveUnion) {
+            return $end_type;
+        }
+
         $types = [];
         $changed = false;
 
@@ -704,7 +1051,11 @@ final class LoopTypeWidener
                     }
                 }
 
-                $widened_atomic = $atomic->withItems($properties, $fallback_params);
+                $widened_atomic = self::keepShapesApart(
+                    $atomic,
+                    $atomic->withItems($properties, $fallback_params),
+                    static fn(Union $shape): Union => self::widenArrayValues($start_type, $shape, $widen),
+                );
 
                 if ($widened_atomic !== $atomic) {
                     $atomic = $widened_atomic;
@@ -965,6 +1316,20 @@ final class LoopTypeWidener
         }
 
         return $value_type;
+    }
+
+    /**
+     * Whether the ints of a type are bounded where those of another one go further
+     *
+     * @psalm-pure
+     */
+    public static function hasNarrowerInts(Union $type, Union $wider_type): bool
+    {
+        [$min, $max] = self::getIntBounds($type) ?? [null, null];
+        [$wider_min, $wider_max] = self::getIntBounds($wider_type) ?? [$min, $max];
+
+        return ($min !== null && ($wider_min === null || $wider_min < $min))
+            || ($max !== null && ($wider_max === null || $wider_max > $max));
     }
 
     /**

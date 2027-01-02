@@ -16254,6 +16254,20 @@ final class TaintTest extends TestCase
 
                     echo store_get("other");',
             ],
+            'taintReplacedBeforeItIsCopiedForTheNextIteration' => [
+                'code' => '<?php
+                    function f(array $list): void {
+                        $a = "";
+                        $b = (string) $_GET["b"];
+                        foreach ($list as $_) {
+                            echo $a;
+                            $b = rand(0, 1) ? "x" : "y";
+                            $a = $b;
+                        }
+                        $b = "";
+                    }
+                    f([1, 2]);',
+            ],
             'keyedStoreVariadicKeysDoNotReachOtherKeys' => [
                 'code' => '<?php
                     /** @psalm-flow ($value) -> Store::$data[$key] */
@@ -58617,6 +58631,95 @@ final class TaintTest extends TestCase
                     }
                     proc_open(command([], (string) ($_GET["x"] ?? "")), [], $pipes);',
                 'error_message' => 'TaintedShell',
+            ],
+            'taintReachingAFinallyAfterSeveralIterationsIsSeen' => [
+                'code' => '<?php
+                    /** @param list<int> $l */
+                    function f(array $l): void {
+                        $d = rand(0, 1) ? 1 : null;
+                        $x = 0;
+                        $y = (string) $_GET["a"];
+                        $s = "";
+                        foreach ($l as $_) {
+                            foreach ([1, 2] as $_) {
+                                $y = $x;
+                            }
+                            while (rand(0, 3) !== 1) {
+                                try {
+                                    $x = $d;
+                                } finally {
+                                    echo $s;
+                                    $d = (string) $_GET["b"];
+                                }
+                            }
+                            $s .= is_string($y) ? $y : "z";
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintOfThePreviousIterationReachesTheCatch' => [
+                'code' => '<?php
+                    function f(): void {
+                        $a = "";
+                        try {
+                            foreach ([1, 2] as $_) {
+                                if (rand(0, 1)) {
+                                    throw new Exception();
+                                }
+                                $a = (string) $_GET["a"];
+                            }
+                            $a = "";
+                        } catch (Exception $_) {
+                            echo $a;
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintOfThePreviousIterationLeavesTheLoopAroundToo' => [
+                'code' => '<?php
+                    function f(): string {
+                        $a = "";
+                        while (rand(0, 1)) {
+                            foreach ([1, 2] as $_) {
+                                if (rand(0, 1)) {
+                                    break 2;
+                                }
+                                $a = (string) $_GET["a"];
+                            }
+                            $a = "";
+                        }
+                        return $a;
+                    }
+                    echo f();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintNotOverwrittenByTheRightSideOfACoalescingAssignment' => [
+                'code' => '<?php
+                    foreach ([1, 2] as $i) {
+                        $x = $i === 1 ? null : "a";
+                        $x ??= (string) strlen($b = "safe");
+                        echo $b ?? "", $x;
+                        $b = (string) $_GET["a"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintMovingThroughManyVariablesReachesTheFirst' => [
+                'code' => '<?php
+                    $a = $b = $c = $d = $e = $f = $g = $h = $i = $j = "";
+                    foreach ([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] as $_) {
+                        echo $a;
+                        $a = trim($b);
+                        $b = trim($c);
+                        $c = trim($d);
+                        $d = trim($e);
+                        $e = trim($f);
+                        $f = trim($g);
+                        $g = trim($h);
+                        $h = trim($i);
+                        $i = trim($j);
+                        $j = (string) $_GET["a"];
+                    }',
+                'error_message' => 'TaintedHtml',
             ],
             'unpackedProgramOfACommandInAFinallyIsTainted' => [
                 'code' => '<?php // --taint-analysis

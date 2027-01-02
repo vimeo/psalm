@@ -13475,6 +13475,47 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:29 - The context is pure but destroying the old value of $g (Guard::__destruct) requires',
             ],
+            'aVariableReturnedAfterALoopRunsTheDestructorOfTheValueOfThePreviousIteration' => [
+                'code' => '<?php
+                    final class Guard {
+                        /** @psalm-pure */
+                        public function __construct() {}
+                        public function __destruct() { echo "released"; }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param list<int> $ids
+                     */
+                    function last(array $ids): ?Guard {
+                        $g = null;
+                        foreach ($ids as $_) {
+                            $g = new Guard();
+                        }
+                        return $g;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:29 - The context is pure but destroying the old value of $g (Guard::__destruct) requires',
+            ],
+            'aVariableDefinedByALoopRunsTheDestructorOfTheValueOfThePreviousIteration' => [
+                'code' => '<?php
+                    final class Guard {
+                        /** @psalm-pure */
+                        public function __construct() {}
+                        public function __destruct() { echo "released"; }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param list<int> $ids
+                     */
+                    function last(array $ids): ?Guard {
+                        foreach ($ids as $_) {
+                            $g = new Guard();
+                        }
+                        return $g ?? null;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:29 - The context is pure but destroying the old value of $g (Guard::__destruct) requires',
+            ],
             'anOverwrittenPropertyRunsTheDestructorOfItsOldValue' => [
                 'code' => '<?php
                     final class Guard {

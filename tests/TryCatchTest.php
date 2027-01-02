@@ -5756,6 +5756,32 @@ final class TryCatchTest extends TestCase
                         echo $a;
                     }',
             ],
+            'catchSeesWhatALoopEndingTheFinallyLeaves' => [
+                'code' => '<?php
+                    function thrower(): void {
+                        if (rand(0, 1)) {
+                            throw new Exception();
+                        }
+                    }
+                    $b = 0;
+                    $c = null;
+                    try {
+                        try {
+                            $b = "s";
+                            thrower();
+                            $b = true;
+                        } finally {
+                            foreach ([1, 2] as $_) {
+                                $b = $b;
+                            }
+                        }
+                    } catch (Exception $e) {
+                        $c = $b;
+                    }',
+                'assertions' => [
+                    '$c===' => "'s'|0|null|true",
+                ],
+            ],
             'referenceUnsetInFinallyOnBreakTwoOutOfANestedSwitch' => [
                 'code' => '<?php
                     function f(int $i, int $j): void {

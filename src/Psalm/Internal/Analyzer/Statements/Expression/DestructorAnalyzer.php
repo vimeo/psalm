@@ -48,6 +48,22 @@ final class DestructorAnalyzer
     }
 
     /**
+     * @psalm-mutation-free
+     */
+    public static function mayHoldObjectWithDestructor(Codebase $codebase, Union $type): bool
+    {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TNamedObject
+                && self::getDestructorId($codebase, $atomic_type->value) !== null
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Charges the destructors of the objects a value of $type may hold, since the value is
      * destroyed here. The destroyed object is the destructor's own: what it does to it is fine.
      */
@@ -308,13 +324,8 @@ final class DestructorAnalyzer
                 continue;
             }
 
-            foreach ($type->getAtomicTypes() as $atomic_type) {
-                if ($atomic_type instanceof TNamedObject
-                    && self::getDestructorId($codebase, $atomic_type->value) !== null
-                ) {
-                    $candidates[$var_id] = $type;
-                    break;
-                }
+            if (self::mayHoldObjectWithDestructor($codebase, $type)) {
+                $candidates[$var_id] = $type;
             }
         }
 

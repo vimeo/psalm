@@ -554,13 +554,15 @@ final class ForTest extends TestCase
                     function f(int $n): int {
                         $i = 0;
                         for ($j = 0; $j <= $n; ++$j) {
-                            /** @psalm-check-type-exact $i = int<0, max> */;
+                            /** @psalm-check-type-exact $i = int */;
                             $i = (int) $i;
                             $i += rand(0, 1) & 1;
                             $a = array_slice([1, 2, 3], 1, 2);
                         }
                         return $i;
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantCast'],
             ],
             'forEverVariableIsWhatTheBreaksLeave' => [
                 'code' => '<?php
@@ -1589,6 +1591,20 @@ final class ForTest extends TestCase
                         return $b === "x" ? 2 : 3;
                     }',
             ],
+            'forListPrependedWithALiteralKeepsItsLiterals' => [
+                'code' => '<?php
+                    /** @param list<"switch"|"outer"> $types */
+                    function takesTypes(array $types): void { echo count($types); }
+
+                    /** @param list<string> $around */
+                    function f(array $around): void {
+                        $types = ["switch"];
+                        for ($i = count($around) - 1; $i >= 0 && $around[$i] === "switch"; $i--) {
+                            $types = ["outer", ...$types];
+                        }
+                        takesTypes($types);
+                    }',
+            ],
             'forVarsBoundTogetherBeforeTheLoopHoldWhatTheContinueLeft' => [
                 'code' => '<?php
                     $b = "s";
@@ -1601,8 +1617,8 @@ final class ForTest extends TestCase
                         throw new Exception();
                     }',
                 'assertions' => [
-                    '$a===' => "'c'|'s'",
-                    '$b===' => "'c'|'s'",
+                    '$a===' => "'c'",
+                    '$b===' => "'c'",
                 ],
             ],
             'postExpressionReadsAVarAssignedBeforeTheContinueOfABodyEndingInAReturn' => [

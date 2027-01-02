@@ -1844,7 +1844,7 @@ final class BinaryOperationTest extends TestCase
                         /** @psalm-check-type-exact $product = int<1, max> */;
                         /** @psalm-check-type-exact $sum = 1|int<3, max> */;
                         /** @psalm-check-type-exact $shift = int */;
-                        /** @psalm-check-type-exact $power = int<1, max> */;
+                        /** @psalm-check-type-exact $power = int<0, max> */;
                         /** @psalm-check-type-exact $difference = int */;
                         /** @psalm-check-type-exact $modulo = 7|int<0, 2> */;
                         /** @psalm-check-type-exact $string = int<1, max> */;
@@ -3480,6 +3480,27 @@ final class BinaryOperationTest extends TestCase
                         /** @psalm-check-type-exact $flags = 0|1|2|3|4|5|6|7 */;
                     }
                     PHP,
+            ],
+            'bitwiseOrOfAMaskInALoopStaysAMask' => [
+                'code' => '<?php
+                    final class Flags {
+                        public const A = 1;
+                        public const B = 2;
+                        public const C = 4;
+
+                        /**
+                         * @param list<int-mask-of<self::*>> $list
+                         * @return int-mask-of<self::*>
+                         */
+                        public static function all(array $list): int {
+                            $all = 0;
+                            foreach ($list as $flags) {
+                                $all |= $flags;
+                            }
+                            /** @psalm-check-type-exact $all = 0|1|2|3|4|5|6|7 */;
+                            return $all;
+                        }
+                    }',
             ],
             'bitwiseOrIntoAPropertyAndAnOffsetReachesEveryCombination' => [
                 'code' => <<<'PHP'

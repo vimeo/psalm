@@ -82,7 +82,7 @@ final class WorkCountTest extends TestCase
         }
 
         $this->assertNotNull($result);
-        $this->assertSame(3, $result['work']['loop.body_passes']);
+        $this->assertSame(2, $result['work']['loop.body_passes']);
     }
 
     /**

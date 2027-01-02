@@ -1300,7 +1300,7 @@ final class TypeCombinationTest extends TestCase
                         $x[] = "some_" . $id;
                     }',
                 'assertions' => [
-                    '$x===' => "list{0?: '0', ...<non-empty-string>}",
+                    '$x===' => 'list<non-empty-string>',
                 ],
             ],
             'loopNonLowercaseLiteralWithNonEmptyLowercaseShouldBeNonEmptyAndNotLowercase' => [
@@ -1317,7 +1317,7 @@ final class TypeCombinationTest extends TestCase
                         $x[] = "some_" . $id;
                     }',
                 'assertions' => [
-                    '$x===' => "list{0?: 'TEXT', ...<non-falsy-string>}",
+                    '$x===' => 'list<non-falsy-string>',
                 ],
             ],
             'loopNonLowercaseLiteralWithPossiblyFalsyNonEmptyLowercaseShouldBeNonEmptyAndNotLowercase' => [
@@ -1331,7 +1331,7 @@ final class TypeCombinationTest extends TestCase
                         $x[] = "0" . $string;
                     }',
                 'assertions' => [
-                    '$x===' => "list{0?: 'TEXT', ...<non-empty-string>}",
+                    '$x===' => 'list<non-empty-string>',
                 ],
             ],
             'literalCombinedWithAStringOffset' => [

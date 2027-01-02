@@ -577,6 +577,33 @@ final class ForeachTest extends TestCase
                     '$after_outer===' => "'s'|1",
                 ],
             ],
+            'whatIsKnownOfAVariableOnlyGivenToCallsIsKept' => [
+                'code' => '<?php
+                    /** @param array<string>|string|null $x */
+                    function t($x): void {}
+
+                    /**
+                     * @param list<string> $l
+                     * @param array<string>|string|null $x
+                     */
+                    function f(array $l, $x): string {
+                        $s = "";
+                        if ($x) {
+                            $x = (array) $x;
+                            $y = implode("|", $x);
+                        }
+                        foreach ($l as $r) {
+                            if (strlen($r) > 3) {
+                                t($x);
+                            } elseif (!$x || $y . $r) {
+                                $s .= $r;
+                            }
+                        }
+                        return $s;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison', 'PossiblyInvalidCast'],
+            ],
             'mongodbCursorInterfaceWithoutTypeArgumentsYieldsDocuments' => [
                 'code' => '<?php
                     function rows(MongoDB\Driver\CursorInterface $cursor): void {
@@ -1890,6 +1917,1169 @@ final class ForeachTest extends TestCase
                         return count($l);
                     }',
             ],
+            'whatARequestInputHoldsMovesToAnotherVariable' => [
+                'code' => '<?php
+                    /** @param list<string> $names */
+                    function f(array $names): void {
+                        $x = null;
+                        $y = null;
+                        $z = 1;
+                        foreach ($names as $name) {
+                            $x = $y[$name] ?? $x;
+                            $y = $z === 2 ? $_POST : $_GET;
+                            $z = 2;
+                            $x = $x ?: "a";
+                        }
+                        /** @psalm-check-type $x = array<array-key, mixed>|string|null */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'whatIsWrittenBeforeAReturnDoesNotStartTheNextIteration' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, bool|string> $data
+                     * @param list<string> $names
+                     */
+                    function f(string $value, array $data, array $names): string {
+                        foreach ($names as $name) {
+                            if (!isset($data[$name])) {
+                                return $value;
+                            }
+                            if (rand(0, 1)) {
+                                $value = $data[$name];
+                                if (is_bool($value)) {
+                                    $value = (int) $value;
+                                }
+                                return (string) $value;
+                            }
+                        }
+                        return $value;
+                    }',
+            ],
+            'emptyItemsWrittenToAnEmptyArrayAreNotItself' => [
+                'code' => '<?php
+                    final class Cells {
+                        /** @var array<int, array<int, string>> */
+                        private array $cells = [];
+
+                        public function clear(int $height): void {
+                            $this->cells = [];
+                            for ($row = 0; $row < $height; ++$row) {
+                                $this->cells[$row] = [];
+                            }
+                        }
+
+                        public function get(int $row): string {
+                            return $this->cells[$row][0] ?? "";
+                        }
+                    }',
+            ],
+            'itemWrittenToByAnotherIterationKeepsItsOtherKeys' => [
+                'code' => '<?php
+                    /** @param list<string> $keys */
+                    function f(array $keys): void {
+                        $items = [];
+                        foreach ($keys as $key) {
+                            if (rand(0, 1)) {
+                                $items[$key] = ["title" => $key, "closed" => false];
+                            } elseif (rand(0, 1)) {
+                                $items[$key]["closed"] = true;
+                            }
+                        }
+                        foreach ($items as $item) {
+                            if ($item["closed"]) {
+                                echo $item["title"] ?? "";
+                            }
+                        }
+                    }',
+            ],
+            'breakLeavesWhatThePreviousIterationsAdded' => [
+                'code' => '<?php
+                    /** @param list<string> $names */
+                    function f(array $names): void {
+                        $count = 0;
+                        $flags = 0;
+                        foreach ($names as $name) {
+                            $flags ^= rand(0, 1) ? 4 : 5;
+                            if ($name === "") {
+                                $count += 2;
+                                break;
+                            }
+                            $count--;
+                        }
+                        if ($count === 1) {}
+                        /** @psalm-check-type-exact $flags = 0|1|4|5 */;
+                    }',
+            ],
+            'whatAConditionNarrowedIsAddedNarrowed' => [
+                'code' => '<?php
+                    /** @return list<non-empty-string> */
+                    function f(string $s): array {
+                        $groups = [];
+                        foreach (explode(",", $s) as $group) {
+                            $group = trim($group);
+                            if ($group === "") {
+                                continue;
+                            }
+                            $groups[] = $group;
+                        }
+                        /** @psalm-check-type-exact $groups = list<non-empty-string> */
+                        return $groups;
+                    }',
+            ],
+            'arrayStartedOverBeforeAPushIsNotEmpty' => [
+                'code' => '<?php
+                    /** @param list<string> $l */
+                    function f(array $l): void {
+                        $a = null;
+                        foreach ($l as $v) {
+                            switch ($v) {
+                                case "a":
+                                    if ($a === null) {
+                                        $a = [];
+                                    }
+                                    $a[] = $v;
+                                    break;
+                                case "b":
+                                    break;
+                            }
+                        }
+                        /** @psalm-check-type-exact $a = non-empty-list<"a">|null */
+                    }',
+            ],
+            'unsetWhatAPreviousIterationDefined' => [
+                'code' => '<?php
+                    /** @param list<string> $l */
+                    function f(array $l): void {
+                        foreach ($l as $v) {
+                            unset($alias);
+                            if (rand(0, 1)) {
+                                $alias = $v;
+                            }
+                            echo $alias ?? "x";
+                        }
+                    }',
+            ],
+            'breakOutOfAnInnerLoopDoesNotLeaveAtEachIteration' => [
+                'code' => '<?php
+                    /** @param list<int> $l */
+                    function f(array $l): void {
+                        $n = 2;
+                        foreach ($l as $_) {
+                            while ($n-- > 0) {
+                                if (rand(0, 1) === 1) {
+                                    $n = 3;
+                                    break 2;
+                                }
+                            }
+                        }
+                        /** @psalm-check-type-exact $n = int<min, 3> */
+                    }',
+            ],
+            'intAssignedByAnotherIterationIsAddedTo' => [
+                'code' => '<?php
+                    /** @param list<string> $names */
+                    function f(array $names): void {
+                        $count = 0;
+                        foreach ($names as $name) {
+                            for ($i = 0; $i < 3; $i++) {
+                                if ($name === "a") {
+                                    $count -= 3;
+                                }
+                                if ($name === "b") {
+                                    $count = 5;
+                                }
+                            }
+                        }
+                        if ($count === 2) {}
+                    }',
+            ],
+            'jumpOutOfTheStatementAroundLeavesWhatThePreviousIterationsAdded' => [
+                'code' => '<?php
+                    /** @param list<string> $names */
+                    function f(array $names): void {
+                        $string = "a";
+                        switch (rand(0, 1)) {
+                            case 0:
+                                foreach ($names as $name) {
+                                    $string .= "b";
+                                    if ($name === "") {
+                                        break 2;
+                                    }
+                                }
+                                $string = "a";
+                        }
+                        if ($string === "abb") {}
+                    }
+
+                    /** @param list<string> $names */
+                    function g(array $names): void {
+                        $string = "a";
+                        try {
+                            foreach ($names as $name) {
+                                $string .= "b";
+                                if ($name === "") {
+                                    return;
+                                }
+                            }
+                            $string = "a";
+                        } finally {
+                            if ($string === "abb") {}
+                        }
+                    }',
+            ],
+            'jumpOutOfTheStatementAroundLeavesWhatThePreviousIterationAssigned' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $a = null;
+                    while (rand(0, 1)) {
+                        foreach ([1, 2] as $_) {
+                            if (rand(0, 1)) {
+                                break 2;
+                            }
+                            $a = "x";
+                        }
+                        $a = null;
+                    }
+                    $b = null;
+                    try {
+                        foreach ([1, 2] as $_) {
+                            if (rand(0, 1)) {
+                                throw new Exception();
+                            }
+                            $b = "x";
+                        }
+                        $b = null;
+                    } catch (Exception $_) {
+                    }
+                    PHP,
+                'assertions' => [
+                    '$a===' => '\'x\'|null',
+                    '$b===' => '\'x\'|null',
+                ],
+            ],
+            'valueMovingThroughCallsReachesTheFirstVariable' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @template T
+                     * @param T $t
+                     * @return T
+                     */
+                    function same($t) {
+                        return $t;
+                    }
+
+                    $a = $b = $c = $d = $e = $f = 0;
+                    foreach ([1, 2, 3, 4, 5, 6, 7] as $_) {
+                        if (is_string($a)) {
+                            echo "reached";
+                        }
+                        $a = same($b);
+                        $b = same($c);
+                        $c = same($d);
+                        $d = same($e);
+                        $e = same($f);
+                        $f = "s";
+                    }
+                    PHP,
+            ],
+            'nullReplacedBeforeTheNextIterationDoesNotReachIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        public function foo(): void {}
+                    }
+
+                    $x = new A();
+                    $y = new A();
+                    $z = new A();
+                    foreach ([1, 2] as $_) {
+                        $x->foo();
+                        $y->foo();
+                        $z->foo();
+                        if (rand(0, 1)) {
+                            $x = null;
+                            $y = null;
+                            $z = null;
+                        }
+                        if ($x === null) {
+                            $x = new A();
+                        }
+                        $y ??= new A();
+                        if (!$z) {
+                            throw new Exception();
+                        }
+                    }
+                    PHP,
+            ],
+            'coalescingAssignmentMayNotEvaluateItsRightSide' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $b = 1;
+                    foreach ([1, 2] as $i) {
+                        $x = $i === 1 ? null : "a";
+                        $x ??= (string) ($b = 5);
+                        if ($b === 7) {
+                            echo "reached";
+                        }
+                        $b = 7;
+                        echo $x;
+                    }
+                    PHP,
+            ],
+            'stringAddedToAVariableThatWasNoneGrows' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $t = 5;
+                    foreach ([1, 2, 3] as $_) {
+                        $t .= "x";
+                    }
+                    if ($t === "5xx") {
+                        echo "reached";
+                    }
+                    PHP,
+            ],
+            'literalHoldingAnotherOneOfTheListIsNotGrown' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param list<"switch"|"outer_switch"> $types */
+                    function takesTypes(array $types): void {
+                        echo count($types);
+                    }
+
+                    $types = ["switch"];
+                    foreach ([1, 2] as $_) {
+                        $types = ["outer_switch", ...$types];
+                    }
+                    takesTypes($types);
+                    PHP,
+            ],
+            'mixedOfAVariableDefinedLaterInTheLoopDoesNotStay' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function takesInt(?int $_i): void {}
+
+                    foreach ([1, 2, 3] as $i) {
+                        if ($i > 2) {
+                            /** @psalm-suppress PossiblyUndefinedGlobalVariable */
+                            takesInt($c);
+                        }
+                        /** @psalm-suppress PossiblyUndefinedGlobalVariable */
+                        $c = $b;
+                        $b = 1;
+                    }
+                    PHP,
+            ],
+            'counterStaysBelowWhatItIsComparedWith' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param int<0, 10> $i */
+                    function takesUpToTen(int $i): void {
+                        echo $i;
+                    }
+
+                    $a = $b = 0;
+                    foreach ([1, 2, 3] as $_) {
+                        takesUpToTen($a);
+                        takesUpToTen($b);
+                        if ($a < 10) {
+                            $a++;
+                        }
+                        $b = min(10, $b + 1);
+                    }
+                    PHP,
+            ],
+            'clampOfAnotherVariableDoesNotBoundACounterInANestedLoop' => [
+                'code' => <<<'PHP'
+                    <?php
+                    foreach ([1, 2] as $z) {
+                        $i = 0;
+                        foreach ([1, 2, 3] as $_) {
+                            if ($i === 5000) {
+                                echo "reached";
+                            }
+                            echo min($z, 5), min($z, 100);
+                            $i += rand(1, 3);
+                        }
+                    }
+                    PHP,
+            ],
+            'comparisonThatDoesNotLeaveTheLoopDoesNotBoundACounter' => [
+                'code' => <<<'PHP'
+                    <?php
+                    foreach ([1, 2] as $_) {
+                        $i = $j = 0;
+                        foreach ([1, 2, 3] as $_) {
+                            if ($i === 5000) {
+                                echo "reached";
+                            }
+                            if ($j === -5000) {
+                                echo "reached";
+                            }
+                            if ($i > 10 || -10 >= $j) {
+                                echo "far";
+                            }
+                            $i += rand(1, 3);
+                            $j -= rand(1, 3);
+                        }
+                    }
+                    PHP,
+            ],
+            'counterChangingItsSignMayGoBothWays' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $i = $j = 1;
+                    $k = 2;
+                    foreach ([1, 2, 3] as $_) {
+                        $i *= rand(-3, -2);
+                        $j += rand(1, 3);
+                        $j *= -1;
+                        $k ^= rand(4, 5);
+                    }
+                    if ($i > 1 || $j > 1) {
+                        echo "positive";
+                    }
+                    if ($k < 3) {
+                        echo "back";
+                    }
+                    PHP,
+            ],
+            'counterWithBitsSetOrClearedMayGoBothWays' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $masked = 7;
+                    foreach ([1, 2, 3] as $_) {
+                        $masked &= 7;
+                        $masked += rand(1, 3);
+                    }
+                    $set = 4;
+                    foreach ([1, 2, 3] as $_) {
+                        $set |= 4;
+                        $set -= rand(2, 3);
+                    }
+                    if ($masked < 8) {
+                        echo "back";
+                    }
+                    if ($set > 2) {
+                        echo "back";
+                    }
+                    PHP,
+            ],
+            'literalsReachingAVariableAnIterationLaterStayKnown' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Level {
+                        public const LOW = 1;
+                        public const HIGH = 2;
+                    }
+
+                    /** @return 'open'|'close' */
+                    function kind(string $token): string {
+                        return $token === "(" ? "open" : "close";
+                    }
+
+                    /** @param 'open'|'close' $kind */
+                    function takesKind(string $kind): void { echo $kind; }
+
+                    /** @param 1|2 $level */
+                    function takesLevel(int $level): void { echo $level; }
+
+                    /** @param list<string> $tokens */
+                    function calls(array $tokens): void {
+                        $last = $before = null;
+                        foreach ($tokens as $token) {
+                            if ($before !== null) {
+                                takesKind($before);
+                            }
+                            if ($last !== null) {
+                                $before = $last;
+                            }
+                            $last = kind($token);
+                        }
+                    }
+
+                    /** @param list<string> $tokens */
+                    function constants(array $tokens): void {
+                        $last = $before = null;
+                        foreach ($tokens as $token) {
+                            if ($before !== null) {
+                                takesLevel($before);
+                            }
+                            if ($last !== null) {
+                                $before = $last;
+                            }
+                            $last = $token === "(" ? Level::LOW : Level::HIGH;
+                        }
+                    }
+
+                    interface Shape {}
+                    final class Circle implements Shape {}
+                    final class Square implements Shape {}
+
+                    /** @param class-string<Shape> $shape */
+                    function takesShape(string $shape): void { echo $shape; }
+
+                    /** @param list<string> $tokens */
+                    function items(array $tokens): void {
+                        $kept = ["last" => null, "before" => null];
+                        foreach ($tokens as $token) {
+                            if ($kept["before"] !== null) {
+                                takesShape($kept["before"]);
+                            }
+                            if ($kept["last"] !== null) {
+                                $kept["before"] = $kept["last"];
+                            }
+                            $kept["last"] = $token === "(" ? Circle::class : Square::class;
+                        }
+                    }
+
+                    /**
+                     * @param list<string> $tokens
+                     * @return 'open'|'close'|null
+                     */
+                    function throughTwoVariables(array $tokens): ?string {
+                        $last = $before = $first = null;
+                        foreach ($tokens as $token) {
+                            if ($before !== null) {
+                                $first = $before;
+                            }
+                            if ($last !== null) {
+                                $before = $last;
+                            }
+                            $last = kind($token);
+                        }
+                        return $first;
+                    }
+                    PHP,
+            ],
+            'literalReachingAVariableAnIterationAfterAnotherOneStaysKnown' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return 'open'|'close' */
+                    function kind(string $token): string {
+                        return $token === "(" ? "open" : "close";
+                    }
+
+                    /** @return 'start' */
+                    function start(): string {
+                        return "start";
+                    }
+
+                    /**
+                     * @param list<string> $tokens
+                     * @return 'open'|'close'|'start'|null
+                     */
+                    function f(array $tokens): ?string {
+                        $last = $before = null;
+                        foreach ($tokens as $token) {
+                            /** @psalm-check-type-exact $before = 'open'|'close'|'start'|null */;
+                            if ($last !== null) {
+                                $before = $last;
+                            }
+                            if ($token === "") {
+                                $before = start();
+                            }
+                            $last = kind($token);
+                        }
+                        return $before;
+                    }
+                    PHP,
+            ],
+            'counterComingBackToItsFirstValueStaysAnOffset' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $letters = ["a", "b", "c"];
+                    $modulo = 0;
+                    while (rand(0, 1)) {
+                        echo $letters[$modulo];
+                        $modulo = ($modulo + 1) % 3;
+                    }
+                    $reset = 0;
+                    while (rand(0, 1)) {
+                        echo $letters[$reset];
+                        $reset++;
+                        if ($reset >= 3) {
+                            $reset = 0;
+                        }
+                    }
+                    PHP,
+            ],
+            'counterIsAnOffsetUntilTheLimitOfAJump' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $letters = ["a", "b", "c"];
+                    $after = 0;
+                    while (true) {
+                        echo $letters[$after];
+                        $after++;
+                        if ($after >= 3) {
+                            break;
+                        }
+                    }
+                    $down = 2;
+                    while (true) {
+                        echo $letters[$down];
+                        $down--;
+                        if ($down < 0 || rand(0, 1)) {
+                            break;
+                        }
+                    }
+                    $negated = 0;
+                    do {
+                        echo $letters[$negated];
+                        $negated++;
+                    } while (!($negated >= 3));
+                    $max = count($letters);
+                    $compared = 0;
+                    do {
+                        echo $letters[$compared];
+                        $compared++;
+                    } while ($compared < $max);
+                    PHP,
+            ],
+            'counterReducedUnderWhatItStartsWithStaysPositive' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param int<0, max> $i */
+                    function takesPositive(int $i): void { echo $i; }
+
+                    function mask(): void {
+                        $i = 7;
+                        while (rand(0, 1)) {
+                            takesPositive($i);
+                            $i += rand(1, 3);
+                            if ($i > 100) {
+                                $i &= 3;
+                            }
+                        }
+                        takesPositive($i);
+                    }
+
+                    function modulo(): void {
+                        $i = 7;
+                        while (rand(0, 1)) {
+                            takesPositive($i);
+                            $i++;
+                            if ($i > 100) {
+                                $i %= 7;
+                            }
+                        }
+                        takesPositive($i);
+                    }
+                    PHP,
+            ],
+            'counterGoingDownPastZeroIsNotBounded' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $i = 7;
+                    while (rand(0, 1)) {
+                        $i -= rand(1, 3);
+                        if ($i === -20) {
+                            echo "low";
+                        }
+                    }
+                    if ($i < -50) {
+                        echo "lower";
+                    }
+                    PHP,
+            ],
+            'closureWithALoopInTheLoopExpressionKeepsThePassesOfTheInnerLoop' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param Closure(): bool $c */
+                    function call(Closure $c): bool { return $c(); }
+
+                    /** @param list<int> $list */
+                    function inFor(array $list): void {
+                        $k = 0;
+                        for (; rand(0, 1); call(function (): bool {
+                            $text = "";
+                            while (rand(0, 1)) {
+                                $text = $text . "a";
+                            }
+                            return $text !== "";
+                        })) {
+                            echo $k;
+                            $k = 0;
+                            $a = "x";
+                            $b = "x";
+                            foreach ($list as $_) {
+                                if ($a === 1) {
+                                    echo "third";
+                                }
+                                $a = $b;
+                                $b = 1;
+                            }
+                        }
+                    }
+
+                    /** @param list<int> $list */
+                    function inDo(array $list): void {
+                        $k = 0;
+                        do {
+                            echo $k;
+                            $k = 0;
+                            $a = "x";
+                            $b = "x";
+                            foreach ($list as $_) {
+                                if ($a === 1) {
+                                    echo "third";
+                                }
+                                $a = $b;
+                                $b = 1;
+                            }
+                        } while (call(function (): bool {
+                            $text = "";
+                            while (rand(0, 1)) {
+                                $text = $text . "a";
+                            }
+                            return $text !== "";
+                        }));
+                    }
+                    PHP,
+            ],
+            'counterWithBitsSetOnSomeIterationsIsNotBounded' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $i = 7;
+                    $a = ["n" => 7, "f" => 0];
+                    while (rand(0, 1)) {
+                        $i += rand(1, 3);
+                        if ($i > 100) {
+                            $i |= 1;
+                        }
+                        $a["n"] += rand(1, 3);
+                        if ($a["n"] > 100) {
+                            $a["f"] |= 1;
+                        }
+                    }
+                    if ($i > 50) {
+                        echo "far";
+                    }
+                    if ($a["n"] > 50) {
+                        echo "far";
+                    }
+                    if ($a["f"] === 1) {
+                        echo "set";
+                    }
+                    PHP,
+            ],
+            'firstItemsOfAListPushedToStayKnown' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $operands = [0];
+                    $query = ["SELECT", 0];
+                    foreach ([1, 2, 3] as $v) {
+                        if (rand(0, 1)) {
+                            $operands[] = "x";
+                        } else {
+                            ++$operands[0];
+                        }
+                        $query[1] = strlen($query[0]);
+                        $query[] = $v;
+                    }
+                    PHP,
+                'assertions' => [
+                    '$query===' => "list{'SELECT', 6, 1|2|3, ...<1|2|3>}",
+                ],
+            ],
+            'intsOfACallStayInItsRange' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return int<0, 2> */
+                    function level(int $x): int {
+                        return $x > 5 ? 2 : ($x > 3 ? 1 : 0);
+                    }
+
+                    $lowest = 2;
+                    $last = $highest = 0;
+                    foreach ([1, 2, 3] as $x) {
+                        $lowest = min($lowest, level($x));
+                        $highest = rand(0, 1) ? level($x) : $highest;
+                        $last = level($last + $x);
+                    }
+                    PHP,
+                'assertions' => [
+                    '$lowest===' => 'int<0, 2>',
+                    '$highest===' => 'int<0, 2>',
+                    '$last===' => 'int<0, 2>',
+                ],
+            ],
+            'keysMadeOfLiteralsAreKnownAfterAContinue' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $direct = $through = $called = [];
+                    foreach (["a", "b"] as $k) {
+                        if (rand(0, 1)) {
+                            continue;
+                        }
+                        $direct["x_$k"] = 1;
+                        $key = "x_" . $k;
+                        $through[$key] = 1;
+                        $called["x_" . strtoupper($k)] = 1;
+                    }
+                    PHP,
+                'assertions' => [
+                    '$direct===' => 'array{x_a?: 1, x_b?: 1}',
+                    '$through===' => 'array{x_a?: 1, x_b?: 1}',
+                    '$called===' => 'array{x_A?: 1, x_B?: 1}',
+                ],
+            ],
+            'flagsAnotherOperationChangesTooAreNotLimitedToTheirBits' => [
+                'code' => <<<'PHP'
+                    <?php
+                    foreach ([1, 2] as $_) {
+                        $flags = 0;
+                        foreach ([1, 2, 3, 4] as $_) {
+                            if ($flags === 48) {
+                                echo "reached";
+                            }
+                            if (rand(0, 1)) {
+                                $flags = $flags | 1;
+                            } elseif (rand(0, 1)) {
+                                $flags += 8;
+                            } else {
+                                $flags = $flags & ~1;
+                            }
+                        }
+                    }
+                    PHP,
+            ],
+            'valuesGrowingOnSomeIterationsMayStayWhatTheyWere' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $skipped = $left = "";
+                    $total = 0;
+                    foreach ([1, 2, 3] as $_) {
+                        if (rand(0, 1)) {
+                            continue;
+                        }
+                        $skipped .= "a";
+                        $total += rand(1, 3);
+                    }
+                    foreach ([1, 2, 3] as $_) {
+                        if (rand(0, 1)) {
+                            break;
+                        }
+                        $left .= "0";
+                    }
+                    PHP,
+                'assertions' => [
+                    '$skipped===' => 'literal-string',
+                    '$left===' => 'literal-string',
+                    '$total===' => 'int<0, max>',
+                ],
+            ],
+            'stringsMadeOfLiteralsInALoopAreLiteralStrings' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param literal-string&non-falsy-string $sql */
+                    function query(string $sql): void {
+                        echo $sql;
+                    }
+
+                    $parts = ["where" => "a = ?"];
+                    $sql = "b";
+                    $copied = "c";
+                    foreach ([1, 2, 3] as $_) {
+                        query($sql);
+                        query($parts["where"]);
+                        $sql = "($sql) or " . $sql;
+                        $parts["where"] = "b = ? AND " . $parts["where"];
+                        $previous = $copied;
+                        $copied = "d" . $previous;
+                    }
+                    query($sql);
+                    query($copied);
+                    PHP,
+            ],
+            'stringsWithAnUnknownPartAreNotLiteralStrings' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $s = $t = "a";
+                    foreach ([1, 2, 3] as $_) {
+                        $s = "b" . $s . (string) getenv("A");
+                        $other = $t;
+                        $t = rand(0, 1) ? "b" . $other : (string) getenv("A");
+                    }
+                    PHP,
+                'assertions' => [
+                    '$s===' => 'non-falsy-string',
+                    '$t===' => 'string',
+                ],
+            ],
+            'literalMovedByUnshiftInANestedLoopReachesTheNextItems' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param list<string> $list */
+                    function f(array $list): void {
+                        foreach ($list as $_1) {
+                            $path = ["root"];
+                            foreach ($list as $_2) {
+                                if (isset($path[2]) && $path[2] === "dir") {
+                                    echo "reached";
+                                }
+                                array_unshift($path, "dir");
+                            }
+                        }
+                    }
+                    PHP,
+            ],
+            'enumCaseMovingThroughVariablesReachesTheFirst' => [
+                'code' => <<<'PHP'
+                    <?php
+                    enum Tok {
+                        case None;
+                        case Word;
+                        case Op;
+                        case Str;
+                    }
+
+                    /** @param list<string> $list */
+                    function f(array $list): void {
+                        $before_last = Tok::None;
+                        $last = Tok::Word;
+                        foreach ($list as $s) {
+                            if ($before_last === Tok::Str) {
+                                echo "reached";
+                            }
+                            if ($last !== Tok::Op) {
+                                $before_last = $last;
+                            }
+                            $last = $s === "" ? Tok::Str : Tok::Op;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'genericObjectMovingThroughVariablesReachesTheFirst' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return T
+                     */
+                    function same(mixed $value): mixed {
+                        return $value;
+                    }
+
+                    /**
+                     * @param Box<int> $a
+                     * @param Box<float> $b
+                     * @param Box<bool> $c
+                     * @param Box<string> $d
+                     * @param list<int> $list
+                     */
+                    function f(Box $a, Box $b, Box $c, Box $d, array $list): void {
+                        foreach ($list as $_) {
+                            if (is_string($a->value)) {
+                                echo "reached";
+                            }
+                            $a = same($b);
+                            $b = same($c);
+                            $c = $d;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'genericObjectsMovingThroughManyVariablesReachTheFirst' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return T
+                     */
+                    function same(mixed $value): mixed {
+                        return $value;
+                    }
+
+                    /**
+                     * @param Box<int> $a
+                     * @param Box<float> $b
+                     * @param Box<bool> $c
+                     * @param Box<null> $d
+                     * @param Box<array> $e
+                     * @param Box<string> $f
+                     * @param list<int> $list
+                     */
+                    function f(Box $a, Box $b, Box $c, Box $d, Box $e, Box $f, array $list): void {
+                        foreach ($list as $_) {
+                            if (is_string($a->value)) {
+                                echo "reached";
+                            }
+                            $a = same($b);
+                            $b = same($c);
+                            $c = same($d);
+                            $d = same($e);
+                            $e = $f;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'enumCasesMovingThroughManyVariablesReachTheFirst' => [
+                'code' => <<<'PHP'
+                    <?php
+                    enum T {
+                        case T1;
+                        case T2;
+                        case T3;
+                        case T4;
+                        case T5;
+                        case T6;
+                        case T7;
+                    }
+
+                    /**
+                     * @template V
+                     * @param V $value
+                     * @return V
+                     */
+                    function same(mixed $value): mixed {
+                        return $value;
+                    }
+
+                    /** @param list<int> $list */
+                    function f(array $list): void {
+                        $a = T::T1;
+                        $b = T::T2;
+                        $c = T::T3;
+                        $d = T::T4;
+                        $e = T::T5;
+                        $f = T::T6;
+                        $g = T::T7;
+                        foreach ($list as $_) {
+                            if ($a === T::T7) {
+                                echo "reached";
+                            }
+                            $a = same($b);
+                            $b = same($c);
+                            $c = same($d);
+                            $d = same($e);
+                            $e = same($f);
+                            $f = same($g);
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'closureMovingThroughVariablesReachesTheFirst' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return T
+                     */
+                    function same(mixed $value): mixed {
+                        return $value;
+                    }
+
+                    /**
+                     * @param Closure(): int $a
+                     * @param Closure(): float $b
+                     * @param Closure(): bool $c
+                     * @param Closure(): string $d
+                     * @param list<int> $list
+                     */
+                    function f(Closure $a, Closure $b, Closure $c, Closure $d, array $list): void {
+                        foreach ($list as $_) {
+                            if (is_string($a())) {
+                                echo "reached";
+                            }
+                            $a = same($b);
+                            $b = same($c);
+                            $c = $d;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'keyWrittenToOneOfSeveralShapesKeepsThemApart' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array{t: "a", a: int}|array{t: "b", b: string} */
+                    function getRow(): array {
+                        return ["t" => "a", "a" => 1];
+                    }
+
+                    /** @param list<int> $list */
+                    function f(array $list): string {
+                        $row = getRow();
+                        foreach ($list as $_) {
+                            $row["u"] = 1;
+                        }
+                        return $row["t"] === "b" ? $row["b"] : (string) $row["a"];
+                    }
+                    PHP,
+            ],
+            'listPushedToInOneOfSeveralShapesKeepsThemApart' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array{t: "a", a: int, n: int, l: list<int>}|array{t: "b", b: string, n: int, l: list<int>} */
+                    function getRow(): array {
+                        return ["t" => "a", "a" => 1, "n" => 0, "l" => []];
+                    }
+
+                    /** @param list<int> $list */
+                    function f(array $list): string {
+                        $row = getRow();
+                        foreach ($list as $i) {
+                            $row["l"][] = $i;
+                        }
+                        return $row["t"] === "b" ? $row["b"] : (string) $row["a"];
+                    }
+                    PHP,
+            ],
+            'counterInOneOfSeveralShapesKeepsThemApart' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array{t: "a", a: int, n: int, l: list<int>}|array{t: "b", b: string, n: int, l: list<int>} */
+                    function getRow(): array {
+                        return ["t" => "a", "a" => 1, "n" => 0, "l" => []];
+                    }
+
+                    /** @param list<int> $list */
+                    function f(array $list): string {
+                        $row = getRow();
+                        $row["n"] = 0;
+                        foreach ($list as $_) {
+                            $row["n"]++;
+                            if ($row["n"] > 100) {
+                                break;
+                            }
+                        }
+                        return $row["t"] === "b" ? $row["b"] : (string) $row["a"];
+                    }
+                    PHP,
+            ],
             'foreachLinkedListBuiltByNestingIsWidened' => [
                 'code' => '<?php
                     /** @param list<string> $names */
@@ -2003,7 +3193,7 @@ final class ForeachTest extends TestCase
                             $node = ["name" => $name, "next" => $node];
                         }
                         $n4 = $node["next"]["next"]["next"]["next"] ?? null;
-                        /** @psalm-check-type-exact $n4 = array{id?: 1|2, name?: string, next?: array<array-key, mixed>|null}|null */;
+                        /** @psalm-check-type-exact $n4 = array{id?: int, name?: string, next?: array<array-key, mixed>|null}|null */;
                         if (is_array($n4) && isset($n4["name"]) && $n4["name"] !== "") {
                             return $n4["name"];
                         }
@@ -8018,6 +9208,87 @@ final class ForeachTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:18',
+            ],
+            'counterNoIterationGetsToTheIncrementOfKeepsItsValue' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param list<string> $args */
+                    function f(array $args): void {
+                        $position = 0;
+                        foreach ($args as $arg) {
+                            if ($arg !== "" && $position === 0) {
+                                continue;
+                            }
+                            echo $arg !== "" ? $position++ : "none";
+                        }
+                    }
+                    PHP,
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:15',
+            ],
+            'counterOnlyIncrementedPastWhatItStartsWithKeepsItsValue' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $i = 0;
+                    while (rand(0, 1)) {
+                        if ($i > 0) {
+                            $i++;
+                        }
+                    }
+                    PHP,
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:9',
+            ],
+            'counterOnlyIncrementedInAnElseifPastWhatItStartsWithKeepsItsValue' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $i = 0;
+                    while (rand(0, 1)) {
+                        if ($i === 0) {
+                            echo "a";
+                        } elseif (rand(0, 1)) {
+                            $i++;
+                        }
+                    }
+                    PHP,
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:9',
+            ],
+            'counterOnlyIncrementedInAnElsePastWhatItStartsWithKeepsItsValue' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $i = 0;
+                    while (rand(0, 1)) {
+                        if (rand(0, 1)) {
+                            echo "a";
+                        } elseif ($i === 0) {
+                            echo "b";
+                        } else {
+                            $i++;
+                        }
+                    }
+                    PHP,
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:15',
+            ],
+            'counterOnlyIncrementedInAnExpressionPastWhatItStartsWithKeepsItsValue' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $i = 0;
+                    while (rand(0, 1)) {
+                        echo $i > 0 ? $i++ : "none";
+                    }
+                    PHP,
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:10',
+            ],
+            'listOnlyPushedToWhenNotEmptyStaysEmpty' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $list = [];
+                    while (rand(0, 1)) {
+                        if ($list === []) {
+                            continue;
+                        }
+                        $list[] = 1;
+                    }
+                    PHP,
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:9',
             ],
             'arrayIteratedByForeachIsNotNonEmptyAfterIt' => [
                 'code' => '<?php
