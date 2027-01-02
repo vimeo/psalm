@@ -8,6 +8,7 @@ use Closure;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\CodeLocation\Raw;
+use Psalm\Context;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Perf\Collector;
 use Psalm\Internal\Type\TypeArgumentProjection;
@@ -351,6 +352,43 @@ final class TypeCombinationTest extends TestCase
         // less than ten for each level: twice the work at each level makes thousands
         $this->assertLessThan(100, $result['work']['type.union_combinations']);
         $this->assertStringContainsString('page: int', $combined->getId());
+    }
+
+    public function testALoopPuttingAnArrayIntoItselfCombinesEachLevelOnce(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param array<string, int> $pages */
+                function buildTree(array $pages): array {
+                    $tree = [];
+                    foreach ($pages as $id => &$page) {
+                        $branch = dirname($id);
+                        $tree[$branch][$id]["page"] = &$page;
+
+                        while ($branch) {
+                            $parent = dirname($branch);
+                            $tree[$parent][$branch]["children"] = &$tree[$branch];
+                            $branch = $parent;
+                        }
+                    }
+
+                    return $tree;
+                }',
+        );
+
+        Collector::start(null, []);
+
+        try {
+            $this->analyzeFile('somefile.php', new Context());
+
+            $result = Collector::finish(0, 0);
+        } finally {
+            Collector::reset();
+        }
+
+        $this->assertNotNull($result);
+        $this->assertLessThan(20_000, $result['work']['type.union_combinations']);
     }
 
     public function testTheSameArraysCombinedUnderTwoKeysKeepTheFlagsAndNodesOfEach(): void

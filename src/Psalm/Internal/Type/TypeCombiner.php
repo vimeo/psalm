@@ -172,6 +172,11 @@ final class TypeCombiner
      */
     private const GATHERED_ENTRY_MIN_PARENT_NODES = 16;
 
+    /**
+     * How many of these results are kept: a level of nested shapes combines its value again right after the first time
+     */
+    private const MAX_COMBINED_ARRAYS = 128;
+
     private static int $combining_depth = 0;
 
     /**
@@ -280,11 +285,12 @@ final class TypeCombiner
      *
      * @param non-empty-list<Atomic> $types
      * @psalm-capabilities read-props|write-this-props|write-refs
-     * @psalm-suppress ImpureStaticProperty, ImpureMethodCall
+     * @psalm-suppress ImpureStaticProperty Used only for caching
      */
     private static function combineArraysOnce(array $types, ?Codebase $codebase): Union
     {
         // the types combine to something else while the recursive types they may hold are unfolded or compared
+        /** @psalm-suppress ImpureMethodCall Used only for caching */
         $is_inside = self::$combining_depth > 0
             && !TypeExpander::isUnfoldingAny()
             && !UnionTypeComparator::isComparingRecursiveTypes();
@@ -315,6 +321,10 @@ final class TypeCombiner
         }
 
         if ($is_inside) {
+            if (count(self::$combined_arrays) >= self::MAX_COMBINED_ARRAYS) {
+                unset(self::$combined_arrays[array_key_first(self::$combined_arrays)]);
+            }
+
             self::$combined_arrays[$key] = [$types, $combined->getBuilder()->freeze()];
         }
 

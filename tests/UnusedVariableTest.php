@@ -2688,27 +2688,6 @@ final class UnusedVariableTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedArrayAccess', 'ReferenceReusedFromConfusingScope'],
             ],
-            'referencesPuttingAnArrayIntoItselfInALoopAreUsed' => [
-                'code' => '<?php
-                    /**
-                     * @param array<string, int> $pages
-                     */
-                    function buildTree(array $pages): array {
-                        $tree = [];
-                        foreach ($pages as $id => &$page) {
-                            $branch = dirname($id);
-                            $tree[$branch][$id]["page"] = &$page;
-
-                            while ($branch) {
-                                $parent = dirname($branch);
-                                $tree[$parent][$branch]["children"] = &$tree[$branch];
-                                $branch = $parent;
-                            }
-                        }
-
-                        return $tree;
-                    }',
-            ],
             'arrayCreatedByAReferenceToAnItemUnderAVariableKeyIsUsed' => [
                 'code' => '<?php
                     function bound(string $p): array {
