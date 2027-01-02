@@ -2211,6 +2211,12 @@ final class InstancePropertyAssignmentAnalyzer
                         $codebase,
                         $lhs_type_part->value,
                         $prop_name,
+                    ) || PropertyAccessAnalyzer::isInaccessibleFrom(
+                        $codebase,
+                        $lhs_type_part->value,
+                        $prop_name,
+                        $context->self,
+                        true,
                     ) || PropertyAccessAnalyzer::callsMagicMethod(
                         $statements_analyzer,
                         $stmt,

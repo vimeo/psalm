@@ -2680,6 +2680,94 @@ final class InterfaceTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'interfaceHookWinsOverAPropertyOfTheClassTheCodeCannotAccessInIntersection' => [
+                'code' => '<?php
+                    abstract class Base {
+                        protected ?string $p = null;
+                        private int $q = 0;
+                        public protected(set) ?string $s = null;
+
+                        public function __get(string $name): int {
+                            return 1;
+                        }
+                    }
+
+                    interface HasP {
+                        public ?string $p { get; }
+                        public string $q { get; }
+                        public ?string $s { set; }
+                    }
+
+                    final class Kid extends Base implements HasP {
+                        public ?string $p = null;
+                        public string $q = "";
+                        public ?string $s = null;
+
+                        /** @return Base&HasP */
+                        public static function make(): Base&HasP {
+                            return new self();
+                        }
+                    }
+
+                    function baseFirst(Base&HasP $a): string {
+                        return $a->p !== null ? $a->p : "";
+                    }
+
+                    function interfaceFirst(HasP&Base $a): string {
+                        return $a->p ?? "";
+                    }
+
+                    function write(Base&HasP $a): void {
+                        $a->s = "x";
+                    }
+
+                    $o = Kid::make();
+                    $p = $o->p;
+                    $q = $o->q;',
+                'assertions' => [
+                    '$p===' => 'null|string',
+                    '$q===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'interfaceHookWinsOverAProtectedPropertyOfTheClassTheCodeCannotWriteInIntersection' => [
+                'code' => '<?php
+                    abstract class Base {
+                        protected ?string $w = null;
+                    }
+
+                    interface HasW {
+                        public ?string $w { get; set; }
+                    }
+
+                    function write(Base&HasW $a): void {
+                        $a->w = "x";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'propertyOfTheClassIsReadOnTheIntersectionWhereTheCodeCanAccessIt' => [
+                'code' => '<?php
+                    abstract class Base {
+                        protected int $p = 0;
+                    }
+
+                    interface HasP {
+                        public int|string $p { get; }
+                    }
+
+                    final class Child extends Base {
+                        /** @return int */
+                        public static function read(Base&HasP $a): int {
+                            return $a->p;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'interfaceHookWinsOverPseudoPropertyOfClassInIntersection' => [
                 'code' => '<?php
                     /** @property-read string $v */
@@ -3520,6 +3608,40 @@ final class InterfaceTest extends TestCase
                     }
 
                     class Child extends ParentClass {}',
+                'error_message' => 'InaccessibleProperty',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'protectedPropertyOfTheClassCannotBeWrittenThroughAnInterfaceWithoutASetHookInIntersection' => [
+                'code' => '<?php
+                    abstract class Base {
+                        protected ?string $p = null;
+                    }
+
+                    interface HasP {
+                        public ?string $p { get; }
+                    }
+
+                    function write(Base&HasP $a): void {
+                        $a->p = "x";
+                    }',
+                'error_message' => 'InaccessibleProperty',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'protectedPropertyOfAFinalClassCannotBeReadThroughAnInterfaceInIntersection' => [
+                'code' => '<?php
+                    final class Base {
+                        protected ?string $p = null;
+                    }
+
+                    interface HasP {
+                        public ?string $p { get; }
+                    }
+
+                    function read(Base&HasP $a): ?string {
+                        return $a->p;
+                    }',
                 'error_message' => 'InaccessibleProperty',
                 'error_levels' => [],
                 'php_version' => '8.4',

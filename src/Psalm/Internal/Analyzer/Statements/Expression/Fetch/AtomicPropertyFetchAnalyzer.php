@@ -188,7 +188,15 @@ final class AtomicPropertyFetchAnalyzer
 
         if ($intersection_types !== []
             && $codebase->classExists($lhs_type_part->value)
-            && PropertyAccessAnalyzer::isInheritedFromInterface($codebase, $lhs_type_part->value, $prop_name)
+            && (PropertyAccessAnalyzer::isInheritedFromInterface($codebase, $lhs_type_part->value, $prop_name)
+                || (!$codebase->classlike_storage_provider->get($lhs_type_part->value)->final
+                    && PropertyAccessAnalyzer::isInaccessibleFrom(
+                        $codebase,
+                        $lhs_type_part->value,
+                        $prop_name,
+                        $context->self,
+                        false,
+                    )))
         ) {
             $lhs_type_part = PropertyAccessAnalyzer::findPartDeclaringProperty(
                 $codebase,

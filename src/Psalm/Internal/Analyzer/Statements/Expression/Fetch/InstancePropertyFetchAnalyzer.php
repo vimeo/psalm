@@ -959,6 +959,14 @@ final class InstancePropertyFetchAnalyzer
             || !$property_exists
             || $is_read_by_getter
             || PropertyAccessAnalyzer::isInheritedFromInterface($codebase, $object_type->value, $prop_name)
+            || (!$class_storage->final
+                && PropertyAccessAnalyzer::isInaccessibleFrom(
+                    $codebase,
+                    $object_type->value,
+                    $prop_name,
+                    $context->self,
+                    false,
+                ))
         ) {
             $intersection_types = $object_type->getIntersectionTypes();
             $receiver = null;
