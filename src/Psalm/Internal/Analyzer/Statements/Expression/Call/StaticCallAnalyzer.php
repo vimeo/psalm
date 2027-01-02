@@ -178,6 +178,8 @@ final class StaticCallAnalyzer extends CallAnalyzer
                     : null;
 
                 if ($parent_class === null) {
+                    self::analyzeCallOfMissingClass($statements_analyzer, $stmt, $context);
+
                     return !IssueBuffer::acceptsOrRecords(
                         new ParentNotFound(
                             'Cannot call method on parent as this class does not extend another',
@@ -202,6 +204,8 @@ final class StaticCallAnalyzer extends CallAnalyzer
                     }
                 }
             } else {
+                self::analyzeCallOfMissingClass($statements_analyzer, $stmt, $context);
+
                 return !IssueBuffer::acceptsOrRecords(
                     new NonStaticSelfCall(
                         'Cannot use ' . $stmt->class->getFirst() . ' outside class context',

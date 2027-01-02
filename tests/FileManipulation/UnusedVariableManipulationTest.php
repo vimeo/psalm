@@ -557,6 +557,31 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['UnusedVariable'],
                 'safe_types' => true,
             ],
+            'keepTheVariableGivenToAParentCallOfATraitUsedByAClassWithoutParent' => [
+                'input' => '<?php
+                    trait Creator {
+                        public static function make(string $time): static|false {
+                            $zone = new DateTimeZone("Europe/Paris");
+
+                            return parent::createFromFormat("Y-m-d H:i", $time, $zone);
+                        }
+                    }
+                    final class Moment extends DateTime { use Creator; }
+                    final class Macros { use Creator; }',
+                'output' => '<?php
+                    trait Creator {
+                        public static function make(string $time): static|false {
+                            $zone = new DateTimeZone("Europe/Paris");
+
+                            return parent::createFromFormat("Y-m-d H:i", $time, $zone);
+                        }
+                    }
+                    final class Moment extends DateTime { use Creator; }
+                    final class Macros { use Creator; }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
             'keepTheCallThatWritesAnArgumentPassedByReference' => [
                 'input' => '<?php
                     final class Getter {

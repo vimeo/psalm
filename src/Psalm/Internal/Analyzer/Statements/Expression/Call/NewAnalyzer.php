@@ -514,6 +514,9 @@ final class NewAnalyzer extends CallAnalyzer
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
+
+                    ArgumentsAnalyzer::analyze($statements_analyzer, $stmt->getArgs(), null, null, $context);
+
                     return true;
                 }
             }
@@ -575,6 +578,9 @@ final class NewAnalyzer extends CallAnalyzer
                     );
                 }
             }
+        } elseif ($stmt->class instanceof PhpParser\Node\Name) {
+            // `parent` without a parent, or `self` outside a class
+            ArgumentsAnalyzer::analyze($statements_analyzer, $stmt->getArgs(), null, null, $context);
         }
 
         if (!$config->remember_property_assignments_after_call && !$context->collect_initializations) {
@@ -930,6 +936,8 @@ final class NewAnalyzer extends CallAnalyzer
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             )) {
+                ArgumentsAnalyzer::analyze($statements_analyzer, $stmt->getArgs(), null, null, $context);
+
                 return;
             }
         }
