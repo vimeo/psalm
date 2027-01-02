@@ -16,6 +16,7 @@ use Psalm\Exception\CodeException;
 use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\IncludedBodies;
 use Psalm\Internal\Analyzer\IssueData;
+use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
@@ -3124,6 +3125,206 @@ final class IncludeTest extends TestCase
     {
         yield 'declaring file first' => [['constants.php', 'reader.php']];
         yield 'reading file first' => [['reader.php', 'constants.php']];
+    }
+
+    /**
+     * PHP ignores the case of the namespace of a constant, not that of its own name
+     *
+     * @param list<string> $expected_issues
+     */
+    #[DataProvider('providerConstantsReadInADifferentlyCasedNamespace')]
+    public function testConstantReadInADifferentlyCasedNamespaceIsKnownWhicheverFileIsAnalysedFirst(
+        string $constants,
+        string $reader,
+        array $expected_issues,
+    ): void {
+        $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . 'constants.php', $constants);
+        $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . 'reader.php', $reader);
+
+        foreach (self::providerConstantFileOrders() as $order => [$file_names]) {
+            IssueBuffer::clear();
+            NamespaceAnalyzer::clearCache();
+
+            $this->assertSame($expected_issues, $this->analyzeFilesInOrder($file_names), $order);
+        }
+    }
+
+    /**
+     * @return iterable<string, array{string, string, list<string>}>
+     * @psalm-pure
+     */
+    public static function providerConstantsReadInADifferentlyCasedNamespace(): iterable
+    {
+        $declaration = '<?php
+            namespace Foo;
+            const VALUE = 1;';
+
+        yield 'in a function' => [
+            $declaration,
+            '<?php
+                namespace Bar;
+                function f(): int { return \foo\VALUE; }',
+            [],
+        ];
+        yield 'in top-level code' => [
+            $declaration,
+            '<?php
+                namespace Bar;
+                /** @psalm-check-type-exact $value = 1 */
+                $value = \foo\VALUE;',
+            [],
+        ];
+        yield 'with the wrong type' => [
+            $declaration,
+            '<?php
+                namespace Bar;
+                echo strlen(\foo\VALUE);',
+            ['reader.php: InvalidScalarArgument@3'],
+        ];
+        yield 'imported' => [
+            $declaration,
+            '<?php
+                namespace Bar;
+                use const foo\VALUE;
+                /** @psalm-check-type-exact $value = 1 */
+                $value = VALUE;',
+            [],
+        ];
+        yield 'given to constant()' => [
+            $declaration,
+            '<?php
+                namespace Bar;
+                /** @psalm-check-type-exact $value = 1 */
+                $value = constant("foo\\\\VALUE");',
+            [],
+        ];
+        yield 'defined with define()' => [
+            '<?php
+                define("Foo\\\\VALUE", 1);',
+            '<?php
+                namespace Bar;
+                /** @psalm-check-type-exact $value = 1 */
+                $value = \foo\VALUE;',
+            [],
+        ];
+        yield 'instead of the global constant of that name' => [
+            '<?php
+                namespace Foo { const VALUE = 1; }
+                namespace { const VALUE = "global"; }',
+            '<?php
+                namespace foo;
+                /** @psalm-check-type-exact $value = 1 */
+                $value = VALUE;',
+            [],
+        ];
+        yield 'by the value of a class constant' => [
+            $declaration,
+            '<?php
+                namespace Bar;
+                final class C { public const VALUES = [\foo\VALUE]; }
+                /** @psalm-check-type-exact $value = 1 */
+                $value = C::VALUES[0];',
+            [],
+        ];
+        yield 'by the value of a constant' => [
+            $declaration,
+            '<?php
+                namespace Bar;
+                const COPY = \foo\VALUE;
+                function f(): int { return COPY; }',
+            [],
+        ];
+        yield 'whose value is the constant of a class scanned later' => [
+            '<?php
+                namespace Foo;
+                const VALUE = \Bar\Later::ONE;',
+            '<?php
+                namespace Bar;
+                final class Later { public const ONE = 1; }
+                function f(): int { return \foo\VALUE; }',
+            [],
+        ];
+        yield 'before the global constant of that name is declared' => [
+            $declaration,
+            '<?php
+                namespace foo { echo VALUE; }
+                namespace { const VALUE = 2; }',
+            [],
+        ];
+        yield 'deprecated' => [
+            '<?php
+                namespace Foo;
+                /** @deprecated */
+                const VALUE = 1;',
+            '<?php
+                namespace Bar;
+                echo \foo\VALUE;',
+            ['reader.php: DeprecatedConstant@3'],
+        ];
+        yield 'in docblock types' => [
+            $declaration,
+            '<?php
+                namespace Bar;
+                /**
+                 * @param \FOO\VALUE $value
+                 * @param \FOO\VAL* $wildcard
+                 */
+                function f(int $value, int $wildcard): void {
+                    /** @psalm-check-type-exact $value = 1 */
+                    /** @psalm-check-type-exact $wildcard = 1 */
+                }',
+            [],
+        ];
+        yield 'by the value of a constant in a docblock type' => [
+            $declaration,
+            '<?php
+                namespace Bar;
+                const COPY = \foo\VALUE;
+                /** @param COPY $value */
+                function f(int $value): void {
+                    /** @psalm-check-type-exact $value = 1 */
+                }',
+            [],
+        ];
+        yield 'checked with defined()' => [
+            $declaration,
+            '<?php
+                namespace Bar;
+                function f(): int { return defined("foo\\\\VALUE") ? \foo\VALUE : 2; }',
+            [],
+        ];
+        yield 'by another name in another case' => [
+            $declaration,
+            '<?php
+                namespace Bar;
+                echo \foo\Value;',
+            ['reader.php: UndefinedConstant@3', 'reader.php: MixedArgument@3'],
+        ];
+        yield 'defined with a leading backslash, which no fetch reads' => [
+            '<?php
+                define("\\\\Foo\\\\VALUE", 1);',
+            '<?php
+                namespace Bar;
+                echo \foo\VALUE;',
+            ['reader.php: UndefinedConstant@3', 'reader.php: MixedArgument@3'],
+        ];
+    }
+
+    public function testConstantOfAStubReadInADifferentlyCasedNamespace(): void
+    {
+        $stub = (string) getcwd() . DIRECTORY_SEPARATOR . 'constants.phpstub';
+        $this->addFile($stub, '<?php
+            namespace Foo;
+            const VALUE = 1;');
+        $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . 'reader.php', '<?php
+            namespace Bar;
+            function f(): int { return \foo\VALUE; }');
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->addStubFile($stub);
+        $codebase->config->visitStubFiles($codebase);
+
+        $this->assertSame([], $this->analyzeFilesInOrder(['reader.php']));
     }
 
     public function testNamespaceConstantThatOnlyTheAnalysisOfAnotherFileFindsStaysKnown(): void
