@@ -42,7 +42,7 @@ final class FileManipulationBuffer
     private static array $vetoes = [];
 
     /**
-     * The files with a ParseError, by path
+     * The files the parser could not read entirely, by path
      *
      * @var array<string, true>
      */
@@ -114,7 +114,7 @@ final class FileManipulationBuffer
      * Keeps Psalter from changing the file: the parser drops the code it can't read, so the other issues of the file
      * may be wrong.
      *
-     * @psalm-capabilities write-globals
+     * @psalm-capabilities read-globals|write-globals
      */
     public static function addFileWithParseError(string $file_path): void
     {

@@ -191,6 +191,13 @@ final class Analyzer
     private ?array $files_to_update = null;
 
     /**
+     * The files updateFile() has changes for, but that Psalm could not read entirely
+     *
+     * @var list<string>
+     */
+    private array $files_left_unchanged = [];
+
+    /**
      * @var array<string, true>
      */
     private array $changed_files = [];
@@ -1545,6 +1552,15 @@ final class Analyzer
     }
 
     /**
+     * @return list<string>
+     * @psalm-mutation-free
+     */
+    public function getFilesLeftUnchanged(): array
+    {
+        return $this->files_left_unchanged;
+    }
+
+    /**
      * @psalm-mutation-free
      */
     public function getChangedFilesCount(): int
@@ -1663,14 +1679,18 @@ final class Analyzer
             return;
         }
 
-        $relative_path = str_replace('\\', '/', $this->config->shortenFileName($file_path));
-
-        // a refactoring has to change every reference
-        if (FileManipulationBuffer::hasParseError($file_path) && !ProjectAnalyzer::getInstance()->isRefactoring()) {
-            $this->progress->warning($relative_path . ' has a ParseError and is left unchanged');
+        // part of the code of the file is unknown, but a refactoring has to change every reference
+        if ((FileManipulationBuffer::hasParseError($file_path)
+                || ($this->file_storage_provider->has($file_path)
+                    && $this->file_storage_provider->get($file_path)->has_visitor_issues))
+            && !ProjectAnalyzer::getInstance()->isRefactoring()
+        ) {
+            $this->files_left_unchanged[] = $file_path;
 
             return;
         }
+
+        $relative_path = str_replace('\\', '/', $this->config->shortenFileName($file_path));
 
         $this->setChangedContents($file_path, $original_contents, $existing_contents, $dry_run);
 

@@ -18,6 +18,7 @@ use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Internal\Diff\FileDiffer;
 use Psalm\Internal\Diff\FileStatementsDiffer;
+use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\Fork\IgbinarySerializer;
 use Psalm\Internal\Perf;
 use Psalm\Internal\PhpVisitor\CloningVisitor;
@@ -609,6 +610,8 @@ final class StatementsProvider
         if ($parse_errors === []) {
             return;
         }
+
+        FileManipulationBuffer::addFileWithParseError($file_path);
 
         $config = Config::getInstance();
 

@@ -152,24 +152,22 @@ final class UndefinedThisPropertyManipulationTest extends FileManipulationTestCa
                 'issues_to_fix' => ['UndefinedThisPropertyFetch'],
                 'safe_types' => true,
             ],
-            'leaveAFileWhoseParseErrorIsFoundByTheAnalysis' => [
+            'leaveAFileWithASyntaxError' => [
                 'input' => '<?php
                     final class Test {
-                        public function __construct(array $options = [], ArrayObject $items = new ArrayObject()) {}
-
-                        public function get(): int {
-                            return $this->value;
+                        public function get(): string {
+                            $name = "a"
+                            return $this->name . $name;
                         }
                     }',
                 'output' => '<?php
                     final class Test {
-                        public function __construct(array $options = [], ArrayObject $items = new ArrayObject()) {}
-
-                        public function get(): int {
-                            return $this->value;
+                        public function get(): string {
+                            $name = "a"
+                            return $this->name . $name;
                         }
                     }',
-                'php_version' => '8.0',
+                'php_version' => '8.4',
                 'issues_to_fix' => ['UndefinedThisPropertyFetch'],
                 'safe_types' => true,
             ],

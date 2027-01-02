@@ -42,6 +42,23 @@ final class UnusedCodeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['ClassMustBeFinal'],
                 'safe_types' => true,
             ],
+            'leaveAFileWhoseClassClashesWithAUseStatement' => [
+                'input' => '<?php
+                    namespace Foo;
+
+                    use Bar\A;
+
+                    class A {}',
+                'output' => '<?php
+                    namespace Foo;
+
+                    use Bar\A;
+
+                    class A {}',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['ClassMustBeFinal'],
+                'safe_types' => true,
+            ],
             'addFinalToReadonlyUnusedClass' => [
                 'input' => '<?php
                     readonly class A {
