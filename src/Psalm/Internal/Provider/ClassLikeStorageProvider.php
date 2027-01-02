@@ -317,12 +317,7 @@ final class ClassLikeStorageProvider
         foreach ($duplicates as $fq_classlike_name_lc => $declarations) {
             $kept_location = (self::$storage[$fq_classlike_name_lc] ?? null)?->location;
 
-            foreach ($declarations as $hash => [$fq_classlike_name, $location]) {
-                // a process dropped the declaration that was kept before the processes started
-                if ($hash === $kept_location?->getHash()) {
-                    continue;
-                }
-
+            foreach ($declarations as [$fq_classlike_name, $location]) {
                 IssueBuffer::maybeAdd(
                     new DuplicateClass(
                         'Class ' . $fq_classlike_name . ' has already been defined'

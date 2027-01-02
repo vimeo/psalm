@@ -26,6 +26,7 @@ use function substr_count;
 use function ucfirst;
 use function unlink;
 
+use const FILE_APPEND;
 use const JSON_THROW_ON_ERROR;
 use const PHP_BINARY;
 
@@ -379,13 +380,27 @@ final class PsalmThreadsEndToEndTest extends PsalmEndToEndTestCase
         }
 
         foreach ([1, 2] as $threads) {
-            foreach (['no cache' => ['--no-cache'], 'empty cache' => [], 'full cache' => []] as $cache => $args) {
+            foreach (['no cache', 'empty cache', 'full cache', 'partial cache'] as $cache) {
                 if ($cache === 'empty cache') {
                     $this->runPsalmInTheProject(['--clear-cache']);
+                } elseif ($cache === 'partial cache') {
+                    // enough changed files for the scan to fork, while the duplicates come from the cache
+                    for ($i = 0; $i < 400; $i++) {
+                        file_put_contents(self::$tmpDir . "/src/f$i.php", "\n", FILE_APPEND);
+                    }
                 }
 
-                $process = $this->runPsalmInTheProject(
-                    ['--no-diff', "--threads=$threads", "--scan-threads=$threads", '--output-format=json', ...$args],
+                $process = $this->runPsalmInTheProject([
+                    $cache === 'no cache' ? '--no-cache' : '--no-diff',
+                    '--debug',
+                    "--threads=$threads",
+                    "--scan-threads=$threads",
+                    '--output-format=json',
+                ]);
+                $this->assertSame(
+                    $threads === 2 && $cache !== 'full cache' ? 1 : 0,
+                    substr_count($process->getErrorOutput(), 'Forking process for scanning'),
+                    "$threads threads, $cache",
                 );
                 /** @var list<array{type: string, file_name: string, line_from: int}> $issues */
                 $issues = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
