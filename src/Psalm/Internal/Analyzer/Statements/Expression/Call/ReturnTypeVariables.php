@@ -48,11 +48,12 @@ final class ReturnTypeVariables
 {
     /**
      * A template of the called function-like that its arguments only bind from below may be any wider type: as an
-     * invariant type argument of the object it returns (`Collection<R>`), it stays open to widening, as the templates
-     * of a `new` do: as a type variable, or as an inferred argument (TypeArgumentProjection::Inferred) if nothing can
-     * constrain it later. A template the call also gives out in another type (`Pair<R, list<R>>`, `@param-out R`,
-     * `@psalm-self-out self<R>`), which widening would not reach, is pinned. One the call gives nothing for
-     * (`collect()`, `collect([])`) stays open in the same way, until the first value the object takes.
+     * invariant type argument of the object it returns (`Collection<R>`), or a covariant one that a member of the class
+     * constrains, it stays open to widening, as the templates of a `new` do: as a type variable, or as an inferred
+     * argument (TypeArgumentProjection::Inferred) if nothing can constrain it later. A template the call also gives out
+     * in another type (`Pair<R, list<R>>`, `@param-out R`, `@psalm-self-out self<R>`), which widening would not reach,
+     * is pinned. One the call gives nothing for (`collect()`, `collect([])`) stays open in the same way, until the
+     * first value the object takes.
      *
      * @param FunctionLikeStorage|MethodIdentifier $callee what declares the parameters
      * @param ?string $static_class the class `static` stands for in the signature of a method
@@ -110,15 +111,24 @@ final class ReturnTypeVariables
                             $template,
                             $template_result,
                         );
-                        $is_invariant = self::isInvariantTemplate(
+                        $is_invariant = self::isTemplateOfVariance(
                             $storage,
                             $offset,
                             $template_names[$offset],
                             $receiver_storage,
+                            TemplateVariance::Invariant,
+                        );
+                        $is_covariant = !$is_invariant && self::isTemplateOfVariance(
+                            $storage,
+                            $offset,
+                            $template_names[$offset],
+                            $receiver_storage,
+                            TemplateVariance::Covariant,
                         );
 
-                        // a covariant type argument fits any wider type as it is, but takes no value if it is `never`
-                        if ((!$is_invariant && !$is_given_nothing)
+                        // a covariant type argument fits any wider type as it is, unless a member of the class
+                        // constrains it (see below), and a contravariant one takes no value if it is `never`
+                        if ((!$is_invariant && !$is_covariant && !$is_given_nothing)
                             || !self::isOpenToWidening(
                                 $statements_analyzer,
                                 $stmt,
@@ -321,18 +331,19 @@ final class ReturnTypeVariables
     }
 
     /**
-     * Whether the template is invariant on the method's class or on a template of the `static` receiver
+     * Whether the template has $variance on the method's class or on a template of the `static` receiver
      * that maps to it through `@extends`.
      *
      * @psalm-mutation-free
      */
-    private static function isInvariantTemplate(
+    private static function isTemplateOfVariance(
         ClassLikeStorage $storage,
         int $offset,
         string $template_name,
         ?ClassLikeStorage $receiver_storage,
+        TemplateVariance $variance,
     ): bool {
-        if ($storage->getTemplateVariance($offset) === TemplateVariance::Invariant) {
+        if ($storage->getTemplateVariance($offset) === $variance) {
             return true;
         }
 
@@ -344,7 +355,7 @@ final class ReturnTypeVariables
 
         foreach (array_keys($receiver_storage->template_types ?? []) as $receiver_offset => $receiver_template) {
             if (isset($mapped[$receiver_template])
-                && $receiver_storage->getTemplateVariance($receiver_offset) === TemplateVariance::Invariant
+                && $receiver_storage->getTemplateVariance($receiver_offset) === $variance
             ) {
                 return true;
             }
