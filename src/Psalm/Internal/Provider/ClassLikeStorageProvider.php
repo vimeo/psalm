@@ -76,6 +76,13 @@ final class ClassLikeStorageProvider
     private array $duplicates = [];
 
     /**
+     * The class-likes having a declaration reported as a duplicate
+     *
+     * @var array<string, true>
+     */
+    private array $redeclared = [];
+
+    /**
      * The class-likes having each method, declared or inherited, or null until getAllWithMethod() needs them
      *
      * @var array<lowercase-string, list<ClassLikeStorage>>|null
@@ -315,6 +322,7 @@ final class ClassLikeStorageProvider
         $this->duplicates = [];
 
         foreach ($duplicates as $fq_classlike_name_lc => $declarations) {
+            $this->redeclared[$fq_classlike_name_lc] = true;
             $kept_location = (self::$storage[$fq_classlike_name_lc] ?? null)?->location;
 
             foreach ($declarations as [$fq_classlike_name, $location]) {
@@ -327,6 +335,16 @@ final class ClassLikeStorageProvider
                 );
             }
         }
+    }
+
+    /**
+     * Whether the project declares the class-like again: the declaration that runs may not be the one of the storage
+     *
+     * @psalm-mutation-free
+     */
+    public function isRedeclared(string $fq_classlike_name): bool
+    {
+        return isset($this->redeclared[strtolower($fq_classlike_name)]);
     }
 
     /**

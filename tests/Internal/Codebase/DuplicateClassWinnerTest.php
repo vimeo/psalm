@@ -188,6 +188,7 @@ final class LAZY {}',
         $kept = $codebase->classlike_storage_provider->get('lib\lazy');
         self::assertSame($earlier_file, $kept->location?->file_path);
         self::assertFalse($kept->has_visitor_issues);
+        self::assertTrue($codebase->classlike_storage_provider->isRedeclared('Lib\Lazy'));
         self::assertSame(
             ['a.php' => ['Class Lib\Lazy has already been defined in ' . $this->dir . 'b.php']],
             $this->getMessages(),
