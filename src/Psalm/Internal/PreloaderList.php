@@ -1255,6 +1255,7 @@ final class PreloaderList {
         \Psalm\Internal\TypeVisitor\FromDocblockSetter::class,
         \Psalm\Internal\TypeVisitor\FromTypeVariableMarker::class,
         \Psalm\Internal\TypeVisitor\FunctionPurityTemplateReplacer::class,
+        \Psalm\Internal\TypeVisitor\FunctionTemplateBoundReplacer::class,
         \Psalm\Internal\TypeVisitor\GeneratedParamNamer::class,
         \Psalm\Internal\TypeVisitor\IndexedAccessOffsetExpander::class,
         \Psalm\Internal\TypeVisitor\IntersectedTemplateNarrower::class,
