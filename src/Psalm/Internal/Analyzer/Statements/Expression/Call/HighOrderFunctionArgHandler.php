@@ -35,6 +35,8 @@ use UnexpectedValueException;
 
 use function array_keys;
 use function array_replace_recursive;
+use function array_slice;
+use function count;
 use function is_string;
 use function str_contains;
 use function strtolower;
@@ -124,18 +126,33 @@ final class HighOrderFunctionArgHandler
                     continue;
                 }
 
+                $container_params = $container_atomic->params ?? [];
+                $last_container_param = $container_params === []
+                    ? null
+                    : $container_params[count($container_params) - 1];
+
                 foreach ($input_atomic->params ?? [] as $offset => $input_param) {
-                    if (!isset($container_atomic->params[$offset])) {
+                    // a variadic param takes every argument from its offset on, and a variadic one of the container
+                    // passes one to every param from its offset on
+                    if ($input_param->is_variadic) {
+                        $passed_params = array_slice($container_params, $offset);
+                    } elseif (isset($container_params[$offset])) {
+                        $passed_params = [$container_params[$offset]];
+                    } elseif ($last_container_param !== null && $last_container_param->is_variadic) {
+                        $passed_params = [$last_container_param];
+                    } else {
                         continue;
                     }
 
-                    TemplateStandinTypeReplacer::fillTemplateResult(
-                        $input_param->type ?? Type::getMixed(),
-                        $input_function_template_result,
-                        $statements_analyzer->codebase,
-                        $statements_analyzer,
-                        $container_atomic->params[$offset]->type,
-                    );
+                    foreach ($passed_params as $passed_param) {
+                        TemplateStandinTypeReplacer::fillTemplateResult(
+                            $input_param->type ?? Type::getMixed(),
+                            $input_function_template_result,
+                            $statements_analyzer->codebase,
+                            $statements_analyzer,
+                            $passed_param->type,
+                        );
+                    }
                 }
             }
         }
