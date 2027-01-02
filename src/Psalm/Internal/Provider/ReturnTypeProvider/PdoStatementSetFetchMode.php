@@ -50,7 +50,8 @@ final class PdoStatementSetFetchMode implements MethodParamsProviderInterface
             $call_args = $event->getCallArgs();
 
             if (!$context
-                || !$call_args
+                || $call_args === null
+                || $call_args === []
                 || ExpressionAnalyzer::analyze(
                     $statements_source,
                     $call_args[0]->value,

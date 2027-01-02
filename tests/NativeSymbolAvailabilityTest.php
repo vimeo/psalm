@@ -252,6 +252,102 @@ final class NativeSymbolAvailabilityTest extends TestCase
             'php_version' => '8.1',
         ];
 
+        yield 'methodUnderAVersionCompareGuard' => [
+            'code' => '<?php
+                /** @param ReflectionClass<object> $c */
+                function a(ReflectionClass $c): bool {
+                    return version_compare(PHP_VERSION, "8.2.0", ">=") && $c->isReadOnly();
+                }
+
+                /** @param ReflectionClass<object> $c */
+                function b(ReflectionClass $c): bool {
+                    if (version_compare(phpversion(), "8.2", "lt")) {
+                        return false;
+                    }
+
+                    return $c->isReadOnly();
+                }
+
+                /** @param ReflectionClass<object> $c */
+                function c(ReflectionClass $c): bool {
+                    if (version_compare(\PHP_VERSION, "8.2", "<=")) {
+                        return false;
+                    }
+
+                    return $c->isReadOnly();
+                }
+
+                /** @param ReflectionClass<object> $c */
+                function d(ReflectionClass $c): bool {
+                    $is_new = version_compare(PHP_VERSION, "8.2.0-dev", ">");
+
+                    return $is_new ? $c->isReadOnly() : false;
+                }
+
+                function e(): void {
+                    if (version_compare(PHP_VERSION, "7.4", "<")) {
+                        echo "old";
+                    }
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => ['PossiblyFalseArgument'],
+            'php_version' => '8.0',
+        ];
+
+        yield 'versionCompareNarrowsPhpVersionId' => [
+            'code' => '<?php
+                namespace Foo;
+
+                const PHP_VERSION = __DIR__;
+
+                function versions(): void {
+                    $above_patch = version_compare(\PHP_VERSION, "8.2.0", ">") ? PHP_VERSION_ID : 80201;
+                    $above_minor = version_compare(\PHP_VERSION, "8.2", ">") ? PHP_VERSION_ID : 80200;
+                    $up_to_patch = version_compare(\PHP_VERSION, "8.2.0", "<=") ? PHP_VERSION_ID : 1;
+                    $up_to_minor = version_compare(\PHP_VERSION, "8.2", "le") ? PHP_VERSION_ID : 1;
+                    $named = version_compare(operator: "ge", version2: "8.2.0", version1: \PHP_VERSION)
+                        ? PHP_VERSION_ID
+                        : 80200;
+                    /** @psalm-check-type-exact $above_patch = int<80201, max> */
+                    /** @psalm-check-type-exact $above_minor = int<80200, max> */
+                    /** @psalm-check-type-exact $up_to_patch = int<1, 80200> */
+                    /** @psalm-check-type-exact $up_to_minor = int<1, 80199> */
+                    /** @psalm-check-type-exact $named = int<80200, max> */
+
+                    $extension = version_compare((string) phpversion("json"), "8.2.0", ">=") ? PHP_VERSION_ID : 1;
+                    $other_constant = version_compare(PHP_VERSION, "8.2.0", ">=") ? PHP_VERSION_ID : 1;
+                    $release_candidate = version_compare(\PHP_VERSION, "8.2.0RC1", ">=") ? PHP_VERSION_ID : 1;
+                    /** @psalm-check-type-exact $extension = int<1, max> */
+                    /** @psalm-check-type-exact $other_constant = int<1, max> */
+                    /** @psalm-check-type-exact $release_candidate = int<1, max> */
+                }
+
+                namespace Bar;
+
+                use const Foo\PHP_VERSION as FOO_VERSION;
+
+                function fallback(): void {
+                    $global = version_compare(PHP_VERSION, "8.2.0", ">=") ? PHP_VERSION_ID : 80200;
+                    $aliased = version_compare(FOO_VERSION, "8.2.0", ">=") ? PHP_VERSION_ID : 1;
+                    /** @psalm-check-type-exact $global = int<80200, max> */
+                    /** @psalm-check-type-exact $aliased = int<1, max> */
+                }
+
+                namespace Baz;
+
+                use const Foo\PHP_VERSION;
+
+                function imported(): void {
+                    $imported = version_compare(PHP_VERSION, "8.2.0", ">=") ? PHP_VERSION_ID : 1;
+                    /** @psalm-check-type-exact $imported = int<1, max> */
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.0',
+        ];
+
         yield 'closureCreatedUnderAPhpVersionIdGuard' => [
             'code' => '<?php
                 function a(): ?Closure {
@@ -400,6 +496,46 @@ final class NativeSymbolAvailabilityTest extends TestCase
             'php_version' => '7.4',
         ];
 
+        yield 'objectCreatedUnderClassExistsAndUsedAfterIt' => [
+            'code' => '<?php
+                final class Connection {
+                    private PDO $pdo;
+
+                    public function __construct(string $dsn) {
+                        if (class_exists("Pdo\\\\Sqlite")) {
+                            $this->pdo = new \Pdo\Sqlite($dsn);
+                        } else {
+                            $this->pdo = new PDO($dsn);
+                        }
+
+                        $this->pdo->exec("PRAGMA foreign_keys = ON");
+                    }
+                }
+
+                function connect(string $dsn): PDO {
+                    $pdo = class_exists(\Pdo\Sqlite::class) ? new \Pdo\Sqlite($dsn) : new PDO($dsn);
+                    $pdo->exec("PRAGMA foreign_keys = ON");
+                    $copy = clone $pdo;
+                    $copy::getAvailableDrivers();
+                    array_map([$pdo, "quote"], ["a"]);
+
+                    return $copy;
+                }
+
+                function iterate(): void {
+                    $list = class_exists(\Dom\HTMLDocument::class)
+                        ? \Dom\HTMLDocument::createFromString("<p>")->childNodes
+                        : [];
+
+                    foreach ($list as $_node) {
+                        echo "node";
+                    }
+                }',
+            'assertions' => [],
+            'ignored_issues' => ['MissingExtensionRequirement'],
+            'php_version' => '8.1',
+        ];
+
         yield 'callMapFunctionAvailableFromItsVersion' => [
             'code' => '<?php
                 $x = fdiv(1.0, 2.0);
@@ -463,6 +599,63 @@ final class NativeSymbolAvailabilityTest extends TestCase
                     return FILTER_FLAG_NO_RES_RANGE;
                 }
             ',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.0',
+        ];
+
+        yield 'constantPolyfilledInTheFunctionUsingItBelowItsVersion' => [
+            'code' => '<?php
+                namespace Images;
+
+                function or_define(): int {
+                    defined("IMAGETYPE_AVIF") or define("IMAGETYPE_AVIF", 19);
+
+                    return IMAGETYPE_AVIF;
+                }
+
+                function define_in_if(): int {
+                    if (!defined("IMAGETYPE_AVIF")) {
+                        define("IMAGETYPE_AVIF", 19);
+                    }
+
+                    return \IMAGETYPE_AVIF;
+                }
+
+                function in_try(callable $check): int {
+                    try {
+                        $check();
+                        define("IMAGETYPE_AVIF", 19);
+                    } catch (\Exception) {
+                        return 1;
+                    }
+
+                    return IMAGETYPE_AVIF;
+                }
+
+                // a constant PHP 8.5 does not know
+                function unknown_to_php(): mixed {
+                    if (!defined("OPENSSL_RSA_PSS_SALTLEN_AUTO")) {
+                        define("OPENSSL_RSA_PSS_SALTLEN_AUTO", -2);
+                    }
+
+                    return OPENSSL_RSA_PSS_SALTLEN_AUTO;
+                }
+
+                /** @return \Closure(): int */
+                function in_closure(): \Closure {
+                    define("IMAGETYPE_AVIF", 19);
+
+                    return static fn(): int => IMAGETYPE_AVIF;
+                }
+
+                final class Image {
+                    public function type(): int {
+                        define("IMAGETYPE_AVIF", 19);
+
+                        return IMAGETYPE_AVIF;
+                    }
+                }',
             'assertions' => [],
             'ignored_issues' => [],
             'php_version' => '8.0',
@@ -1248,6 +1441,23 @@ final class NativeSymbolAvailabilityTest extends TestCase
             'php_version' => '7.4',
         ];
 
+        yield 'methodUnderAVersionCompareGuardOfAnOlderVersion' => [
+            'code' => '<?php
+                /** @param ReflectionClass<object> $c */
+                function a(ReflectionClass $c): bool {
+                    return version_compare(PHP_VERSION, "8.2.0", ">=") && $c->isReadOnly();
+                }
+
+                /** @param ReflectionClass<object> $c */
+                function b(ReflectionClass $c): bool {
+                    return version_compare(PHP_VERSION, "8.1", ">=") && $c->isReadOnly();
+                }
+            ',
+            'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:77',
+            'error_levels' => [],
+            'php_version' => '8.0',
+        ];
+
         yield 'constructorBelowItsVersion' => [
             'code' => '<?php
                 $n = new GMP("5");
@@ -1280,6 +1490,82 @@ final class NativeSymbolAvailabilityTest extends TestCase
             'php_version' => '8.1',
         ];
 
+        yield 'constantReadBelowItsVersionBeforeTheFunctionDefinesIt' => [
+            'code' => '<?php
+                function type(): int {
+                    $type = IMAGETYPE_SVG;
+                    define("IMAGETYPE_SVG", 21);
+
+                    return $type;
+                }',
+            'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:29 - Constant'
+                . ' IMAGETYPE_SVG is not defined for the analysed PHP version 8.3',
+            'error_levels' => [],
+            'php_version' => '8.3',
+        ];
+
+        yield 'constantBelowItsVersionDefinedInOneBranch' => [
+            'code' => '<?php
+                function type(bool $define): int {
+                    if ($define) {
+                        define("IMAGETYPE_AVIF", 19);
+                    }
+
+                    return IMAGETYPE_AVIF;
+                }',
+            'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:28 - Constant'
+                . ' IMAGETYPE_AVIF is not defined for the analysed PHP version 8.0',
+            'error_levels' => [],
+            'php_version' => '8.0',
+        ];
+
+        yield 'constantReadBelowItsVersionInALoopBeforeItsDefine' => [
+            'code' => '<?php
+                function f(): void {
+                    while (rand(0, 1)) {
+                        echo IMAGETYPE_AVIF;
+                        define("IMAGETYPE_AVIF", 19);
+                    }
+                }',
+            'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:30 - Constant'
+                . ' IMAGETYPE_AVIF is not defined for the analysed PHP version 8.0',
+            'error_levels' => [],
+            'php_version' => '8.0',
+        ];
+
+        yield 'constantReadBelowItsVersionInTheCatchOfItsDefine' => [
+            'code' => '<?php
+                function f(callable $g): int {
+                    try {
+                        $g();
+                        define("IMAGETYPE_AVIF", 19);
+                    } catch (Exception) {
+                        return IMAGETYPE_AVIF;
+                    }
+
+                    return 1;
+                }',
+            'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32 - Constant'
+                . ' IMAGETYPE_AVIF is not defined for the analysed PHP version 8.0',
+            'error_levels' => [],
+            'php_version' => '8.0',
+        ];
+
+        yield 'constantReadBelowItsVersionWhereItIsNotDefined' => [
+            'code' => '<?php
+                function auto(): mixed {
+                    if (!defined("OPENSSL_RSA_PSS_SALTLEN_AUTO")) {
+                        return OPENSSL_RSA_PSS_SALTLEN_AUTO;
+                    }
+
+                    return null;
+                }',
+            'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - Constant'
+                . ' OPENSSL_RSA_PSS_SALTLEN_AUTO is not defined for the analysed PHP version 8.5',
+            'error_levels' => [],
+            'php_version' => '8.5',
+        ];
+
         yield 'windowsOnlyConstantBelowItsVersion' => [
             'code' => '<?php
                 $event = PHP_WINDOWS_EVENT_CTRL_C;
@@ -1300,6 +1586,25 @@ final class NativeSymbolAvailabilityTest extends TestCase
                 . ' 8.4',
             'error_levels' => [],
             'php_version' => '8.3',
+        ];
+
+        yield 'callableOfAClassBelowItsVersion' => [
+            'code' => '<?php
+                array_map([\Pdo\Sqlite::class, "quote"], ["a"]);
+            ',
+            'error_message' => 'UndefinedClass',
+            'error_levels' => ['InvalidStaticInvocation', 'MissingExtensionRequirement'],
+            'php_version' => '8.1',
+        ];
+
+        yield 'callableOfAClassNamedByAStringBelowItsVersion' => [
+            'code' => '<?php
+                function take(callable $c): void {}
+                take(["Pdo\\\\Sqlite", "getAvailableDrivers"]);
+            ',
+            'error_message' => 'UndefinedClass',
+            'error_levels' => ['MissingExtensionRequirement'],
+            'php_version' => '8.1',
         ];
 
         yield 'docblockClassBelowItsVersion' => [

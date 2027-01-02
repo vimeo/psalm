@@ -7,9 +7,6 @@ namespace Psalm\Tests\FileManipulation;
 use Override;
 use Psalm\Tests\TestConfig;
 
-/**
- * @psalm-immutable
- */
 final class ImmutableAnnotationAdditionTest extends FileManipulationTestCase
 {
     /**
@@ -198,6 +195,30 @@ final class ImmutableAnnotationAdditionTest extends FileManipulationTestCase
                         public function someInteger() : int {
                             return ++$this->counter;
                         }
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['MissingImmutableAnnotation'],
+                'safe_types' => true,
+            ],
+            'addImmutableAnnotationToAClassWithAnAbstractMethodThatReturnsNothing' => [
+                'input' => '<?php
+                    abstract class Task {
+                        public function priority(): int {
+                            return 1;
+                        }
+
+                        abstract public function run(): void;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @psalm-immutable
+                     */
+                    abstract class Task {
+                        public function priority(): int {
+                            return 1;
+                        }
+
+                        abstract public function run(): void;
                     }',
                 'php_version' => '7.4',
                 'issues_to_fix' => ['MissingImmutableAnnotation'],

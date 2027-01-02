@@ -80,7 +80,6 @@ use function implode;
 use function in_array;
 use function sort;
 use function str_contains;
-use function strpos;
 use function strtolower;
 
 /**
@@ -187,6 +186,10 @@ trait UnionTrait
 
         if ($this->possibly_missing_offset) {
             $properties['possibly_missing_offset'] = true;
+        }
+
+        if ($this->offset_asserted_set) {
+            $properties['offset_asserted_set'] = true;
         }
 
         if (!$this->initialized) {
@@ -341,7 +344,9 @@ trait UnionTrait
     {
         if ($exact && $this->exact_id) {
             return $this->exact_id;
-        } elseif (!$exact && $this->id) {
+        }
+
+        if (!$exact && $this->id) {
             return $this->id;
         }
 
@@ -357,7 +362,7 @@ trait UnionTrait
 
             if (count($types) > 1) {
                 foreach ($types as $i => $type) {
-                    if (strpos($type, ' as ') && !str_contains($type, '(')) {
+                    if (str_contains($type, ' as ') && !str_contains($type, '(')) {
                         $types[$i] = '(' . $type . ')';
                     }
                 }

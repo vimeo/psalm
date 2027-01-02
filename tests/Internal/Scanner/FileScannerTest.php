@@ -48,6 +48,41 @@ final class FileScannerTest extends TestCase
         self::assertEquals($expected_file_storage, $file_storage);
     }
 
+    /**
+     * The references of the bodies stay among the others, in the order of the code and with their last spelling
+     */
+    public function testReferencesOfBodies(): void
+    {
+        $file_provider = new FakeFileProvider();
+        $codebase = new Codebase(new TestConfig(), new Providers($file_provider));
+        $file_provider->registerFile('/dir/file.php', <<<'PHP'
+            <?php
+
+            function first(): void
+            {
+                is_a("", "only\body");
+                new Both();
+            }
+
+            function second(both $both): void
+            {
+                new Only\Body();
+                new Last();
+            }
+
+            new AtFileLevel();
+            PHP);
+
+        $file_storage = new FileStorage('/dir/file.php');
+        (new FileScanner('/dir/file.php', 'file.php', true))->scan($codebase, $file_storage);
+
+        self::assertSame(
+            ['only\body' => 'Only\Body', 'both' => 'both', 'last' => 'Last', 'atfilelevel' => 'AtFileLevel'],
+            $file_storage->referenced_classlikes,
+        );
+        self::assertSame(['only\body' => 'Only\Body', 'last' => 'Last'], $file_storage->references_of_bodies);
+    }
+
     public function testGlobalDocblockClassesAreQueuedForScanning(): void
     {
         $file_provider = new FakeFileProvider();
@@ -334,6 +369,7 @@ final class FileScannerTest extends TestCase
 
         $file_storage = new FileStorage('/dir/file.php');
         $file_storage->deep_scan = true;
+        $file_storage->only_includes = [];
         $file_storage->aliases = new Aliases();
         $file_storage->functions = [
             'some_function' => $function_storage_some_function,
@@ -342,6 +378,9 @@ final class FileScannerTest extends TestCase
             'some_function' => '/dir/file.php',
         ];
         $file_storage->referenced_classlikes = [
+            'globalclass' => 'GlobalClass',
+        ];
+        $file_storage->references_of_bodies = [
             'globalclass' => 'GlobalClass',
         ];
         $file_storage->global_variables = [

@@ -1,5 +1,6 @@
 <?php
 
+// @psalm-package-version ^3
 // The capabilities (see docs/annotating_code/purity_model.md) of amphp/amp 3. Loaded when the analysed code uses the
 // package (see Config::visitStubFiles()).
 

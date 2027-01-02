@@ -173,6 +173,24 @@ final class StarProjection
     }
 
     /**
+     * What can be written to an unknown type argument: `X` for a `contravariant X`, and the lower bound of the template
+     * for a `*` or a `covariant X`, or null (`never`) without one
+     *
+     * @psalm-mutation-free
+     */
+    public static function getInputBound(
+        Codebase $codebase,
+        ClassLikeStorage $storage,
+        string $template_name,
+        TypeArgumentProjection $projection,
+        Union $type_param,
+    ): ?Union {
+        return $projection === TypeArgumentProjection::Contravariant
+            ? $type_param
+            : $codebase->type_template_lower_bounds->get($storage->name, $template_name);
+    }
+
+    /**
      * The type arguments of a use of the class with each `contravariant X` slot holding what is read through it: the
      * bound of its template with the other arguments applied, as for a `*`, but not expanded
      *
@@ -206,7 +224,7 @@ final class StarProjection
 
             // where it is read, a `contravariant X` or `*` sibling holds an unknown type within the bound of its
             // template; where it is written (a parameter of a callable of the bound), it is what every such type
-            // accepts: `X` for a `contravariant X`, `never` for the others
+            // accepts, see getInputBound()
             $bindings[$template_name][$storage->name] = $projection === TypeArgumentProjection::Contravariant
                 || $projection === TypeArgumentProjection::Star
                 ? reset($template_types[$template_name])
@@ -216,8 +234,10 @@ final class StarProjection
                 $star_templates[$template_name][$storage->name]
                     = $projection === TypeArgumentProjection::Covariant ? $projection : true;
 
-                if ($projection === TypeArgumentProjection::Contravariant) {
-                    $input_bounds[$template_name][$storage->name] = $type_param;
+                $input_bound = self::getInputBound($codebase, $storage, $template_name, $projection, $type_param);
+
+                if ($input_bound !== null) {
+                    $input_bounds[$template_name][$storage->name] = $input_bound;
                 }
             }
         }

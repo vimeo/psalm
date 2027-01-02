@@ -24,6 +24,7 @@ use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_keys;
 use function array_values;
 use function serialize;
@@ -365,13 +366,7 @@ final class MixinLookup
      */
     private static function unwrapsAll(string $id, array $receivers): bool
     {
-        foreach ($receivers as $receiver) {
-            if (!self::isTypeArgumentOf($id, $receiver)) {
-                return false;
-            }
-        }
-
-        return true;
+        return array_all($receivers, static fn(Atomic $receiver): bool => self::isTypeArgumentOf($id, $receiver));
     }
 
     /**

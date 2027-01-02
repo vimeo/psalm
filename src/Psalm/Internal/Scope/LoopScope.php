@@ -58,6 +58,13 @@ final class LoopScope
     public array $iteration_var_ids = [];
 
     /**
+     * The array and key variable of a foreach, with the stamps for losing array keys and changing the variable.
+     *
+     * @var array{string, string, int|null, int|null}|null
+     */
+    public ?array $iterated_array_key = null;
+
+    /**
      * The latest stamps (see Context::$parent_remove_vars) of the variables changed before a `break` or `continue`
      *
      * @var array<string, int>
@@ -374,6 +381,24 @@ final class LoopScope
                 $is_missing_at_earlier_breaks ? $type->setPossiblyUndefined(true) : $type,
                 $previous_type,
             );
+        }
+    }
+
+    /**
+     * What a finally that a `continue` to this loop runs assigns, which the next iteration may start with
+     *
+     * @param array<string, Union> $types
+     * @psalm-capabilities read-props|write-this-props
+     */
+    public function addTypesAssignedAfterContinue(array $types): void
+    {
+        foreach ($types as $var_id => $type) {
+            if ($this->isPossiblyUndefinedBeforeLoop($var_id)) {
+                $this->possibly_defined_loop_vars[$var_id] = Type::combineUnionTypes(
+                    $type,
+                    $this->possibly_defined_loop_vars[$var_id] ?? null,
+                );
+            }
         }
     }
 

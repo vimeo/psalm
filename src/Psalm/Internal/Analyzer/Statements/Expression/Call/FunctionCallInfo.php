@@ -11,6 +11,7 @@ use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_intersect_key;
 
 /**
@@ -123,6 +124,14 @@ final class FunctionCallInfo
     public array $closure_written_var_ids = [];
 
     /**
+     * The parameters and the capabilities of each closure the call may run, to check the global state its arguments
+     * pass it once they are analysed
+     *
+     * @var list<array{?list<FunctionLikeParameter>, CapabilitySet}>
+     */
+    public array $closure_argument_checks = [];
+
+    /**
      * What the callable values the call may run (a closure, a callable string or array) may write: of the caller's
      * `$this` (write-this-props), other objects (write-props) or global state
      *
@@ -170,12 +179,6 @@ final class FunctionCallInfo
             return false;
         }
 
-        foreach ($this->function_params as $value) {
-            if ($value->by_ref) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any($this->function_params, static fn(FunctionLikeParameter $param): bool => $param->by_ref);
     }
 }

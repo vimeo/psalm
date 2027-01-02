@@ -7,6 +7,7 @@ namespace Psalm\Internal\Provider\ReturnTypeProvider;
 use Override;
 use PhpParser\Node\Arg;
 use Psalm\Codebase;
+use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Type\ArrayType;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
@@ -44,12 +45,25 @@ final class ArrayPadReturnTypeProvider implements FunctionReturnTypeProviderInte
         if (array_any($call_args, static fn(Arg $arg): bool => $arg->unpack)) {
             return null;
         }
-        $type_provider = $statements_source->getNodeTypeProvider();
+        if (count($call_args) < 3) {
+            return Type::getArray();
+        }
 
-        if (count($call_args) >= 3
-            && ($array_arg_type = $type_provider->getType($call_args[0]->value))
-            && ($size_arg_type = $type_provider->getType($call_args[1]->value))
-            && ($value_arg_type = $type_provider->getType($call_args[2]->value))
+        $type_provider = $statements_source->getNodeTypeProvider();
+        $array_arg_type = $type_provider->getType($call_args[0]->value);
+        $size_arg_type = $type_provider->getType($call_args[1]->value);
+        $value_arg_type = $type_provider->getType($call_args[2]->value);
+
+        // reached in the first pass over a loop, whose other passes give the argument a type
+        foreach ([$array_arg_type, $size_arg_type, $value_arg_type] as $arg_type) {
+            if (CastAnalyzer::cantExist($arg_type)) {
+                return CastAnalyzer::getNeverFrom($arg_type);
+            }
+        }
+
+        if ($array_arg_type
+            && $size_arg_type
+            && $value_arg_type
             && ($array_atomic = ArrayType::getOnlyArray($array_arg_type))
             && ($array_type = ArrayType::infer($array_atomic))
         ) {

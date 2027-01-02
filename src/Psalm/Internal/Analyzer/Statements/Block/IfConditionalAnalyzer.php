@@ -16,6 +16,8 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
 use Psalm\Internal\Analyzer\ConditionIssueFactory;
 use Psalm\Internal\Analyzer\Statements\Block\IfElse\IfAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\AndAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\CoalesceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
@@ -40,6 +42,7 @@ use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_diff;
 use function array_diff_assoc;
 use function array_diff_key;
@@ -50,6 +53,7 @@ use function array_key_first;
 use function array_keys;
 use function array_map;
 use function array_merge;
+use function array_slice;
 use function array_values;
 use function count;
 use function in_array;
@@ -107,7 +111,7 @@ final class IfConditionalAnalyzer
                     ),
                 );
 
-                if ($changed_var_ids) {
+                if ($changed_var_ids !== []) {
                     $outer_context = clone $outer_context;
                     $outer_context->vars_in_scope = $vars_reconciled;
                     $outer_context->references_in_scope = $references_reconciled;
@@ -141,7 +145,21 @@ final class IfConditionalAnalyzer
         $pre_negated_and_context = self::isNegatedAnd($cond) ? clone $outer_context : null;
 
         if ($pre_negated_and_context !== null) {
-            $externally_applied_if_cond_expr = $internally_applied_if_cond_expr = $cond;
+            $externally_applied_if_cond_expr = $cond;
+            $internally_applied_if_cond_expr = $cond;
+        }
+
+        $if_context_follows_cond = $internally_applied_if_cond_expr === $externally_applied_if_cond_expr;
+
+        // `$a || $b`, and `$a` in `$a && $b`, are analysed once, for the body of the if and for the code after it
+        $analyzes_first_operand_once = !$if_context_follows_cond
+            && AndAnalyzer::getFirstOperand($cond) === $externally_applied_if_cond_expr
+            && !self::startsWithNegatedOrComparedCondition($externally_applied_if_cond_expr)
+            // what the operands of a negated `&&` change stays out of the body
+            && ExpressionAnalyzer::passesIfBodyContext($cond, $outer_context->inside_negation);
+
+        if ($analyzes_first_operand_once) {
+            $outer_context->calculateClauseNegations();
         }
 
         $pre_condition_vars_in_scope = $outer_context->vars_in_scope;
@@ -157,17 +175,38 @@ final class IfConditionalAnalyzer
         // the body of `!($a || $b)` is analysed from where the condition started: both operands ran before it
         $pre_condition_context = self::isTrueOnlyAfterANegatedOr($cond) ? clone $outer_context : null;
 
-        $if_context_follows_cond = $internally_applied_if_cond_expr === $externally_applied_if_cond_expr;
         $if_context = $if_context_follows_cond ? null : clone $outer_context;
         $was_inside_conditional = $outer_context->inside_conditional;
 
         $outer_context->inside_conditional = true;
 
-        if (ExpressionAnalyzer::analyze(
+        $if_conditional_context = null;
+        $enclosing_if_body_context = $outer_context->if_body_context;
+        $was_inside_general_use = $outer_context->inside_general_use;
+
+        if ($analyzes_first_operand_once && $if_context !== null) {
+            $if_conditional_context = clone $if_context;
+            $outer_context->if_body_context = $if_context;
+            // as BinaryOpAnalyzer does for the operands of an `&&`
+            $outer_context->inside_general_use = true;
+        }
+
+        $was_analyzed = ExpressionAnalyzer::analyze(
             $statements_analyzer,
             $externally_applied_if_cond_expr,
             $outer_context,
-        ) === false) {
+        );
+
+        $context_after_first_operand = $analyzes_first_operand_once ? clone $outer_context : null;
+        $outer_context->if_body_context = $enclosing_if_body_context;
+        $outer_context->inside_general_use = $was_inside_general_use;
+
+        if ($if_context !== null) {
+            // the operands analysed from now on only write to this body, not to that of the enclosing condition
+            $if_context->if_body_context = null;
+        }
+
+        if (!$was_analyzed) {
             throw new ScopeAnalysisException();
         }
 
@@ -194,10 +233,10 @@ final class IfConditionalAnalyzer
         $analyzes_cond_apart = $internally_applied_if_cond_expr !== $cond
             || $externally_applied_if_cond_expr !== $cond;
 
-        $if_conditional_context = $if_context;
-
-        if ($analyzes_cond_apart) {
-            $if_conditional_context = clone $if_context;
+        if (!$analyzes_cond_apart) {
+            $if_conditional_context = $if_context;
+        } else {
+            $if_conditional_context ??= clone $if_context;
 
             // here we set up a context specifically for the statements in the first `if`, which can
             // be affected by statements in the if condition
@@ -235,15 +274,33 @@ final class IfConditionalAnalyzer
         $assigned_in_conditional_var_ids = $first_cond_assigned_var_ids;
 
         if ($analyzes_cond_apart) {
-            $if_conditional_context->assigned_var_ids = [];
-            $if_conditional_context->cond_referenced_var_ids = [];
-            $if_conditional_context->inside_conditional = true;
-
             $pre_cond_remove_vars = $if_conditional_context->parent_remove_vars;
 
-            if (ExpressionAnalyzer::analyze($statements_analyzer, $cond, $if_conditional_context) === false) {
-                throw new ScopeAnalysisException();
+            if ($context_after_first_operand !== null && $externally_applied_if_cond_expr === $cond) {
+                $if_conditional_context = $context_after_first_operand;
+            } else {
+                $if_conditional_context->assigned_var_ids = [];
+                $if_conditional_context->cond_referenced_var_ids = [];
+                $if_conditional_context->inside_conditional = true;
+
+                if ($context_after_first_operand !== null) {
+                    // as AndAnalyzer, which only looks at those of the operand
+                    $context_after_first_operand->reconciled_expression_clauses = array_slice(
+                        $context_after_first_operand->reconciled_expression_clauses,
+                        count($if_conditional_context->reconciled_expression_clauses),
+                    );
+                    $if_conditional_context->analysed_first_operand = [
+                        $externally_applied_if_cond_expr,
+                        $context_after_first_operand,
+                    ];
+                }
+
+                if (ExpressionAnalyzer::analyze($statements_analyzer, $cond, $if_conditional_context) === false) {
+                    throw new ScopeAnalysisException();
+                }
             }
+
+            $condition_context->mergeExceptions($if_conditional_context);
 
             // the operands analysed only here may be skipped, so what they write or forget may have changed after
             // the condition
@@ -818,17 +875,13 @@ final class IfConditionalAnalyzer
      */
     public static function isChangedByAny(string $var_id, array $changed_var_ids): bool
     {
-        foreach ($changed_var_ids as $changed_var_id => $written) {
-            if ($var_id === $changed_var_id
+        return array_any(
+            $changed_var_ids,
+            static fn(int|bool $written, string $changed_var_id): bool => $var_id === $changed_var_id
                 || ($written === 0 && ExpressionIdentifier::isPlainVarId($changed_var_id)
                     ? BranchWrites::isItemOf($var_id, $changed_var_id)
-                    : ExpressionIdentifier::dependsOnVar($var_id, $changed_var_id))
-            ) {
-                return true;
-            }
-        }
-
-        return false;
+                    : ExpressionIdentifier::dependsOnVar($var_id, $changed_var_id)),
+        );
     }
 
     /**
@@ -958,6 +1011,21 @@ final class IfConditionalAnalyzer
     }
 
     /**
+     * Whether the first operand applies a `!` or a comparison to an `&&` or an `||`. Analysed for the body, the `&&` of
+     * `!(($a && $b) || $c) || $d` would give the code after the condition what only holds where it is true.
+     *
+     * @psalm-mutation-free
+     */
+    private static function startsWithNegatedOrComparedCondition(PhpParser\Node\Expr $expr): bool
+    {
+        while ($expr instanceof PhpParser\Node\Expr\BinaryOp && self::isAndOrOr($expr)) {
+            $expr = $expr->left;
+        }
+
+        return self::nestsConditionsDeeperThan($expr, 0);
+    }
+
+    /**
      * Returns statements that are definitely evaluated before any statements after the end of the
      * if/elseif/else blocks, or before any statements inside the if block
      *
@@ -970,16 +1038,13 @@ final class IfConditionalAnalyzer
         if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal
             || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Identical
         ) {
-            if ($stmt->left instanceof PhpParser\Node\Expr\ConstFetch
-                && $stmt->left->name->getParts() === ['true']
-            ) {
-                return self::getDefinitelyEvaluatedExpression($stmt->right, $after_if);
-            }
+            foreach ([[$stmt->left, $stmt->right], [$stmt->right, $stmt->left]] as [$operand, $compared]) {
+                if ($operand instanceof PhpParser\Node\Expr\ConstFetch && $operand->name->getParts() === ['true']) {
+                    $inner_stmt = self::getDefinitelyEvaluatedExpression($compared, $after_if);
 
-            if ($stmt->right instanceof PhpParser\Node\Expr\ConstFetch
-                && $stmt->right->name->getParts() === ['true']
-            ) {
-                return self::getDefinitelyEvaluatedExpression($stmt->left, $after_if);
+                    // without the comparison, the same operand would be analysed twice
+                    return $inner_stmt === $compared ? $stmt : $inner_stmt;
+                }
             }
         }
 
@@ -1063,7 +1128,11 @@ final class IfConditionalAnalyzer
             )) !== null
         ) {
             $message = ($type->from_docblock ? 'Docblock-defined type ' : 'Type ') . $operand_type->getId()
-                . ' for ' . $operand_id
+                . ' for '
+                . CoalesceAnalyzer::getDisplayName(
+                    $operand_id,
+                    new CodeLocation($statements_analyzer, $compared_stmt),
+                )
                 . ' is ' . ($operand_type->isAlwaysFalsy() ? 'always' : 'never') . ' falsy';
             $dupe_key = $operand_type->getId() . ' falsy';
 
@@ -1405,7 +1474,7 @@ final class IfConditionalAnalyzer
 
         foreach ($node->getSubNodeNames() as $name) {
             /** @var mixed $sub_node */
-            $sub_node = $node->$name;
+            $sub_node = $node->{$name};
 
             if ($sub_node instanceof PhpParser\Node) {
                 self::addAssignmentsInCondition($sub_node, $only_unconditional, $assignments);

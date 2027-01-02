@@ -22,6 +22,11 @@ final class Value extends ParseTree
     public ?string $imported_constant = null;
 
     /**
+     * The type a name like `Boolean`, `number` or `callback` is if no class has it
+     */
+    public ?string $scalar = null;
+
+    /**
      * @psalm-mutation-free
      */
     public function __construct(

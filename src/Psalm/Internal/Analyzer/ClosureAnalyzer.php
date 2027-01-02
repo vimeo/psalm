@@ -25,6 +25,7 @@ use Psalm\Internal\Scope\ReboundClosureScope;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\TypeVisitor\CapturedValueVisitor;
 use Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor;
+use Psalm\Internal\TypeVisitor\KeyOfListReleaser;
 use Psalm\Issue\DuplicateParam;
 use Psalm\Issue\ImpureByReferenceAssignment;
 use Psalm\Issue\PossiblyUndefinedVariable;
@@ -760,9 +761,9 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
     }
 
     /**
-     * The type of a variable that is null or an empty array when a closure that tests it captures it by reference,
-     * joined with the types it may be given before the closure is called: those types stay exact when literals are
-     * widened, yet say nothing about what the shared variable may hold then.
+     * The type of a variable that is null or an empty array when a closure that tests or uses it captures it by
+     * reference, joined with the types it may be given before the closure is called: those types stay exact when
+     * literals are widened, yet say nothing about what the shared variable may hold then.
      */
     private static function addTypesWrittenToSharedVariable(
         StatementsAnalyzer $statements_analyzer,
@@ -772,7 +773,11 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         Context $context,
     ): Union {
         // elsewhere, not knowing what the variable is given would only hide what is known of it
-        if (!SharedVariableVisitor::isTested($stmt, $var_name)) {
+        $is_tested = SharedVariableVisitor::isTested($stmt, $var_name);
+
+        $first_use = $is_tested || !$type->isNull() ? null : SharedVariableVisitor::getFirstUse($stmt, $var_name);
+
+        if (!$is_tested && $first_use === null) {
             return $type;
         }
 
@@ -808,8 +813,11 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         foreach (SharedVariableVisitor::getWrites($stmt->stmts, $var_name, $stmt) as $write) {
             $written_type = self::getWrittenType($statements_analyzer, $write, $var_name, $context);
             $leaves_it_as_captured = $null_at_capture ? $written_type->isNull() : $written_type->isEmptyArray();
+            // a call may fill it for the use that follows, or that is what it is given (`preg_match($r, $s, $x['k'])`)
+            $counts = !SharedVariableVisitor::isPossibleWrite($write)
+                || ($first_use !== null && $write->getStartFilePos() < $first_use);
 
-            if (!SharedVariableVisitor::isPossibleWrite($write) && !$leaves_it_as_captured) {
+            if ($counts && !$leaves_it_as_captured) {
                 $closure_fills_it = true;
                 break;
             }
@@ -825,13 +833,16 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
 
             $written_type = self::getWrittenType($statements_analyzer, $write, $var_name, $context);
 
-            if (!$closure_fills_it || !$written_type->isMixed()) {
+            $is_unknown = $written_type->isMixed()
+                || ($first_use !== null && SharedVariableVisitor::writesAnOffset($write, $var_name));
+
+            if (!$closure_fills_it || !$is_unknown) {
                 $type = Type::combineUnionTypes($type, $written_type, $statements_analyzer->codebase);
             }
         }
 
-        // a call may take it by reference, which only matters when nothing else writes it
-        return $may_be_written && !$closure_fills_it && ($type->isNull() || $type->isEmptyArray())
+        // a call may take it by reference, which only matters when nothing else writes it and the closure tests it
+        return $may_be_written && $is_tested && !$closure_fills_it && ($type->isNull() || $type->isEmptyArray())
             ? Type::getMixed()
             : $type;
     }
@@ -855,7 +866,9 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             return Type::getMixed();
         }
 
-        if ($write->expr instanceof PhpParser\Node\Expr\Closure) {
+        if ($write->expr instanceof PhpParser\Node\Expr\Closure
+            || $write->expr instanceof PhpParser\Node\Expr\ArrowFunction
+        ) {
             return new Union([new TNamedObject('Closure')]);
         }
 
@@ -944,6 +957,8 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
     private static function getCapturedType(Union $type): Union
     {
         (new CapturedValueVisitor())->traverse($type);
+        // the closure may run once the list has changed
+        (new KeyOfListReleaser(null))->traverse($type);
 
         return $type;
     }
@@ -1077,6 +1092,8 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
 
         $closure_analyzer = new ClosureAnalyzer($stmt, $statements_analyzer, $bound_class);
 
+        $context->reads_of_unset_properties?->addThoseOfClosure($statements_analyzer, $stmt, $context);
+
         // Apart from what it captures, a closure sees the properties as they are declared, or what a readonly one
         // holds where the closure is made: the pass that collects initialisations would analyse it as the regular
         // analysis of the method did. The type of an argument depends on the call, which gives its parameters their
@@ -1205,7 +1222,12 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             if ($enclosing_this_type !== null) {
                 $use_context->vars_in_scope['$this'] = self::getCapturedType($enclosing_this_type);
             } elseif ($context->self) {
-                $use_context->vars_in_scope['$this'] = new Union([new TNamedObject($context->self, true)]);
+                // as in a method, `$this` of a property hook has the templates of the class
+                $use_context->vars_in_scope['$this'] = new Union([ClassAnalyzer::getThisObjectType(
+                    $codebase->classlike_storage_provider->get($context->self),
+                    $context->self,
+                    true,
+                )]);
             }
         }
 
@@ -1476,15 +1498,14 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
 
     /**
      * A closure runs on the PHP version and in the SAPI of the code creating it, with the extensions, the classes and
-     * the functions that code checked by name
+     * the functions that code checked by name and the constants it defined
      */
     private static function inheritEnvironment(Context $context, Context $use_context): void
     {
-        $use_context->in_cli_only_anonymous_class = $context->in_cli_only_anonymous_class;
+        $use_context->in_cli_only_class = $context->in_cli_only_class;
 
         foreach ([
             Context::PHP_VERSION_ID_VAR_ID,
-            Context::PHP_SYMBOL_GUARD_VAR_ID,
             Context::PHP_SAPI_VAR_ID,
         ] as $var_id) {
             if (isset($context->vars_in_scope[$var_id])) {
@@ -1493,7 +1514,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         }
 
         foreach ($context->vars_in_scope as $var_id => $type) {
-            if (str_starts_with($var_id, Context::PHP_EXTENSION_VAR_ID_PREFIX)) {
+            if (Context::isSymbolCheckVarId($var_id)) {
                 $use_context->vars_in_scope[$var_id] = $type;
             }
         }

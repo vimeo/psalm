@@ -6,11 +6,21 @@ Maintaining a library rather than a standalone plugin? [Helping Psalm understand
 
 ### Using a template repository
 
-Head over to [plugin template repository](https://github.com/psalm/psalm-plugin-skeleton) on GitHub, login and click `Use this template` button.
+Open the [template repository](https://github.com/psalm/psalm-plugin-skeleton) on GitHub, log in and click `Use this template`. Clone your new repository and rename the template:
+
+```shell
+php bin/init.php acme/psalm-plugin-foo 'Acme\Psalm\FooPlugin'
+```
 
 ### Using skeleton project
 
-Run `composer create-project psalm/psalm-plugin-skeleton:dev-master your-plugin-name` to quickly bootstrap a new plugin project in `your-plugin-name` folder. Make sure you adjust namespaces in `composer.json`, `Plugin.php` and `tests` folder.
+Composer asks for the name and the namespace of your plugin, and renames the template:
+
+```shell
+composer create-project psalm/plugin-skeleton:dev-master psalm-plugin-foo
+```
+
+The [README of the template](https://github.com/psalm/psalm-plugin-skeleton#readme) shows how to replace its example with your first stub, test and hook.
 
 ## Psalm plugin API
 
@@ -41,7 +51,7 @@ composer require --dev cakephp/chronos
 ```
 Then generate the stubs
 ```
-vendor/bin/psalm --generate-stubs=stubs/chronos.phpstub
+vendor/bin/psalm --generate-stubs=stubs/chronos.phpstub vendor/cakephp/chronos/src
 ```
 Open the generated file and remove everything not related to the library you're stubbing. Tweak the docblocks to provide more accurate types.
 
@@ -116,6 +126,8 @@ class SomePlugin implements \Psalm\Plugin\EventHandler\AfterStatementAnalysisInt
 - `PropertyVisibilityProviderInterface` - can be used to override Psalm's builtin property visibility checks for one or more classes.
 - `AddCallTaintsInterface` and `RemoveCallTaintsInterface` - can be used to add or remove the taints of an argument going into a call, or of what a call returns, from the function-like called and the argument's offset and type (see [Wiring calls into the taint graph](#wiring-calls-into-the-taint-graph)).
 - `DynamicFunctionStorageProviderInterface` - can be used to override signature for one or more functions. It means you can define variadic param list. Infer return type by input args. Define function templates. Also check out `Psalm\Plugin\DynamicFunctionStorage` to find out what api it brings for you to change function's definition.
+
+If several files include a file, Psalm may analyse a function or method of that file fewer times than there are files including it. The hooks for statements, expressions, calls and function-likes then also run fewer times for its body. If a plugin implements `BeforeFileAnalysisInterface` or `AfterFileAnalysisInterface`, Psalm analyses the body again for each file.
 
 Here are a couple of example plugins:
  - [StringChecker](https://github.com/vimeo/psalm/blob/master/examples/plugins/StringChecker.php) - checks class references in strings
@@ -317,11 +329,77 @@ Do not declare:
 - a file that the plugin or Psalm writes: a run that changes it makes its own caches useless.
 - a pattern such as `**/*.twig`: it also lists `vendor`. Write `templates/**/*.twig`.
 
-Psalm refuses an [overlay](../overlays.md) of a declared file (`unsupported`). Other overlay answers list the plugin in `not_modelled`, unless it returned `only()`. So if `only()` misses a file, an answer can be wrong without a hint.
+Psalm refuses an [overlay](../overlays.md) of a declared file (`unsupported`). Other overlay answers list the plugin in `plugins_with_unknown_reads`, unless it returned `only()`. So if `only()` misses a file, an answer can be wrong without a hint.
 
 Psalm calls `getFileReads()` on every start, before `__invoke()`. `psalm-mcp` also calls it before each answer, and loads the project again if a declared file changed. The language server does not. Restart it after such a change.
 
 Only plugins enabled with `<pluginClass>` (or enabled automatically because the project requires their library) can declare the files they read. They require `psalm/psalm-plugin-api` `^0.5.9`.
+
+## Changing the config `psalm --init` creates
+
+Implement `PluginInitConfigInterface` to change the `psalm.xml` that `psalm --init` creates. This requires `psalm/psalm-plugin-api` `^0.5.11`.
+
+```php
+use Override;
+use Psalm\Plugin\InitConfig;
+use Psalm\Plugin\PluginEntryPointInterface;
+use Psalm\Plugin\PluginInitConfigInterface;
+
+final class Plugin implements PluginEntryPointInterface, PluginInitConfigInterface
+{
+    // __invoke() as in every plugin
+
+    #[Override]
+    public function configureInit(InitConfig $init): void
+    {
+        if (!is_file($init->projectDir . '/artisan')) {
+            return; // not a Laravel project: change nothing
+        }
+
+        $init->set('findUnusedCode', false); // <psalm findUnusedCode="false">
+        $init->addProjectFiles(['config', 'routes', 'artisan']); // those that exist
+        $init->addIgnoreFiles(['storage']); // may be missing
+        $init->addIssueHandler('ClassMustBeFinal', 'info');
+        $init->addForbiddenFunctions(['dd', 'dump']);
+        $init->printMessage('Options: https://example.com/options'); // shown even if Psalm rejects the changes
+    }
+}
+```
+
+`set()` replaces a value. The `add` methods add to the section of `psalm.xml` they are named after, and keep what Psalm or another plugin wrote there.
+
+Change everything else in `$init->xml`, the `<psalm>` element as a `SimpleXMLElement`. For example, to set an option of your plugin:
+
+```php
+foreach ($init->xml->plugins->pluginClass as $plugin) {
+    if ((string) $plugin['class'] === self::class) {
+        $plugin->cache['dir'] = 'build'; // $config->cache['dir'] in __invoke()
+    }
+}
+```
+
+To try it, install the plugin in a project. `psalm-plugin enable` isn't needed:
+
+```bash
+composer require --dev acme/plugin
+vendor/bin/psalm --init --force # replaces an existing psalm.xml
+```
+
+### Changes Psalm rejects
+
+Psalm rejects each of these lines. It then drops all changes of the plugin and prints the reason:
+
+```php
+$init->set('errorLevel', 8); // plugins can't set the global level
+$init->addIssueHandler('TaintedHtml', 'info'); // hides security issues
+$init->addIssueHandler('MyPluginIssue', 'info'); // only issues of Psalm
+$init->addIgnoreFiles(['app/Models']); // app is the source: Psalm has to analyze all of it
+```
+
+An exception, a PHP warning or an invalid config also drops all changes.
+
+- Don't write files: Psalm may call the method twice.
+- Don't call `exit()`: it ends `psalm --init` without a config.
 
 ## Reporting issues in files Psalm doesn't analyze
 

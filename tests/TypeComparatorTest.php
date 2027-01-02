@@ -65,6 +65,19 @@ final class TypeComparatorTest extends TestCase
         );
     }
 
+    public function testValueOfHoldingAValueOfATemplateAcceptsItself(): void
+    {
+        $type = Type::parseString(
+            'value-of<array{item: value-of<T>}>',
+            null,
+            ['T' => ['Foo' => Type::parseString('array<int, string>')]],
+        );
+
+        $this->assertTrue(
+            UnionTypeComparator::isContainedBy($this->project_analyzer->getCodebase(), $type, $type),
+        );
+    }
+
     /**
      * @param array<string, TNamedObject|TObjectWithProperties> $input_extra_types
      * @param array<lowercase-string, string> $methods
@@ -207,6 +220,22 @@ final class TypeComparatorTest extends TestCase
         ));
         $this->assertCount(1, $result->type_variable_lower_bounds);
         $this->assertSame($input->getId(), $result->type_variable_lower_bounds[0][1]->type->getId());
+    }
+
+    public function testArrayThatDoesNotFitAnIterableKeepsTheBoundOfItsValues(): void
+    {
+        $result = new TypeComparisonResult();
+
+        $this->assertFalse(AtomicTypeComparator::isContainedBy(
+            $this->project_analyzer->getCodebase(),
+            new TArray([Type::getInt(), new Union([new TTypeVariable('_test'), new TString()])]),
+            new TIterable([Type::getInt(), Type::getInt()]),
+            atomic_comparison_result: $result,
+        ));
+
+        $this->assertCount(1, $result->type_variable_upper_bounds);
+        $this->assertSame('_test', $result->type_variable_upper_bounds[0][0]);
+        $this->assertSame('int', $result->type_variable_upper_bounds[0][1]->type->getId());
     }
 
     public function testIterableContainedBySeparateArrayAndTraversableAtoms(): void
@@ -574,6 +603,18 @@ final class TypeComparatorTest extends TestCase
             'ArrayObject<int, mixed>',
             'ArrayObject<int, *>',
         ];
+        yield 'lessPreciseArgumentInFirstItemOfList' => [
+            'list{ArrayObject<int, string>, int}',
+            'list{ArrayObject<array-key, string>, int}',
+        ];
+        yield 'lessPreciseArgumentInLastItemOfList' => [
+            'list{int, ArrayObject<int, string>}',
+            'list{int, ArrayObject<array-key, string>}',
+        ];
+        yield 'lessPreciseArgumentInUndeclaredItemsOfList' => [
+            'list{ArrayObject<int, string>, ArrayObject<int, string>, ArrayObject<int, string>}',
+            'non-empty-list<ArrayObject<array-key, string>>',
+        ];
     }
 
     #[DataProvider('getImpossibleComparisons')]
@@ -605,6 +646,23 @@ final class TypeComparatorTest extends TestCase
         yield 'boolIntoLiteralInt' => ['literal-int', 'bool'];
         yield 'nonEmptyScalarIntoFalsyLiteral' => ['0', 'non-empty-scalar'];
         yield 'listIntoShapeThatSkipsAnIndex' => ['array{0: int, 2: int}', 'non-empty-list<int>'];
+        yield 'listOfLessPreciseArgumentsIntoShapeThatSkipsAnIndex' => [
+            'array{0: ArrayObject<int, string>, 2: ArrayObject<int, string>}',
+            'non-empty-list<ArrayObject<array-key, string>>',
+        ];
+        yield 'listOfAnotherTypeThanAnItemBeforeTheLastOne' => ['list{string, int, string}', 'non-empty-list<string>'];
+        yield 'listOfLessPreciseArgumentsIntoShapeWithAnItemOfAnotherType' => [
+            'array{0: ArrayObject<int, string>, 1: int, 2: ArrayObject<int, string>, ...<int, ArrayObject<int, string>>}',
+            'non-empty-list<ArrayObject<array-key, string>>',
+        ];
+        yield 'listWithLessPreciseArgumentBeforeAnItemThatDoesNotFit' => [
+            'list{ArrayObject<int, string>, int, int}',
+            'list{ArrayObject<array-key, string>, string, int}',
+        ];
+        yield 'listWithLessPreciseArgumentAfterAnItemThatDoesNotFit' => [
+            'list{int, ArrayObject<int, string>, int}',
+            'list{string, ArrayObject<array-key, string>, int}',
+        ];
         yield 'intRangeKeysIntoRequiredKeyOutsideOfIt' => ['array{0: int, 9: int}', 'array<int<0, 5>, int>'];
         yield 'unsealedIntRangeKeysIntoRequiredKeyOutsideOfIt' => [
             'array{a: int, 0: int, 9: int}',

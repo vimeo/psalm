@@ -31,10 +31,24 @@ final class TTemplateKeyOf extends Atomic
         parent::__construct($from_docblock);
     }
 
+    /**
+     * Its key leaves out the bound, which a condition may have narrowed: `key-of<T as array<string, int>>` is not
+     * `key-of<T as array<array-key, int>>`
+     */
+    #[Override]
+    public function equals(Atomic $other_type, bool $ensure_source_equality): bool
+    {
+        return $other_type instanceof self
+            && $other_type->param_name === $this->param_name
+            && $other_type->defining_class === $this->defining_class
+            && $other_type->as->equals($this->as, $ensure_source_equality, false);
+    }
+
     #[Override]
     public function getKey(bool $include_extra = true): string
     {
-        return 'key-of<' . $this->param_name . '>';
+        // as for a template, the scope tells templates of the same name apart
+        return 'key-of<' . $this->param_name . ':' . $this->defining_class . '>';
     }
 
     #[Override]
@@ -81,7 +95,7 @@ final class TTemplateKeyOf extends Atomic
         if ($as === $this->as) {
             return $this;
         }
-        return new static(
+        return new self(
             $this->param_name,
             $this->defining_class,
             $as,

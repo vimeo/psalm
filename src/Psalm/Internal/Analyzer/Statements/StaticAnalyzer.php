@@ -12,6 +12,7 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\SyntaxVersionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\ReferenceConstraint;
@@ -62,7 +63,18 @@ final class StaticAnalyzer
             $default_type = null;
 
             if ($var->default) {
-                if (ExpressionAnalyzer::analyze($statements_analyzer, $var->default, $context) === false) {
+                SyntaxVersionAnalyzer::analyzeInitializer(
+                    $statements_analyzer,
+                    [$var->default],
+                    $statements_analyzer->getSuppressedIssues(),
+                );
+
+                $was_inside_general_use = $context->inside_general_use;
+                $context->inside_general_use = true;
+                $analyzed = ExpressionAnalyzer::analyze($statements_analyzer, $var->default, $context);
+                $context->inside_general_use = $was_inside_general_use;
+
+                if ($analyzed === false) {
                     return;
                 }
 
@@ -234,7 +246,7 @@ final class StaticAnalyzer
             return $type;
         }
 
-        $static_node = DataFlowNode::getForStaticVariable($source->getId(), $var_id);
+        $static_node = DataFlowNode::getForStaticVariable($source->getId(), $var_id, $source->getStorage());
 
         $taint_flow_graph->addNode($static_node);
         $taint_flow_graph->addSharedState($static_node);

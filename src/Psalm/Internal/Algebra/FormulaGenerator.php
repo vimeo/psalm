@@ -745,6 +745,20 @@ final class FormulaGenerator
                 }
             }
 
+            // `preg_match(...) !== 1` is `!(preg_match(...) === 1)`: where it doesn't hold, the subject and the groups
+            // are what a match gives
+            if (AssertionFinder::isPatternMismatchComparison($conditional, $source)) {
+                $attributes = $conditional->getAttributes();
+
+                return [
+                    new VirtualBooleanNot(
+                        new VirtualIdentical($conditional->left, $conditional->right, $attributes),
+                        $attributes,
+                    ),
+                    false,
+                ];
+            }
+
             return null;
         }
 
@@ -1542,15 +1556,30 @@ final class FormulaGenerator
         PhpParser\Node\Expr $conditional,
         FileSource $source,
     ): ?PhpParser\Node\Expr\BinaryOp {
-        if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Identical) {
+        if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Identical
+            || $conditional instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical
+        ) {
             $false_position = AssertionFinder::hasFalseVariable($conditional, self::getNodeData($source));
             $call = $false_position === AssertionFinder::ASSIGNMENT_TO_LEFT ? $conditional->right : $conditional->left;
 
-            return $false_position !== null
-                && $call instanceof PhpParser\Node\Expr\CallLike
-                && self::getNodeData($source)?->getIfTrueAssertions($call) !== null
-                    ? new VirtualNotIdentical($conditional->left, $conditional->right, $conditional->getAttributes())
+            if ($false_position === null || !$call instanceof PhpParser\Node\Expr\CallLike) {
+                return null;
+            }
+
+            [$left, $right, $attributes] = [$conditional->left, $conditional->right, $conditional->getAttributes()];
+
+            if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Identical) {
+                return self::getNodeData($source)?->getIfTrueAssertions($call) !== null
+                    ? new VirtualNotIdentical($left, $right, $attributes)
                     : null;
+            }
+
+            // every `@psalm-assert-if-false` tag holds where the call returned false, which the negation of what
+            // several say where it didn't can't tell
+            return count(self::getNodeData($source)?->getIfFalseAssertions($call) ?? []) > 1
+                || (self::getNodeData($source)?->getAssertionsOfSomeTargets($call)[1] ?? []) !== []
+                ? new VirtualIdentical($left, $right, $attributes)
+                : null;
         }
 
         if (!$conditional instanceof PhpParser\Node\Expr\BinaryOp
@@ -1985,7 +2014,7 @@ final class FormulaGenerator
 
         foreach ($node->getSubNodeNames() as $name) {
             /** @var mixed $sub_node */
-            $sub_node = $node->$name;
+            $sub_node = $node->{$name};
 
             if ($sub_node instanceof PhpParser\Node) {
                 if (self::hasAssigningRightSide($sub_node, $this_class_name, $node_data)) {
@@ -2531,7 +2560,7 @@ final class FormulaGenerator
 
         foreach ($node->getSubNodeNames() as $name) {
             /** @var mixed $sub_node */
-            $sub_node = $node->$name;
+            $sub_node = $node->{$name};
 
             if ($sub_node instanceof PhpParser\Node) {
                 self::addWrittenExprs($sub_node, $with_arguments, $node_data, $targets, $iterated);

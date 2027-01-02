@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider;
 
 use InvalidArgumentException;
+use Psalm\Internal\Analyzer\Statements\Expression\IncludeAnalyzer;
 use Psalm\Internal\Codebase\Functions;
 use Psalm\Storage\FileStorage;
 
@@ -49,6 +50,17 @@ final class FileStorageProvider
     }
 
     /**
+     * Like get(), but null for a file that is not scanned, or no longer: the storages of the files that reached it
+     * still name it when it is deleted
+     *
+     * @psalm-capabilities read-globals
+     */
+    public function find(string $file_path): ?FileStorage
+    {
+        return self::$storage[strtolower($file_path)] ?? null;
+    }
+
+    /**
      * @psalm-capabilities read-props|write-props|write-refs|read-globals|write-globals
      */
     public function remove(string $file_path): void
@@ -84,7 +96,9 @@ final class FileStorageProvider
 
         // the cache doesn't tell the spellings of a path apart, but the locations in the storage, and the storages of
         // the class-likes in the file, have the spelling they were scanned with
-        if ($cached_value->file_path !== $original_file_path) {
+        if ($cached_value->file_path !== $original_file_path
+            || !IncludeAnalyzer::hasCurrentIncludePaths($cached_value)
+        ) {
             // the scan replaces the entry, which the cache would otherwise skip as already stored
             $this->cache->forget($file_path);
 
@@ -117,7 +131,7 @@ final class FileStorageProvider
 
     /**
      * @return array<string, FileStorage>
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals
      */
     public function getNew(): array
     {
@@ -143,9 +157,21 @@ final class FileStorageProvider
     }
 
     /**
+     * Marks a file that is already scanned like one whose scan found an issue: it is not analysed
+     */
+    public function setHasVisitorIssues(string $file_path): void
+    {
+        $storage = self::$storage[strtolower($file_path)] ?? null;
+
+        if ($storage !== null) {
+            $storage->has_visitor_issues = true;
+            $this->cache?->forget($file_path);
+        }
+    }
+
+    /**
      * Puts the storages in the order a single process would have created them, once those of the scanning processes
-     * are added: the functions and constants the Populator gives a file depend on it, as does which of several
-     * declarations of a constant is used.
+     * are added: which of several declarations of a constant is used depends on it.
      *
      * @param array<lowercase-string, FileStorage> $earlier the storages from before the scanning processes started
      * @param array<string, FileStorage> $earlier_new the new ones among them
@@ -188,7 +214,7 @@ final class FileStorageProvider
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities write-globals
      */
     public static function deleteAll(): void
     {
@@ -196,7 +222,7 @@ final class FileStorageProvider
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities write-globals
      */
     public static function populated(): void
     {

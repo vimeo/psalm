@@ -22,7 +22,9 @@ use function explode;
 use function file_exists;
 use function file_get_contents;
 use function glob;
+use function htmlspecialchars;
 use function implode;
+use function in_array;
 use function is_array;
 use function is_dir;
 use function is_string;
@@ -37,6 +39,9 @@ use function sort;
 use function str_replace;
 
 use const DIRECTORY_SEPARATOR;
+use const ENT_QUOTES;
+use const ENT_SUBSTITUTE;
+use const ENT_XML1;
 use const GLOB_NOSORT;
 use const JSON_THROW_ON_ERROR;
 
@@ -87,7 +92,7 @@ final class Creator
         if (!Path::isAbsolute($vendor_dir) && is_dir($current_dir . DIRECTORY_SEPARATOR . $vendor_dir)) {
             $template = str_replace(
                 '<directory name="vendor" />',
-                '<directory name="' . $vendor_dir . '" />',
+                self::getNode('directory', $vendor_dir),
                 $template,
             );
         } else {
@@ -106,6 +111,15 @@ final class Creator
         );
     }
 
+    /**
+     * @param 'directory'|'file' $type
+     * @psalm-pure
+     */
+    private static function getNode(string $type, string $path): string
+    {
+        return '<' . $type . ' name="' . htmlspecialchars($path, ENT_XML1 | ENT_QUOTES | ENT_SUBSTITUTE) . '" />';
+    }
+
     public static function createBareConfig(
         string $current_dir,
         ?string $suggested_dir,
@@ -118,9 +132,11 @@ final class Creator
 
     /**
      * @param array<IssueData>  $issues
+     * @param list<string> $handled_types the types of the issues that the new config has a handler for
+     * @return int<1, 8>
      * @psalm-mutation-free
      */
-    public static function getLevel(array $issues, int $counted_types): int
+    public static function getLevel(array $issues, int $counted_types, array $handled_types = []): int
     {
         if ($counted_types === 0) {
             $counted_types = 1;
@@ -132,7 +148,12 @@ final class Creator
             $issue_type = $issue->type;
             $issue_level = $issue->error_level;
 
-            if ($issue_level < 1) {
+            // The level of these comes from <issueHandlers>, not from errorLevel.
+            // Info at level 1 means that the handler of a parent issue applies.
+            if ($issue_level < 1
+                || in_array($issue_type, $handled_types, true)
+                || ($handled_types !== [] && $issue->severity === IssueData::SEVERITY_INFO)
+            ) {
                 continue;
             }
 
@@ -176,9 +197,9 @@ final class Creator
     {
         $replacements = [];
 
-        if ($suggested_dir) {
+        if ($suggested_dir !== null && $suggested_dir !== '') {
             if (is_dir($current_dir . DIRECTORY_SEPARATOR . $suggested_dir)) {
-                $replacements[] = '<directory name="' . $suggested_dir . '" />';
+                $replacements[] = self::getNode('directory', $suggested_dir);
             } else {
                 $bad_dir_path = $current_dir . DIRECTORY_SEPARATOR . $suggested_dir;
 
@@ -272,7 +293,7 @@ final class Creator
                 }
 
                 if ($path !== 'tests') {
-                    $nodes[] = '<directory name="' . $path . '" />';
+                    $nodes[] = self::getNode('directory', $path);
                 }
             }
         }
@@ -309,9 +330,9 @@ final class Creator
             }
 
             if (count($parts) === 1) {
-                $nodes[] = '<file name="' . $php_file . '" />';
+                $nodes[] = self::getNode('file', $php_file);
             } else {
-                $nodes[] = '<directory name="' . $parts[0] . '" />';
+                $nodes[] = self::getNode('directory', $parts[0]);
             }
         }
 

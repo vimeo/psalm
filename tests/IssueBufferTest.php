@@ -328,7 +328,7 @@ final class IssueBufferTest extends TestCase
 
     public function testPrintSuccessMessageWorks(): void
     {
-        $project_analyzer = $this->createMock(ProjectAnalyzer::class);
+        $project_analyzer = $this->createStub(ProjectAnalyzer::class);
         $project_analyzer->stdout_report_options = new ReportOptions;
         ob_start();
         IssueBuffer::printSuccessMessage($project_analyzer);
@@ -394,6 +394,65 @@ final class IssueBufferTest extends TestCase
         // computed with floats, 100 * 23 / 125 * 100 is just below 1840, which would print 18.39%
         yield 'two decimals without float error' => [[102, 23], 95.0, 'Type coverage 18.40% is below the minimum of 95.00%'];
         yield 'no expressions' => [[0, 0], 95.0, null];
+    }
+
+    /**
+     * The issue of a trait that the analyses of two classes find is the one of the first file, whose class it names
+     *
+     * @param list<string> $order
+     */
+    #[DataProvider('providerAnalysisOrders')]
+    public function testAnIssueOfATraitNamesTheClassOfTheFirstFile(array $order, bool $by_workers): void
+    {
+        $dir = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR;
+        $this->addFile(
+            $dir . 'T.php',
+            '<?php
+                trait T {
+                    public function f(): void {
+                        if (isset(self::$counts)) {}
+                    }
+                }',
+        );
+        $this->addFile($dir . 'A.php', '<?php class A { use T; private static array $counts = []; }');
+        $this->addFile($dir . 'B.php', '<?php class B { use T; private static array $counts = []; }');
+        $config = Config::getInstance();
+        $config->throw_exception = false;
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->addFilesToAnalyze([$dir . 'A.php' => $dir . 'A.php', $dir . 'B.php' => $dir . 'B.php']);
+        $codebase->scanFiles();
+        $issues = [];
+
+        foreach ($order as $file) {
+            Analyzer::analysisWorker($config, $this->project_analyzer->progress, $dir . $file);
+
+            if ($by_workers) {
+                $issues[] = IssueBuffer::clear();
+            }
+        }
+
+        foreach ($issues as $worker_issues) {
+            IssueBuffer::addIssues($worker_issues);
+        }
+
+        $messages = [];
+        foreach (IssueBuffer::getIssuesData()[$dir . 'T.php'] as $issue) {
+            $messages[] = $issue->message;
+        }
+
+        self::assertSame(['Type array<array-key, mixed> for A::$counts is always isset'], $messages);
+    }
+
+    /**
+     * @return iterable<string, array{list<string>, bool}>
+     * @psalm-pure
+     */
+    public static function providerAnalysisOrders(): iterable
+    {
+        yield 'first file first' => [['A.php', 'B.php'], false];
+        yield 'last file first' => [['B.php', 'A.php'], false];
+        yield 'two workers' => [['A.php', 'B.php'], true];
+        yield 'two workers, last file first' => [['B.php', 'A.php'], true];
     }
 
     /**
@@ -540,7 +599,7 @@ final class IssueBufferTest extends TestCase
     }
 
     /**
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
      */
     private static function addIssuesOfTwoWorkers(bool $reverse): void
     {
