@@ -159,6 +159,7 @@ use function strpos;
 use function strrpos;
 use function strtolower;
 use function substr;
+use function substr_count;
 
 /**
  * @api
@@ -447,6 +448,24 @@ class Reconciler
                 $types_before_reconciling,
                 $statements_analyzer,
             );
+
+            // an offset of what may be an ArrayAccess, on the way to an offset an assertion is about, holds what
+            // offsetGet() returns: something that offset can be read from, which the assertion narrows. Of a mixed
+            // variable, every offset is a mixed access
+            $root_type = $existing_types[explode('[', $key, 2)[0]] ?? null;
+            $is_offset_of_object_on_the_way = $result_type === null
+                && $has_object_array_access
+                && $object_offset_type !== null
+                && !self::dependsOnTheOffset($object_offset_type)
+                && self::isOnTheWayToAnAssertedOffset($key, $new_types)
+                && !self::mayBeMixed($codebase, $root_type);
+
+            if ($is_offset_of_object_on_the_way) {
+                // the offset also holds what the arrays the value may be give
+                $result_type = self::arraysMayHoldMixed($root_type, substr_count($key, '['))
+                    ? Type::getMixed()
+                    : $object_offset_type;
+            }
 
             // an offset already in scope (narrowed by an earlier condition) is set where its arrays always have it
             if ($did_type_exist) {
@@ -1274,21 +1293,15 @@ class Reconciler
                 $result_type = $result_type->setPossiblyUndefined(false);
             }
 
-            if (!$has_object_array_access) {
+            if (!$has_object_array_access || ($is_offset_of_object_on_the_way && !$result_type->hasMixed())) {
                 $existing_types[$key] = $result_type;
             } elseif (!$did_type_exist) {
                 // A set property of a DOM item also shows that the offset exists.
                 $can_remember_object_offset = true;
 
-                foreach ($new_types as $new_key => $_) {
-                    if (str_starts_with($new_key, $key . '[')
-                        || str_starts_with($new_key, $key . '->')
-                        || str_starts_with($new_key, $key . '::$')
-                    ) {
-                        $can_remember_object_offset = $has_only_dom_object_offsets
-                            && self::isAssertedSet($key, $old_new_types);
-                        break;
-                    }
+                if (self::isOnTheWayToAnAssertedOffset($key, $new_types, true)) {
+                    $can_remember_object_offset = $has_only_dom_object_offsets
+                        && self::isAssertedSet($key, $old_new_types);
                 }
 
                 // a check of the value of an offset isset() leaves untracked narrows what a read of it gives, as it
@@ -1313,14 +1326,7 @@ class Reconciler
                     && $object_offset_type !== null
                     && !$result_type->possibly_undefined
                     && !$result_type->hasMixed()
-                    // a template of offsetGet() itself takes its type from the offset of each read
-                    && !array_any(
-                        $object_offset_type->getTemplateTypes(),
-                        static fn(TTemplateParam $template): bool => str_ends_with(
-                            $template->defining_class,
-                            '::offsetget',
-                        ),
-                    )
+                    && !self::dependsOnTheOffset($object_offset_type)
                 ) {
                     $existing_types[$key] = Type::combineUnionTypes($result_type, $object_offset_type, $codebase);
                 } else {
@@ -1551,6 +1557,93 @@ class Reconciler
                 ) {
                     return true;
                 }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether the value is mixed, or was until an isset() made a builtin interface (ArrayAccess) of it: a mixed value
+     * narrowed to a class by another check, such as instanceof, is of that class
+     *
+     * @psalm-mutation-free
+     */
+    private static function mayBeMixed(Codebase $codebase, ?Union $type): bool
+    {
+        return $type === null
+            || $type->hasMixed()
+            || array_any(
+                $type->getAtomicTypes(),
+                static fn(Atomic $atomic): bool => $atomic instanceof TNamedObject
+                    && $atomic->from_mixed
+                    && $codebase->classlike_storage_provider->has($atomic->value)
+                    && ($storage = $codebase->classlike_storage_provider->get($atomic->value))->is_interface
+                    && !$storage->user_defined,
+            );
+    }
+
+    /**
+     * Whether an array the value may be, or one such an array holds down to the depth of an offset, holds mixed: that
+     * offset may then hold anything, not only what offsetGet() returns
+     *
+     * @psalm-pure
+     */
+    private static function arraysMayHoldMixed(?Union $type, int $depth): bool
+    {
+        if ($type === null || $depth === 0) {
+            return false;
+        }
+
+        foreach ($type->getAtomicTypes() as $atomic) {
+            $values = match (true) {
+                $atomic instanceof TKeyedArray => [...array_values($atomic->properties), ...($atomic->fallback_params
+                    ? [$atomic->fallback_params[1]]
+                    : [])],
+                $atomic instanceof TArray => [$atomic->type_params[1]],
+                default => [],
+            };
+
+            foreach ($values as $value) {
+                if ($value->hasMixed() || self::arraysMayHoldMixed($value, $depth - 1)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether a template of offsetGet() itself is in the type, which takes its type from the offset of each read
+     *
+     * @psalm-pure
+     */
+    private static function dependsOnTheOffset(Union $offset_type): bool
+    {
+        return array_any(
+            $offset_type->getTemplateTypes(),
+            static fn(TTemplateParam $template): bool => str_ends_with($template->defining_class, '::offsetget'),
+        );
+    }
+
+    /**
+     * Whether an assertion is about an offset of what the key holds, or with $or_property, about a property of it
+     *
+     * @param array<string, mixed> $new_types
+     * @psalm-pure
+     */
+    private static function isOnTheWayToAnAssertedOffset(
+        string $key,
+        array $new_types,
+        bool $or_property = false,
+    ): bool {
+        foreach ($new_types as $new_key => $_) {
+            if (str_starts_with($new_key, $key . '[')
+                || ($or_property
+                    && (str_starts_with($new_key, $key . '->') || str_starts_with($new_key, $key . '::$')))
+            ) {
+                return true;
             }
         }
 
