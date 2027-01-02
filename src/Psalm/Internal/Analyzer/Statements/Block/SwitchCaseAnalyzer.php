@@ -1463,7 +1463,11 @@ final class SwitchCaseAnalyzer
                 StatementsAnalyzer::getMixedAssignmentOffsets($case_context),
             );
 
-            $case_redefined_vars = $case_context->getRedefinedVars($original_context->vars_in_scope);
+            $case_redefined_vars = $case_context->getRedefinedVars(
+                $original_context->vars_in_scope,
+                false,
+                $original_context->references_in_scope,
+            );
 
             // a variable the case unset is possibly undefined afterwards
             foreach ($case_context->possibly_assigned_var_ids as $var_id => $_) {

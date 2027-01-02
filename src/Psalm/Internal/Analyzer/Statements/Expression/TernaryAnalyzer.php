@@ -431,7 +431,11 @@ final class TernaryAnalyzer
             self::mergeChangedVars($statements_analyzer, $context, $branches, $assigned_var_ids);
         } else {
             $branch_vars = $branches[0]->context->vars_in_scope;
-            $changed_vars = $branches[0]->context->getRedefinedVars($context->vars_in_scope)
+            $changed_vars = $branches[0]->context->getRedefinedVars(
+                $context->vars_in_scope,
+                false,
+                $context->references_in_scope,
+            )
                 + array_intersect_key($assigned_var_ids, $branch_vars);
 
             foreach ($changed_vars as $var_id => $_) {
@@ -513,7 +517,11 @@ final class TernaryAnalyzer
         $branches_by_var_id = [];
 
         foreach ($branches as $branch) {
-            $changed_vars = $branch->context->getRedefinedVars($context->vars_in_scope)
+            $changed_vars = $branch->context->getRedefinedVars(
+                $context->vars_in_scope,
+                false,
+                $context->references_in_scope,
+            )
                 + array_intersect_key($assigned_var_ids, $branch->context->vars_in_scope, $context->vars_in_scope);
 
             foreach ($changed_vars as $var_id => $_) {

@@ -901,12 +901,6 @@ final class Context
         Context $confusing_scope_context,
         StatementsAnalyzer $statements_analyzer,
     ): void {
-        foreach ($this->references_to_external_scope as $reference_id => $_) {
-            if ($confusing_scope_context->references_to_external_scope[$reference_id] ?? false) {
-                $this->references_to_external_scope[$reference_id] = true;
-            }
-        }
-
         $references = $confusing_scope_context->references_in_scope
             + $confusing_scope_context->references_to_external_scope;
         foreach ($references as $reference_id => $_) {
@@ -934,6 +928,12 @@ final class Context
      */
     public function keepReferencesPossiblyBoundIn(Context $block_context): void
     {
+        // a reference the block bound to another scope may still be one: what is assigned to it then is written there
+        foreach ($block_context->references_to_external_scope as $reference_id => $is_external) {
+            $this->references_to_external_scope[$reference_id] = $is_external
+                || ($this->references_to_external_scope[$reference_id] ?? false);
+        }
+
         foreach ($block_context->references_in_scope as $reference_id => $referenced_id) {
             if (($this->references_in_scope[$reference_id] ?? null) === $referenced_id) {
                 continue;
@@ -1448,11 +1448,16 @@ final class Context
 
     /**
      * @param array<string, Union> $new_vars_in_scope
+     * @param array<string, string>|null $new_references_in_scope the references where $new_vars_in_scope are: a
+     *     variable bound to something else there is redefined, even with the same type
      * @return array<string, Union>
      * @psalm-mutation-free
      */
-    public function getRedefinedVars(array $new_vars_in_scope, bool $include_new_vars = false): array
-    {
+    public function getRedefinedVars(
+        array $new_vars_in_scope,
+        bool $include_new_vars = false,
+        ?array $new_references_in_scope = null,
+    ): array {
         $redefined_vars = [];
 
         foreach ($this->vars_in_scope as $var_id => $this_type) {
@@ -1465,11 +1470,17 @@ final class Context
 
             $new_type = $new_vars_in_scope[$var_id];
 
-            if ($this_type !== $new_type && !$this_type->equals(
+            if ($this_type === $new_type) {
+                continue;
+            }
+
+            if (!$this_type->equals(
                 $new_type,
                 true,
                 !($this_type->propagate_parent_nodes || $new_type->propagate_parent_nodes),
             )
+                || ($new_references_in_scope !== null
+                    && ($this->references_in_scope[$var_id] ?? null) !== ($new_references_in_scope[$var_id] ?? null))
             ) {
                 $redefined_vars[$var_id] = $this_type;
             }
