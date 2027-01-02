@@ -4484,6 +4484,52 @@ final class BinaryOperationTest extends TestCase
                         /** @psalm-check-type-exact $float = float */;
                     }',
             ],
+            'zeroOfANullInALoopIsComputedWithWhatTheLoopDoesNotChange' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int<1, max>|null> $pages
+                     * @return list<int<-1, max>>
+                     */
+                    function previous(array $pages): array {
+                        $previous = [];
+                        foreach ($pages as $page) {
+                            /** @psalm-suppress PossiblyNullOperand */
+                            $previous[] = $page - 1;
+                        }
+                        return $previous;
+                    }
+
+                    /**
+                     * @param int<1, max>|null $a
+                     * @param int<1, max>|null $b
+                     */
+                    function product(array $xs, ?int $a, ?int $b): void {
+                        $p = 0;
+                        $s = 0;
+                        foreach ($xs as $_) {
+                            /** @psalm-suppress PossiblyNullOperand */
+                            $p = $a * $b;
+                            /** @psalm-suppress PossiblyNullOperand */
+                            $s = $a + $b;
+                        }
+                        /** @psalm-check-type-exact $p = int<0, max> */;
+                        /** @psalm-check-type-exact $s = int<0, max> */;
+                    }',
+            ],
+            'zeroOfANullInALoopIsNotComputedWithWhatTheLoopChanges' => [
+                'code' => '<?php
+                    /**
+                     * @param list<3|null> $xs
+                     */
+                    function f(array $xs): void {
+                        $t = 0;
+                        foreach ($xs as $x) {
+                            /** @psalm-suppress PossiblyNullOperand */
+                            $t = $x - $t;
+                        }
+                        /** @psalm-check-type-exact $t = int */;
+                    }',
+            ],
             'nullPlusNullIsTheIntZero' => [
                 'code' => '<?php
                     function f(?float $a, ?float $b): void {

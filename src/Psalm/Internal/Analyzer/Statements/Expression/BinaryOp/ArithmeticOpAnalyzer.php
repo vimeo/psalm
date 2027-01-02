@@ -817,6 +817,9 @@ final class ArithmeticOpAnalyzer
             $left_type_part = new TLiteralFloat(0.0);
         }
 
+        $left_zero = null;
+        $right_zero = null;
+
         // null and false are 0 next to a number (their operands are reported), and `++` and `--` leave them as they are
         if (!self::isIncrementOrDecrement($parent)) {
             $left_zero = self::getZeroNextTo($left_type_part, $right_type_part, $left_type);
@@ -871,10 +874,16 @@ final class ArithmeticOpAnalyzer
         if (!$are_bitwise_strings
             && ($left_number = self::getLiteralNumber($left_type_part)) !== null
             && ($right_number = self::getLiteralNumber($right_type_part)) !== null
-            // we don't try to do arithmetics on what a loop can change in loops: variables, items, properties
-            && ($computes_literal_pairs ??= $context === null
-                || $context->inside_loop === false
-                || (!self::isChangeableByLoop($left, $context) && !self::isChangeableByLoop($right, $context)))
+            // we don't try to do arithmetics on what a loop can change in loops: variables, items, properties. The 0 of
+            // a null or a false is the same whatever the loop does to its operand
+            && ($left_zero !== null || $right_zero !== null
+                ? $context === null
+                    || $context->inside_loop === false
+                    || (($left_zero !== null || !self::isChangeableByLoop($left, $context))
+                        && ($right_zero !== null || !self::isChangeableByLoop($right, $context)))
+                : ($computes_literal_pairs ??= $context === null
+                    || $context->inside_loop === false
+                    || (!self::isChangeableByLoop($left, $context) && !self::isChangeableByLoop($right, $context))))
         ) {
             // get_class is fine here because both classes are final.
             if ($left_number::class !== $right_number::class) {
