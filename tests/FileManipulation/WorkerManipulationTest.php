@@ -51,6 +51,34 @@ final class WorkerManipulationTest extends DeferredAnalyzerTestCase
             }', $codebase->getFileContents(self::$src_dir_path . 'somefile.php'));
     }
 
+    public function testAFileWithAParseErrorFoundByAWorkerIsLeftUnchanged(): void
+    {
+        $contents = '<?php
+            class A {
+                public $u;
+
+                public function __construct(int $i) {
+                    $this->u = $i;
+                }
+
+                public private(set) int $v = 1;
+            }';
+        $this->project_analyzer = $this->createProjectAnalyzer();
+        $this->addFile(self::$src_dir_path . 'somefile.php', $contents);
+        $this->analyzeFile(self::$src_dir_path . 'somefile.php', new Context());
+
+        $data = ShutdownAnalyzerTask::collect($this->project_analyzer->getCodebase());
+
+        // the main process has not analysed the file
+        RuntimeCaches::clearAll();
+        $this->project_analyzer = $this->createProjectAnalyzer();
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->analyzer->mergeWorkerData($codebase, $data);
+        $codebase->analyzer->updateFile(self::$src_dir_path . 'somefile.php', false);
+
+        $this->assertSame($contents, $codebase->getFileContents(self::$src_dir_path . 'somefile.php'));
+    }
+
     public function testPropertyTypeOfAClassAnalysedAgainInAFileIncludingItIsKept(): void
     {
         $class_file_path = self::$src_dir_path . 'Service.php';

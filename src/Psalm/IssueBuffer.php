@@ -24,6 +24,7 @@ use Psalm\Internal\Testing\Witness;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\ConfigIssue;
 use Psalm\Issue\MixedIssue;
+use Psalm\Issue\ParseError;
 use Psalm\Issue\TaintedInput;
 use Psalm\Issue\UnusedBaselineEntry;
 use Psalm\Issue\UnusedIssueHandlerSuppression;
@@ -246,6 +247,11 @@ final class IssueBuffer
 
         if (self::$accepted_issue_files !== null) {
             self::$accepted_issue_files[$e->getFilePath()] = true;
+        }
+
+        // suppressed or not, it means that code of the file is unknown
+        if ($e instanceof ParseError) {
+            FileManipulationBuffer::addFileWithParseError($e->getFilePath());
         }
 
         $raised_issue_keys = array_pop(self::$raised_issue_keys);

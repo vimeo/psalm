@@ -102,6 +102,7 @@ use const PHP_INT_MAX;
  *      mixed_member_names: array<string, array<string, bool>>,
  *      file_manipulations: array<string, FileManipulation[]>,
  *      file_manipulation_vetoes: array<string, array<string, true>>,
+ *      files_with_parse_error: array<string, true>,
  *      method_dependencies: array<string, array<string,bool>>,
  *      method_param_uses: array<string, array<int, array<string, string>>>,
  *      analyzed_methods: array<string, array<string, int>>,
@@ -733,6 +734,7 @@ final class Analyzer
         }
 
         FileManipulationBuffer::addVetoes($pool_data['file_manipulation_vetoes']);
+        FileManipulationBuffer::addFilesWithParseError($pool_data['files_with_parse_error']);
 
         foreach ($pool_data['file_manipulations'] as $file_path => $manipulations) {
             FileManipulationBuffer::add($file_path, $manipulations);
@@ -1662,6 +1664,13 @@ final class Analyzer
         }
 
         $relative_path = str_replace('\\', '/', $this->config->shortenFileName($file_path));
+
+        // a refactoring has to change every reference
+        if (FileManipulationBuffer::hasParseError($file_path) && !ProjectAnalyzer::getInstance()->isRefactoring()) {
+            $this->progress->warning($relative_path . ' has a ParseError and is left unchanged');
+
+            return;
+        }
 
         $this->setChangedContents($file_path, $original_contents, $existing_contents, $dry_run);
 

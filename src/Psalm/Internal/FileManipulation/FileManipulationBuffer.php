@@ -41,6 +41,13 @@ final class FileManipulationBuffer
      */
     private static array $vetoes = [];
 
+    /**
+     * The files with a ParseError, by path
+     *
+     * @var array<string, true>
+     */
+    private static array $files_with_parse_error = [];
+
     /** @var CodeMigration[] */
     private static array $code_migrations = [];
 
@@ -101,6 +108,43 @@ final class FileManipulationBuffer
                 unset(self::$file_manipulations[$file_path][$key]);
             }
         }
+    }
+
+    /**
+     * Keeps Psalter from changing the file: the parser drops the code it can't read, so the other issues of the file
+     * may be wrong.
+     *
+     * @psalm-capabilities write-globals
+     */
+    public static function addFileWithParseError(string $file_path): void
+    {
+        self::$files_with_parse_error[$file_path] = true;
+    }
+
+    /**
+     * @psalm-capabilities read-globals
+     */
+    public static function hasParseError(string $file_path): bool
+    {
+        return isset(self::$files_with_parse_error[$file_path]);
+    }
+
+    /**
+     * @return array<string, true>
+     * @psalm-capabilities read-globals
+     */
+    public static function getFilesWithParseError(): array
+    {
+        return self::$files_with_parse_error;
+    }
+
+    /**
+     * @param array<string, true> $file_paths
+     * @psalm-capabilities read-globals|write-globals
+     */
+    public static function addFilesWithParseError(array $file_paths): void
+    {
+        self::$files_with_parse_error += $file_paths;
     }
 
     /**
@@ -383,6 +427,7 @@ final class FileManipulationBuffer
     {
         self::$file_manipulations = [];
         self::$vetoes = [];
+        self::$files_with_parse_error = [];
         self::$code_migrations = [];
     }
 }
