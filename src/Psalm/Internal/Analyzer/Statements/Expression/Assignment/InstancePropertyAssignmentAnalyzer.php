@@ -1290,17 +1290,12 @@ final class InstancePropertyAssignmentAnalyzer
 
         $can_set_readonly_property = true;
         if ($appearing_property_class) {
-            $can_set_readonly_property = $context->self
-                && $context->calling_method_id
-                && ($appearing_property_class === $context->self
-                    || $codebase->classExtends($context->self, $appearing_property_class))
-                && (str_ends_with($context->calling_method_id, '::__construct')
-                    || str_ends_with($context->calling_method_id, '::unserialize')
-                    || str_ends_with($context->calling_method_id, '::__unserialize')
-                    || str_ends_with($context->calling_method_id, '::__wakeup')
-                    || str_ends_with($context->calling_method_id, '::__clone')
-                    || $property_storage->allow_private_mutation
-                    || $property_var_pure_compatible);
+            $can_set_readonly_property = self::canWriteReadonlyProperties(
+                $codebase,
+                $context,
+                $appearing_property_class,
+                $property_storage->allow_private_mutation || $property_var_pure_compatible,
+            );
 
             if (!$can_set_readonly_property
                 && $property_storage->readonly
@@ -1344,6 +1339,65 @@ final class InstancePropertyAssignmentAnalyzer
         }
 
         return $can_set_readonly_property;
+    }
+
+    /**
+     * Reports writing or unsetting a property that `#[AllowDynamicProperties]` allows on an immutable object, where a
+     * declared one would be reported (see checkReadonlyPropertyWrite())
+     */
+    public static function checkDynamicPropertyWrite(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\PropertyFetch $stmt,
+        string $property_id,
+        ClassLikeStorage $class_storage,
+        Context $context,
+    ): void {
+        $codebase = $statements_analyzer->codebase;
+        $var_type = $statements_analyzer->node_data->getType($stmt->var);
+
+        if (!$class_storage->isMutationFree()
+            || !PropertyAccessAnalyzer::allowsUndeclaredProperty($codebase, $property_id)
+            || self::canWriteReadonlyProperties(
+                $codebase,
+                $context,
+                $class_storage->name,
+                $var_type !== null && $var_type->reference_free && $var_type->allow_mutations,
+            )
+        ) {
+            return;
+        }
+
+        IssueBuffer::maybeAdd(
+            new InaccessibleProperty(
+                $property_id . ' is a property of an immutable object',
+                new CodeLocation($statements_analyzer, $stmt),
+            ),
+            $statements_analyzer->getSuppressedIssues(),
+        );
+    }
+
+    /**
+     * Whether the code is in the class or a child of it, in a method that builds its object unless any method may write
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function canWriteReadonlyProperties(
+        Codebase $codebase,
+        Context $context,
+        string $class_name,
+        bool $allowed_in_any_method,
+    ): bool {
+        $method_id = $context->calling_method_id;
+
+        return $context->self
+            && $method_id
+            && ($class_name === $context->self || $codebase->classExtends($context->self, $class_name))
+            && ($allowed_in_any_method
+                || str_ends_with($method_id, '::__construct')
+                || str_ends_with($method_id, '::unserialize')
+                || str_ends_with($method_id, '::__unserialize')
+                || str_ends_with($method_id, '::__wakeup')
+                || str_ends_with($method_id, '::__clone'));
     }
 
     /**
@@ -1946,7 +2000,7 @@ final class InstancePropertyAssignmentAnalyzer
             IssueBuffer::maybeAdd(
                 new PossiblyNullPropertyAssignment(
                     ExpressionIdentifier::getNameForMessage($lhs_var_id, $stmt->var)
-                        . ' with possibly null type \'' . $lhs_type . '\' cannot be assigned to',
+                        . ' with possibly null type \'' . (string) $lhs_type . '\' cannot be assigned to',
                     new CodeLocation($statements_analyzer, $stmt->var),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -2537,6 +2591,11 @@ final class InstancePropertyAssignmentAnalyzer
         // when property existence is asserted by a plugin it doesn't necessarily has storage
         || $codebase->properties->findStorage($property_id)?->is_static === true
         ) {
+            // __set() is checked as a call
+            if (!$has_magic_setter) {
+                self::checkDynamicPropertyWrite($statements_analyzer, $stmt, $property_id, $class_storage, $context);
+            }
+
             // a property that isset() or property_exists() found is there, declared or not
             $property_var_id = ExpressionIdentifier::getExtendedVarId($stmt, $context->self, $statements_analyzer);
 
@@ -3191,7 +3250,7 @@ final class InstancePropertyAssignmentAnalyzer
             true,
         );
 
-        if ($class_template_params) {
+        if ($class_template_params !== null && $class_template_params !== []) {
             $fleshed_out_type = TemplateStandinTypeReplacer::replace(
                 $fleshed_out_type,
                 new TemplateResult($class_template_params, []),

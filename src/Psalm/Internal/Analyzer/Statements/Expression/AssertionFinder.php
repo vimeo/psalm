@@ -166,7 +166,6 @@ use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
 use function strlen;
-use function strpos;
 use function strstr;
 use function strtolower;
 use function substr;
@@ -341,8 +340,9 @@ final class AssertionFinder
     /**
      * Leaves out what was asserted of the previous value of the assigned variable, also in a chained assignment
      *
-     * @param array<string, list<list<Assertion>>> $types
-     * @return array<string, list<list<Assertion>>>
+     * @template TAndedTypes of list<list<Assertion>>
+     * @param array<string, TAndedTypes> $types
+     * @return array<string, TAndedTypes|non-empty-list<non-empty-list<Assertion>>>
      * @psalm-pure
      */
     private static function withoutAssertionsOnOverwritten(array $types, string $assigned_var_id): array
@@ -613,6 +613,17 @@ final class AssertionFinder
         $if_types = [];
 
         foreach ($conditional->vars as $isset_var) {
+            // `isset($a[$k], $b[$k = 1])` says nothing of the last `$k`
+            if ($if_types !== []) {
+                foreach (FormulaGenerator::getAssignedVarIds(
+                    $isset_var,
+                    $this_class_name,
+                    $source instanceof StatementsAnalyzer ? $source->node_data : null,
+                ) as $assigned_var_id => $_) {
+                    $if_types = self::withoutAssertionsOnOverwritten($if_types, $assigned_var_id);
+                }
+            }
+
             $var_name = ExpressionIdentifier::getExtendedVarId(
                 $isset_var,
                 $this_class_name,
@@ -714,6 +725,12 @@ final class AssertionFinder
                     && ($key_type = $source->node_data->getType($dim_fetch->dim))
                     && ($key_assertion = self::getKeyOfTemplateAssertion(
                         $dim_fetch->var,
+                        $array_type,
+                        $key_type,
+                        $this_class_name,
+                        $source,
+                    ) ?? self::getKeyOfWrittenArrayAssertion(
+                        $dim_fetch,
                         $array_type,
                         $key_type,
                         $this_class_name,
@@ -2326,7 +2343,14 @@ final class AssertionFinder
                 $source->getNodeTypeProvider()->getType($arg_value),
                 $source->getCodebase(),
                 $arg_var_id,
+                $this_class_name,
+                $is_hidden,
             );
+
+            // the docblock is right for the code that sees the property
+            if ($is_hidden) {
+                return null;
+            }
 
             if (null !== $failedMessage) {
                 IssueBuffer::maybeAdd(
@@ -6339,6 +6363,108 @@ final class AssertionFinder
     }
 
     /**
+     * That a variable is found among the keys of a global constant, or of an array written in the condition: it is one
+     * of them, or a value that PHP casts to one of them. Code that Psalm doesn't follow may write any other array. The
+     * taints of a key of a class constant are removed by Reconciler::narrowKeysOfConstants()
+     */
+    private static function getKeyOfWrittenArrayAssertion(
+        PhpParser\Node\Expr\ArrayDimFetch $dim_fetch,
+        Union $array_type,
+        Union $key_type,
+        ?string $this_class_name,
+        StatementsAnalyzer $source,
+    ): ?InArray {
+        $root = $dim_fetch->var;
+
+        while ($root instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+            $root = $root->var;
+        }
+
+        $root_type = $source->node_data->getType($root);
+
+        if (!$dim_fetch->dim instanceof PhpParser\Node\Expr\Variable
+            || (!$root instanceof PhpParser\Node\Expr\ConstFetch && !self::hasWrittenKeys($dim_fetch->var))
+            || $root_type === null
+            || $array_type->from_docblock
+            || $root_type->isFromTypeVariable()
+        ) {
+            return null;
+        }
+
+        $known_keys = [];
+
+        foreach ($array_type->getAtomicTypes() as $array_atomic) {
+            if ($array_atomic instanceof TNull) {
+                continue;
+            }
+
+            if (!$array_atomic instanceof TKeyedArray || $array_atomic->fallback_params !== null) {
+                return null;
+            }
+
+            foreach ($array_atomic->getGenericKeyType()->getAtomicTypes() as $known_key) {
+                $known_keys[] = $known_key;
+            }
+
+            foreach ($array_atomic->properties as $key => $_) {
+                if (is_int($key)) {
+                    $known_keys[] = TLiteralString::make((string) $key);
+                } elseif ($key === '') {
+                    $known_keys[] = new TNull();
+                }
+            }
+        }
+
+        if ($known_keys === [] || !self::findsOnlyKeysOfItsType($key_type, $known_keys)) {
+            return null;
+        }
+
+        $known_keys_type = new Union($known_keys);
+
+        // a key that is never found is reported where the offset is read
+        return SimpleAssertionReconciler::getTypeInArray($source->getCodebase(), $key_type, $known_keys_type) !== null
+            ? new InArray($known_keys_type, self::getOperandId($dim_fetch->var, $this_class_name, $source))
+            : null;
+    }
+
+    /**
+     * Whether the values of a type only find the keys they are identical to, once '1' is added to 1 and null to ''.
+     * A bool, a float or a resource finds an int key, and the type of the key may already be that int. A class-string
+     * can be a name that no known class has, and a template would be lost
+     *
+     * @param non-empty-list<Atomic> $known_keys
+     * @psalm-pure
+     */
+    private static function findsOnlyKeysOfItsType(Union $type, array $known_keys): bool
+    {
+        $has_int_key = array_any($known_keys, static fn(Atomic $known_key): bool => $known_key instanceof TInt);
+
+        return !self::canBeClassString($type)
+            && !$type->hasTemplate()
+            && (!$has_int_key || array_all(
+                $type->getAtomicTypes(),
+                static fn(Atomic $atomic_type): bool => $atomic_type instanceof TString
+                    || $atomic_type instanceof TNull
+                    || $atomic_type instanceof TArray
+                    || $atomic_type instanceof TKeyedArray,
+            ));
+    }
+
+    /**
+     * Whether the expression is an array whose keys are all constants or literals
+     *
+     * @psalm-mutation-free
+     */
+    private static function hasWrittenKeys(PhpParser\Node\Expr $array): bool
+    {
+        return $array instanceof PhpParser\Node\Expr\Array_ && array_all(
+            $array->items,
+            static fn(PhpParser\Node\ArrayItem $item): bool => !$item->unpack
+                && ($item->key === null || self::isConstantHaystack($item->key)),
+        );
+    }
+
+    /**
      * @param array<int, PhpParser\Node\Arg> $args
      * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>
      */
@@ -6507,9 +6633,9 @@ final class AssertionFinder
                 }
 
                 if ($first_var_name !== null
-                    && (!strpos($first_var_name, '->')
+                    && (!str_contains($first_var_name, '->')
                         || $args[0]->value instanceof PhpParser\Node\Expr\PropertyFetch)
-                    && !strpos($first_var_name, '[')
+                    && !str_contains($first_var_name, '[')
                 ) {
                     $if_types[$array_root . '[' . $first_var_name . ']'] = [[new ArrayKeyExists()]];
                 } elseif (!isset($if_types[$array_root])) {
@@ -7234,14 +7360,20 @@ final class AssertionFinder
     }
 
     /**
-     * @psalm-capabilities read-props
+     * @param ?string $calling_class the class of the code the assertion is applied in, null outside any class
+     * @param-out bool $is_hidden whether the assertion can't be applied only because the property is declared but
+     *     not visible from $calling_class, which reads it through a __get() that may return anything
+     * @psalm-capabilities read-props|write-refs
      */
     public static function isPropertyImmutableOnArgument(
         string                       $property,
         ?Union                       $type,
         Codebase                     $codebase,
         string                       $arg_var_id,
+        ?string                      $calling_class,
+        ?bool                        &$is_hidden = null,
     ): ?string {
+        $is_hidden = false;
         $name = ltrim($arg_var_id, '$');
 
         if (null === $type) {
@@ -7272,9 +7404,19 @@ final class AssertionFinder
 
             $property_definition = $class_definition->properties[$property] ?? null;
 
-            if (!$property_definition instanceof PropertyStorage) {
+            // a property the caller can't see is read through __get(), as PHP does
+            $read_through_getter = $property_definition instanceof PropertyStorage
+                && !self::isPropertyVisibleFrom(
+                    $codebase,
+                    $class_definition->name,
+                    $property,
+                    $property_definition,
+                    $calling_class,
+                );
+
+            if (!$property_definition instanceof PropertyStorage || $read_through_getter) {
                 $magic_type = $class_definition->pseudo_property_get_types['$' . $property] ?? null;
-                if ($magic_type === null) {
+                if ($magic_type === null && !$read_through_getter) {
                     return sprintf(
                         'Property %s is not defined on variable %s so the assertion cannot be applied',
                         $property,
@@ -7307,6 +7449,8 @@ final class AssertionFinder
                     }
 
                     if (!$codebase->methods->getStorage($magic_getter_id)->isMutationFree()) {
+                        $is_hidden = $read_through_getter;
+
                         return "{$part_class->name}::__get needs more than read-props,"
                             . " so the assertion cannot be applied";
                     }
@@ -7315,6 +7459,13 @@ final class AssertionFinder
                     if ($part === $type) {
                         break;
                     }
+                }
+
+                if (!$has_magic_getter && $read_through_getter) {
+                    $is_hidden = true;
+
+                    return "Property {$class_definition->name}::\${$property} is not visible here and"
+                        . " {$class_definition->name} has no __get(), so the assertion cannot be applied";
                 }
 
                 if (!$has_magic_getter
@@ -7327,5 +7478,33 @@ final class AssertionFinder
         }
 
         return null;
+    }
+
+    /**
+     * Whether the code of $calling_class reads the property itself rather than through __get()
+     *
+     * @psalm-mutation-free
+     */
+    private static function isPropertyVisibleFrom(
+        Codebase $codebase,
+        string $class_name,
+        string $property_name,
+        PropertyStorage $property,
+        ?string $calling_class,
+    ): bool {
+        if ($property->visibility === ClassLikeAnalyzer::VISIBILITY_PUBLIC) {
+            return true;
+        }
+
+        if ($calling_class === null) {
+            return false;
+        }
+
+        if (strtolower($calling_class) === strtolower($class_name)) {
+            return true;
+        }
+
+        return $property->visibility === ClassLikeAnalyzer::VISIBILITY_PROTECTED
+            && ClassLikeAnalyzer::isProtectedPropertyVisible($codebase, $class_name, $property_name, $calling_class);
     }
 }

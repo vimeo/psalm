@@ -400,7 +400,7 @@ final class Methods
 
                 if ($function_callables === null) {
                     throw new UnexpectedValueException(
-                        'Not expecting $function_callables to be null for ' . $callmap_id,
+                        'Not expecting $function_callables to be null for ' . (string) $callmap_id,
                     );
                 }
 
@@ -445,7 +445,7 @@ final class Methods
             return $storage->params;
         }
 
-        throw new UnexpectedValueException('Cannot get method params for ' . $method_id);
+        throw new UnexpectedValueException('Cannot get method params for ' . (string) $method_id);
     }
 
     public static function localizeType(
@@ -457,7 +457,7 @@ final class Methods
         $class_storage = $codebase->classlike_storage_provider->get($appearing_fq_class_name);
         $extends = $class_storage->template_extended_params;
 
-        if (!$extends) {
+        if ($extends === null || $extends === []) {
             return $type;
         }
 
@@ -826,7 +826,7 @@ final class Methods
                         true,
                     );
 
-                    if ($found_generic_params) {
+                    if ($found_generic_params !== null && $found_generic_params !== []) {
                         $passed_template_result = $template_result;
                         $template_result = new TemplateResult(
                             [],
@@ -1540,7 +1540,7 @@ final class Methods
                 return null;
             }
 
-            throw new UnexpectedValueException('$storage should not be null for ' . $method_id);
+            throw new UnexpectedValueException('$storage should not be null for ' . (string) $method_id);
         }
 
         $storage = $this->getStorage($declaring_method_id, true);
@@ -1574,7 +1574,7 @@ final class Methods
             if (InternalCallMapHandler::inCallMap((string) $method_id)) {
                 $declaring_method_id = $method_id;
             } else {
-                throw new UnexpectedValueException('$storage should not be null for ' . $method_id);
+                throw new UnexpectedValueException('$storage should not be null for ' . (string) $method_id);
             }
         }
 
@@ -1600,7 +1600,7 @@ final class Methods
 
         if ($method_storage === null) {
             throw new UnexpectedValueException(
-                '$storage should not be null for ' . $method_id,
+                '$storage should not be null for ' . (string) $method_id,
             );
         }
 

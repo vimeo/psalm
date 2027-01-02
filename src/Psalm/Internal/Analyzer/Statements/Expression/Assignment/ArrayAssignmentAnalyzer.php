@@ -325,7 +325,6 @@ final class ArrayAssignmentAnalyzer
                 $current_type,
                 $key_values,
                 $write_below,
-                $context->inside_loop,
             );
         } else {
             $new_child_type = self::updateTypeAtAnOffsetThatIsNoLiteral(
@@ -1581,26 +1580,18 @@ final class ArrayAssignmentAnalyzer
         Union $written_type,
         bool $has_several_keys,
         ?Union $rest_type,
-        bool $in_loop,
-        bool $is_list = false,
-        bool $writes_each_rest_key = false,
     ): Union {
-        if (!$has_several_keys || ($writes_each_rest_key && $item_type->isNever())) {
+        if (!$has_several_keys) {
             return $written_type->setPossiblyUndefined(false);
-        }
-
-        if ($item_type->possibly_undefined && !$item_type->isNever()) {
-            // a loop over the keys writes each of them, a list is one only with the items before
-            return $in_loop && !$is_list
-                ? $written_type
-                : Type::combineUnionTypes($item_type, $written_type, $codebase)->setPossiblyUndefined(true);
         }
 
         if ($item_type->isNever()) {
             return Type::combineUnionTypes($rest_type, $written_type, $codebase)->setPossiblyUndefined(true);
         }
 
-        return Type::combineUnionTypes($item_type, $written_type, $codebase);
+        $type = Type::combineUnionTypes($item_type, $written_type, $codebase);
+
+        return $item_type->possibly_undefined ? $type->setPossiblyUndefined(true) : $type;
     }
 
     /**
@@ -1801,6 +1792,22 @@ final class ArrayAssignmentAnalyzer
     }
 
     /**
+     * Keys such as 0 and "0" are one array key: a write under it is certain.
+     *
+     * @param non-empty-list<TLiteralInt|TLiteralString> $key_values
+     * @psalm-pure
+     */
+    private static function hasSeveralArrayKeys(array $key_values): bool
+    {
+        $distinct_keys = [];
+        foreach ($key_values as $key_value) {
+            $distinct_keys[$key_value->value] = true;
+        }
+
+        return count($distinct_keys) > 1;
+    }
+
+    /**
      * @param non-empty-list<TLiteralInt|TLiteralString> $key_values
      * @param (Closure(Union): ?Union)|null $write_below the write below the keys of a nested write, which gives
      *     what $current_type is for the item of one key
@@ -1811,23 +1818,17 @@ final class ArrayAssignmentAnalyzer
         Union $current_type,
         array $key_values,
         ?Closure $write_below = null,
-        bool $in_loop = false,
         bool $item_may_be_missing = false,
     ): Union {
-        foreach ($key_values as $key_value) {
-            // the key written may be another one, and so may be what is there
-            if ($key_value->from_type_variable) {
-                $current_type = $current_type->setFromTypeVariable(true);
-                break;
-            }
+        // The key written may be another one, and so may be what is there.
+        if (array_any(
+            $key_values,
+            static fn(TLiteralInt|TLiteralString $key_value): bool => $key_value->from_type_variable,
+        )) {
+            $current_type = $current_type->setFromTypeVariable(true);
         }
 
-        // keys such as 0 and "0" are one array key: a write under it is certain
-        $distinct_keys = [];
-        foreach ($key_values as $key_value) {
-            $distinct_keys[$key_value->value] = true;
-        }
-        $has_several_keys = count($distinct_keys) > 1;
+        $has_several_keys = self::hasSeveralArrayKeys($key_values);
 
         $has_matching_objectlike_property = false;
         $has_matching_string = false;
@@ -1856,7 +1857,6 @@ final class ArrayAssignmentAnalyzer
                     $current_type,
                     $key_values,
                     $write_below,
-                    $in_loop,
                 ));
                 $has_matching_objectlike_property = true;
             } elseif ($type instanceof TKeyedArray && $type->disjoint_shapes !== null) {
@@ -1866,7 +1866,7 @@ final class ArrayAssignmentAnalyzer
                     $current_type,
                     $key_values,
                     $has_several_keys,
-                    $in_loop,
+                    $write_below,
                 ) as $written_type) {
                     $types[$written_type->getKey()] = $written_type;
                 }
@@ -1875,6 +1875,7 @@ final class ArrayAssignmentAnalyzer
                 continue;
             } elseif ($type instanceof TKeyedArray) {
                 $properties = $type->properties;
+                $previous_write = null;
                 foreach ($key_values as $key_value) {
                     if (isset($properties[$key_value->value])) {
                         $has_matching_objectlike_property = true;
@@ -1884,24 +1885,35 @@ final class ArrayAssignmentAnalyzer
                             $type = $type->setIsCallable(false);
                         }
 
-                        $properties[$key_value->value] = self::writeItemUnderOneOfTheKeys(
-                            $codebase,
-                            $properties[$key_value->value],
-                            ($write_below && $has_several_keys
-                                // a key the shape lacks holds an item of its rest, if any
-                                ? $write_below(
-                                    $properties[$key_value->value]->isNever() && $type->fallback_params !== null
-                                        ? $type->fallback_params[1]
-                                        : $properties[$key_value->value]->setPossiblyUndefined(false),
-                                )
-                                : null) ?? $current_type,
-                            $has_several_keys,
-                            $type->fallback_params[1] ?? null,
-                            $in_loop,
-                            $type->is_list,
-                            // a loop over the keys writes each of them, and the rest takes back a key a pass added
-                            $in_loop && !$type->is_list && $type->fallback_params !== null,
-                        );
+                        $item_type = $properties[$key_value->value];
+                        $written_type = ($write_below && $has_several_keys
+                            // a key the shape lacks holds an item of its rest, if any
+                            ? $write_below(
+                                $item_type->isNever() && $type->fallback_params !== null
+                                    ? $type->fallback_params[1]
+                                    : $item_type,
+                            )
+                            : null) ?? $current_type;
+
+                        // the keys of an earlier write often hold the same type: they share the new one too
+                        if ($previous_write === null
+                            || $previous_write[1] !== $written_type
+                            || !$previous_write[0]->equals($item_type)
+                        ) {
+                            $previous_write = [
+                                $item_type,
+                                $written_type,
+                                self::writeItemUnderOneOfTheKeys(
+                                    $codebase,
+                                    $item_type,
+                                    $written_type,
+                                    $has_several_keys,
+                                    $type->fallback_params[1] ?? null,
+                                ),
+                            ];
+                        }
+
+                        $properties[$key_value->value] = $previous_write[2];
                     }
                 }
 
@@ -1916,7 +1928,6 @@ final class ArrayAssignmentAnalyzer
                                 : null) ?? $current_type,
                             true,
                             $type->fallback_params[1] ?? null,
-                            $in_loop,
                         );
                         $leaves_a_gap = $leaves_a_gap || (is_int($key_value->value)
                             && $key_value->value > 0
@@ -1978,7 +1989,9 @@ final class ArrayAssignmentAnalyzer
             $child_stmt_type = $child_stmt_type->setTypes($types);
         }
 
-        $adds_offset = $has_unwritten_array || (!$has_matching_objectlike_property && !$has_matching_string);
+        // A missing key is replayed with null. Its array contains only the written offset.
+        $adds_offset = ($has_unwritten_array || (!$has_matching_objectlike_property && !$has_matching_string))
+            && !($item_may_be_missing && $child_stmt_type->isNull());
 
         return $adds_offset || $had_null
             ? self::addArrayOfTheWrittenOffsets(
@@ -2065,6 +2078,7 @@ final class ArrayAssignmentAnalyzer
      * Each shape, sealed, gets the item under the key, whether it has the key or not
      *
      * @param non-empty-list<TLiteralInt|TLiteralString> $key_values
+     * @param (Closure(Union): ?Union)|null $write_below
      * @return non-empty-array<Atomic>
      */
     private static function writeToDisjointShapes(
@@ -2073,9 +2087,10 @@ final class ArrayAssignmentAnalyzer
         Union $current_type,
         array $key_values,
         bool $has_several_keys,
-        bool $in_loop,
+        ?Closure $write_below,
     ): array {
         if (!$has_several_keys) {
+            $write_below = null;
             $written_type = TypeCombiner::writeItemOfEachShape(
                 $type,
                 $key_values[0]->value,
@@ -2092,13 +2107,14 @@ final class ArrayAssignmentAnalyzer
         foreach ($type->getDisjointShapes() as $shape) {
             $properties = $shape->properties;
             foreach ($key_values as $key_value) {
+                $item_type = $properties[$key_value->value] ?? Type::getNever();
+                $written_item = $write_below !== null ? $write_below($item_type) : null;
                 $properties[$key_value->value] = self::writeItemUnderOneOfTheKeys(
                     $codebase,
-                    $properties[$key_value->value] ?? new Union([new TNever()]),
-                    $current_type,
+                    $item_type,
+                    $written_item ?? $current_type,
                     $has_several_keys,
                     null,
-                    $in_loop,
                 );
             }
             $written_shape = $shape->setProperties($properties);
@@ -3762,6 +3778,12 @@ final class ArrayAssignmentAnalyzer
                 $write_character,
             );
 
+            $written_keys = self::getDimKeyValues($statements_analyzer, $current_dim);
+            $writes_string_offset = !$is_nested && $written_keys !== [] && self::getStringOffsets($written_keys) !== [];
+            $item_exists = $writes_string_offset
+                && (($existing_offsets[spl_object_id($child_stmt)] ?? false)
+                    || self::isExistingIteratedKey($statements_analyzer, $context, $child_stmt));
+
             // the same write, for the item of one key when the array is written under one of several keys
             $write_below = static function (Union $item_type) use (
                 $statements_analyzer,
@@ -3774,11 +3796,21 @@ final class ArrayAssignmentAnalyzer
                 $offset_existed,
                 $context,
                 $write_character,
+                $written_keys,
+                $writes_string_offset,
+                $item_exists,
             ): ?Union {
-                $item_type = self::getItemTakingTheKeys(
-                    $item_type,
-                    self::getDimKeyValues($statements_analyzer, $current_dim),
-                );
+                if ($item_exists && $item_type->isNever()) {
+                    return null;
+                }
+
+                $holds_string = $writes_string_offset && $item_type->hasString();
+                $item_may_be_missing = $item_type->isNever()
+                    || ($holds_string && $item_type->possibly_undefined && !$item_exists);
+                $item_type = $item_type->setPossiblyUndefined(false);
+                if (!$holds_string) {
+                    $item_type = self::getItemTakingTheKeys($item_type, $written_keys);
+                }
 
                 if ($item_type === null) {
                     return null;
@@ -3796,6 +3828,7 @@ final class ArrayAssignmentAnalyzer
                     $offset_existed,
                     null,
                     $context,
+                    item_may_be_missing: $item_may_be_missing,
                     can_write_character: $write_character,
                 );
 
@@ -3869,6 +3902,41 @@ final class ArrayAssignmentAnalyzer
                 }
             }
         }
+    }
+
+    /**
+     * Whether the offset is still the current foreach key of this array, directly or through array_keys().
+     */
+    private static function isExistingIteratedKey(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr\ArrayDimFetch $stmt,
+    ): bool {
+        $loop = $context->loop_scope;
+        if ($loop === null || !$stmt->dim instanceof Variable || !is_string($stmt->dim->name)) {
+            return false;
+        }
+
+        $key_id = '$' . $stmt->dim->name;
+        $array_id = ExpressionIdentifier::getExtendedVarId(
+            $stmt->var,
+            $statements_analyzer->getFQCLN(),
+            $statements_analyzer,
+        );
+        while ($loop !== null) {
+            if (isset($loop->iteration_var_ids[$key_id])) {
+                return $loop->iterated_array_key !== null
+                    && $loop->iterated_array_key === [
+                        $array_id,
+                        $key_id,
+                        $context->parent_remove_vars['#keys ' . $array_id] ?? null,
+                        $context->parent_remove_vars[$key_id] ?? null,
+                    ];
+            }
+            $loop = $loop->loop_parent_context->loop_scope;
+        }
+
+        return false;
     }
 
     /**
@@ -3946,7 +4014,6 @@ final class ArrayAssignmentAnalyzer
                 $current_type,
                 $key_values,
                 $write_below,
-                $context->inside_loop,
                 $item_may_be_missing,
             );
         }

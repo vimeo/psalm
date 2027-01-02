@@ -6480,6 +6480,18 @@ final class MixinAnnotationTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'mixinCallbackIsAClass' => [
+                'code' => '<?php
+                    /** @mixin callback */
+                    class A {}',
+                'error_message' => 'UndefinedDocblockClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:27 - Docblock-defined class, interface or enum named callback does not exist',
+            ],
+            'mixinBooleanIsAClass' => [
+                'code' => '<?php
+                    /** @mixin Boolean */
+                    class A {}',
+                'error_message' => 'UndefinedDocblockClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:27 - Docblock-defined class, interface or enum named Boolean does not exist',
+            ],
             'undefinedMixinClassWithPropertyAssignment' => [
                 'code' => '<?php
                     /** @mixin B */

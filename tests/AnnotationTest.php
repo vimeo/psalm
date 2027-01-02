@@ -1422,6 +1422,405 @@ final class AnnotationTest extends TestCase
                     '$s===' => 'string',
                 ],
             ],
+            'numberAndCallbackAreTypesWhenNoClassHasTheName' => [
+                'code' => '<?php
+                    namespace App;
+
+                    /**
+                     * @param number $a
+                     * @param Number|null $b
+                     * @param list<number> $c
+                     * @param number[] $d
+                     * @param array{number: number, callback?: Callback} $e
+                     */
+                    function numbers($a, $b, $c, $d, $e): void {
+                        /** @psalm-check-type-exact $a = float|int */
+                        /** @psalm-check-type-exact $b = float|int|null */
+                        /** @psalm-check-type-exact $c = list<float|int> */
+                        /** @psalm-check-type-exact $d = array<array-key, float|int> */
+                        /** @psalm-check-type-exact $e = array{number: float|int, callback?: callable} */
+                        echo $a + 1, (int) $b, count($c), count($d), count($e);
+                    }
+
+                    numbers(1, 1.5, [1, 2.5], ["a" => 1], ["number" => 1]);
+                    numbers(1.5, null, [], [], ["number" => 1.5, "callback" => "strlen"]);
+
+                    /**
+                     * @param callback $a
+                     * @param Callback|null $b
+                     * @param array<string, callback> $c
+                     * @param callback|string $d
+                     */
+                    function callbacks($a, $b, $c, $d): void {
+                        /** @psalm-check-type-exact $a = callable */
+                        /** @psalm-check-type-exact $b = callable|null */
+                        /** @psalm-check-type-exact $c = array<string, callable> */
+                        /** @psalm-check-type-exact $d = callable|string */
+                        $a();
+                        echo $b === null ? "no" : "yes", count($c), is_string($d) ? $d : "";
+                    }
+
+                    callbacks(function (): void {}, "strlen", ["a" => "trim"], "any");
+                    callbacks("time", null, [], fn(): int => 1);',
+                'assertions' => [],
+                'ignored_issues' => ['MixedFunctionCall'],
+            ],
+            'numberAndCallbackInAUnionWithObject' => [
+                'code' => '<?php
+                    /**
+                     * @param number|object $a
+                     * @param object|callback|null $b
+                     * @param Integer|object $c
+                     */
+                    function f($a, $b, $c): void {
+                        /** @psalm-check-type-exact $a = float|int|object */
+                        /** @psalm-check-type-exact $b = callable|null|object */
+                        /** @psalm-check-type-exact $c = int|object */
+                        echo gettype($a), gettype($b), gettype($c);
+                    }
+
+                    f(1.5, "strlen", 1);
+                    f(new stdClass(), null, new stdClass());',
+            ],
+            'classNamedNumberInAUnionWithObject' => [
+                'code' => '<?php
+                    final class Number {}
+
+                    /**
+                     * @param Number|object $a
+                     * @param list<Number|object> $b
+                     */
+                    function f($a, $b): void {
+                        /** @psalm-check-type-exact $a = object */
+                        /** @psalm-check-type-exact $b = list<object> */
+                        echo get_class($a), count($b);
+                    }
+
+                    f(new Number(), []);
+                    f(new stdClass(), [new Number()]);
+
+                    abstract class Q {
+                        /** @var object */
+                        public $z;
+
+                        public function __construct() {
+                            $this->z = new stdClass();
+                        }
+                    }
+
+                    final class R extends Q {
+                        /** @var Number|object */
+                        public $z;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingOverrideAttribute'],
+            ],
+            'numberAndCallbackNextToTheNativeTypes' => [
+                'code' => '<?php
+                    /**
+                     * @param number $n
+                     * @param callback $c
+                     * @return number
+                     */
+                    function f(int|float $n, callable $c): int|float {
+                        return is_callable($c) ? $n : 0;
+                    }
+
+                    final class P {
+                        /** @var number */
+                        public $n = 1;
+
+                        /** @var ?callback */
+                        public $c = "strlen";
+                    }
+
+                    $p = new P();
+                    $n = $p->n;
+                    $c = $p->c;
+                    $r = f(1, "strlen");
+
+                    /** @var number $v */
+                    $v = json_decode("1");
+                    echo count([$n, $c, $r, $v]);',
+                'assertions' => [
+                    '$n===' => 'float|int',
+                    '$c===' => 'callable[impure]|null',
+                    '$r===' => 'float|int',
+                    '$v===' => 'float|int',
+                ],
+                'ignored_issues' => ['RedundantConditionGivenDocblockType', 'RedundantCondition'],
+                'php_version' => '8.0',
+            ],
+            'assertionsOfNumberAndCallback' => [
+                'code' => '<?php
+                    /** @psalm-assert number $v */
+                    function assertNumber(mixed $v): void {
+                        if (!is_int($v) && !is_float($v)) {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @psalm-assert-if-true number $v */
+                    function isNumber(mixed $v): bool {
+                        return is_int($v) || is_float($v);
+                    }
+
+                    /** @psalm-assert !callback $v */
+                    function assertNotCallback(mixed $v): void {
+                        if (is_callable($v)) {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @psalm-assert callback $v */
+                    function assertCallback(mixed $v): void {
+                        if (!is_callable($v)) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function asserted(mixed $v): int|float {
+                        assertNumber($v);
+                        return $v;
+                    }
+
+                    function checked(mixed $v): int|float {
+                        return isNumber($v) ? $v : 0;
+                    }
+
+                    function notACallback(Closure|int $v): int {
+                        assertNotCallback($v);
+                        return $v;
+                    }
+
+                    function called(mixed $v): callable {
+                        assertCallback($v);
+                        return $v;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'numberAndCallbackOfClassesOfTheNamespaceAreTheClasses' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class Number {}
+                    interface Callback {}
+
+                    /**
+                     * @param number $n
+                     * @param Callback $c
+                     */
+                    function f($n, $c): void {
+                        /** @psalm-check-type-exact $n = Number */
+                        /** @psalm-check-type-exact $c = Callback */
+                        echo get_class($n), get_class($c);
+                    }
+
+                    f(new Number(), new class implements Callback {});',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidClass'],
+            ],
+            'numberAndCallbackOfImportedClassesAreTheClasses' => [
+                'code' => '<?php
+                    namespace Lib {
+                        enum Number { case One; }
+                        final class Handler {}
+                    }
+
+                    namespace App {
+                        use Lib\Handler as Callback;
+                        use Lib\Number;
+
+                        /**
+                         * @param Number $n
+                         * @param Callback $c
+                         */
+                        function f($n, $c): void {
+                            /** @psalm-check-type-exact $n = \Lib\Number */
+                            /** @psalm-check-type-exact $c = \Lib\Handler */
+                            echo $n->name, get_class($c);
+                        }
+
+                        f(Number::One, new Callback());
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'numberAndCallbackOfGlobalClassesAreTheClassesInTheGlobalNamespace' => [
+                'code' => '<?php
+                    namespace {
+                        final class Number {}
+                        final class Callback {}
+
+                        /**
+                         * @param Number $n
+                         * @param Callback $c
+                         */
+                        function f($n, $c): void {
+                            /** @psalm-check-type-exact $n = Number */
+                            /** @psalm-check-type-exact $c = Callback */
+                            echo get_class($n), get_class($c);
+                        }
+
+                        f(new Number(), new Callback());
+                    }
+
+                    namespace App {
+                        /**
+                         * @param number $n
+                         * @param \Number $o
+                         */
+                        function g($n, $o): void {
+                            /** @psalm-check-type-exact $n = float|int */
+                            /** @psalm-check-type-exact $o = \Number */
+                            echo $n, get_class($o);
+                        }
+
+                        g(1, new \Number());
+                    }',
+            ],
+            'negatedAssertionOfAClassNamedNumber' => [
+                'code' => '<?php
+                    final class Number {}
+
+                    /** @psalm-assert !Number $v */
+                    function notNumber(mixed $v): void {
+                        if ($v instanceof Number) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function f(Number|string $v): string {
+                        notNumber($v);
+                        return $v;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'bcMathNumberIsTheClass' => [
+                'code' => '<?php
+                    namespace App;
+
+                    use BcMath\Number;
+
+                    /** @param Number $n */
+                    function f($n): string {
+                        return $n->value;
+                    }
+
+                    f(new Number("1"));',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'numberAndCallbackOfTemplatesAndTypeAliases' => [
+                'code' => '<?php
+                    /**
+                     * @template number
+                     * @param number $n
+                     * @return number
+                     */
+                    function id($n) {
+                        return $n;
+                    }
+
+                    /**
+                     * @psalm-type callback = array{name: string}
+                     */
+                    final class A {
+                        /** @return callback */
+                        public function get() {
+                            return ["name" => "a"];
+                        }
+                    }
+
+                    $id = id("a");
+                    $alias = (new A())->get();
+                    echo count([$id, $alias]);',
+                'assertions' => [
+                    '$id===' => "'a'",
+                    '$alias===' => 'array{name: string}',
+                ],
+            ],
+            'numberAndCallbackInTypeArguments' => [
+                'code' => '<?php
+                    /** @template-covariant T */
+                    interface Source {
+                        /** @return T */
+                        public function get();
+                    }
+
+                    /** @implements Source<number> */
+                    final class NumberSource implements Source {
+                        /** @return int|float */
+                        public function get() {
+                            return 1;
+                        }
+                    }
+
+                    /** @implements Source<callback> */
+                    final class CallbackSource implements Source {
+                        /** @return callable */
+                        public function get() {
+                            return "strlen";
+                        }
+                    }
+
+                    /**
+                     * @template T of number
+                     * @param T $n
+                     * @return T
+                     */
+                    function same($n) {
+                        return $n;
+                    }
+
+                    /**
+                     * @param number|string $x
+                     * @return ($x is number ? number : string)
+                     */
+                    function cond($x) {
+                        return $x;
+                    }
+
+                    /** @method number add(number $n, callback $c) */
+                    final class Magic {
+                        /** @param list<mixed> $a */
+                        public function __call(string $n, array $a): int {
+                            return 1;
+                        }
+                    }
+
+                    /** @psalm-type Amount = number */
+                    final class Aliased {
+                        /** @return Amount */
+                        public function get() {
+                            return 1.5;
+                        }
+                    }
+
+                    $n = (new NumberSource())->get();
+                    $c = (new CallbackSource())->get();
+                    $same = same(5);
+                    $i = cond(1);
+                    $s = cond("a");
+                    $m = (new Magic())->add(1.5, "strlen");
+                    $a = (new Aliased())->get();
+                    echo count([$n, $c, $same, $i, $s, $m, $a]);',
+                'assertions' => [
+                    '$n===' => 'float|int',
+                    '$c===' => 'callable[impure]',
+                    '$same===' => '5',
+                    '$i===' => 'float|int',
+                    '$s===' => 'string',
+                    '$m===' => 'float|int',
+                    '$a===' => 'float|int',
+                ],
+            ],
             'spacesInTypesThatAreNotNames' => [
                 'code' => '<?php
                     class Foo {}
@@ -5721,6 +6120,86 @@ final class AnnotationTest extends TestCase
                         function f(array $a): void {}
                     }',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:36 - Invalid array key type App\Integer',
+            ],
+            'argumentOfNumberIsChecked' => [
+                'code' => '<?php
+                    /** @param number $a */
+                    function f($a): void {
+                        echo $a;
+                    }
+
+                    f(1);
+                    f("x");',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:23 - Argument 1 of f expects float|int, but \'x\' provided',
+            ],
+            'argumentOfCallbackIsChecked' => [
+                'code' => '<?php
+                    /** @param callback $a */
+                    function f($a): void {
+                        echo is_string($a) ? $a : "";
+                    }
+
+                    f("strlen");
+                    f(1);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:23 - Argument 1 of f expects callable[impure], but 1 provided',
+            ],
+            'numberIsNotAnArrayKey' => [
+                'code' => '<?php
+                    /** @param array<number, string> $a */
+                    function f(array $a): void {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32 - Invalid array key type number in docblock for f',
+            ],
+            'negatedAssertionOfNumber' => [
+                'code' => '<?php
+                    /** @psalm-assert !number $v */
+                    function notNumber(mixed $v): void {
+                        if (is_int($v) || is_float($v)) {
+                            throw new Exception();
+                        }
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:30 - Docblock assertions cannot have a prefix before number, which is a union',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'negatedConditionalAssertionOfNumber' => [
+                'code' => '<?php
+                    namespace App;
+
+                    /** @psalm-assert-if-true !Number $v */
+                    function isNotNumber(mixed $v): bool {
+                        return !is_int($v) && !is_float($v);
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:30 - Docblock assertions cannot have a prefix before Number, which is a union',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'fullyQualifiedNumberIsAClass' => [
+                'code' => '<?php
+                    namespace App;
+
+                    /** @param \number $n */
+                    function f($n): void {}',
+                'error_message' => 'UndefinedDocblockClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - Docblock-defined class, interface or enum named number does not exist',
+            ],
+            'importedCallbackIsAClass' => [
+                'code' => '<?php
+                    namespace App;
+
+                    use Foo\Callback;
+
+                    /** @param Callback $c */
+                    function f($c): void {}',
+                'error_message' => 'UndefinedDocblockClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:32 - Docblock-defined class, interface or enum named Foo\Callback does not exist',
+            ],
+            'nativeNumberIsAClass' => [
+                'code' => '<?php
+                    function f(number $n): void {}',
+                'error_message' => 'UndefinedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32 - Class, interface or enum named number does not exist',
+            ],
+            'nativeCallbackIsAClass' => [
+                'code' => '<?php
+                    function f(callback $c): void {}',
+                'error_message' => 'UndefinedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32 - Class, interface or enum named callback does not exist',
             ],
             'globalDocblockUndefinedClass' => [
                 'code' => '<?php

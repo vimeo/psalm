@@ -57,7 +57,7 @@ final class DeclareAnalyzer
             } else {
                 IssueBuffer::maybeAdd(
                     new UnrecognizedStatement(
-                        'Psalm does not understand the declare statement ' . $declaration->key,
+                        'Psalm does not understand the declare statement ' . (string) $declaration->key,
                         new CodeLocation($statements_analyzer, $declaration),
                     ),
                     $statements_analyzer->getSuppressedIssues(),

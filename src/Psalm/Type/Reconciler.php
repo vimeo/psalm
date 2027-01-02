@@ -25,6 +25,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ClassConstAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
@@ -279,9 +280,9 @@ class Reconciler
         foreach ($new_types as $key => $new_type_parts) {
             // a class constant of a single type is what it is, but the one of `static` depends on the called class.
             // In a trait, the classes that Psalm knows may not be all those using it
-            if (strpos($key, '::')
+            if (str_contains($key, '::')
                 && !strpos($key, '$')
-                && !strpos($key, '[')
+                && !str_contains($key, '[')
                 && !str_starts_with($key, 'static::')
                 && (!isset($existing_types[$key])
                     || $existing_types[$key]->isSingleAtomic()
@@ -1781,7 +1782,7 @@ class Reconciler
         }
 
         foreach ($new_types as $nk => $type) {
-            if (strpos($nk, '[') || strpos($nk, '->')) {
+            if (str_contains($nk, '[') || str_contains($nk, '->')) {
                 $type = array_values($type);
                 if (!isset($type[0][0])) {
                     continue;
@@ -2799,7 +2800,7 @@ class Reconciler
                 $existing_keys[$base_key] = $static_property_type;
             }
         } elseif (!isset($existing_keys[$base_key])) {
-            $class_constant = strpos($base_key, '::')
+            $class_constant = str_contains($base_key, '::')
                 ? self::getClassConstantTypeOfKey($codebase, $base_key, $statements_analyzer)
                 : null;
 
@@ -3234,7 +3235,7 @@ class Reconciler
                         ) {
                             $class_property_type = Type::getMixed();
                         } elseif ($existing_key_type_part instanceof TNamedObject) {
-                            if (!$codebase->classOrInterfaceExists($existing_key_type_part->value)) {
+                            if (!$codebase->classOrInterfaceOrEnumExists($existing_key_type_part->value)) {
                                 $class_property_type = Type::getMixed();
                             } else {
                                 if (str_ends_with($property_name, ')')) {
@@ -3297,7 +3298,14 @@ class Reconciler
                                     $part_keeps_value = $property_names !== [];
 
                                     foreach ($property_names as $name) {
-                                        $name_type = self::getPropertyType(
+                                        $name_type = AtomicPropertyFetchAnalyzer::getEnumPropertyType(
+                                            $codebase,
+                                            $codebase->classlike_storage_provider->get($existing_key_type_part->value),
+                                            $existing_key_type_part instanceof TEnumCase
+                                                ? [$existing_key_type_part->case_name]
+                                                : null,
+                                            $name,
+                                        ) ?? self::getPropertyType(
                                             $codebase,
                                             $existing_key_type_part->value,
                                             $name,
