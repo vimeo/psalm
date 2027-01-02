@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace Psalm\Tests;
 
+use Closure;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\CodeLocation\Raw;
+use Psalm\Context;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Perf\Collector;
 use Psalm\Internal\Type\TypeArgumentProjection;
@@ -34,6 +36,7 @@ use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNonFalsyString;
 use Psalm\Type\Atomic\TNull;
@@ -299,6 +302,120 @@ final class TypeCombinationTest extends TestCase
 
         $this->assertNotNull($result);
         $this->assertSame(['int_ranges.disjoint' => 1], array_column($result['caps'], 'count', 'name'));
+    }
+
+    /**
+     * @return iterable<string, array{Closure(Union): Union}>
+     */
+    public static function providerShapesNestingAType(): iterable
+    {
+        $nest = static fn(Union $type): Union => new Union([TKeyedArray::make([
+            'children' => (new Union([new TNonEmptyArray([Type::getString(), $type])]))->setPossiblyUndefined(true),
+            'page' => Type::getInt(),
+        ])]);
+
+        yield 'oneShape' => [$nest];
+        yield 'shapeOrNull' => [
+            static fn(Union $type): Union => Type::combineUnionTypes($nest($type), Type::getNull()),
+        ];
+        yield 'shapesKeptApart' => [
+            static fn(Union $type): Union => Type::combineUnionTypes(
+                $nest($type),
+                new Union([TKeyedArray::make(['leaf' => $type, 'other' => Type::getInt()])]),
+            ),
+        ];
+    }
+
+    /**
+     * @param Closure(Union): Union $nest
+     */
+    #[DataProvider('providerShapesNestingAType')]
+    public function testEachLevelOfNestedShapesIsCombinedOnce(Closure $nest): void
+    {
+        $type = Type::getInt();
+        for ($i = 0; $i < 8; $i++) {
+            $type = $nest($type);
+        }
+        $deeper_type = $nest($type);
+
+        Collector::start(null, []);
+
+        try {
+            $combined = Type::combineUnionTypes($type, $deeper_type);
+
+            $result = Collector::finish(0, 0);
+        } finally {
+            Collector::reset();
+        }
+
+        $this->assertNotNull($result);
+        // less than ten for each level: twice the work at each level makes thousands
+        $this->assertLessThan(100, $result['work']['type.union_combinations']);
+        $this->assertStringContainsString('page: int', $combined->getId());
+    }
+
+    public function testALoopPuttingAnArrayIntoItselfCombinesEachLevelOnce(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param array<string, int> $pages */
+                function buildTree(array $pages): array {
+                    $tree = [];
+                    foreach ($pages as $id => &$page) {
+                        $branch = dirname($id);
+                        $tree[$branch][$id]["page"] = &$page;
+
+                        while ($branch) {
+                            $parent = dirname($branch);
+                            $tree[$parent][$branch]["children"] = &$tree[$branch];
+                            $branch = $parent;
+                        }
+                    }
+
+                    return $tree;
+                }',
+        );
+
+        Collector::start(null, []);
+
+        try {
+            $this->analyzeFile('somefile.php', new Context());
+
+            $result = Collector::finish(0, 0);
+        } finally {
+            Collector::reset();
+        }
+
+        $this->assertNotNull($result);
+        $this->assertLessThan(20_000, $result['work']['type.union_combinations']);
+    }
+
+    public function testTheSameArraysCombinedUnderTwoKeysKeepTheFlagsAndNodesOfEach(): void
+    {
+        $list = new Union([Type::getListAtomic(Type::getInt())]);
+        $shape = new Union([TKeyedArray::make(['a' => Type::getInt()])]);
+        $node = DataFlowNode::getForAssignment('$v', new Raw('', 'f', 'f', 0, 0));
+
+        $combined = Type::combineUnionTypes(
+            new Union([TKeyedArray::make([
+                'optional' => $list->setPossiblyUndefined(true),
+                'tracked' => $list->setParentNodes([$node->id => $node]),
+                'plain' => $list,
+            ])]),
+            new Union([TKeyedArray::make(['optional' => $shape, 'tracked' => $shape, 'plain' => $shape])]),
+        )->getArray();
+
+        $this->assertInstanceOf(TKeyedArray::class, $combined);
+        ['optional' => $optional, 'tracked' => $tracked, 'plain' => $plain] = $combined->properties;
+        $this->assertSame($plain->getId(), $optional->getId());
+        $this->assertSame($plain->getId(), $tracked->getId());
+        $this->assertTrue($optional->possibly_undefined);
+        $this->assertFalse($tracked->possibly_undefined);
+        $this->assertFalse($plain->possibly_undefined);
+        $this->assertSame([], $optional->parent_nodes);
+        $this->assertSame([$node->id], array_keys($tracked->parent_nodes));
+        $this->assertSame([], $plain->parent_nodes);
     }
 
     public function testCombiningALiteralAlreadyHeldKeepsTheLiteralsAndMergesTheFlags(): void

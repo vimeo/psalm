@@ -282,6 +282,47 @@ final class ReturnTypeTest extends TestCase
         );
     }
 
+    public function testNativeFloatThatConvertsAnIntIsNotLessSpecific(): void
+    {
+        $config = $this->project_analyzer->getConfig();
+        $config->throw_exception = false;
+        $config->restrict_return_types = true;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function converted(int $i): float {
+                    return $i;
+                }
+
+                function nullable(int $i): ?float {
+                    return $i;
+                }
+
+                /** @return float */
+                function notConverted(int $i) {
+                    return $i;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            [
+                'The inferred return type \'float\' for nullable is more specific than the declared return type'
+                    . ' \'float|null\'',
+                'The inferred return type \'int\' for notConverted is more specific than the declared return type'
+                    . ' \'float\'',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testUnicodeEscapeOfADocblockStringLiteralIsNotTheInternalEncoding(): void
     {
         $encoding = mb_internal_encoding();

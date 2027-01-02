@@ -100,6 +100,7 @@ final class IncludedBodies
         Closure $analyze,
     ): void {
         if (self::$answers !== null || !self::isIncluded($source, $context)) {
+            self::forgetAnalysesBeforeFixes($body_id, $source);
             $analyze();
 
             return;
@@ -133,6 +134,8 @@ final class IncludedBodies
             return;
         }
 
+        self::forgetAnalysesBeforeFixes($body_id, $source);
+
         // recorded issues may be discarded
         if (IssueBuffer::isRecording()) {
             $analyze();
@@ -165,6 +168,16 @@ final class IncludedBodies
             }
         } finally {
             self::endRecording();
+        }
+    }
+
+    /**
+     * To call before each analysis of the body: the last one decides on its fixes, an earlier one can't stand for it
+     */
+    private static function forgetAnalysesBeforeFixes(string $body_id, SourceAnalyzer $source): void
+    {
+        if ($source->getCodebase()->alter_code) {
+            unset(self::$analyses[$body_id]);
         }
     }
 
@@ -289,8 +302,7 @@ final class IncludedBodies
         $file_path = $source->getFilePath();
         $file_storage_provider = $codebase->file_storage_provider;
 
-        return !$codebase->alter_code
-            && !$codebase->store_node_types
+        return !$codebase->store_node_types
             && !$context->collect_initializations
             // analysed as if no file included the one of the trait
             && !$source instanceof TraitAnalyzer

@@ -29,6 +29,7 @@ use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\Statements\UnusedAssignmentRemover;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Analyzer\UnanalyzedCodeReferences;
 use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\Codebase\ConditionalTaintSinks;
@@ -514,6 +515,9 @@ final class NewAnalyzer extends CallAnalyzer
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
+
+                    UnanalyzedCodeReferences::addArguments($statements_analyzer, $stmt->getArgs(), $context);
+
                     return true;
                 }
             }
@@ -575,6 +579,9 @@ final class NewAnalyzer extends CallAnalyzer
                     );
                 }
             }
+        } elseif ($stmt->class instanceof PhpParser\Node\Name) {
+            // `parent` without a parent, or `self` outside a class
+            UnanalyzedCodeReferences::addArguments($statements_analyzer, $stmt->getArgs(), $context);
         }
 
         if (!$config->remember_property_assignments_after_call && !$context->collect_initializations) {
@@ -903,6 +910,32 @@ final class NewAnalyzer extends CallAnalyzer
         );
     }
 
+    private static function checkInternalConstructor(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\New_ $stmt,
+        Context $context,
+        MethodIdentifier $method_id,
+        MethodIdentifier $declaring_method_id,
+        MethodStorage $method_storage,
+    ): void {
+        $caller_identifier = $statements_analyzer->getFullyQualifiedFunctionMethodOrNamespaceName() ?? '';
+
+        if (strtolower($declaring_method_id->fq_class_name) !== strtolower($context->self ?? '')
+            && !NamespaceAnalyzer::isWithinAny($caller_identifier, $method_storage->internal)
+        ) {
+            IssueBuffer::maybeAdd(
+                new InternalMethod(
+                    'Constructor ' . $statements_analyzer->codebase->methods->getCasedMethodId($declaring_method_id)
+                        . ' is internal to ' . InternalClass::listToPhrase($method_storage->internal)
+                        . ' but called from ' . ($caller_identifier ?: 'root namespace'),
+                    new CodeLocation($statements_analyzer, $stmt),
+                    (string) $method_id,
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+    }
+
     private static function analyzeNamedConstructor(
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
@@ -930,6 +963,8 @@ final class NewAnalyzer extends CallAnalyzer
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             )) {
+                UnanalyzedCodeReferences::addArguments($statements_analyzer, $stmt->getArgs(), $context);
+
                 return;
             }
         }
@@ -1031,21 +1066,14 @@ final class NewAnalyzer extends CallAnalyzer
                     );
                 }
 
-                $caller_identifier = $statements_analyzer->getFullyQualifiedFunctionMethodOrNamespaceName() ?? '';
-                if (strtolower($declaring_method_id->fq_class_name) !== strtolower($context->self ?? '')
-                    && !NamespaceAnalyzer::isWithinAny($caller_identifier, $method_storage->internal)
-                ) {
-                    IssueBuffer::maybeAdd(
-                        new InternalMethod(
-                            'Constructor ' . $codebase->methods->getCasedMethodId($declaring_method_id)
-                                . ' is internal to ' . InternalClass::listToPhrase($method_storage->internal)
-                                . ' but called from ' . ($caller_identifier ?: 'root namespace'),
-                            new CodeLocation($statements_analyzer, $stmt),
-                            (string) $method_id,
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-                }
+                self::checkInternalConstructor(
+                    $statements_analyzer,
+                    $stmt,
+                    $context,
+                    $method_id,
+                    $declaring_method_id,
+                    $method_storage,
+                );
 
                 $keeps_no_reference = self::analyzeConstructorPurity(
                     $statements_analyzer,

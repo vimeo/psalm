@@ -22,7 +22,7 @@ use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
-use Psalm\Internal\TypeVisitor\FunctionPurityTemplateReplacer;
+use Psalm\Internal\TypeVisitor\FunctionTemplateBoundReplacer;
 use Psalm\Issue\ConstructorSignatureMismatch;
 use Psalm\Issue\DeprecatedMethod;
 use Psalm\Issue\ImmutableDependency;
@@ -1861,6 +1861,11 @@ final class MethodComparator
             $guide_self_storage->parent_class,
         );
 
+        // before the templates of the classes, which the bounds may name
+        $bound_replacer = new FunctionTemplateBoundReplacer($this->codebase);
+        $implementer_method_storage_param_type = $bound_replacer->replace($implementer_method_storage_param_type);
+        $guide_method_storage_param_type = $bound_replacer->replace($guide_method_storage_param_type);
+
         $guide_class_name = $this->guide_classlike_storage->name;
 
         if ($this->implementer_classlike_storage->is_trait) {
@@ -1883,13 +1888,6 @@ final class MethodComparator
                 $this->implementer_called_class_name,
             );
         }
-
-        $implementer_method_storage_param_type = self::replaceFunctionTemplatesWithBounds(
-            $implementer_method_storage_param_type,
-        );
-        $guide_method_storage_param_type = self::replaceFunctionTemplatesWithBounds(
-            $guide_method_storage_param_type,
-        );
 
         self::transformTemplates(
             $this->codebase,
@@ -2642,35 +2640,6 @@ final class MethodComparator
             union_comparison_result: $comparison_result,
             allow_float_int_equality: $allow_float_int_equality,
         ) && !$comparison_result->to_string_cast;
-    }
-
-    /**
-     * The type with the templates of the method, including its purity templates at any depth
-     * (`Closure[_](): int`, `list<Closure[P](): int>`, `Traversable[_]<int, int>`), replaced by
-     * their bounds: the method accepts whatever they may be bound to.
-     */
-    private static function replaceFunctionTemplatesWithBounds(Union $type): Union
-    {
-        $builder = $type->getBuilder();
-
-        foreach ($builder->getAtomicTypes() as $k => $t) {
-            if ($t instanceof TTemplateParam
-                && str_starts_with($t->defining_class, 'fn-')
-            ) {
-                $builder->removeType($k);
-
-                // a bound may be another template of the method
-                foreach (self::replaceFunctionTemplatesWithBounds($t->as)->getAtomicTypes() as $as_t) {
-                    $builder->addType($as_t);
-                }
-            }
-        }
-
-        $type = $builder->freeze();
-
-        (new FunctionPurityTemplateReplacer())->traverse($type);
-
-        return $type;
     }
 
     /**

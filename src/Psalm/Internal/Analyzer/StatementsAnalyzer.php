@@ -147,8 +147,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
     private array $all_vars = [];
 
     /**
-     * The variables a closure of these statements captures by reference: any call may write them from then on, and
-     * read them when the value is true
+     * The variables a closure of these statements captures by reference, or an array or an object holds a reference to:
+     * any call may write them from then on, and read them when the value is true
      *
      * @var array<string, bool>
      */

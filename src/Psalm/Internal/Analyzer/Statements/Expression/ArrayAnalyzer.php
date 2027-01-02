@@ -828,6 +828,10 @@ final class ArrayAnalyzer
                     }
 
                     $context->vars_in_scope[$var_id] = Type::getMixed();
+
+                    if ($item->value instanceof PhpParser\Node\Expr\Variable) {
+                        AssignmentAnalyzer::markReadThroughReference($statements_analyzer, $context, $var_id);
+                    }
                 }
             }
         }

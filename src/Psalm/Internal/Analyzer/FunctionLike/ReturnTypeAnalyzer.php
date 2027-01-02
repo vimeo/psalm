@@ -41,6 +41,7 @@ use Psalm\Internal\Type\IterationPurity;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
+use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\Type\TypeTokenizer;
@@ -67,7 +68,9 @@ use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
+use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
@@ -838,6 +841,12 @@ final class ReturnTypeAnalyzer
                 $type_match_found = false;
             }
 
+            $converted_return_type = self::getTypeConvertedToFloat(
+                $codebase,
+                $inferred_return_type,
+                $function_like_storage?->signature_return_type,
+            );
+
             if (!$type_match_found) {
                 $inferred_return_type_id = TypeVariableResolver::resolveForMessage($inferred_return_type, $codebase)
                     ->getId();
@@ -884,7 +893,7 @@ final class ReturnTypeAnalyzer
                             $source->getFilePath(),
                             $suppressed_issues,
                         )
-                        && self::containsOverrideReturnTypes($codebase, $function_like_storage, $inferred_return_type)
+                        && self::containsOverrideReturnTypes($codebase, $function_like_storage, $converted_return_type)
                         && $write_return_type($inferred_return_type)
                     ) {
                         return;
@@ -921,7 +930,7 @@ final class ReturnTypeAnalyzer
                         $source->getFilePath(),
                         $suppressed_issues,
                     )
-                    && self::isMoreSpecificThanDeclared($codebase, $inferred_return_type, $declared_return_type)
+                    && self::isMoreSpecificThanDeclared($codebase, $converted_return_type, $declared_return_type)
                 ) {
                     $write_return_type($inferred_return_type, $compatible_method_ids !== []);
                 }
@@ -935,12 +944,12 @@ final class ReturnTypeAnalyzer
                 && (Config::getInstance()->restrict_return_types
                     || (!$inferred_return_type->isNullable() && $declared_return_type->isNullable())
                     || (!$inferred_return_type->isFalsable() && $declared_return_type->isFalsable()))
-                && self::isMoreSpecificThanDeclared($codebase, $inferred_return_type, $declared_return_type)
+                && self::isMoreSpecificThanDeclared($codebase, $converted_return_type, $declared_return_type)
             ) {
                 if (IssueBuffer::accepts(
                     new LessSpecificReturnType(
                         'The inferred return type \''
-                            . self::getShownTypeId($inferred_return_type, $codebase)
+                            . self::getShownTypeId($converted_return_type, $codebase)
                             . '\' for ' . $cased_method_id
                             . ' is more specific than the declared return type \''
                             . $declared_return_type->getId() . '\'',
@@ -984,7 +993,7 @@ final class ReturnTypeAnalyzer
                         $source->getFilePath(),
                         $suppressed_issues,
                     )
-                    && self::containsOverrideReturnTypes($codebase, $function_like_storage, $inferred_return_type)
+                    && self::containsOverrideReturnTypes($codebase, $function_like_storage, $converted_return_type)
                     && !$inferred_return_type->isNull()
                     && $write_return_type($inferred_return_type)
                 ) {
@@ -1019,7 +1028,7 @@ final class ReturnTypeAnalyzer
                         $source->getFilePath(),
                         $suppressed_issues,
                     )
-                    && self::containsOverrideReturnTypes($codebase, $function_like_storage, $inferred_return_type)
+                    && self::containsOverrideReturnTypes($codebase, $function_like_storage, $converted_return_type)
                     && $write_return_type($inferred_return_type)
                 ) {
                     return;
@@ -1469,6 +1478,44 @@ final class ReturnTypeAnalyzer
     }
 
     /**
+     * The type a function with the native return type $signature_type returns for a value of $type: PHP converts an
+     * int to a float, also with strict_types
+     */
+    private static function getTypeConvertedToFloat(Codebase $codebase, Union $type, ?Union $signature_type): Union
+    {
+        if ($signature_type === null || !$signature_type->hasFloat() || $signature_type->hasInt()) {
+            return $type;
+        }
+
+        $float = Type::getFloat();
+        $int_or_float = new Union([new TInt(), new TFloat()]);
+        $types = [];
+        $is_converted = false;
+
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            $atomic_union = new Union([$atomic_type]);
+
+            if (UnionTypeComparator::isContainedBy($codebase, $atomic_union, $int_or_float)
+                && !UnionTypeComparator::isContainedBy(
+                    $codebase,
+                    $atomic_union,
+                    $float,
+                    allow_float_int_equality: false,
+                )
+            ) {
+                $atomic_type = new TFloat($atomic_type->from_docblock);
+                $is_converted = true;
+            }
+
+            $types[] = $atomic_type;
+        }
+
+        return $is_converted
+            ? $type->setTypes(TypeCombiner::combine($types, $codebase)->getAtomicTypes())
+            : $type;
+    }
+
+    /**
      * Whether the inferred return type is narrower than the declared one, which it is contained by
      */
     private static function isMoreSpecificThanDeclared(
@@ -1564,6 +1611,13 @@ final class ReturnTypeAnalyzer
 
         $signature_return_type ??= $function_like_storage?->signature_return_type;
 
+        $unconverted_return_type = $inferred_return_type;
+        $inferred_return_type = self::getTypeConvertedToFloat(
+            $codebase,
+            $inferred_return_type,
+            $signature_return_type,
+        );
+
         $is_final = true;
         $fqcln = $source->getFQCLN();
 
@@ -1630,6 +1684,17 @@ final class ReturnTypeAnalyzer
                 )
             ) {
                 return false;
+            }
+
+            if ($php_type === '') {
+                // without the native type, nothing converts the value
+                if ($inferred_return_type !== $unconverted_return_type
+                    && !self::containsOverrideReturnTypes($codebase, $function_like_storage, $unconverted_return_type)
+                ) {
+                    return false;
+                }
+
+                $inferred_return_type = $unconverted_return_type;
             }
         }
 

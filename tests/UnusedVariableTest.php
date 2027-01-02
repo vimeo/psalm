@@ -28,6 +28,72 @@ final class UnusedVariableTest extends TestCase
     use ValidCodeAnalysisTestTrait;
     use InvalidCodeAnalysisTestTrait;
 
+    public function testArgumentsOfANewAbstractClassAreNotEvaluated(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                abstract class A {}
+
+                function f(): int {
+                    $x = 1;
+
+                    try {
+                        new A($x = "changed");
+                    } catch (Error) {
+                    }
+
+                    return $x;
+                }
+
+                echo f();',
+        );
+
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            ['AbstractInstantiation'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testNewAbstractClassReportsOnlyTheInstantiationWhenItsArgumentUsesAVariable(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                abstract class A {
+                    public function __construct(string $foo) {
+                        echo $foo;
+                    }
+                }
+
+                $foo = "foo";
+
+                new A($foo);',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            ['AbstractInstantiation'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testStaticCallOnUndefinedClassReportsOnlyTheClassWhenItsArgumentUsesAVariable(): void
     {
         $this->testConfig->throw_exception = false;
@@ -553,6 +619,201 @@ final class UnusedVariableTest extends TestCase
                     echo f("x");',
                 'assertions' => [],
                 'ignored_issues' => ['UndefinedClass', 'MixedReturnStatement', 'MixedInferredReturnType'],
+            ],
+            'variableUsedInArgumentOfAParentCallWithoutParent' => [
+                'code' => '<?php
+                    final class NoParent {
+                        public function go(): void {
+                            $foo = "foo";
+
+                            parent::config(["foo" => $foo]);
+                        }
+                    }
+
+                    (new NoParent())->go();',
+                'assertions' => [],
+                'ignored_issues' => ['ParentNotFound'],
+                'php_version' => '8.1',
+            ],
+            'variableUsedInAClosureGivenToAParentCallWithoutParent' => [
+                'code' => '<?php
+                    final class NoParent {
+                        public function go(): void {
+                            $foo = "foo";
+                            $bar = "bar";
+
+                            parent::config(fn(): string => $foo, function () use ($bar): string { return $bar; });
+                        }
+                    }
+
+                    (new NoParent())->go();',
+                'assertions' => [],
+                'ignored_issues' => ['ParentNotFound'],
+                'php_version' => '8.1',
+            ],
+            'variableCompactedInArgumentOfAParentCallWithoutParent' => [
+                'code' => '<?php
+                    final class NoParent {
+                        public function go(): void {
+                            $foo = "foo";
+
+                            parent::config(implode(",", compact("foo")));
+                        }
+                    }
+
+                    (new NoParent())->go();',
+                'assertions' => [],
+                'ignored_issues' => ['ParentNotFound'],
+                'php_version' => '8.1',
+            ],
+            'variableUsedAsMethodNameOfAParentCallWithoutParent' => [
+                'code' => '<?php
+                    final class NoParent {
+                        public function go(): void {
+                            $name = "config";
+
+                            parent::{$name}();
+                        }
+                    }
+
+                    (new NoParent())->go();',
+                'assertions' => [],
+                'ignored_issues' => ['ParentNotFound'],
+                'php_version' => '8.1',
+            ],
+            'variableUsedAsMethodNameOfAParentFirstClassCallableWithoutParent' => [
+                'code' => '<?php
+                    final class NoParent {
+                        public function go(): void {
+                            $name = "config";
+
+                            echo get_debug_type(parent::{$name}(...));
+                        }
+                    }
+
+                    (new NoParent())->go();',
+                'assertions' => [],
+                'ignored_issues' => ['ParentNotFound'],
+                'php_version' => '8.1',
+            ],
+            'variableUsedInArgumentOfAParentCallOfATraitUsedByAClassWithoutParent' => [
+                'code' => '<?php
+                    class Base {
+                        public static function config(string $foo): void {
+                            echo $foo;
+                        }
+                    }
+
+                    trait Configures {
+                        public static function configure(): void {
+                            $foo = "foo";
+
+                            parent::config($foo);
+                        }
+                    }
+
+                    final class WithParent extends Base {
+                        use Configures;
+                    }
+
+                    final class WithoutParent {
+                        use Configures;
+                    }
+
+                    WithParent::configure();
+                    WithoutParent::configure();',
+                'assertions' => [],
+                'ignored_issues' => ['ParentNotFound'],
+                'php_version' => '8.1',
+            ],
+            'variableUsedInArgumentOfASelfCallOutsideAClass' => [
+                'code' => '<?php
+                    function f(): void {
+                        $foo = "foo";
+
+                        self::config($foo);
+                    }
+
+                    f();',
+                'assertions' => [],
+                'ignored_issues' => ['NonStaticSelfCall'],
+                'php_version' => '8.1',
+            ],
+            'variableUsedInArgumentOfNewParentWithoutParent' => [
+                'code' => '<?php
+                    final class NoParent {
+                        public function go(): void {
+                            $foo = "foo";
+
+                            new parent($foo);
+                        }
+                    }
+
+                    (new NoParent())->go();',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'variableUsedInArgumentOfNewSelfOutsideAClass' => [
+                'code' => '<?php
+                    function f(): void {
+                        $foo = "foo";
+
+                        new self($foo);
+                    }
+
+                    f();',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'argumentsOfAMissingClassAreNotEvaluated' => [
+                'code' => '<?php
+                    interface I {}
+
+                    final class NoParent {
+                        public function newInterface(): int {
+                            $x = 1;
+
+                            try {
+                                new I($x = "changed");
+                            } catch (Error) {
+                            }
+
+                            return $x;
+                        }
+
+                        public function newParent(): int {
+                            $x = 1;
+
+                            try {
+                                new parent($x = "changed");
+                            } catch (Error) {
+                            }
+
+                            return $x;
+                        }
+                    }
+
+                    echo (new NoParent())->newInterface() + (new NoParent())->newParent();',
+                'assertions' => [],
+                'ignored_issues' => ['InterfaceInstantiation'],
+                'php_version' => '8.1',
+            ],
+            'variableUsedInArgumentOfANewInterface' => [
+                'code' => '<?php
+                    interface I {}
+
+                    function f(): void {
+                        $foo = "foo";
+
+                        new I($foo);
+                    }
+
+                    f();',
+                'assertions' => [],
+                'ignored_issues' => ['InterfaceInstantiation'],
+                'php_version' => '8.1',
             ],
             'paramWrittenToAnArrayInAnImpossibleBranchIsUsed' => [
                 'code' => '<?php
@@ -4411,6 +4672,151 @@ final class UnusedVariableTest extends TestCase
                     }
                 ',
             ],
+            'assignmentAfterAnArrayLiteralTookAReferenceToTheVariableIsUsed' => [
+                'code' => '<?php
+                    function add(array $post): string
+                    {
+                        $success = false;
+                        $error = "";
+                        $response = ["result" => &$success, "error" => &$error];
+
+                        if (isset($post["id"])) {
+                            $success = true;
+                        } else {
+                            $error = "Required fields are not set";
+                        }
+
+                        return (string) json_encode($response);
+                    }',
+            ],
+            'assignmentAfterANestedArrayLiteralTookAReferenceToTheVariableIsUsed' => [
+                'code' => '<?php
+                    function f(): array {
+                        $x = 1;
+                        $out = ["a" => ["b" => &$x]];
+                        $x = 2;
+                        return $out;
+                    }',
+            ],
+            'assignmentAfterAnArrayLiteralInABranchTookAReferenceToTheVariableIsUsed' => [
+                'code' => '<?php
+                    function f(bool $b): array {
+                        $x = 1;
+                        $out = [];
+                        if ($b) {
+                            $out = [&$x];
+                        }
+                        $x = 2;
+                        return $out;
+                    }',
+            ],
+            'destructuringAndForeachAfterAnArrayLiteralTookAReferenceToTheVariableAreUsed' => [
+                'code' => '<?php
+                    function destructured(): array {
+                        $x = 1;
+                        $out = [&$x];
+                        [$x] = [2];
+                        return $out;
+                    }
+
+                    function iterated(): array {
+                        $x = 1;
+                        $out = [&$x];
+                        foreach ([1, 2] as $x) {
+                            echo "a";
+                        }
+                        return $out;
+                    }',
+            ],
+            'assignmentAfterAnArrayLiteralGivenToACallTookAReferenceToTheVariableIsUsed' => [
+                'code' => '<?php
+                    /** @return ArrayObject<int, mixed> */
+                    function f(): ArrayObject {
+                        $x = 1;
+                        $out = new ArrayObject([&$x]);
+                        $x = 2;
+                        return $out;
+                    }',
+            ],
+            'assignmentToAVariableBoundToOneAnArrayLiteralTookAReferenceToIsUsed' => [
+                'code' => '<?php
+                    function boundBefore(): array {
+                        $x = 1;
+                        $y = &$x;
+                        $out = [&$y];
+                        $x = 2;
+                        return $out;
+                    }
+
+                    function boundAfter(): array {
+                        $x = 1;
+                        $out = [&$x];
+                        $y = &$x;
+                        $y = 2;
+                        return $out;
+                    }',
+            ],
+            'assignmentAfterAnItemOfUnknownKeyWasBoundToTheVariableIsUsed' => [
+                'code' => '<?php
+                    function appended(): array {
+                        $x = 1;
+                        $out = [];
+                        $out[] = &$x;
+                        $x = 2;
+                        return $out;
+                    }
+
+                    function dynamicKey(): array {
+                        $x = 1;
+                        $out = [];
+                        $out[rand()] = &$x;
+                        $x = 2;
+                        return $out;
+                    }
+
+                    function dynamicProperty(stdClass $object, string $name): void {
+                        $x = 1;
+                        $object->$name = &$x;
+                        $x = 2;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnsupportedReferenceUsage'],
+            ],
+            'assignmentAfterAPropertyWasBoundToTheVariableIsUsed' => [
+                'code' => '<?php
+                    final class Holder {
+                        public int $value = 0;
+                        /** @var array<string, int> */
+                        public array $items = [];
+                        public static int $shared = 0;
+
+                        public function ofThis(): void {
+                            $x = 1;
+                            $this->value = &$x;
+                            $x = 2;
+                        }
+                    }
+
+                    function ofAnObject(Holder $holder): Holder {
+                        $x = 1;
+                        $holder->value = &$x;
+                        $x = 2;
+                        return $holder;
+                    }
+
+                    function itemOfAProperty(Holder $holder): Holder {
+                        $x = 1;
+                        $holder->items["k"] = &$x;
+                        $x = 2;
+                        return $holder;
+                    }
+
+                    function ofAClass(): void {
+                        $x = 1;
+                        Holder::$shared = &$x;
+                        $x = 2;
+                    }',
+            ],
             'usedPlusInAddition' => [
                 'code' => '<?php
                     function takesAnInt(): void {
@@ -4781,6 +5187,38 @@ final class UnusedVariableTest extends TestCase
                         return $c();
                     }',
                 'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25',
+            ],
+            'assignmentOverwrittenBeforeAnArrayLiteralTakesAReferenceToTheVariableIsUnused' => [
+                'code' => '<?php
+                    function f(): array {
+                        $x = 0;
+                        $x = 1;
+
+                        return [&$x];
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25',
+            ],
+            'assignmentToAnotherVariableAfterAnArrayLiteralTookAReferenceToOneIsUnused' => [
+                'code' => '<?php
+                    function f(): array {
+                        $x = 1;
+                        $out = [&$x];
+                        $y = 2;
+
+                        return $out;
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:25',
+            ],
+            'assignmentAfterAnArrayOnlyReadForItsReferenceIsUnused' => [
+                'code' => '<?php
+                    function f(): ?ReflectionReference {
+                        $x = 1;
+                        $reference = ReflectionReference::fromArrayElement([&$x], 0);
+                        $x = 2;
+
+                        return $reference;
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:25',
             ],
             'assignmentAfterAClosureOnlyWritingTheVariableByReferenceIsUnused' => [
                 'code' => '<?php
@@ -5554,6 +5992,18 @@ final class UnusedVariableTest extends TestCase
                         $a = 5;
                     }',
                 'error_message' => 'UnusedVariable',
+            ],
+            'mixedVariableOverwrittenInADoWhileWithoutReference' => [
+                'code' => '<?php
+                    /** @psalm-suppress MixedAssignment, MixedArgument */
+                    function f(array $a): void {
+                        $x = $a[0];
+                        do {
+                            $x = $a[1];
+                        } while (rand(0, 1));
+                        echo $x;
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25',
             ],
             'doWhileOverwrittenBeforeContinueWithoutReference' => [
                 'code' => '<?php
