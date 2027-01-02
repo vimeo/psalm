@@ -3763,7 +3763,8 @@ final class ClassLikes
                 if ($property_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PUBLIC
                     || $property_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PROTECTED
                 ) {
-                    $has_parent_references = isset($classlike_storage->overridden_property_ids[$property_name]);
+                    $has_parent_references = isset($classlike_storage->overridden_property_ids[$property_name])
+                        || $this->implementsInterfaceProperty($classlike_storage, $property_name);
 
                     $has_variable_calls = $codebase->analyzer->hasMixedMemberName('$' . $property_name)
                         || self::hasVariableMemberAccess($codebase, $classlike_storage, '::$');
@@ -3815,6 +3816,35 @@ final class ClassLikes
         }
 
         return $unused_members;
+    }
+
+    /**
+     * Whether an interface of the class, or of a class inheriting the property from it, declares the property, which
+     * code may read through the interface
+     *
+     * @psalm-mutation-free
+     */
+    private function implementsInterfaceProperty(ClassLikeStorage $classlike_storage, string $property_name): bool
+    {
+        $classes = [$classlike_storage];
+
+        foreach ($this->getDescendants($classlike_storage->name) as $descendant) {
+            if (strtolower($descendant->declaring_property_ids[$property_name] ?? '')
+                === strtolower($classlike_storage->name)
+            ) {
+                $classes[] = $descendant;
+            }
+        }
+
+        foreach ($classes as $class) {
+            foreach ($class->class_implements as $interface) {
+                if (isset($this->getStorageFor($interface)->properties[$property_name])) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
