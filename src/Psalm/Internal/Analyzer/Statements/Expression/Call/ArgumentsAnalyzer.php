@@ -5731,6 +5731,17 @@ final class ArgumentsAnalyzer
                     );
                 }
 
+                // the null it holds may be passed by value
+                if ($statements_analyzer->data_flow_graph) {
+                    foreach ($context->vars_in_scope[$var_id]->parent_nodes ?? [] as $parent_node) {
+                        $statements_analyzer->data_flow_graph->addPath(
+                            $parent_node,
+                            DataFlowNode::getForVariableUse(),
+                            'use-inside-call',
+                        );
+                    }
+                }
+
                 // we don't know if it exists, assume it's passed by reference
                 $context->vars_in_scope[$var_id] = Type::getMixed();
                 $context->vars_possibly_in_scope[$var_id] = true;
