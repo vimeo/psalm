@@ -1230,6 +1230,7 @@ final class ArgumentAnalyzer
                 if ($lower_bound->from_template_free_argument) {
                     $lower_bound->from_template_free_argument
                         = self::saysNothingAbout($codebase, $template_type, $declared_type, $arg_type);
+                    $lower_bound->is_missing = $lower_bound->is_missing && ($is_omitted || $arg_type->isNull());
                     $lower_bound->has_no_value = $lower_bound->has_no_value
                         && $arg_type->isNull()
                         && self::isOnlyProducedBy($codebase, $template_type, $declared_type);
@@ -1248,10 +1249,7 @@ final class ArgumentAnalyzer
 
             // the template a conditional return type reads a parameter through stands for the argument itself:
             // an argument that does not fit the parameter is still what the condition is about
-            $is_param_itself = str_starts_with($template_type->param_name, 'TGeneratedFromParam')
-                && $declared_type->isSingleAtomic()
-                && ($declared_atomic = $declared_type->getSingleAtomic()) instanceof TTemplateParam
-                && $declared_atomic->param_name === $template_type->param_name
+            $is_param_itself = $generated_template?->param_name === $template_type->param_name
                 && !$arg_type->hasMixed();
 
             // an argument that never gets a value gives the templates of its parameter no value either
@@ -1264,10 +1262,12 @@ final class ArgumentAnalyzer
             );
             $fallback_bound->from_constraint_fallback = true;
             $fallback_bound->from_template_free_argument = $says_nothing;
+            $fallback_bound->is_missing = $says_nothing
+                && ($is_omitted || $arg_type->isNull())
+                && !Capabilities::isPurityType($template_type->as);
             // the call may take values from any other argument (`iterable<T>|string`)
-            $fallback_bound->has_no_value = $says_nothing
+            $fallback_bound->has_no_value = $fallback_bound->is_missing
                 && $arg_type->isNull()
-                && !Capabilities::isPurityType($template_type->as)
                 && self::isOnlyProducedBy($codebase, $template_type, $declared_type);
 
             $template_result->lower_bounds[$template_type->param_name][$template_type->defining_class] = [
@@ -1389,7 +1389,7 @@ final class ArgumentAnalyzer
     ): bool {
         foreach ($object->type_params as $offset => $type_param) {
             if (ReturnTypeVariables::namesTemplate($type_param, $template_type)
-                && (ReturnTypeVariables::isContravariant($codebase, $object, $offset)
+                && ($object->isContravariantArgument($offset, $codebase)
                     || !self::isOnlyProducedBy($codebase, $template_type, $type_param, true))
             ) {
                 return false;

@@ -11699,6 +11699,162 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'omittedOrNullDefaultIsNotReturnedInsteadOfAnotherType' => [
+                'code' => '<?php
+                    abstract class Model {}
+                    final class User extends Model {}
+                    final class Guest extends Model {}
+
+                    /** @template-contravariant T */
+                    interface Consumer {}
+
+                    /**
+                     * @template T of Model
+                     * @template D of Model
+                     * @param T|null $value
+                     * @param D|null $default
+                     * @return T|D|null
+                     */
+                    function firstOf(?Model $value, ?Model $default = null): ?Model { return $value ?? $default; }
+
+                    /**
+                     * @template T
+                     * @template D of object
+                     * @param list<T> $items
+                     * @param D|null $extra
+                     * @return list<T|D>
+                     */
+                    function append(array $items, ?object $extra = null): array { return $extra ? [...$items, $extra] : $items; }
+
+                    /**
+                     * @template T
+                     * @template D of object
+                     * @param list<T> $items
+                     * @param class-string<D>|null $class
+                     * @return T|D
+                     */
+                    function firstOrNew(array $items, ?string $class = null): mixed { throw new Exception(); }
+
+                    /**
+                     * @template T
+                     * @template D of object
+                     * @param T $value
+                     * @param (Closure(): D)|string $default
+                     * @return T|D
+                     */
+                    function valueOrMake(mixed $value, Closure|string $default = ""): mixed { throw new Exception(); }
+
+                    /**
+                     * @template T
+                     * @template D
+                     * @param T $value
+                     * @param D|null $default
+                     * @return T|D
+                     */
+                    function valueOr(mixed $value, mixed $default = null): mixed { return $value ?? $default; }
+
+                    /**
+                     * @template T
+                     * @template D of object
+                     * @param T $value
+                     * @param D|null $default
+                     * @return Closure(): (T|D)
+                     */
+                    function lazy(mixed $value, ?object $default = null): Closure { return fn(): mixed => $value ?? $default; }
+
+                    /**
+                     * @template T of Model
+                     * @template D of Model
+                     * @param T $value
+                     * @param D|null $default
+                     * @return Consumer<T|D>
+                     */
+                    function consumer(Model $value, ?Model $default = null): Consumer { throw new Exception(); }
+
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /**
+                         * @template D of object
+                         * @param D|null $default
+                         * @return T|D|null
+                         */
+                        public function first(?object $default = null): mixed { return $this->items[0] ?? $default; }
+                    }
+
+                    $value_omitted = firstOf(new User());
+                    $value_null = firstOf(new User(), null);
+                    $value_given = firstOf(new User(), new Guest());
+                    $list_omitted = append([new User()]);
+                    $list_null = append([new User()], null);
+                    $class_omitted = firstOrNew([new User()]);
+                    $class_null = firstOrNew([new User()], null);
+                    $string_omitted = valueOrMake(new User());
+                    $unbounded_omitted = valueOr(new User());
+                    $unbounded_null = valueOr(new User(), null);
+                    $closure_omitted = lazy(new User())();
+                    $closure_null = lazy(new User(), null)();
+                    $consumer_omitted = consumer(new User());
+                    $consumer_null = consumer(new User(), null);
+                    $method_omitted = (new Collection([new User()]))->first();
+                    $method_null = (new Collection([new User()]))->first(null);',
+                'assertions' => [
+                    '$value_omitted===' => 'User|null',
+                    '$value_null===' => 'User|null',
+                    '$value_given===' => 'Guest|User|null',
+                    '$list_omitted===' => 'list<User>',
+                    '$list_null===' => 'list<User>',
+                    '$class_omitted===' => 'User',
+                    '$class_null===' => 'User',
+                    '$string_omitted===' => 'User',
+                    '$unbounded_omitted===' => 'User|null',
+                    '$unbounded_null===' => 'User|null',
+                    '$closure_omitted===' => 'User',
+                    '$closure_null===' => 'User',
+                    '$consumer_omitted===' => 'Consumer<Model>',
+                    '$consumer_null===' => 'Consumer<Model>',
+                    '$method_omitted===' => 'User|null',
+                    '$method_null===' => 'User|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'templatesGivenNothingAreAllReturnedAtTheirBoundWithoutAnotherType' => [
+                'code' => '<?php
+                    class Model {}
+                    class Other {}
+
+                    /**
+                     * @template T of Model
+                     * @template D of Other
+                     * @param T|null $value
+                     * @param D|null $default
+                     * @return T|D|null
+                     */
+                    function firstOf(?Model $value = null, ?Other $default = null): ?object { return $value ?? $default; }
+
+                    /**
+                     * @template T of Model
+                     * @param T|null $model
+                     * @return T|false
+                     */
+                    function find(?Model $model = null): Model|false { return $model ?? false; }
+
+                    $both_omitted = firstOf();
+                    $both_null = firstOf(null, null);
+                    $false_omitted = find();
+                    $false_null = find(null);',
+                'assertions' => [
+                    '$both_omitted===' => 'Model|Other|null',
+                    '$both_null===' => 'Model|Other|null',
+                    '$false_omitted===' => 'Model|false',
+                    '$false_null===' => 'Model|false',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'valueGivenInsteadOfACallbackOrIterableGivesTheBound' => [
                 'code' => '<?php
                     class Model {}
