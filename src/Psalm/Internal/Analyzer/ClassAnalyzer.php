@@ -3545,7 +3545,13 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         bool $starts_as_null,
     ): void {
         $codebase = $project_analyzer->getCodebase();
-        $inferred_type = TemplateInferredTypeReplacer::getWritableType($inferred_type, $codebase);
+        $fqcln = $source->getFQCLN();
+        // the docblock of a property names the templates of its class, not those of the constructor giving its value
+        $inferred_type = TemplateInferredTypeReplacer::getWritableType(
+            $inferred_type,
+            $codebase,
+            $fqcln !== null ? [$fqcln => true] : null,
+        );
 
         if ($inferred_type === null) {
             return;

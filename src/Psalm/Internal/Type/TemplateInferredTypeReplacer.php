@@ -14,6 +14,7 @@ use Psalm\Internal\TypeVisitor\ConditionalSubjectReplacer;
 use Psalm\Internal\TypeVisitor\ContainsConditionalVisitor;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
 use Psalm\Internal\TypeVisitor\DecidedConditionalReplacer;
+use Psalm\Internal\TypeVisitor\DerivedTemplateCollector;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Internal\TypeVisitor\TypeLocalizer;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
@@ -172,26 +173,19 @@ final class TemplateInferredTypeReplacer
 
     /**
      * Replaces the templates generated for the parameters that conditional types are about, and for the `_` purity of
-     * parameters, with their bounds
+     * parameters, with their bounds. Given the definers of the templates a docblock can name where the type is written
+     * (the class, the function-like), the templates of other definers are replaced too (those of a constructor
+     * a property got its type from).
      *
+     * @param array<string, true>|null $definers_in_scope
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
-    public static function replaceGeneratedTemplates(Union $type, Codebase $codebase): Union
-    {
-        $generated_templates = [];
-
-        foreach ($type->getTemplateTypes() as $template_type) {
-            $name = $template_type->param_name;
-
-            if (str_starts_with($name, 'TGeneratedFromParam') || PurityWildcard::isTemplateName($name)) {
-                // a parameter narrowed in between has the same template with another bound
-                $generated_templates[$name][$template_type->defining_class] = Type::combineUnionTypes(
-                    $generated_templates[$name][$template_type->defining_class] ?? null,
-                    $template_type->as,
-                    $codebase,
-                );
-            }
-        }
+    public static function replaceGeneratedTemplates(
+        Union $type,
+        Codebase $codebase,
+        ?array $definers_in_scope = null,
+    ): Union {
+        $generated_templates = self::getUnnamableTemplateBounds($type, $codebase, $definers_in_scope);
 
         return $generated_templates === []
             ? $type
@@ -199,17 +193,79 @@ final class TemplateInferredTypeReplacer
     }
 
     /**
+     * The bounds of the templates of $type that replaceGeneratedTemplates() replaces, by name and definer
+     *
+     * @param array<string, true>|null $definers_in_scope
+     * @return array<string, array<string, Union>>
+     * @psalm-external-mutation-free
+     */
+    public static function getUnnamableTemplateBounds(
+        Union $type,
+        Codebase $codebase,
+        ?array $definers_in_scope = null,
+    ): array {
+        $bounds = [];
+
+        $template_types = $type->getTemplateTypes();
+
+        // `value-of<T>` names T, with T as its bound
+        foreach (DerivedTemplateCollector::collect($type) as $derived_type) {
+            $bound = null;
+
+            foreach ($derived_type->as->getAtomicTypes() as $bound_part) {
+                $bound = Type::combineUnionTypes(
+                    $bound,
+                    $bound_part instanceof TTemplateParam
+                        && $bound_part->param_name === $derived_type->param_name
+                        && $bound_part->defining_class === $derived_type->defining_class
+                        ? $bound_part->as
+                        : new Union([$bound_part]),
+                    $codebase,
+                );
+            }
+
+            $template_types[] = new TTemplateParam(
+                $derived_type->param_name,
+                $bound,
+                $derived_type->defining_class,
+            );
+        }
+
+        foreach ($template_types as $template_type) {
+            $name = $template_type->param_name;
+
+            if (str_starts_with($name, 'TGeneratedFromParam')
+                || PurityWildcard::isTemplateName($name)
+                || ($definers_in_scope !== null
+                    && $template_type->defining_class !== CallableTemplates::OWNER
+                    && !isset($definers_in_scope[$template_type->defining_class]))
+            ) {
+                // a parameter narrowed in between has the same template with another bound
+                $bounds[$name][$template_type->defining_class] = Type::combineUnionTypes(
+                    $bounds[$name][$template_type->defining_class] ?? null,
+                    $template_type->as,
+                    $codebase,
+                );
+            }
+        }
+
+        return $bounds;
+    }
+
+    /**
      * The type as a docblock can name it, or null if there is none to write: a mixed type, or one that promises more
      * than $type once its generated templates are replaced (`Closure(Closure[_]): int` doesn't accept the impure
      * closures `Closure(Closure[impure]): int` does)
+     *
+     * @param array<string, true>|null $definers_in_scope see replaceGeneratedTemplates()
      */
-    public static function getWritableType(Union $type, Codebase $codebase): ?Union
+    public static function getWritableType(Union $type, Codebase $codebase, ?array $definers_in_scope = null): ?Union
     {
         // the bounds of a type variable may hold a generated template
         $resolved_type = $type;
         (new TypeVariableResolver($codebase, construction_site_only: false))->traverse($resolved_type);
 
-        $writable_type = self::replaceGeneratedTemplates($resolved_type, $codebase);
+        $writable_type = self::replaceGeneratedTemplates($resolved_type, $codebase, $definers_in_scope);
 
         if ($writable_type === $resolved_type) {
             $writable_type = $type;

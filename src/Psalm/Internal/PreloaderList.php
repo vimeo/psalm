@@ -1251,6 +1251,7 @@ final class PreloaderList {
         \Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor::class,
         \Psalm\Internal\TypeVisitor\ContainsUnresolvedReferenceVisitor::class,
         \Psalm\Internal\TypeVisitor\DecidedConditionalReplacer::class,
+        \Psalm\Internal\TypeVisitor\DerivedTemplateCollector::class,
         \Psalm\Internal\TypeVisitor\DeferredIntersectionCollector::class,
         \Psalm\Internal\TypeVisitor\DetailsMissingFromIdCollector::class,
         \Psalm\Internal\TypeVisitor\DisjointShapeCollapser::class,

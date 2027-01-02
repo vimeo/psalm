@@ -2474,6 +2474,220 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['LessSpecificReturnType'],
                 'safe_types' => false,
             ],
+            'writeTheBoundOfATemplateOfTheConstructorAPropertyGotItsTypeFrom' => [
+                'input' => '<?php
+                    abstract class Model {}
+
+                    final class Info {
+                        /**
+                         * @template T of Model
+                         * @param class-string<T> $class
+                         */
+                        public function __construct(private string $class) {}
+
+                        public function getClass(): string {
+                            return $this->class;
+                        }
+
+                        public function getName() {
+                            return $this->class;
+                        }
+                    }',
+                'output' => '<?php
+                    abstract class Model {}
+
+                    final class Info {
+                        /**
+                         * @template T of Model
+                         * @param class-string<T> $class
+                         */
+                        public function __construct(private string $class) {}
+
+                        /**
+                         * @return class-string<Model>
+                         */
+                        public function getClass(): string {
+                            return $this->class;
+                        }
+
+                        /**
+                         * @return class-string<Model>
+                         */
+                        public function getName(): string {
+                            return $this->class;
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType', 'MissingReturnType'],
+                'safe_types' => false,
+            ],
+            'keepAConditionalReturnTypeOverATemplateGeneratedForItsParam' => [
+                'input' => '<?php
+                    enum Suit: string {
+                        case Hearts = "H";
+                    }
+
+                    final class Property {
+                        /** @param Suit|Suit[] $enum */
+                        public function get(Suit|array $enum): mixed {
+                            return $this->fromEnum($enum);
+                        }
+
+                        /**
+                         * @param BackedEnum|BackedEnum[] $enum
+                         *
+                         * @return ($enum is BackedEnum ? (string|int) : (string[]|int[]))
+                         */
+                        private function fromEnum(BackedEnum|array $enum) {
+                            if (is_array($enum)) {
+                                return array_map(static fn (BackedEnum $enum) => $enum->value, $enum);
+                            }
+
+                            return $enum->value;
+                        }
+                    }',
+                'output' => '<?php
+                    enum Suit: string {
+                        case Hearts = "H";
+                    }
+
+                    final class Property {
+                        /** @param Suit|Suit[] $enum */
+                        public function get(Suit|array $enum): mixed {
+                            return $this->fromEnum($enum);
+                        }
+
+                        /**
+                         * @param BackedEnum|BackedEnum[] $enum
+                         *
+                         * @return ($enum is BackedEnum ? (string|int) : (string[]|int[]))
+                         */
+                        private function fromEnum(BackedEnum|array $enum) {
+                            if (is_array($enum)) {
+                                return array_map(static fn (BackedEnum $enum) => $enum->value, $enum);
+                            }
+
+                            return $enum->value;
+                        }
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => false,
+            ],
+            'keepTheReturnTypeInheritedWithATemplateOfTheParentMethod' => [
+                'input' => '<?php
+                    /** @template T */
+                    interface Stream {
+                        /**
+                         * @template U
+                         * @param Closure(T): U $mapper
+                         * @return Stream<U>
+                         */
+                        public function map(Closure $mapper): Stream;
+                    }
+
+                    /**
+                     * @template S
+                     * @template T
+                     * @implements Stream<T>
+                     */
+                    final class Mapped implements Stream {
+                        /**
+                         * @param Stream<S> $source
+                         * @param Closure(S): T $mapper
+                         */
+                        public function __construct(public Stream $source, public Closure $mapper) {}
+
+                        public function map(Closure $mapper): Stream {
+                            return new Mapped($this, $mapper);
+                        }
+                    }',
+                'output' => '<?php
+                    /** @template T */
+                    interface Stream {
+                        /**
+                         * @template U
+                         * @param Closure(T): U $mapper
+                         * @return Stream<U>
+                         */
+                        public function map(Closure $mapper): Stream;
+                    }
+
+                    /**
+                     * @template S
+                     * @template T
+                     * @implements Stream<T>
+                     */
+                    final class Mapped implements Stream {
+                        /**
+                         * @param Stream<S> $source
+                         * @param Closure(S): T $mapper
+                         */
+                        public function __construct(public Stream $source, public Closure $mapper) {}
+
+                        public function map(Closure $mapper): Stream {
+                            return new Mapped($this, $mapper);
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => false,
+            ],
+            'writeTheTemplatesOfTheClassAndOfTheFunctionItself' => [
+                'input' => '<?php
+                    abstract class Model {}
+
+                    /** @template T of Model */
+                    final class Box {
+                        /** @param T $model */
+                        public function __construct(private Model $model) {}
+
+                        public function get(): Model {
+                            return $this->model;
+                        }
+                    }
+
+                    /**
+                     * @template T of Model
+                     * @param T $model
+                     */
+                    function same(Model $model): Model {
+                        return $model;
+                    }',
+                'output' => '<?php
+                    abstract class Model {}
+
+                    /** @template T of Model */
+                    final class Box {
+                        /** @param T $model */
+                        public function __construct(private Model $model) {}
+
+                        /**
+                         * @return Model
+                         *
+                         * @psalm-return T
+                         */
+                        public function get(): Model {
+                            return $this->model;
+                        }
+                    }
+
+                    /**
+                     * @template T of Model
+                     *
+                     * @param T $model
+                     *
+                     * @return Model
+                     *
+                     * @psalm-return T
+                     */
+                    function same(Model $model): Model {
+                        return $model;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => false,
+            ],
             'fixLessSpecificReturnType' => [
                 'input' => '<?php
                     class A {}
