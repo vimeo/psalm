@@ -189,8 +189,6 @@ final class TryAnalyzer
         }
 
         $try_context->vars_possibly_in_scope = $context->vars_possibly_in_scope;
-        // a `$$name` write or an extract() of the body may have defined any variable
-        $try_context->mergeVariableChecks($context);
         // what was checked before the try does not hold in a catch for a variable the body changed
         $try_scope->addChanges($context->parent_remove_vars);
         $try_context->markVarsChangedWith($try_scope->parent_remove_vars);
@@ -641,6 +639,9 @@ final class TryAnalyzer
         Context $context,
         Context $old_context,
     ): array {
+        // a `$$name` write or an extract() of the body may have defined any variable
+        $try_context->mergeVariableChecks($context);
+
         $checks_of_try = [];
 
         foreach ($context->vars_in_scope as $var_id => $type) {
