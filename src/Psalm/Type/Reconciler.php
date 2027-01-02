@@ -29,6 +29,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnaly
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\Clause;
@@ -3298,16 +3299,33 @@ class Reconciler
                                     $part_keeps_value = $property_names !== [];
 
                                     foreach ($property_names as $name) {
+                                        $reading_part = self::getPartReadingProperty(
+                                            $codebase,
+                                            $existing_key_type_part,
+                                            $name,
+                                            $statements_analyzer,
+                                        );
+
+                                        // a shape only narrows the type of the property, which may not be readonly
+                                        if ($reading_part instanceof TObjectWithProperties) {
+                                            $class_property_type = Type::combineUnionTypes(
+                                                $class_property_type,
+                                                $reading_part->properties[$name],
+                                                $codebase,
+                                            );
+                                            $part_keeps_value = false;
+
+                                            continue;
+                                        }
+
                                         $name_type = AtomicPropertyFetchAnalyzer::getEnumPropertyType(
                                             $codebase,
-                                            $codebase->classlike_storage_provider->get($existing_key_type_part->value),
-                                            $existing_key_type_part instanceof TEnumCase
-                                                ? [$existing_key_type_part->case_name]
-                                                : null,
+                                            $codebase->classlike_storage_provider->get($reading_part->value),
+                                            $reading_part instanceof TEnumCase ? [$reading_part->case_name] : null,
                                             $name,
                                         ) ?? self::getPropertyType(
                                             $codebase,
-                                            $existing_key_type_part->value,
+                                            $reading_part->value,
                                             $name,
                                             $statements_analyzer,
                                             $code_location,
@@ -3325,11 +3343,7 @@ class Reconciler
 
                                         $part_keeps_value = $keeps_value
                                             && $part_keeps_value
-                                            && self::isReadonlyProperty(
-                                                $codebase,
-                                                $existing_key_type_part->value,
-                                                $name,
-                                            );
+                                            && self::isReadonlyProperty($codebase, $reading_part->value, $name);
                                     }
 
                                     if (!$class_property_type) {
@@ -3779,6 +3793,59 @@ class Reconciler
             [],
             false,
         ) !== true;
+    }
+
+    /**
+     * The part of an intersection a read of the property goes to, as InstancePropertyFetchAnalyzer picks it: the first
+     * one if it is a class declaring the property itself, else a shape that has it, else the part declaring it, else a
+     * part with a `@property` of that name
+     */
+    private static function getPartReadingProperty(
+        Codebase $codebase,
+        TNamedObject $object,
+        string $property_name,
+        ?StatementsAnalyzer $statements_analyzer,
+    ): TNamedObject|TObjectWithProperties {
+        if ($object->extra_types === []) {
+            return $object;
+        }
+
+        $is_class = $codebase->classExists($object->value);
+
+        if ($is_class
+            && $codebase->propertyExists($object->value . '::$' . $property_name, true)
+            && !PropertyAccessAnalyzer::isInheritedFromInterface($codebase, $object->value, $property_name)
+        ) {
+            return $object;
+        }
+
+        $intersection_types = $object->getIntersectionTypes();
+        $parts = $is_class ? $intersection_types : [$object, ...$intersection_types];
+
+        $reading_part = AtomicPropertyFetchAnalyzer::findShapeWithProperty($intersection_types, $property_name)
+            ?? PropertyAccessAnalyzer::findPartDeclaringProperty(
+                $codebase,
+                $parts,
+                $property_name,
+                $statements_analyzer?->getFQCLN(),
+                false,
+            );
+
+        if ($reading_part !== null) {
+            return $reading_part;
+        }
+
+        foreach ($parts as $part) {
+            if ($part instanceof TNamedObject
+                && $codebase->classlike_storage_provider->has($part->value)
+                && isset($codebase->classlike_storage_provider->get($part->value)
+                    ->pseudo_property_get_types['$' . $property_name])
+            ) {
+                return $part;
+            }
+        }
+
+        return $object;
     }
 
     private static function getPropertyType(

@@ -406,6 +406,173 @@ final class IntersectionTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'propertyOfTheSecondPartOfAnIntersectionKeepsItsTypeAfterAnEarlyReturnOnIt' => [
+                'code' => '<?php
+                    interface Plain {}
+
+                    final class Box implements Plain
+                    {
+                        public string $value = "";
+                    }
+
+                    /** @param Plain&Box $b */
+                    function interfaceFirst(Plain $b): string
+                    {
+                        if ($b->value === "a") {
+                            return "";
+                        }
+                        /** @psalm-check-type-exact $b->value = string */;
+                        return $b->value;
+                    }',
+            ],
+            'readonlyPropertyOfTheSecondPartOfAnIntersectionKeepsItsNarrowedTypeAfterACall' => [
+                'code' => '<?php
+                    interface Plain {}
+
+                    final class Box implements Plain
+                    {
+                        public function __construct(public readonly ?string $value) {}
+                    }
+
+                    function impure(): void {
+                        echo "x";
+                    }
+
+                    /** @param Plain&Box $b */
+                    function interfaceFirst(Plain $b): string
+                    {
+                        if ($b->value === null) {
+                            return "";
+                        }
+                        impure();
+                        return $b->value;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'hookedPropertyOfAnInterfaceInTheSecondPartOfAnIntersectionKeepsItsTypeAfterAnEarlyReturnOnIt' => [
+                'code' => '<?php
+                    interface Plain {}
+
+                    interface HasValue
+                    {
+                        public string $value { get; }
+                    }
+
+                    /** @param Plain&HasValue $b */
+                    function interfaceFirst(Plain $b): string
+                    {
+                        if ($b->value === "a") {
+                            return "";
+                        }
+                        /** @psalm-check-type-exact $b->value = string */;
+                        return $b->value;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'classPropertyOfTheSecondPartOfAnIntersectionWinsOverTheHookOfTheInterfaceAfterAnEarlyReturnOnIt' => [
+                'code' => '<?php
+                    interface HasValue
+                    {
+                        public ?string $value { get; }
+                    }
+
+                    final class StringBox implements HasValue
+                    {
+                        public string $value = "";
+                    }
+
+                    /** @param HasValue&StringBox $b */
+                    function hookFirst(HasValue $b): string
+                    {
+                        if ($b->value === "a") {
+                            return "";
+                        }
+                        /** @psalm-check-type-exact $b->value = string */;
+                        return $b->value;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'classPropertyOfTheSecondPartOfAnIntersectionWinsOverTheHookAnAbstractClassInheritsAfterAnEarlyReturnOnIt' => [
+                'code' => '<?php
+                    interface HasValue
+                    {
+                        public ?string $value { get; }
+                    }
+
+                    abstract class AbstractBox implements HasValue {}
+
+                    final class StringBox extends AbstractBox
+                    {
+                        public string $value = "";
+                    }
+
+                    /** @param AbstractBox&StringBox $b */
+                    function abstractFirst(AbstractBox $b): string
+                    {
+                        if ($b->value === "a") {
+                            return "";
+                        }
+                        /** @psalm-check-type-exact $b->value = string */;
+                        return $b->value;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'shapePropertyOfAnIntersectionWinsOverTheClassPropertyAfterAnEarlyReturnOnIt' => [
+                'code' => '<?php
+                    interface Plain {}
+
+                    class Box
+                    {
+                        public ?string $value = "";
+                    }
+
+                    /** @param Plain&Box&object{value: string} $b */
+                    function shapeSecond(Plain $b): string
+                    {
+                        if ($b->value === "c") {
+                            return "a";
+                        }
+                        /** @psalm-check-type-exact $b->value = string */;
+                        return $b->value;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'pseudoPropertyOfTheSecondPartOfAnIntersectionKeepsItsTypeAfterAnEarlyReturnOnIt' => [
+                'code' => '<?php
+                    interface Plain {}
+
+                    /** @property string $value */
+                    class Magic
+                    {
+                        public function __get(string $name): mixed
+                        {
+                            return "";
+                        }
+                    }
+
+                    /** @param Plain&Magic $b */
+                    function magicSecond(Plain $b): string
+                    {
+                        if ($b->value === "c") {
+                            return "a";
+                        }
+                        /** @psalm-check-type-exact $b->value = string */;
+                        return $b->value;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'methodOfIntersectedInterfaceIsNotRoutedThroughMagicCall' => [
                 'code' => '<?php
                     interface MockObject {
