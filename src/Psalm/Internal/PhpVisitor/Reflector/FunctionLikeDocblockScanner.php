@@ -2272,10 +2272,8 @@ final class FunctionLikeDocblockScanner
                 $arguments[] = '#' . $offset;
             } elseif (preg_match('/^\d+$/', $argument) === 1) {
                 $arguments[] = (string) (int) $argument;
-            } elseif (preg_match('/^([\'"])(.*)\1$/s', $argument, $matches) === 1
-                && ($string_id = ExpressionIdentifier::getMethodCallStringArgumentId($matches[2])) !== null
-            ) {
-                $arguments[] = $string_id;
+            } elseif (preg_match('/^([\'"])(.*)\1$/s', $argument, $matches) === 1) {
+                $arguments[] = ExpressionIdentifier::getMethodCallStringArgumentId($matches[2]);
             } elseif (in_array(strtolower($argument), ['true', 'false', 'null'], true)) {
                 $arguments[] = strtolower($argument);
             } else {

@@ -5964,6 +5964,59 @@ final class AssertAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'assertIfTrueOnAMethodCallGivenLiteralsWithSeparators' => [
+                'code' => '<?php
+                    final class Links {
+                        /** @param array<string, string> $links */
+                        public function __construct(private array $links) {}
+
+                        /** @psalm-capabilities read-props */
+                        public function get(string $name): ?string {
+                            return $this->links[$name] ?? null;
+                        }
+
+                        /**
+                         * @psalm-capabilities read-props
+                         * @psalm-assert-if-true !null $this->get($name)
+                         */
+                        public function has(string $name): bool {
+                            return isset($this->links[$name]);
+                        }
+
+                        /**
+                         * @psalm-capabilities read-props
+                         * @psalm-assert-if-true !null $this->get("content-type")
+                         */
+                        public function hasContentType(): bool {
+                            return isset($this->links["content-type"]);
+                        }
+
+                        /**
+                         * @psalm-capabilities read-props
+                         * @psalm-assert-if-true !null $this->get("header:x")
+                         */
+                        public function hasHeader(): bool {
+                            return isset($this->links["header:x"]);
+                        }
+                    }
+
+                    function editForm(Links $links): string {
+                        return $links->has("edit-form") ? $links->get("edit-form") : "";
+                    }
+
+                    function contentType(Links $links): string {
+                        return $links->hasContentType() ? $links->get("content-type") : "";
+                    }
+
+                    function headerName(Links $links): string {
+                        return $links->hasHeader() ? $links->get("header:x") : "";
+                    }
+
+                    function separators(Links $links): string {
+                        return $links->has("a-b:c[d]{e}(f),h") ? $links->get("a-b:c[d]{e}(f),h") : "";
+                    }',
+                'php_version' => '8.0',
+            ],
             'preventErrorWhenAssertingOnArrayUnion' => [
                 'code' => '<?php
                     /**
