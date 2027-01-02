@@ -141,13 +141,15 @@ final class ConstantTypeResolver
     }
 
     /**
-     * Without an analyzer to resolve the name, the constant is looked up in the scanned files
+     * Without an analyzer to resolve the name, the constant is looked up in the scanned files, then among those of PHP
      */
     private static function resolveScannedConstant(
         ClassLikes $classlikes,
         Constant $c,
         array $visited_constant_ids,
     ): Union {
+        $codebase = ProjectAnalyzer::getInstance()->getCodebase();
+
         // PHP resolves `A\SOME` of any file before the global `SOME`
         foreach (self::getConstantNames($c) as $name) {
             $type = self::resolveInitializer($name, static function () use ($classlikes, $name, $visited_constant_ids) {
@@ -172,6 +174,12 @@ final class ConstantTypeResolver
 
             if ($type !== null) {
                 return $type;
+            }
+
+            $global_type = ConstFetchAnalyzer::getGlobalConstType($codebase, $name);
+
+            if ($global_type !== null) {
+                return $global_type;
             }
         }
 

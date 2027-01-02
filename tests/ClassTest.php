@@ -3683,7 +3683,7 @@ final class ClassTest extends TestCase
                     $a = box(rand(0, 1) ? $bag->toInt() : $bag->toFloat());
                     $b = $a->same();',
                 'assertions' => [
-                    '$b===' => 'Box<Bag<float>|Bag<int>>',
+                    '$b===' => 'Box<`_0:Bag<float>|Bag<int>>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',

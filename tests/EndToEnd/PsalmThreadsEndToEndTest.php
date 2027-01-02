@@ -17,6 +17,7 @@ use function file_put_contents;
 use function in_array;
 use function json_decode;
 use function mkdir;
+use function preg_replace;
 use function sort;
 use function str_contains;
 use function str_replace;
@@ -212,6 +213,105 @@ final class PsalmThreadsEndToEndTest extends PsalmEndToEndTestCase
         }
 
         $this->assertSame($messages[1], $messages[2]);
+    }
+
+    #[RequiresPhpExtension('pcntl')]
+    #[RequiresPhpExtension('posix')]
+    public function testTheScanPoolReportsARedeclaredNativeClassLikeASingleProcess(): void
+    {
+        $this->runPsalmInit(1, '8.1');
+        unlink(self::$tmpDir . '/src/FileWithErrors.php');
+        file_put_contents(self::$tmpDir . '/psalm.xml', str_replace(
+            '<psalm',
+            '<psalm autoloader="bootstrap.php"',
+            (string) file_get_contents(self::$tmpDir . '/psalm.xml'),
+        ));
+        // names the native classes before the files of the project are scanned
+        file_put_contents(
+            self::$tmpDir . '/bootstrap.php',
+            "<?php\n/**\n * @throws JsonException\n * @throws Random\\RandomException\n * @param StreamBucket \$b\n */\nfunction boot(\$b): void {}\n",
+        );
+        file_put_contents(
+            self::$tmpDir . '/src/JsonException.php',
+            "<?php\nclass JsonException extends Exception {}\n",
+        );
+        file_put_contents(
+            self::$tmpDir . '/src/RandomException.php',
+            "<?php\nnamespace Random;\n\nfinal class RandomException extends \\Exception {}\n",
+        );
+        file_put_contents(self::$tmpDir . '/src/StreamBucket.php', "<?php\nfinal class StreamBucket {}\n");
+        file_put_contents(
+            self::$tmpDir . '/src/use.php',
+            "<?php\nthrow new Random\\RandomException(StreamBucket::class);\n",
+        );
+        for ($i = 0; $i < 520; $i++) {
+            file_put_contents(self::$tmpDir . "/src/f$i.php", "<?php\n\nfunction f$i(): void {}\n");
+        }
+
+        foreach ([1, 2] as $threads) {
+            $process = $this->runPsalmInTheProject(
+                ['--no-cache', '--debug', "--threads=$threads", "--scan-threads=$threads", '--output-format=json'],
+            );
+            $this->assertSame(
+                $threads - 1,
+                substr_count($process->getErrorOutput(), 'Forking process for scanning'),
+            );
+
+            /** @var list<array{type: string, file_name: string}> $issues */
+            $issues = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+            $types = [];
+            foreach ($issues as $issue) {
+                $types[] = basename($issue['file_name']) . ': ' . $issue['type'];
+            }
+            $this->assertSame(['JsonException.php: DuplicateClass'], $types, "$threads threads");
+        }
+    }
+
+    #[RequiresPhpExtension('pcntl')]
+    #[RequiresPhpExtension('posix')]
+    public function testTheScanPoolReportsTheDuplicatesAProcessDroppedLikeASingleProcess(): void
+    {
+        $this->runPsalmInit(1);
+        unlink(self::$tmpDir . '/src/FileWithErrors.php');
+
+        $expected = [];
+        for ($i = 0; $i < 20; $i++) {
+            file_put_contents(self::$tmpDir . "/src/a$i.php", "<?php\nfinal class Item$i {}\n");
+            // the process that scans this file without the other one keeps the first declaration, and drops the second
+            file_put_contents(
+                self::$tmpDir . "/src/z$i.php",
+                "<?php\nfinal class Item$i {}\nfinal class Item$i {}\n",
+            );
+            $expected[] = "z$i.php:2: Item$i in a$i.php";
+            $expected[] = "z$i.php:3: Item$i in a$i.php";
+        }
+        sort($expected);
+
+        for ($i = 0; $i < 520; $i++) {
+            file_put_contents(self::$tmpDir . "/src/f$i.php", "<?php\n\nfunction f$i(): void {}\n");
+        }
+
+        foreach ([1, 2] as $threads) {
+            $process = $this->runPsalmInTheProject(
+                ['--no-cache', '--debug', "--threads=$threads", "--scan-threads=$threads", '--output-format=json'],
+            );
+            $this->assertSame(
+                $threads - 1,
+                substr_count($process->getErrorOutput(), 'Forking process for scanning'),
+            );
+
+            /** @var list<array{type: string, file_name: string, line_from: int, message: string}> $issues */
+            $issues = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+            $duplicates = [];
+            foreach ($issues as $issue) {
+                if ($issue['type'] === 'DuplicateClass') {
+                    $duplicates[] = basename($issue['file_name']) . ':' . $issue['line_from'] . ': '
+                        . preg_replace('~^Class (\w+) has already been defined in .*/~', '$1 in ', $issue['message']);
+                }
+            }
+            sort($duplicates);
+            $this->assertSame($expected, $duplicates, "$threads threads");
+        }
     }
 
     #[RequiresPhpExtension('pcntl')]

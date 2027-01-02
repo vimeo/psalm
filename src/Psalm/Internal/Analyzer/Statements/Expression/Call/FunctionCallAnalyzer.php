@@ -570,6 +570,18 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             }
         }
 
+        foreach ($function_call_info->closure_argument_checks as [$closure_params, $closure_capabilities]) {
+            GlobalStateAnalyzer::checkArguments(
+                $statements_analyzer,
+                $context,
+                $stmt->getArgs(),
+                $closure_params,
+                $closure_capabilities,
+                ImpureFunctionCall::class,
+                'the closure',
+            );
+        }
+
         if ($passes_list_references) {
             self::forgetVarsPassedByReferenceToUnknownParams(
                 $statements_analyzer,
@@ -2805,14 +2817,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 );
             }
 
-            GlobalStateAnalyzer::checkArguments(
-                $statements_analyzer,
-                $context,
-                $stmt->getArgs(),
-                $closure_capabilities,
-                ImpureFunctionCall::class,
-                'the closure',
-            );
+            $function_call_info->closure_argument_checks[] = [$closure->params, $closure_capabilities];
         }
 
         $function_call_info->addCallable(...(self::getFreshClosureMemoizedEffects(
@@ -3678,10 +3683,13 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     $statements_analyzer,
                     $context,
                     $stmt->getArgs(),
+                    $function_call_info->function_params,
                     $mutations,
                     ImpureFunctionCall::class,
                     'function ' . ($function_call_info->function_id ?? 'unknown function'),
                 );
+
+                NewAnalyzer::addCalleeCapabilities($real_stmt, $has_other_callees ? Capabilities::ALL : $mutations);
 
                 if (!$config->remember_property_assignments_after_call) {
                     $context->removeMutableObjectVars(false, $mutations);
@@ -3698,7 +3706,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 // another callee of the union may have an effect
                 && !$has_other_callees
                 && $mutations === Capabilities::NONE
-                && !$function_call_info->function_storage?->assertions
+                && ($function_call_info->function_storage->assertions ?? []) === []
                 && !self::isGivenAClosureWritingByReference($stmt->getArgs())
                 && !ArgumentsAnalyzer::passesByReference(
                     $function_call_info->function_params ?? [],
