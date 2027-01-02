@@ -301,6 +301,25 @@ final class PsalmMcpProjectCheckEndToEndTest extends PsalmMcpEndToEndTestCase
         }
     }
 
+    public function testTheParseErrorsOfTheStubsAreReportedByEveryCheck(): void
+    {
+        $this->initPsalmWithAStubWithAnIssue('');
+        file_put_contents(self::$tmpDir . '/stub.phpstub', "<?php\nfunction broken(: int {}\n");
+        touch(self::$tmpDir . '/stub.phpstub', time() - 60);
+        $this->startServer();
+
+        $this->assertStringContainsString('ParseError', $this->callTool('psalm_check', []));
+
+        file_put_contents(
+            self::$tmpDir . '/src/Added.php',
+            "<?php\nnamespace Acme\\SampleProject;\n\nfinal class Added {}\n",
+        );
+
+        foreach ([1, 2] as $_) {
+            $this->assertStringContainsString('ParseError', $this->callTool('psalm_check', []));
+        }
+    }
+
     public function testAnIssueHandlerThatSuppressesAnIssueOfAStubIsUsedByEveryCheck(): void
     {
         $this->initPsalmWithAStubWithAnIssue(

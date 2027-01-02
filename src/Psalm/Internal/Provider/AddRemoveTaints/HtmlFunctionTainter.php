@@ -23,6 +23,8 @@ use const ENT_QUOTES;
  */
 final class HtmlFunctionTainter implements RemoveTaintsInterface
 {
+    public const FUNCTION_IDS = ['htmlentities', 'htmlspecialchars'];
+
     /**
      * htmlspecialchars() and htmlentities() escape <, > and & whatever the flags, and both quotes when the flags are
      * a constant expression with ENT_QUOTES (see ConstantFlags), or without flags from PHP 8.1 on.
@@ -41,7 +43,7 @@ final class HtmlFunctionTainter implements RemoveTaintsInterface
             || $statements_analyzer->codebase->functions->getCalledFunctionAmong(
                 $item->name,
                 $statements_analyzer,
-                ['htmlentities', 'htmlspecialchars'],
+                self::FUNCTION_IDS,
             ) === null
         ) {
             return 0;

@@ -68,6 +68,7 @@ final class ThrowAnalyzer
         }
 
         $context->finally_scope?->addVarsAtExit($context->vars_in_scope, $statements_analyzer->codebase);
+        $statements_analyzer->markVariablesLeftToIncludersUsed($context);
 
         if ($context->check_classes
             && ($throw_type = $statements_analyzer->node_data->getType($stmt->expr))
@@ -109,9 +110,14 @@ final class ThrowAnalyzer
                 $throw_type_candidate = new Union([$throw_type_part]);
 
                 if (!UnionTypeComparator::isContainedBy($codebase, $throw_type_candidate, $exception_type)) {
+                    // a parent that does not exist is reported where the class is named, and may well be a Throwable
+                    if ($codebase->classlikes->mayBeUnknownThrowable($throw_type_part)) {
+                        continue;
+                    }
+
                     IssueBuffer::maybeAdd(
                         new InvalidThrow(
-                            'Cannot throw ' . $throw_type_part
+                            'Cannot throw ' . (string) $throw_type_part
                                 . ' as it does not extend Exception or implement Throwable',
                             new CodeLocation($file_analyzer, $stmt),
                             (string) $throw_type_part,
@@ -260,6 +266,7 @@ final class ThrowAnalyzer
                 || TypeExpander::isOrExtends($codebase, $atomic_type->value, $catch_class)
                 // a thrown supertype may be an instance of the caught class
                 || TypeExpander::isOrExtends($codebase, $catch_class, $atomic_type->value)
+                || $codebase->classlikes->mayBeRelatedThroughUnknownParent($atomic_type->value, $catch_class)
             ) {
                 return true;
             }

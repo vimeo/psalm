@@ -668,7 +668,33 @@ abstract class Atomic implements TypeNode, Stringable
             || $this instanceof TKeyedArray
             || $this instanceof TClassStringMap
             || $this->hasArrayAccessInterface($codebase)
-            || $this->isSimpleXmlElement($codebase);
+            || $this->hasUnknownClassLike($codebase)
+            || $this->isSimpleXmlElement($codebase)
+            || $this->hasNativeReadOffset(true);
+    }
+
+    /**
+     * Whether the type is, or is intersected with, a class-like Psalm doesn't know, or one with an ancestor Psalm
+     * doesn't know: it may implement any interface, ArrayAccess included
+     *
+     * @internal
+     */
+    final public function hasUnknownClassLike(Codebase $codebase): bool
+    {
+        if (!$this instanceof TNamedObject) {
+            return false;
+        }
+
+        foreach ([$this, ...$this->extra_types] as $part) {
+            if ($part instanceof TNamedObject
+                && (!$codebase->classlike_storage_provider->has($part->value)
+                    || $codebase->classlike_storage_provider->get($part->value)->invalid_dependencies !== [])
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -701,7 +727,26 @@ abstract class Atomic implements TypeNode, Stringable
     public function isArrayAccessibleWithIntOrStringKey(Codebase $codebase): bool
     {
         return $this instanceof TString
-            || $this->isArrayAccessibleWithStringKey($codebase);
+            || $this->isArrayAccessibleWithStringKey($codebase)
+            || $this->hasNativeReadOffset(false);
+    }
+
+    /**
+     * DOM node lists have positional read offsets. DOM maps, HTML collections and ResourceBundle also have named
+     * offsets.
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    private function hasNativeReadOffset(bool $by_name): bool
+    {
+        if (!$this instanceof TNamedObject) {
+            return false;
+        }
+
+        $accessor = $this->getNativeOffsetAccessor($by_name);
+
+        return $accessor !== null && (!$by_name || $accessor['method'] !== 'item');
     }
 
     public function hasArrayAccessInterface(Codebase $codebase): bool

@@ -60,7 +60,6 @@ use Psalm\Node\Expr\VirtualMethodCall;
 use Psalm\Node\Expr\VirtualPipeValue;
 use Psalm\Node\Name\VirtualFullyQualified;
 use Psalm\Node\VirtualArg;
-use Psalm\Plugin\EventHandler\Event\AddRemoveCallTaintsEvent;
 use Psalm\Plugin\EventHandler\Event\AfterFunctionCallAnalysisEvent;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
@@ -676,18 +675,27 @@ final class FunctionCallReturnTypeFetcher
         string $function_id,
         TCallable $callmap_callable,
     ): Union {
-        $stmt_type = $callmap_callable->return_type ?: Type::getMixed();
+        return self::ignoreFalse($codebase, $function_id, $callmap_callable->return_type ?: Type::getMixed());
+    }
+
+    /**
+     * The return type of an internal function, whose false is ignored if it isn't reported
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function ignoreFalse(Codebase $codebase, string $function_id, Union $return_type): Union
+    {
         $function_id = strtolower($function_id);
 
         if (!isset(self::ALWAYS_FALSABLE_FUNCTIONS[$function_id])
-            && $stmt_type->isFalsable()
+            && $return_type->isFalsable()
             && ($codebase->config->ignore_internal_falsable_issues
                 || isset(self::RARELY_FALSE_FUNCTIONS[$function_id]))
         ) {
-            $stmt_type = $stmt_type->setProperties(['ignore_falsable_issues' => true]);
+            return $return_type->setProperties(['ignore_falsable_issues' => true]);
         }
 
-        return $stmt_type;
+        return $return_type;
     }
 
     /**
@@ -1112,13 +1120,13 @@ final class FunctionCallReturnTypeFetcher
         $param_nodes = [];
 
         foreach ($storage->params as $offset => $param) {
-            if ($param->name !== $stmt->name->name || $param->location === null) {
+            if ($param->location === null) {
                 continue;
             }
 
-            // the variable may hold what the parameter was given
-            $param_node = DataFlowNode::getForAssignment($var_id, $param->location);
-            if (!DataFlowNode::mayHoldValueOf($var_type->parent_nodes, $param_node)) {
+            // the variable may hold what the parameter was given, also through a copy of it
+            $param_node = DataFlowNode::getForAssignment('$' . $param->name, $param->location);
+            if (!$graph->mayHoldCopyOf($var_type->parent_nodes, $param_node)) {
                 continue;
             }
 
@@ -1605,6 +1613,7 @@ final class FunctionCallReturnTypeFetcher
                     $cased_method_id,
                     $param_offset,
                     $specialization_location,
+                    $storage,
                 );
                 $graph->addNode($read_node);
                 $argument_source_nodes[] = [$read_node, 'arg'];
@@ -2988,8 +2997,12 @@ final class FunctionCallReturnTypeFetcher
         [$added_taints, $removed_taints] = $statements_analyzer->getHandlerTaints($named_call, $context);
 
         [$call_added_taints, $call_removed_taints] = $taint_flow_graph
-            ? $codebase->config->eventDispatcher->dispatchAddRemoveCallTaints(
-                new AddRemoveCallTaintsEvent($codebase, $cased_function_id, null, null, $node_location),
+            ? $codebase->config->eventDispatcher->getCallTaints(
+                $codebase,
+                $cased_function_id,
+                null,
+                null,
+                $node_location,
             )
             : [0, 0];
 
@@ -3303,6 +3316,11 @@ final class FunctionCallReturnTypeFetcher
         // where the values are embedded in the formatted string
         $arg_position_removed_taints = [];
         $arg_contexts = $formats !== [] ? StringContext::getForFormatArguments($formats, $values_in_array) : [];
+        // `%'/10s` may put slashes before a value
+        $has_custom_padding = array_any(
+            $formats,
+            static fn(string $format): bool => preg_match('~%[^%a-zA-Z]*\'~', $format) === 1,
+        );
 
         foreach ($args as $i => $arg) {
             if ($arg === $format_arg || ($format_arg === null && $i === 0) || $arg->unpack) {
@@ -3315,10 +3333,15 @@ final class FunctionCallReturnTypeFetcher
             // the value only loses what it loses in each of its positions
             $removed_by_context = TaintKind::ALL;
             $position_removed_by_context = TaintKind::ALL;
+            // see ConcatAnalyzer::isEncodedQuery()
+            $is_url_encoded = !$values_in_array
+                && !$has_custom_padding
+                && ConcatAnalyzer::isUrlEncoded($statements_analyzer, $arg->value);
 
             foreach ($contexts as $arg_context) {
                 $removed_by_context &= $arg_context->getRemovedTaints();
-                $position_removed_by_context &= $arg_context->getPositionRemovedTaints();
+                $position_removed_by_context &= $arg_context->getPositionRemovedTaints()
+                    | ($is_url_encoded && $arg_context->isUrlQueryValue() ? TaintKind::INPUT_SSRF : 0);
             }
 
             $removed_by_format = $arg_removed_taints[$i] ?? 0;

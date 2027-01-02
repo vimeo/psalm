@@ -37,6 +37,7 @@ use Psalm\Plugin\EventHandler\Event\AfterFileAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\BeforeFileAnalysisEvent;
 use Psalm\Storage\FileStorage;
 use Psalm\Type;
+use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
@@ -280,7 +281,7 @@ class FileAnalyzer extends SourceAnalyzer
         $event = new AfterFileAnalysisEvent($this, $this->context, $file_storage, $codebase, $stmts);
         $codebase->config->eventDispatcher->dispatchAfterFileAnalysis($event);
 
-        $taint_flow_graph?->endFile($outer_paths);
+        $taint_flow_graph?->endAnalysis($outer_paths);
 
         $this->clearClassLikeAnalyzers();
     }
@@ -474,14 +475,18 @@ class FileAnalyzer extends SourceAnalyzer
             );
         }
 
-        $source_storage = $codebase->classlike_storage_provider->get($source_classlike);
+        $declared = TypeExpander::getDeclaredAlias(
+            $codebase,
+            new TTypeAlias($source_classlike, $alias->alias_name),
+        );
+        $declaring_class = $codebase->classlikes->getUnAliasedName($declared->declaring_fq_classlike_name);
 
-        if (!isset($source_storage->type_aliases[$alias->alias_name])) {
+        if (TypeExpander::getClassTypeAlias($codebase, $declared) === null) {
             IssueBuffer::maybeAdd(
                 new InvalidTypeImport($imported_alias . ' is not defined on the source class', $location),
                 $suppressed_issues,
             );
-        } elseif (TypeExpander::isCircularTypeAlias($codebase, $source_classlike, $alias->alias_name, true)) {
+        } elseif (TypeExpander::isCircularTypeAlias($codebase, $declaring_class, $declared->alias_name, true)) {
             IssueBuffer::maybeAdd(
                 new InvalidTypeImport($imported_alias . ' is circular', $location),
                 $suppressed_issues,
@@ -656,6 +661,7 @@ class FileAnalyzer extends SourceAnalyzer
         $call_context->include_location = $this_context->include_location;
         $call_context->calling_method_id = $this_context->calling_method_id;
         $call_context->analysed_closures = $this_context->analysed_closures;
+        $call_context->reads_of_unset_properties = $this_context->reads_of_unset_properties;
 
         foreach ($this_context->vars_possibly_in_scope as $var => $_) {
             if (str_starts_with($var, '$this->')) {
