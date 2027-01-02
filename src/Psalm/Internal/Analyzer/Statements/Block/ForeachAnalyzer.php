@@ -114,7 +114,6 @@ use Psalm\Type\Union;
 use UnexpectedValueException;
 
 use function array_any;
-use function array_diff;
 use function array_filter;
 use function array_keys;
 use function array_map;
@@ -2007,12 +2006,13 @@ final class ForeachAnalyzer
                 $aggregate_expr->getAttributes(),
             );
 
-            $statements_analyzer->node_data->setType(
+            $iterator_type = self::getFakeMethodCallType(
+                $statements_analyzer,
                 $aggregate,
                 new Union([$atomic_type], ['parent_nodes' => $aggregate_type->parent_nodes]),
+                $context,
+                'getIterator',
             );
-
-            $iterator_type = self::getFakeMethodCallType($statements_analyzer, $aggregate, $context, 'getIterator');
 
             if ($iterator_type === null) {
                 continue;
@@ -2152,17 +2152,23 @@ final class ForeachAnalyzer
         $invalid_iterator_messages = [];
         $raw_object_types = [];
 
-        $remaining_atomic_types = array_values($iterator_type->getAtomicTypes());
+        // each type with the template parameter it is the bound of, if any
+        $remaining_atomic_types = array_map(
+            static fn(Atomic $atomic_type): array => [$atomic_type, null],
+            array_values($iterator_type->getAtomicTypes()),
+        );
 
         while ($remaining_atomic_types) {
-            $iterator_atomic_type = array_shift($remaining_atomic_types);
+            [$iterator_atomic_type, $bounded_template] = array_shift($remaining_atomic_types);
 
             // a template parameter iterates over every type of its bound
             if ($iterator_atomic_type instanceof TTemplateParam) {
-                array_unshift(
-                    $remaining_atomic_types,
-                    ...CastAnalyzer::getTemplateBoundAtomics($iterator_atomic_type),
-                );
+                $bounded_template ??= $iterator_atomic_type;
+
+                array_unshift($remaining_atomic_types, ...array_map(
+                    static fn(Atomic $bound_type): array => [$bound_type, $bounded_template],
+                    CastAnalyzer::getTemplateBoundAtomics($iterator_atomic_type),
+                ));
                 continue;
             }
 
@@ -2171,7 +2177,10 @@ final class ForeachAnalyzer
                 $objects = self::expandIntersectedTemplates($iterator_atomic_type);
 
                 if ($objects !== [$iterator_atomic_type]) {
-                    array_unshift($remaining_atomic_types, ...$objects);
+                    array_unshift($remaining_atomic_types, ...array_map(
+                        static fn(TNamedObject $object): array => [$object, $bounded_template],
+                        $objects,
+                    ));
                     continue;
                 }
             }
@@ -2389,6 +2398,7 @@ final class ForeachAnalyzer
                         $has_valid_iterator,
                         $invalid_iterator_messages,
                         $forwards_send,
+                        bounded_template: $bounded_template,
                     );
                 } else {
                     $raw_object_types[] = $iterator_atomic_type->value;
@@ -2462,7 +2472,11 @@ final class ForeachAnalyzer
         return null;
     }
 
-    /** @param list<string> $invalid_iterator_messages */
+    /**
+     * @param list<string> $invalid_iterator_messages
+     * @param ?TTemplateParam $bounded_template the template parameter $iterator_atomic_type is the bound of, which
+     *      the iterator methods are called on
+     */
     public static function handleIterable(
         StatementsAnalyzer $statements_analyzer,
         TNamedObject $iterator_atomic_type,
@@ -2475,11 +2489,20 @@ final class ForeachAnalyzer
         array &$invalid_iterator_messages = [],
         bool $forwards_send = false,
         int $depth = 0,
+        ?TTemplateParam $bounded_template = null,
     ): void {
         foreach (self::getIntersectedObjects($iterator_atomic_type) as $iterator_atomic_type) {
             if ($iterator_atomic_type instanceof TIterable
                 || self::classLikeIs($codebase, $context, $iterator_atomic_type->value, 'Traversable')
             ) {
+                // what iterating this object alone gives: the iterator methods are called on it, not on the whole
+                // iterated expression, whose type still says the rest about it (whether it is fresh, its taints)
+                $iterated_key_type = null;
+                $iterated_value_type = null;
+                $receiver = $bounded_template?->replaceAs(new Union([$iterator_atomic_type])) ?? $iterator_atomic_type;
+                $receiver_type = $statements_analyzer->node_data->getType($foreach_expr)?->setTypes([$receiver])
+                    ?? new Union([$receiver]);
+
                 if ($iterator_atomic_type instanceof TNamedObject
                     && self::classLikeIs($codebase, $context, $iterator_atomic_type->value, 'IteratorAggregate')
                 ) {
@@ -2489,10 +2512,11 @@ final class ForeachAnalyzer
                         $statements_analyzer,
                         $iterator_atomic_type,
                         $foreach_expr,
+                        $receiver_type,
                         $codebase,
                         $context,
-                        $key_type,
-                        $value_type,
+                        $iterated_key_type,
+                        $iterated_value_type,
                         $has_valid_iterator,
                         $invalid_iterator_messages,
                         $forwards_send,
@@ -2517,6 +2541,7 @@ final class ForeachAnalyzer
                     $iterator_value_type = self::getFakeMethodCallType(
                         $statements_analyzer,
                         $foreach_expr,
+                        $receiver_type,
                         $context,
                         'current',
                     );
@@ -2524,21 +2549,24 @@ final class ForeachAnalyzer
                     $iterator_key_type = self::getFakeMethodCallType(
                         $statements_analyzer,
                         $foreach_expr,
+                        $receiver_type,
                         $context,
                         'key',
                     );
 
                     if ($iterator_value_type && !$iterator_value_type->isMixed()) {
-                        $value_type = Type::combineUnionTypes(
-                            $value_type,
-                            self::removeNullOfTheEnd($iterator_value_type, $type_params[1] ?? null, $codebase),
+                        $iterated_value_type = self::removeNullOfTheEnd(
+                            $iterator_value_type,
+                            $type_params[1] ?? null,
+                            $codebase,
                         );
                     }
 
                     if ($iterator_key_type && !$iterator_key_type->isMixed()) {
-                        $key_type = Type::combineUnionTypes(
-                            $key_type,
-                            self::removeNullOfTheEnd($iterator_key_type, $type_params[0] ?? null, $codebase),
+                        $iterated_key_type = self::removeNullOfTheEnd(
+                            $iterator_key_type,
+                            $type_params[0] ?? null,
+                            $codebase,
                         );
                     }
                 } elseif (self::classLikeIs($codebase, $context, $iterator_atomic_type->value, 'Iterator')) {
@@ -2546,6 +2574,7 @@ final class ForeachAnalyzer
                     $iterator_value_type = self::getFakeMethodCallType(
                         $statements_analyzer,
                         $foreach_expr,
+                        $receiver_type,
                         $context,
                         'current',
                     );
@@ -2553,6 +2582,7 @@ final class ForeachAnalyzer
                     $iterator_key_type = self::getFakeMethodCallType(
                         $statements_analyzer,
                         $foreach_expr,
+                        $receiver_type,
                         $context,
                         'key',
                     );
@@ -2563,27 +2593,37 @@ final class ForeachAnalyzer
                     );
 
                     if ($iterator_value_type && !$iterator_value_type->isMixed()) {
-                        $value_type = Type::combineUnionTypes(
-                            $value_type,
-                            self::removeNullOfTheEnd($iterator_value_type, $template_value_type, $codebase),
+                        $iterated_value_type = self::removeNullOfTheEnd(
+                            $iterator_value_type,
+                            $template_value_type,
+                            $codebase,
                         );
                     }
 
                     if ($iterator_key_type && !$iterator_key_type->isMixed()) {
-                        $key_type = Type::combineUnionTypes(
-                            $key_type,
-                            self::removeNullOfTheEnd($iterator_key_type, $template_key_type, $codebase),
+                        $iterated_key_type = self::removeNullOfTheEnd(
+                            $iterator_key_type,
+                            $template_key_type,
+                            $codebase,
                         );
                     }
                 } else {
                     $has_valid_iterator = true;
                 }
 
-                if (!$key_type && !$value_type) {
-                    [$key_type, $value_type] = self::getKeyValueParamsForTraversableObject(
+                if (!$iterated_key_type && !$iterated_value_type) {
+                    [$iterated_key_type, $iterated_value_type] = self::getKeyValueParamsForTraversableObject(
                         $iterator_atomic_type,
                         $codebase,
                     );
+                }
+
+                if ($iterated_key_type) {
+                    $key_type = Type::combineUnionTypes($key_type, $iterated_key_type);
+                }
+
+                if ($iterated_value_type) {
+                    $value_type = Type::combineUnionTypes($value_type, $iterated_value_type);
                 }
 
                 return;
@@ -2635,6 +2675,7 @@ final class ForeachAnalyzer
         StatementsAnalyzer $statements_analyzer,
         TNamedObject $aggregate,
         PhpParser\Node\Expr $foreach_expr,
+        Union $receiver_type,
         Codebase $codebase,
         Context $context,
         ?Union &$key_type,
@@ -2647,6 +2688,7 @@ final class ForeachAnalyzer
         $iterator_class_type = self::getFakeMethodCallType(
             $statements_analyzer,
             $foreach_expr,
+            $receiver_type,
             $context,
             'getIterator',
         );
@@ -3327,38 +3369,31 @@ final class ForeachAnalyzer
                 && $codebase->interfaceExtends($fq_class_name, $parent));
     }
 
+    /**
+     * The type a call of $method_name on $receiver_expr returns when it is of $receiver_type, which may be a single
+     * type of the expression
+     */
     private static function getFakeMethodCallType(
         StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Expr $foreach_expr,
+        PhpParser\Node\Expr $receiver_expr,
+        Union $receiver_type,
         Context $context,
         string $method_name,
     ): ?Union {
+        // the call is made on $receiver_type, one type of the receiver's: its own type is restored after
+        $receiver_expr_type = $statements_analyzer->node_data->getType($receiver_expr);
+        $statements_analyzer->node_data->setType($receiver_expr, $receiver_type);
+
         $fake_method_call = new VirtualMethodCall(
-            $foreach_expr,
-            new VirtualIdentifier($method_name, $foreach_expr->getAttributes()),
+            $receiver_expr,
+            new VirtualIdentifier($method_name, $receiver_expr->getAttributes()),
         );
 
-        // the call is made on the whole iterated expression: its other parts (null, false, arrays…) are
-        // reported by checkIteratorType()
-        $added_suppressions = array_values(array_diff(
-            [
-                'PossiblyInvalidMethodCall',
-                'PossiblyUndefinedMethod',
-                'PossiblyNullReference',
-                'PossiblyFalseReference',
-                'UndefinedMagicMethod',
-            ],
-            array_keys($statements_analyzer->getSuppressedIssues()),
-        ));
-
-        $statements_analyzer->addSuppressedIssues($added_suppressions);
-
-        $was_inside_call = $context->inside_call;
-        $was_inside_type_only_call = $context->inside_type_only_call;
-
-        $context->inside_call = true;
-        // only the type is wanted here: the loop is charged for the call
-        $context->inside_type_only_call = true;
+        // only the type is wanted here: the loop is charged for the call, and what the call would narrow or
+        // memoize for the receiver holds only for $receiver_type
+        $call_context = clone $context;
+        $call_context->inside_call = true;
+        $call_context->inside_type_only_call = true;
 
         // the iterated expression was analysed and counted by the loop, which also may have side effects
         // (`$a ??= new B()`)
@@ -3369,18 +3404,20 @@ final class ForeachAnalyzer
         MethodCallAnalyzer::analyze(
             $statements_analyzer,
             $fake_method_call,
-            $context,
+            $call_context,
+            real_method_call: false,
             receiver_analyzed: true,
         );
 
         $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
 
-        $context->inside_call = $was_inside_call;
-        $context->inside_type_only_call = $was_inside_type_only_call;
+        $iterator_class_type = $statements_analyzer->node_data->getType($fake_method_call);
 
-        $statements_analyzer->removeSuppressedIssues($added_suppressions);
+        if ($receiver_expr_type !== null) {
+            $statements_analyzer->node_data->setType($receiver_expr, $receiver_expr_type);
+        }
 
-        return $statements_analyzer->node_data->getType($fake_method_call) ?? null;
+        return $iterator_class_type;
     }
 
     /**
