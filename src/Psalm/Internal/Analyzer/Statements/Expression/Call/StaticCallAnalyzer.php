@@ -290,6 +290,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
         $has_existing_method = false;
         $args_analyzed = false;
         $has_missing_class = false;
+        $unresolved_lhs_type_parts = [];
 
         // `$a?->b()::c()` short-circuits the whole chain: null is not a class to call, it is the result
         $class_state = $stmt->class instanceof PhpParser\Node\Expr && $lhs_type->isNullable()
@@ -306,6 +307,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
             $args_analyzed,
             $template_result,
             $has_missing_class,
+            $unresolved_lhs_type_parts,
         );
 
         if ($has_missing_class) {
@@ -359,10 +361,14 @@ final class StaticCallAnalyzer extends CallAnalyzer
             && !$context->collect_initializations
             && !$stmt->isFirstClassCallable()
         ) {
-            // a method that cannot write properties or globals leaves every refinement in place
+            // a method that cannot write properties or globals leaves every refinement in place, but any method may run
+            // on a class without it
             $context->removeMutableObjectVars(
                 false,
-                NewAnalyzer::getCalleeCapabilities($stmt) ?? Capabilities::ALL,
+                (NewAnalyzer::getCalleeCapabilities($stmt) ?? Capabilities::ALL)
+                    | ($unresolved_lhs_type_parts !== []
+                        ? self::getUnresolvedCallCapabilities($codebase, new Union($unresolved_lhs_type_parts))
+                        : Capabilities::NONE),
             );
         }
 
@@ -543,6 +549,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
      * Analyses the call on each class it can be made on, with each method its name can be
      *
      * @param array<Atomic> $lhs_type_parts
+     * @param list<Atomic> $unresolved_lhs_type_parts the parts without the method, where another one may run
      */
     private static function analyzeAtomicCalls(
         StatementsAnalyzer $statements_analyzer,
@@ -554,6 +561,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
         bool &$args_analyzed,
         ?TemplateResult $template_result,
         bool &$has_missing_class,
+        array &$unresolved_lhs_type_parts,
     ): void {
         // `A::$name()` with `$name` one of known strings calls each of those methods
         $name = $stmt->name;
@@ -626,6 +634,10 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 ) {
                     // a target that runs __callStatic() returns, so the call isn't an exit
                     $all_targets_exited = false;
+                }
+
+                if (!$found_method && !$lhs_type_part instanceof TNull) {
+                    $unresolved_lhs_type_parts[] = $lhs_type_part;
                 }
 
                 $fq_class_name = match (true) {
