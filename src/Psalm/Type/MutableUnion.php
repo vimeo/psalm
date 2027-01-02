@@ -488,9 +488,6 @@ final class MutableUnion implements TypeNode
         return new Union($this->types, $this->getNonDefaultProperties());
     }
 
-    /**
-     * @phpcsSuppress SlevomatCodingStandard.TypeHints.ParameterTypeHint.MissingAnyTypeHint
-     */
     #[Override]
     public static function visitMutable(MutableTypeVisitor $visitor, &$node, bool $cloned): bool
     {

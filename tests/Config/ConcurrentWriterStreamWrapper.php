@@ -3,7 +3,6 @@
 declare(strict_types=1);
 
 // the method names of a stream wrapper are fixed by PHP
-// phpcs:disable PSR1.Methods.CamelCapsMethodName.NotCamelCaps
 
 namespace Psalm\Tests\Config;
 

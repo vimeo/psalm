@@ -52,9 +52,6 @@ final class CallableTemplateParam implements TypeNode
         return !$this->default || $visitor->traverse($this->default);
     }
 
-    /**
-     * @phpcsSuppress SlevomatCodingStandard.TypeHints.ParameterTypeHint.MissingAnyTypeHint
-     */
     #[Override]
     public static function visitMutable(MutableTypeVisitor $visitor, &$node, bool $cloned): bool
     {

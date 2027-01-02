@@ -47,7 +47,6 @@ final class ShutdownAnalyzerTask implements Task
 
         $perf = Perf\Collector::workerData();
 
-        // @codingStandardsIgnoreStart
         return [
             'issues'                                     => IssueBuffer::getAllIssuesData(),
             'fixable_issue_counts'                       => IssueBuffer::getAddedFixableIssues(),
@@ -73,6 +72,5 @@ final class ShutdownAnalyzerTask implements Task
             'used_traits'                                => $analyzer->used_traits,
             'issue_handlers'                             => $codebase->config->getIssueHandlerSuppressions()
         ] + ($perf !== null ? ['perf' => $perf] : []);
-        // @codingStandardsIgnoreEnd
     }
 }

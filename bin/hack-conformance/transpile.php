@@ -1,7 +1,5 @@
 <?php
 
-// phpcs:disable PSR1.Files.SideEffects.FoundWithSymbols
-
 /**
  * Transpiles every Hack conformance fixture (fixtures/<topic>/*.hack) into PHP
  * with Psalm docblocks, from the parse tree HHVM's own parser gives it (so it

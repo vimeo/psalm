@@ -1,7 +1,5 @@
 <?php
 
-// phpcs:disable PSR1.Files.SideEffects.FoundWithSymbols
-
 
 declare(strict_types=1);
 
@@ -67,7 +65,6 @@ function typeToString($reflection_type, string $defaultType): string
  */
 function paramsToEntries(ReflectionFunctionAbstract $reflectionFunction, string $defaultReturnType): array
 {
-    // phpcs:disable SlevomatCodingStandard.Numbers.RequireNumericLiteralSeparator.RequiredNumericLiteralSeparator
     $native = $reflectionFunction->getReturnType();
     $tentative = PHP_VERSION_ID >= 80100 ? $reflectionFunction->getTentativeReturnType() : null;
     $signature = $native ?? $tentative;

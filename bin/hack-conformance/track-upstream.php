@@ -1,7 +1,5 @@
 <?php
 
-// phpcs:disable PSR1.Files.SideEffects.FoundWithSymbols
-
 /**
  * Tracks the Hack (facebook/hhvm) test directories that are relevant to Psalm's
  * type-variable feature, so upstream changes surface for review.

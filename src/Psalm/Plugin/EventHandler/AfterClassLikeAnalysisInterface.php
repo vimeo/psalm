@@ -17,7 +17,6 @@ interface AfterClassLikeAnalysisInterface
      * @return null|false Whether to continue
      *  + `null` continues with next event handler
      *  + `false` stops event handling
-     * @phpcsSuppress SlevomatCodingStandard.TypeHints.ReturnTypeHint
      */
     public static function afterStatementAnalysis(AfterClassLikeAnalysisEvent $event);
 }
