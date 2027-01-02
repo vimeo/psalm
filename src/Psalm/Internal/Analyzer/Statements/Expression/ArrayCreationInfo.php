@@ -75,6 +75,9 @@ final class ArrayCreationInfo
     public bool $can_create_objectlike = true;
 
     /**
+     * The keys that a later item can't set without being reported as a duplicate. The string keys of an unpacked
+     * array are left out: a later item overrides them, as with array_merge().
+     *
      * @var array<int|string, true>
      */
     public array $array_keys = [];
