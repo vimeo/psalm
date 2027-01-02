@@ -1589,18 +1589,20 @@ final class AssignmentAnalyzer
     ): array {
         $codebase = $statements_analyzer->codebase;
 
-        $var_comment_type = TypeExpander::expandUnion(
-            $codebase,
-            $type,
-            $context->self,
-            $context->self,
-            $statements_analyzer->getParentFQCLN(),
-        );
+        $parent_class = $statements_analyzer->getParentFQCLN();
 
-        $var_comment_type = TypeParser::narrowIntersectedTemplates($var_comment_type, $codebase)->setProperties([
+        $expand = static fn(bool $final): Union => TypeParser::narrowIntersectedTemplates(
+            TypeExpander::expandUnion($codebase, $type, $context->self, $context->self, $parent_class, final: $final),
+            $codebase,
+        )->setProperties([
             'from_docblock' => true,
             'by_ref' => $by_ref,
         ]);
+
+        // in a final class, `static` is that class
+        $var_comment_type = $expand(
+            $context->self !== null && $codebase->classlikes->getStorageFor($context->self)?->final === true,
+        );
 
         $type_location = $var_comment->getTypeLocation($statements_analyzer);
 
@@ -1609,7 +1611,8 @@ final class AssignmentAnalyzer
                 $codebase->classlikes->handleDocblockTypeInMigration(
                     $codebase,
                     $statements_analyzer,
-                    $var_comment_type,
+                    // what is written as `static` stays `static`
+                    $expand(false),
                     $type_location,
                     $context->calling_method_id,
                 );

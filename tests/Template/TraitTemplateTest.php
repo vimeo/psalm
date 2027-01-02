@@ -785,6 +785,199 @@ final class TraitTemplateTest extends TestCase
                         }
                     }',
             ],
+            'staticOfAFinalClassNestedInTheTypeArgumentsOfWhatItInheritsAndUses' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {}
+
+                    /** @template T of Box<FinalPost> */
+                    class PostBoxFactory {}
+
+                    /** @template T of Box<Suit> */
+                    class SuitBoxFactory {}
+
+                    /** @template T */
+                    class Model {}
+
+                    /** @template T */
+                    trait HasFactory {}
+
+                    /** @template T */
+                    interface Made {}
+
+                    /**
+                     * @extends Model<PostBoxFactory<Box<static>>>
+                     * @implements Made<PostBoxFactory<Box<static>>>
+                     */
+                    final class FinalPost extends Model implements Made {
+                        /** @use HasFactory<PostBoxFactory<Box<static>>> */
+                        use HasFactory;
+                    }
+
+                    /** @implements Made<SuitBoxFactory<Box<static>>> */
+                    enum Suit implements Made {
+                        case Hearts;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'staticOfAFinalClassInTheBoundOfItsTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {}
+
+                    /** @template T of Box<static> */
+                    final class FinalNode
+                    {
+                        /** @param Box<static> $a */
+                        public function add(Box $a): void
+                        {
+                            echo $a::class;
+                        }
+                    }',
+            ],
+            'staticOfAFinalClassNestedInTheTypeArgumentsOfReturnAndVarTypes' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {}
+
+                    /** @template T of Box<Leaf> */
+                    class LeafFactory {}
+
+                    final class Leaf {
+                        /** @return LeafFactory<Box<static>> */
+                        public function native(): LeafFactory {
+                            /** @var LeafFactory<Box<static>> $factory */
+                            $factory = new LeafFactory();
+
+                            return $factory;
+                        }
+
+                        /** @return LeafFactory<Box<static>> */
+                        public function docblockOnly() {
+                            return $this->native();
+                        }
+
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @return (T is LeafFactory<Box<static>> ? int : string)
+                         */
+                        public function conditional($value) {
+                            return $value instanceof LeafFactory ? 1 : "";
+                        }
+                    }',
+            ],
+            'staticOfAFinalClassNestedInTheTypeArgumentsOfATypeAlias' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {}
+
+                    /** @psalm-type Made<T of Box<Leaf>> = array{made: T} */
+                    final class Leaf
+                    {
+                        /** @param Made<Box<static>> $a */
+                        public function aliasParam(array $a): void
+                        {
+                            echo count($a);
+                        }
+                    }',
+            ],
+            'staticInTheBoundOfATypeAlias' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {}
+
+                    /** @psalm-type Made<T of Box<static>> = array{made: T} */
+                    class Node
+                    {
+                        /** @param Made<Box<static>> $a */
+                        public function aliasParam(array $a): void
+                        {
+                            echo count($a);
+                        }
+                    }
+
+                    /** @psalm-type Made<T of Box<static>> = array{made: T} */
+                    final class Leaf
+                    {
+                        /** @param Made<Box<static>> $a */
+                        public function aliasParam(array $a): void
+                        {
+                            echo count($a);
+                        }
+                    }',
+            ],
+            'staticOfAClassImportingATypeAliasWithATemplateInABound' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {}
+
+                    /** @psalm-type Pair<A, B of Box<A>> = array{a: A, b: B} */
+                    final class Pairs {}
+
+                    /** @psalm-import-type Pair from Pairs */
+                    class Node
+                    {
+                        /** @param Pair<static, Box<static>> $a */
+                        public function aliasParam(array $a): void
+                        {
+                            echo count($a);
+                        }
+                    }',
+            ],
+            'staticInTheBoundOfAnImportedTypeAlias' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {}
+
+                    /** @psalm-type Made<T of Box<static>> = array{made: T} */
+                    final class Declarer {}
+
+                    /** @psalm-import-type Made from Declarer */
+                    final class User
+                    {
+                        /** @param Made<Box<static>> $a */
+                        public function withArgument(array $a): void
+                        {
+                            echo count($a);
+                        }
+                    }
+
+                    /** @psalm-import-type Made from Declarer */
+                    class OpenUser
+                    {
+                        /** @param Made<Box<static>> $a */
+                        public function withArgument(array $a): void
+                        {
+                            echo count($a);
+                        }
+                    }',
+            ],
+            'staticOfAFinalClassInTheVarOfAForeach' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {}
+
+                    final class Leaf
+                    {
+                        /** @param Box<static> $a */
+                        public function take(Box $a): void
+                        {
+                            echo $a::class;
+                        }
+
+                        /** @param list<mixed> $items */
+                        public function loop(array $items): void
+                        {
+                            /** @var Box<static> $item */
+                            foreach ($items as $item) {
+                                $this->take($item);
+                            }
+                        }
+                    }',
+            ],
             'staticInTheTypeArgumentsOfAUsedTrait' => [
                 'code' => '<?php
                     class Model {}
@@ -1863,6 +2056,85 @@ final class TraitTemplateTest extends TestCase
                         use HasFactory;
                     }',
                 'error_message' => 'Extended template param T of Factory<static> expects type Model, type Post&static given',
+            ],
+            'staticOfAClassThatIsNotFinalNestedInTheTypeArgumentsOfWhatItExtends' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {}
+
+                    /** @template T of Box<Post> */
+                    class PostBoxFactory {}
+
+                    /** @template T */
+                    class Model {}
+
+                    /** @extends Model<PostBoxFactory<Box<static>>> */
+                    class Post extends Model {}',
+                'error_message' => 'InvalidTemplateParam',
+            ],
+            'staticOfAnotherFinalClassNestedInTheTypeArgumentsOfWhatItExtends' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {}
+
+                    /** @template T of Box<Post> */
+                    class PostBoxFactory {}
+
+                    /** @template T */
+                    class Model {}
+
+                    final class Post {}
+
+                    /** @extends Model<PostBoxFactory<Box<static>>> */
+                    final class Comment extends Model {}',
+                'error_message' => 'InvalidTemplateParam',
+            ],
+            'staticOfAClassThatIsNotFinalInTheTypeArgumentsOfAReturnType' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {}
+
+                    /** @template T of Box<Leaf> */
+                    class LeafFactory {}
+
+                    abstract class Leaf {
+                        /** @return LeafFactory<Box<static>> */
+                        abstract public function factory(): LeafFactory;
+                    }',
+                'error_message' => 'InvalidTemplateParam',
+            ],
+            'staticOfAClassThatIsNotFinalInTheTypeArgumentsOfAVar' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {}
+
+                    /** @template T of Box<Leaf> */
+                    class LeafFactory {}
+
+                    class Leaf {
+                        public function factory(): void {
+                            /** @var LeafFactory<Box<static>> $factory */
+                            $factory = new LeafFactory();
+                            echo $factory::class;
+                        }
+                    }',
+                'error_message' => 'InvalidTemplateParam',
+            ],
+            'staticOfAClassThatIsNotFinalNestedInTheTypeArgumentsOfATypeAlias' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {}
+
+                    /** @psalm-type Made<T of Box<Leaf>> = array{made: T} */
+                    class Leaf
+                    {
+                        /** @param Made<Box<static>> $a */
+                        public function aliasParam(array $a): void
+                        {
+                            echo count($a);
+                        }
+                    }',
+                'error_message' => 'InvalidTemplateParam',
             ],
             'traitMethodPassesItsCallableOfAnotherUseTypeToATemplatedFunction' => [
                 'code' => '<?php

@@ -1217,6 +1217,7 @@ final class ReturnTypeAnalyzer
                 $parent_class,
                 true,
                 true,
+                $classlike_storage->final ?? false,
             );
 
             self::checkConditionTypes(
@@ -1407,6 +1408,7 @@ final class ReturnTypeAnalyzer
             $class_storage?->name,
             $class_storage?->parent_class,
             evaluate_conditional_types: true,
+            final: $class_storage->final ?? false,
             throw_on_unresolvable_constant: true,
         );
     }
@@ -1883,6 +1885,7 @@ final class ReturnTypeAnalyzer
                     $classlike_storage->name ?? null,
                     $classlike_storage->name ?? null,
                     $parent_class,
+                    final: $classlike_storage->final ?? false,
                 ),
                 $function_like_analyzer,
                 $storage->return_type_location,

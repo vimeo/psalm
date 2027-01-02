@@ -220,6 +220,41 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                     'Ns\A' => 'Ns\B',
                 ],
             ],
+            'renameFinalClassKeepsStaticOfAVarAnnotation' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    final class A {
+                        /** @param list<mixed> $items */
+                        public function first(array $items): void {
+                            /** @var list<static> $selves */
+                            $selves = $items;
+
+                            /** @var static $self */
+                            foreach ($selves as $self) {
+                                echo $self::class;
+                            }
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    final class B {
+                        /** @param list<mixed> $items */
+                        public function first(array $items): void {
+                            /** @var list<static> $selves */
+                            $selves = $items;
+
+                            /** @var static $self */
+                            foreach ($selves as $self) {
+                                echo $self::class;
+                            }
+                        }
+                    }',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
+                ],
+            ],
             'renameClassInDocblockOfPromotedProperty' => [
                 'input' => '<?php
                     namespace Ns;
