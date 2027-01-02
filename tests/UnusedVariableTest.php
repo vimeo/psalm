@@ -342,6 +342,16 @@ final class UnusedVariableTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['UndefinedConstant', 'MixedAssignment', 'MixedReturnStatement'],
             ],
+            'operandOfAnArithmeticOperationWithAnUndefinedFunctionIsUsed' => [
+                'code' => '<?php
+                    function total(int $quantity): float {
+                        $billed = $quantity - 1;
+                        $total = $billed * config("unit_price");
+                        return $total;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedFunction', 'MixedAssignment', 'MixedReturnStatement'],
+            ],
             'operandsOfBitwiseAndModuloOperationsWithAnUndefinedConstantAreUsed' => [
                 'code' => '<?php
                     function mask(int $bits): int {
