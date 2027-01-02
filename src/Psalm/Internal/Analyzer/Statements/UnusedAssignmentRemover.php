@@ -110,6 +110,23 @@ final class UnusedAssignmentRemover
         }
 
         $assignment = $stmt->expr;
+
+        // the value an increment or a decrement gives the variable is all the statement does
+        if (($assignment instanceof PhpParser\Node\Expr\PreInc
+                || $assignment instanceof PhpParser\Node\Expr\PostInc
+                || $assignment instanceof PhpParser\Node\Expr\PreDec
+                || $assignment instanceof PhpParser\Node\Expr\PostDec)
+            && $assignment->var instanceof PhpParser\Node\Expr\Variable
+            && $assignment->var->getStartFilePos() === $var_location->raw_file_start
+        ) {
+            FileManipulationBuffer::add($var_location->file_path, [self::getStatementRemoval(
+                $codebase->file_provider->getContents($var_location->file_path),
+                $stmt,
+            )]);
+
+            return;
+        }
+
         $is_value_used = false;
 
         while (self::isAssignment($assignment)) {

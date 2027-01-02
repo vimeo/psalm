@@ -117,7 +117,7 @@ final class ThrowAnalyzer
 
                     IssueBuffer::maybeAdd(
                         new InvalidThrow(
-                            'Cannot throw ' . $throw_type_part
+                            'Cannot throw ' . (string) $throw_type_part
                                 . ' as it does not extend Exception or implement Throwable',
                             new CodeLocation($file_analyzer, $stmt),
                             (string) $throw_type_part,

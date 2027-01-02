@@ -1982,7 +1982,7 @@ final class InstancePropertyAssignmentAnalyzer
             IssueBuffer::maybeAdd(
                 new PossiblyNullPropertyAssignment(
                     ExpressionIdentifier::getNameForMessage($lhs_var_id, $stmt->var)
-                        . ' with possibly null type \'' . $lhs_type . '\' cannot be assigned to',
+                        . ' with possibly null type \'' . (string) $lhs_type . '\' cannot be assigned to',
                     new CodeLocation($statements_analyzer, $stmt->var),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -3184,7 +3184,7 @@ final class InstancePropertyAssignmentAnalyzer
             true,
         );
 
-        if ($class_template_params) {
+        if ($class_template_params !== null && $class_template_params !== []) {
             $fleshed_out_type = TemplateStandinTypeReplacer::replace(
                 $fleshed_out_type,
                 new TemplateResult($class_template_params, []),

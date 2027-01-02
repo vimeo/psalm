@@ -190,7 +190,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             $codebase->analyzer->addNodeReference(
                 $statements_analyzer->getFilePath(),
                 $stmt_name,
-                $method_id . '()',
+                (string) $method_id . '()',
             );
         }
 
@@ -267,7 +267,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         if ($inferred_template_result) {
             $template_result->addMissingLowerBounds($inferred_template_result->lower_bounds);
         }
-        if ($method_storage && $method_storage->template_types) {
+        if ($method_storage && $method_storage->template_types !== null && $method_storage->template_types !== []) {
             $template_result->template_types += $template_result->bindReceiverTemplatesInBounds(
                 $method_storage->template_types,
                 $codebase,

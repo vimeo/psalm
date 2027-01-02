@@ -588,7 +588,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     }
 
                     if ($codebase->alter_code) {
-                        $property_id = strtolower($this->fq_class_name) . '::$' . $prop->name;
+                        $property_id = strtolower($this->fq_class_name) . '::$' . (string) $prop->name;
 
                         $property_storage = $codebase->properties->getStorage($property_id);
 
@@ -2122,7 +2122,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 true,
             );
 
-            if ($class_template_params) {
+            if ($class_template_params !== null && $class_template_params !== []) {
                 $this_object_type = self::getThisObjectType(
                     $storage,
                     $fq_class_name,
@@ -3844,7 +3844,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $project_analyzer = $source->getProjectAnalyzer();
 
             $project_analyzer->progress->debug(
-                'Skipping analysis of pre-analyzed method ' . $analyzed_method_id . "\n",
+                'Skipping analysis of pre-analyzed method ' . (string) $analyzed_method_id . "\n",
             );
 
             $existing_issues = $codebase->analyzer->getExistingIssuesForFile(
@@ -3988,7 +3988,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         string $original_fq_classlike_name,
         bool $is_static = false,
     ): TNamedObject {
-        if ($class_storage->template_types) {
+        if ($class_storage->template_types !== null && $class_storage->template_types !== []) {
             $template_params = [];
 
             foreach ($class_storage->template_types as $param_name => $template_map) {
@@ -4157,7 +4157,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $method_analyzer,
         );
 
-        if ($return_type && $class_storage->template_extended_params) {
+        if ($return_type
+            && $class_storage->template_extended_params !== null
+            && $class_storage->template_extended_params !== []
+        ) {
             $declaring_method_id = $codebase->methods->getDeclaringMethodId($analyzed_method_id);
 
             if ($declaring_method_id) {

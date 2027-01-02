@@ -960,7 +960,9 @@ abstract class CallAnalyzer
                 // the inherited parameter types refer to the templates of the documenting method, bound by the call
                 // (by the arguments and by the defaults of the params not passed); the method keeps its own storage
                 // otherwise (its taint sinks, named arguments)
-                if ($documenting_method_storage->template_types) {
+                if ($documenting_method_storage->template_types !== null
+                    && $documenting_method_storage->template_types !== []
+                ) {
                     $template_result->template_types += $template_result->bindReceiverTemplatesInBounds(
                         $documenting_method_storage->template_types,
                         $codebase,
@@ -1316,7 +1318,8 @@ abstract class CallAnalyzer
         if ($declaring_class_storage) {
             if ($calling_class_storage
                 && $declaring_class_storage !== $calling_class_storage
-                && $calling_class_storage->template_extended_params
+                && $calling_class_storage->template_extended_params !== null
+                && $calling_class_storage->template_extended_params !== []
             ) {
                 $extended_params = $calling_class_storage->template_extended_params[$declaring_class_storage->name]
                     ?? [];
@@ -1372,7 +1375,9 @@ abstract class CallAnalyzer
 
                     $template_types[$template_name][$declaring_class_storage->name] = $output_type;
                 }
-            } elseif ($declaring_class_storage->template_types) {
+            } elseif ($declaring_class_storage->template_types !== null
+                && $declaring_class_storage->template_types !== []
+            ) {
                 foreach ($declaring_class_storage->template_types as $template_name => $type_map) {
                     foreach ($type_map as $key => $type) {
                         $template_types[$template_name][$key]

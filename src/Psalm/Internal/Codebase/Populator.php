@@ -75,6 +75,7 @@ use function min;
 use function reset;
 use function serialize;
 use function spl_object_id;
+use function str_contains;
 use function str_starts_with;
 use function strpos;
 use function strtolower;
@@ -1251,7 +1252,7 @@ final class Populator
             );
         }
 
-        if (!strpos($fq_classlike_name_lc, '\\')
+        if (!str_contains($fq_classlike_name_lc, '\\')
             && !isset($storage->methods['__construct'])
             && isset($storage->methods[$fq_classlike_name_lc])
             && !$storage->is_interface
@@ -2408,7 +2409,7 @@ final class Populator
             $storage->yield = $parent_storage->yield;
             $storage->declaring_yield_fqcn = $parent_storage->declaring_yield_fqcn ?? $parent_storage->name;
         }
-        if ($parent_storage->template_types) {
+        if ($parent_storage->template_types !== null && $parent_storage->template_types !== []) {
             $parent_name_lc = strtolower($parent_storage->name);
 
             if (isset($storage->template_extended_offsets[$parent_name_lc])) {
@@ -2456,7 +2457,9 @@ final class Populator
                     }
                 }
 
-                if ($parent_storage->template_extended_params) {
+                if ($parent_storage->template_extended_params !== null
+                    && $parent_storage->template_extended_params !== []
+                ) {
                     foreach ($parent_storage->template_extended_params as $t_storage_class => $type_map) {
                         foreach ($type_map as $i => $type) {
                             $storage->template_extended_params[$t_storage_class][$i] = $this->extendType(
@@ -2518,7 +2521,9 @@ final class Populator
                     }
                 }
             }
-        } elseif ($parent_storage->template_extended_params) {
+        } elseif ($parent_storage->template_extended_params !== null
+            && $parent_storage->template_extended_params !== []
+        ) {
             $storage->template_extended_params = array_merge(
                 $storage->template_extended_params ?: [],
                 $parent_storage->template_extended_params,

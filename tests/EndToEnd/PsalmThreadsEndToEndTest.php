@@ -17,6 +17,7 @@ use function file_put_contents;
 use function in_array;
 use function json_decode;
 use function mkdir;
+use function preg_replace;
 use function sort;
 use function str_contains;
 use function str_replace;
@@ -263,6 +264,53 @@ final class PsalmThreadsEndToEndTest extends PsalmEndToEndTestCase
                 $types[] = basename($issue['file_name']) . ': ' . $issue['type'];
             }
             $this->assertSame(['JsonException.php: DuplicateClass'], $types, "$threads threads");
+        }
+    }
+
+    #[RequiresPhpExtension('pcntl')]
+    #[RequiresPhpExtension('posix')]
+    public function testTheScanPoolReportsTheDuplicatesAProcessDroppedLikeASingleProcess(): void
+    {
+        $this->runPsalmInit(1);
+        unlink(self::$tmpDir . '/src/FileWithErrors.php');
+
+        $expected = [];
+        for ($i = 0; $i < 20; $i++) {
+            file_put_contents(self::$tmpDir . "/src/a$i.php", "<?php\nfinal class Item$i {}\n");
+            // the process that scans this file without the other one keeps the first declaration, and drops the second
+            file_put_contents(
+                self::$tmpDir . "/src/z$i.php",
+                "<?php\nfinal class Item$i {}\nfinal class Item$i {}\n",
+            );
+            $expected[] = "z$i.php:2: Item$i in a$i.php";
+            $expected[] = "z$i.php:3: Item$i in a$i.php";
+        }
+        sort($expected);
+
+        for ($i = 0; $i < 520; $i++) {
+            file_put_contents(self::$tmpDir . "/src/f$i.php", "<?php\n\nfunction f$i(): void {}\n");
+        }
+
+        foreach ([1, 2] as $threads) {
+            $process = $this->runPsalmInTheProject(
+                ['--no-cache', '--debug', "--threads=$threads", "--scan-threads=$threads", '--output-format=json'],
+            );
+            $this->assertSame(
+                $threads - 1,
+                substr_count($process->getErrorOutput(), 'Forking process for scanning'),
+            );
+
+            /** @var list<array{type: string, file_name: string, line_from: int, message: string}> $issues */
+            $issues = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+            $duplicates = [];
+            foreach ($issues as $issue) {
+                if ($issue['type'] === 'DuplicateClass') {
+                    $duplicates[] = basename($issue['file_name']) . ':' . $issue['line_from'] . ': '
+                        . preg_replace('~^Class (\w+) has already been defined in .*/~', '$1 in ', $issue['message']);
+                }
+            }
+            sort($duplicates);
+            $this->assertSame($expected, $duplicates, "$threads threads");
         }
     }
 

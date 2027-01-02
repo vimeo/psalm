@@ -888,7 +888,7 @@ final class ConcatAnalyzer
         if ($operand_type->isNull()) {
             IssueBuffer::maybeAdd(
                 new NullOperand(
-                    'Cannot concatenate with a ' . $operand_type,
+                    'Cannot concatenate with a ' . (string) $operand_type,
                     new CodeLocation($statements_analyzer, $operand),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -900,7 +900,7 @@ final class ConcatAnalyzer
         if ($operand_type->isFalse()) {
             IssueBuffer::maybeAdd(
                 new FalseOperand(
-                    'Cannot concatenate with a ' . $operand_type,
+                    'Cannot concatenate with a ' . (string) $operand_type,
                     new CodeLocation($statements_analyzer, $operand),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -912,7 +912,7 @@ final class ConcatAnalyzer
         if ($operand_type->isNullable() && !$operand_type->ignore_nullable_issues) {
             IssueBuffer::maybeAdd(
                 new PossiblyNullOperand(
-                    'Cannot concatenate with a possibly null ' . $operand_type,
+                    'Cannot concatenate with a possibly null ' . (string) $operand_type,
                     new CodeLocation($statements_analyzer, $operand),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -922,7 +922,7 @@ final class ConcatAnalyzer
         if ($operand_type->isFalsable() && !$operand_type->ignore_falsable_issues) {
             IssueBuffer::maybeAdd(
                 new PossiblyFalseOperand(
-                    'Cannot concatenate with a possibly false ' . $operand_type,
+                    'Cannot concatenate with a possibly false ' . (string) $operand_type,
                     new CodeLocation($statements_analyzer, $operand),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -1013,7 +1013,7 @@ final class ConcatAnalyzer
         }
 
         if ($has_invalid_type) {
-            $message = 'Cannot concatenate with a ' . $operand_type;
+            $message = 'Cannot concatenate with a ' . (string) $operand_type;
             $location = new CodeLocation($statements_analyzer, $operand);
 
             IssueBuffer::maybeAdd(

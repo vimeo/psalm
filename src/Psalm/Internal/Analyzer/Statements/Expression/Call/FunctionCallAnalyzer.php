@@ -3700,7 +3700,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 // another callee of the union may have an effect
                 && !$has_other_callees
                 && $mutations === Capabilities::NONE
-                && !$function_call_info->function_storage?->assertions
+                && ($function_call_info->function_storage->assertions ?? []) === []
                 && !self::isGivenAClosureWritingByReference($stmt->getArgs())
                 && !ArgumentsAnalyzer::passesByReference(
                     $function_call_info->function_params ?? [],

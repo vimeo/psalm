@@ -58,7 +58,6 @@ use Psalm\Internal\TypeVisitor\FromDocblockSetter;
 use Psalm\Internal\TypeVisitor\TypeAliasCollector;
 use Psalm\Internal\TypeVisitor\TypeScanner;
 use Psalm\Issue\ConstantDeclarationInTrait;
-use Psalm\Issue\DuplicateClass;
 use Psalm\Issue\DuplicateConstant;
 use Psalm\Issue\DuplicateEnumCase;
 use Psalm\Issue\DuplicateProperty;
@@ -245,14 +244,9 @@ final class ClassLikeNodeScanner
                             || !$duplicate_storage->location
                             || $analyzer->isOwnCodeFile($duplicate_storage->location->file_path)
                         ) {
-                            IssueBuffer::maybeAdd(
-                                new DuplicateClass(
-                                    'Class ' . $fq_classlike_name . ' has already been defined'
-                                    . ($duplicate_storage->location
-                                        ? ' in ' . $duplicate_storage->location->file_path
-                                        : ''),
-                                    $name_location,
-                                ),
+                            $this->codebase->classlike_storage_provider->addDuplicate(
+                                $fq_classlike_name,
+                                $name_location,
                             );
 
                             $this->file_storage->has_visitor_issues = true;

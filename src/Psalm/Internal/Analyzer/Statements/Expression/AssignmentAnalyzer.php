@@ -1656,7 +1656,7 @@ final class AssignmentAnalyzer
         } else {
             IssueBuffer::maybeAdd(
                 new UnnecessaryVarAnnotation(
-                    'The @var ' . $var_comment_type . ' annotation for ' . $var_id . ' is unnecessary',
+                    'The @var ' . (string) $var_comment_type . ' annotation for ' . $var_id . ' is unnecessary',
                     $type_location,
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -3352,8 +3352,8 @@ final class AssignmentAnalyzer
                         && $prevent_null
                         && !$by_ref_type->isMixed()
                         && !$by_ref_type->isNullable()
-                        && !strpos($var_id, '->')
-                        && !strpos($var_id, '::')
+                        && !str_contains($var_id, '->')
+                        && !str_contains($var_id, '::')
                     ) {
                         IssueBuffer::maybeAdd(
                             $null_is_a_type_error

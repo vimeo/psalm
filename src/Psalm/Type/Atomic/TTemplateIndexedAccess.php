@@ -44,6 +44,19 @@ final class TTemplateIndexedAccess extends Atomic
     }
 
     /**
+     * Its key leaves out the bound of the array template, which a condition may have narrowed
+     */
+    #[Override]
+    public function equals(Atomic $other_type, bool $ensure_source_equality): bool
+    {
+        return $other_type instanceof self
+            && $other_type->getKey() === $this->getKey()
+            && ($other_type->as === null
+                ? $this->as === null
+                : $this->as !== null && $other_type->as->equals($this->as, $ensure_source_equality, false));
+    }
+
+    /**
      * @psalm-pure
      */
     #[Override]

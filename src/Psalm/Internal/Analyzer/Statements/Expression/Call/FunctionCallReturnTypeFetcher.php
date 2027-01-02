@@ -198,7 +198,10 @@ final class FunctionCallReturnTypeFetcher
 
         if (!$stmt_type) {
             if (!$in_call_map || ($is_stubbed && $function_storage?->return_type)) {
-                if ($function_storage && $function_storage->template_types) {
+                if ($function_storage
+                    && $function_storage->template_types !== null
+                    && $function_storage->template_types !== []
+                ) {
                     self::fillBuiltinTemplates($codebase, $stmt, $function_storage, $template_result);
                 }
 
@@ -206,7 +209,7 @@ final class FunctionCallReturnTypeFetcher
                     if ($function_storage && $function_storage->return_type) {
                         $return_type = $function_storage->return_type;
 
-                        if ($function_storage->template_types) {
+                        if ($function_storage->template_types !== null && $function_storage->template_types !== []) {
                             $return_type = TypeExpander::expandUnion(
                                 $codebase,
                                 $return_type,

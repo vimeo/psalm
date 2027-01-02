@@ -929,7 +929,7 @@ final class FileReferenceProvider
      */
     public function isMethodParamUsed(string $method_id, int $offset): bool
     {
-        return !empty(self::$method_param_uses[$method_id][$offset]);
+        return (self::$method_param_uses[$method_id][$offset] ?? []) !== [];
     }
 
     /**
