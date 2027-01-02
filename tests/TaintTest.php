@@ -13866,6 +13866,16 @@ final class TaintTest extends TestCase
                         exec("convert page" . $page . ".png");
                     }',
             ],
+            'anchoredPatternMatchedThroughAStringCastOfARequestValue' => [
+                'code' => '<?php
+                    function castInCheck(): void {
+                        $sort = $_GET["sort"] ?? "asc";
+                        if (preg_match("/^(asc|desc)$/D", (string) $sort) !== 1) {
+                            return;
+                        }
+                        echo $sort;
+                    }',
+            ],
             'anchoredPatternMatchedWithItsGroupsComparedToOne' => [
                 'code' => '<?php
                     $name = (string) $_GET["name"];
@@ -32631,6 +32641,42 @@ final class TaintTest extends TestCase
                         exit;
                     }
                     echo $name;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'stringCastOfAnArrayMatchingThePatternKeepsItsTaints' => [
+                'code' => '<?php
+                    $value = $_GET["value"] ?? "safe";
+                    if (preg_match("/^(Array)$/D", (string) $value) !== 1) {
+                        return;
+                    }
+                    echo $value[0];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'stringCastOfAnObjectMatchingAPatternKeepsItsTaints' => [
+                'code' => '<?php
+                    final class Input {
+                        public function __toString(): string {
+                            return (string) $_GET["value"];
+                        }
+                    }
+                    function show(Input|string $value): void {
+                        if (preg_match("/^[a-z]+$/D", (string) $value) !== 1) {
+                            return;
+                        }
+                        echo $value;
+                    }
+                    show((string) ($_GET["value"] ?? "safe"));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'stringCastOfAMixedValueMatchingAPatternKeepsItsTaints' => [
+                'code' => '<?php
+                    function show(mixed $value): void {
+                        if (preg_match("/^(asc|desc)$/D", (string) $value) !== 1) {
+                            return;
+                        }
+                        echo $value;
+                    }
+                    show((string) ($_GET["value"] ?? "safe"));',
                 'error_message' => 'TaintedHtml',
             ],
             'patternAllowingSpacesKeepsTheXpathTaint' => [

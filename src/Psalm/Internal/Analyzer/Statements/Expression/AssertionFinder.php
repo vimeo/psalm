@@ -5339,7 +5339,7 @@ final class AssertionFinder
         $removed_taints = PatternCharacters::getTaintsRemoved($pattern)
             | PatternCharacters::getTaintsRemovedByStart($pattern);
         $whole_removed_taints = PatternCharacters::getTaintsRemovedWhileWhole($pattern) & ~$removed_taints;
-        $subject_var_id = self::getStringFormVarId($subject_arg->value, $this_class_name, $source);
+        $subject_var_id = self::getStringFormVarId($subject_arg->value, $this_class_name, $source, $pattern);
 
         $assertions = [];
         if (($removed_taints !== 0 || $whole_removed_taints !== 0) && $subject_var_id !== null) {
@@ -5779,11 +5779,15 @@ final class AssertionFinder
     /**
      * The id of the variable $expr is, or casts to a string: a scalar or null, whose string form is its value
      * where it can carry taints
+     *
+     * With $matched_pattern, a type that holds no object is accepted too: where the pattern matches, it cannot be
+     * an array, since an array casts to "Array", which the pattern must not accept.
      */
     private static function getStringFormVarId(
         PhpParser\Node\Expr $expr,
         ?string $this_class_name,
         StatementsAnalyzer $source,
+        ?string $matched_pattern = null,
     ): ?string {
         $expr = self::withoutErrorSuppress($expr);
 
@@ -5795,7 +5799,12 @@ final class AssertionFinder
             }
 
             foreach ($type->getAtomicTypes() as $atomic) {
-                if (!$atomic instanceof Scalar && !$atomic instanceof TNull) {
+                if (!$atomic instanceof Scalar && !$atomic instanceof TNull
+                    && ($matched_pattern === null
+                        || !$type->holdsNoObject()
+                        || $matched_pattern === ''
+                        || @preg_match($matched_pattern, 'Array') !== 0)
+                ) {
                     return null;
                 }
             }
