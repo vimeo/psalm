@@ -51,6 +51,7 @@ use Psalm\Storage\Assertion\IsType;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TKeyedArray;
@@ -70,6 +71,7 @@ use function array_map;
 use function array_shift;
 use function array_slice;
 use function array_values;
+use function assert;
 use function count;
 use function explode;
 use function implode;
@@ -248,14 +250,47 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             }
 
             if ($function_call_type->hasCallableType()) {
-                $closure_types = [
-                    ...$function_call_type->getClosureTypes(),
-                    ...$function_call_type->getCallableTypes(),
-                ];
                 $closure_return_type = null;
+                $closure_types = [];
 
                 // a union of callbacks maps the elements with any of them
-                foreach ($closure_types as $closure_atomic_type) {
+                foreach (ArrayReduceReturnTypeProvider::getCallbacks($function_call_type) as $callback) {
+                    if (!$callback instanceof TClosure && !$callback instanceof TCallable) {
+                        $callback_ids = CallAnalyzer::getFunctionIdsFromCallable(
+                            $statements_source,
+                            $function_call_arg->value,
+                            new Union([$callback]),
+                        );
+
+                        if ($callback_ids !== []) {
+                            $callback_return_type = self::getReturnTypeFromMappingIds(
+                                $statements_source,
+                                $callback_ids,
+                                $context,
+                                $function_call_arg,
+                                array_slice($call_args, 1),
+                            );
+                            $closure_return_type = Type::combineUnionTypes(
+                                $closure_return_type,
+                                $callback_return_type->isVoid()
+                                    ? Type::getNull()->addParentNodes($callback_return_type->parent_nodes)
+                                    : $callback_return_type,
+                                $statements_source->getCodebase(),
+                            );
+
+                            continue;
+                        }
+                    }
+
+                    $closure_types[] = $callback;
+                    $closure_atomic_type = CallableTypeComparator::getCallableFromAtomic(
+                        $statements_source->getCodebase(),
+                        $callback,
+                        null,
+                        $statements_source,
+                        $context,
+                    ) ?? new TCallable(null, Type::getMixed());
+
                     // a type computed from the templates of a function (`list<key-of<T>>`) is not known without the
                     // elements, so its closure `f(...)` maps like its name `'f'`: by a call with them
                     $computed_from_templates_id = null;
@@ -300,8 +335,15 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                     );
                 }
 
-                $mapping_return_type = ($closure_return_type ?? Type::getMixed())->addParentNodes(
-                    self::getCallableReturnNodes($statements_source, $event, $function_call_type),
+                assert($closure_return_type !== null && $closure_types !== [], 'There is at least one callable');
+
+                // the calls of the named callbacks gave their nodes already
+                $mapping_return_type = $closure_return_type->addParentNodes(
+                    self::getCallableReturnNodes(
+                        $statements_source,
+                        $event,
+                        (new Union($closure_types))->setParentNodes($function_call_type->parent_nodes),
+                    ),
                 );
             } else {
                 $mapping_function_ids = CallAnalyzer::getFunctionIdsFromCallable(
