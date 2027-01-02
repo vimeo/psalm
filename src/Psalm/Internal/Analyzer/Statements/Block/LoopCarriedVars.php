@@ -109,6 +109,8 @@ final class LoopCarriedVars
 
     private bool $reads_any = false;
 
+    private bool $has_continue = false;
+
     /**
      * The writes the next iteration may start with (see getWriteKey())
      *
@@ -150,12 +152,15 @@ final class LoopCarriedVars
         }
 
         $self->breaks[] = [];
-        $self->left_writes += $self->stmts($stmts, $state) ?? [];
+        $at_end = $self->stmts($stmts, $state);
+        $self->left_writes += $at_end ?? [];
         $self->assigned_at_breaks = $reads_at_breaks ? self::merge($self->breaks[0] ?? []) : null;
         $self->breaks = [];
         $self->leaves_writes = true;
 
         // a `continue` gets there without what the rest of the body assigns
+        $state = $self->has_continue ? $state : $at_end ?? $state;
+
         foreach ($is_do ? $conditions : [] as $condition) {
             $self->condition($condition, $state);
         }
@@ -385,6 +390,7 @@ final class LoopCarriedVars
 
                 if ($target === 0 && $stmt instanceof Stmt\Continue_) {
                     $this->left_writes += $state;
+                    $this->has_continue = true;
                 }
             } else {
                 $this->assigned_at_outer_jumps = self::merge([$this->assigned_at_outer_jumps, $state]);

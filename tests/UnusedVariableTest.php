@@ -5917,6 +5917,31 @@ final class UnusedVariableTest extends TestCase
                     }',
                 'error_message' => 'UnusedForeachValue',
             ],
+            'valueNotReadBeforeTheEndOfAForAssignsIt' => [
+                'code' => '<?php
+                    function f(): void {
+                        $a = 1;
+                        $b = 2;
+                        for (; rand(0, 1); $a = $b) {
+                            echo $a;
+                            $b = rand(0, 5);
+                        }
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25',
+            ],
+            'valueNotReadBeforeTheBodyAssignsAndCopiesIt' => [
+                'code' => '<?php
+                    function f(): void {
+                        $a = 1;
+                        $b = 2;
+                        while (rand(0, 1)) {
+                            echo $a;
+                            $b = rand(0, 5);
+                            $a = $b;
+                        }
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25',
+            ],
             'valueOverwrittenLaterInTheSameIteration' => [
                 'code' => '<?php
                     /** @param list<string> $tokens */

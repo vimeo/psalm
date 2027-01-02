@@ -15776,6 +15776,20 @@ final class TaintTest extends TestCase
 
                     echo store_get("other");',
             ],
+            'taintReplacedBeforeItIsCopiedForTheNextIteration' => [
+                'code' => '<?php
+                    function f(array $list): void {
+                        $a = "";
+                        $b = (string) $_GET["b"];
+                        foreach ($list as $_) {
+                            echo $a;
+                            $b = rand(0, 1) ? "x" : "y";
+                            $a = $b;
+                        }
+                        $b = "";
+                    }
+                    f([1, 2]);',
+            ],
             'keyedStoreVariadicKeysDoNotReachOtherKeys' => [
                 'code' => '<?php
                     /** @psalm-flow ($value) -> Store::$data[$key] */

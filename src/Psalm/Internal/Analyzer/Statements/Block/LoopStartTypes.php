@@ -44,7 +44,7 @@ final class LoopStartTypes
     private array $types = [];
 
     /**
-     * Those of the variable predicted: its assignments are what links it to the variables it copies
+     * Those of the variable predicted
      *
      * @var array<string, DataFlowNode>
      */
@@ -342,7 +342,8 @@ final class LoopStartTypes
             // a condition around the copy may have narrowed anything else
             return $type !== null && count($type->getAtomicTypes()) === 1 && !$type->hasMixed() && !$type->hasBool()
                 && !$type->isNull() && !$type->hasArrayKey() && !$type->hasScalar()
-                ? $type->setPossiblyUndefined(false, false)
+                // the assignment links it to what it copies
+                ? $type->setPossiblyUndefined(false, false)->setParentNodes([])
                 : null;
         }
 

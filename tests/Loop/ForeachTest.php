@@ -2208,6 +2208,54 @@ final class ForeachTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'enumCasesMovingThroughManyVariablesReachTheFirst' => [
+                'code' => <<<'PHP'
+                    <?php
+                    enum T {
+                        case T1;
+                        case T2;
+                        case T3;
+                        case T4;
+                        case T5;
+                        case T6;
+                        case T7;
+                    }
+
+                    /**
+                     * @template V
+                     * @param V $value
+                     * @return V
+                     */
+                    function same(mixed $value): mixed {
+                        return $value;
+                    }
+
+                    /** @param list<int> $list */
+                    function f(array $list): void {
+                        $a = T::T1;
+                        $b = T::T2;
+                        $c = T::T3;
+                        $d = T::T4;
+                        $e = T::T5;
+                        $f = T::T6;
+                        $g = T::T7;
+                        foreach ($list as $_) {
+                            if ($a === T::T7) {
+                                echo "reached";
+                            }
+                            $a = same($b);
+                            $b = same($c);
+                            $c = same($d);
+                            $d = same($e);
+                            $e = same($f);
+                            $f = same($g);
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'closureMovingThroughVariablesReachesTheFirst' => [
                 'code' => <<<'PHP'
                     <?php

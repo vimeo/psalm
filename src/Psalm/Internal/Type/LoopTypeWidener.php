@@ -943,7 +943,7 @@ final class LoopTypeWidener
 
     /**
      * @param Closure[_](Union): Union $widen given each of the shapes $array keeps apart
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * @psalm-capabilities read-props
      */
     private static function keepShapesApart(
         TKeyedArray $array,

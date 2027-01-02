@@ -83,6 +83,7 @@ use function is_string;
 use function max;
 use function preg_match;
 use function preg_match_all;
+use function preg_quote;
 use function preg_replace;
 use function reset;
 use function sort;
@@ -91,7 +92,6 @@ use function str_contains;
 use function str_starts_with;
 use function strcspn;
 use function substr;
-use function substr_count;
 
 use const ARRAY_FILTER_USE_BOTH;
 use const ARRAY_FILTER_USE_KEY;
@@ -3401,7 +3401,7 @@ final class LoopAnalyzer
     /**
      * Whether a type holds more than another one
      *
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * @psalm-pure
      */
     private static function hasNewValues(Union $type, Union $start_type): bool
     {
@@ -3416,11 +3416,22 @@ final class LoopAnalyzer
     }
 
     /**
+     * Whether an object holds more objects of its class than those of a type do
+     *
      * @psalm-pure
      */
-    private static function mayHoldObjectOfItsClass(TNamedObject $object): bool
+    private static function isWrappedOnceMore(TNamedObject $object, Union $type): bool
     {
-        return substr_count($object->getId(), $object->value) > 1;
+        $pattern = '/(?<![\w\\\\])' . preg_quote($object->value, '/') . '(?![\w\\\\])/';
+        $counts = [];
+
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TNamedObject && $atomic->value === $object->value) {
+                $counts[] = (int) preg_match_all($pattern, $atomic->getId());
+            }
+        }
+
+        return $counts !== [] && (int) preg_match_all($pattern, $object->getId()) > max($counts);
     }
 
     /**
@@ -3471,7 +3482,7 @@ final class LoopAnalyzer
                 && !$atomic instanceof TArray
                 && !($atomic instanceof TNamedObject && self::isOneOfObjects($atomic, $start_type))
                 // an iteration may wrap an object once more (`$a = new Box($a)`)
-                && !($atomic instanceof TNamedObject && self::mayHoldObjectOfItsClass($atomic))
+                && !($atomic instanceof TNamedObject && self::isWrappedOnceMore($atomic, $start_type))
                 && !array_any(
                     $start_type->getAtomicTypes(),
                     static fn(Atomic $start): bool => $atomic instanceof TInt
