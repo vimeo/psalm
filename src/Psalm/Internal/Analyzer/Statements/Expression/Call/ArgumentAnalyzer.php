@@ -64,7 +64,6 @@ use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
-use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\Scalar;
@@ -1232,6 +1231,7 @@ final class ArgumentAnalyzer
                     $lower_bound->from_template_free_argument
                         = self::saysNothingAbout($codebase, $template_type, $declared_type, $arg_type);
                     $lower_bound->has_no_value = $lower_bound->has_no_value
+                        && $arg_type->isNull()
                         && self::isOnlyProducedBy($codebase, $template_type, $declared_type);
                 }
             }
@@ -1264,7 +1264,9 @@ final class ArgumentAnalyzer
             );
             $fallback_bound->from_constraint_fallback = true;
             $fallback_bound->from_template_free_argument = $says_nothing;
+            // the call may take values from any other argument (`iterable<T>|string`)
             $fallback_bound->has_no_value = $says_nothing
+                && $arg_type->isNull()
                 && !Capabilities::isPurityType($template_type->as)
                 && self::isOnlyProducedBy($codebase, $template_type, $declared_type);
 
@@ -1277,13 +1279,17 @@ final class ArgumentAnalyzer
     /**
      * The bound of a template naming others of the call (`U of T`, `K of key-of<T>`), at their bounds as they are left
      * to them too: {@see TemplateDefaults::bindUninferredToInferredBounds()} binds it if the call inferred them
+     *
+     * @param array<string, true> $resolving the templates whose bound this one is in
      */
     private static function getResolvedBound(
         Codebase $codebase,
         TemplateResult $template_result,
         TTemplateParam $template_type,
+        array $resolving = [],
     ): ?Union {
         $types = [];
+        $resolving[$template_type->getKey()] = true;
 
         foreach (TemplateDefaults::getUsedTemplates($template_type->as) as $used_template) {
             if (!str_starts_with($used_template->defining_class, 'fn-')) {
@@ -1291,11 +1297,16 @@ final class ArgumentAnalyzer
             }
 
             // the template of a `key-of<T>` comes without its bound
-            $types[$used_template->param_name][$used_template->defining_class] = self::atBounds(
-                $codebase,
+            $used_template = $used_template->replaceAs(
                 $template_result->template_types[$used_template->param_name][$used_template->defining_class]
                     ?? $used_template->as,
             );
+            $types[$used_template->param_name][$used_template->defining_class]
+                // atBounds() resolves `U of T`, not `V of value-of<T>`
+                = ($used_template->as->getTemplateTypes() === [] && !isset($resolving[$used_template->getKey()])
+                    ? self::getResolvedBound($codebase, $template_result, $used_template, $resolving)
+                    : null)
+                ?? self::atBounds($codebase, $used_template->as);
         }
 
         return $types === [] ? null : self::atBounds($codebase, TemplateInferredTypeReplacer::replace(
@@ -1376,20 +1387,20 @@ final class ArgumentAnalyzer
         TTemplateParam $template_type,
         TGenericObject $object,
     ): bool {
-        $storage = $codebase->classlike_storage_provider->has($object->value)
-            ? $codebase->classlike_storage_provider->get($object->value)
-            : null;
-
         foreach ($object->type_params as $offset => $type_param) {
             if (ReturnTypeVariables::namesTemplate($type_param, $template_type)
-                && ($storage?->getTemplateVariance($offset) === TemplateVariance::Contravariant
+                && (ReturnTypeVariables::isContravariant($codebase, $object, $offset)
                     || !self::isOnlyProducedBy($codebase, $template_type, $type_param, true))
             ) {
                 return false;
             }
         }
 
-        return true;
+        return array_all(
+            $object->extra_types,
+            static fn(Atomic $extra_type): bool
+                => self::isOnlyProducedBy($codebase, $template_type, new Union([$extra_type]), true),
+        );
     }
 
     /**

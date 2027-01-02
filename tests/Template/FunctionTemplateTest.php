@@ -11699,6 +11699,61 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'valueGivenInsteadOfACallbackOrIterableGivesTheBound' => [
+                'code' => '<?php
+                    class Model {}
+                    final class Source {}
+
+                    /** @template T */
+                    final class Collection {
+                        /** @return T */
+                        public function first(): mixed { throw new Exception(); }
+                    }
+
+                    /**
+                     * @template T of Model
+                     * @param iterable<T>|string $models
+                     * @return list<T>
+                     */
+                    function parse(iterable|string $models): array { throw new Exception(); }
+
+                    /**
+                     * @template T of Model
+                     * @param (Closure(): T)|class-string $factory
+                     * @return T|null
+                     */
+                    function make(Closure|string $factory): ?Model { return is_string($factory) ? null : $factory(); }
+
+                    /**
+                     * @template T of Model
+                     * @param iterable<T>|Source $models
+                     * @return Collection<T>
+                     */
+                    function collect(iterable|Source $models): Collection { throw new Exception(); }
+
+                    /**
+                     * @template T of Model
+                     * @param iterable<T>|null $first
+                     * @param iterable<T>|string $second
+                     * @return list<T>
+                     */
+                    function merge(?iterable $first, iterable|string $second = ""): array { throw new Exception(); }
+
+                    $string = parse("a,b");
+                    $class = make(Model::class);
+                    $object = collect(new Source())->first();
+                    $null_then_string = merge(null, "a,b");
+                    $null_then_omitted = merge(null);',
+                'assertions' => [
+                    '$string===' => 'list<Model>',
+                    '$class===' => 'Model|null',
+                    '$object===' => 'Model',
+                    '$null_then_string===' => 'list<Model>',
+                    '$null_then_omitted===' => 'list<Model>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'nullForACallbackTakingTheTemplateGivesItsBound' => [
                 'code' => '<?php
                     class Model {}
@@ -11753,6 +11808,30 @@ final class FunctionTemplateTest extends TestCase
                      */
                     function consume(?callable $maker = null): Handler { throw new Exception(); }
 
+                    /** @template T */
+                    interface Box {}
+
+                    /** @template-covariant T */
+                    interface Producer {}
+
+                    /**
+                     * @template T of Model
+                     * @param list<Box<contravariant T>>|null $boxes
+                     * @return list<T>
+                     */
+                    function boxes(?array $boxes = null): array { throw new Exception(); }
+
+                    /**
+                     * @template T of Model
+                     * @param list<Producer<T>&Consumer<T>>|null $pipes
+                     * @return list<T>
+                     */
+                    function pipes(?array $pipes = null): array { throw new Exception(); }
+
+                    $boxes_omitted = boxes();
+                    $boxes_null = boxes(null);
+                    $pipes_omitted = pipes();
+                    $pipes_null = pipes(null);
                     $consumer_omitted = consume();
                     $consumer_null = consume(null);
                     $array_omitted = handlers();
@@ -11760,6 +11839,10 @@ final class FunctionTemplateTest extends TestCase
                     $maker_omitted = make();
                     $maker_null = make(null);',
                 'assertions' => [
+                    '$boxes_omitted===' => 'list<Model>',
+                    '$boxes_null===' => 'list<Model>',
+                    '$pipes_omitted===' => 'list<Model>',
+                    '$pipes_null===' => 'list<Model>',
                     '$consumer_omitted===' => 'Handler<Model>',
                     '$consumer_null===' => 'Handler<Model>',
                     '$array_omitted===' => 'Handler<Model>',
@@ -12017,6 +12100,39 @@ final class FunctionTemplateTest extends TestCase
                      */
                     function item(?array $array = null, ?string $key = null, ?int $value = null): array { throw new Exception(); }
 
+                    /**
+                     * @template A of array<string, array<string, int>>
+                     * @template V of value-of<A>
+                     * @template W of value-of<V>
+                     * @param A|null $array
+                     * @param V|null $row
+                     * @param W|null $value
+                     * @return array{V, W}
+                     */
+                    function nested(?array $array = null, ?array $row = null, mixed $value = null): array { throw new Exception(); }
+
+                    /** @template-covariant T */
+                    interface Comparable {}
+
+                    /**
+                     * @template T of Comparable<T>
+                     * @param T|null $item
+                     * @return list<T>
+                     */
+                    function sorted(?Comparable $item = null): array { throw new Exception(); }
+
+                    /**
+                     * @template T of value-of<U>
+                     * @template U of array<string, value-of<T>>
+                     * @param T|null $value
+                     * @return list<T>
+                     */
+                    function cycle(mixed $value = null): array { throw new Exception(); }
+
+                    $nested_omitted = nested();
+                    $nested_null = nested(null, null, null);
+                    $sorted_omitted = sorted();
+                    cycle(); // only has to end
                     $item_omitted = item();
                     $item_null = item(null, null, null);
                     $one_given = all(new User());
@@ -12026,6 +12142,9 @@ final class FunctionTemplateTest extends TestCase
                     '$omitted===' => 'list<Model>',
                     '$nulls===' => 'list<Model>',
                     '$one_given===' => 'list<User>',
+                    '$nested_omitted===' => 'list{array<string, int>, int}',
+                    '$nested_null===' => 'list{array<string, int>, int}',
+                    '$sorted_omitted===' => 'list<Comparable<Comparable<mixed>>>',
                     '$item_omitted===' => 'list{list<string>, int}',
                     '$item_null===' => 'list{list<string>, int}',
                     '$callbacks_omitted===' => 'Model',

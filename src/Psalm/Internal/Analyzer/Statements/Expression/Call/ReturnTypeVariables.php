@@ -187,6 +187,19 @@ final class ReturnTypeVariables
     }
 
     /**
+     * Whether the object takes values of its type argument (`Consumer<T>`, `Box<contravariant T>`)
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function isContravariant(Codebase $codebase, TGenericObject $object, int $offset): bool
+    {
+        return $object->getProjection($offset) === TypeArgumentProjection::Contravariant
+            || ($codebase->classlike_storage_provider->has($object->value)
+                && $codebase->classlike_storage_provider->get($object->value)->getTemplateVariance($offset)
+                    === TemplateVariance::Contravariant);
+    }
+
+    /**
      * The return type without the templates the call has no value of ({@see TemplateBound::$has_no_value}), where
      * that leaves a type: `V|T` is `V`, `list<T>` is empty and `Box<T>` is a `Box<never>`. Elsewhere (`T`,
      * `array{item: T}`, `Closure(): T`) the call returns a value anyway: one of the bound.
@@ -252,16 +265,13 @@ final class ReturnTypeVariables
                     $strip($atomic_type->type_params[1], $may_hold_nothing),
                 ]);
             } elseif ($atomic_type instanceof TGenericObject) {
-                $storage = $codebase->classlike_storage_provider->has($atomic_type->value)
-                    ? $codebase->classlike_storage_provider->get($atomic_type->value)
-                    : null;
                 $type_params = $atomic_type->type_params;
 
                 foreach ($type_params as $offset => $type_param) {
                     // an object taking values of the template takes any of its bound
                     $type_params[$offset] = $strip(
                         $type_param,
-                        $storage?->getTemplateVariance($offset) !== TemplateVariance::Contravariant,
+                        !self::isContravariant($codebase, $atomic_type, $offset),
                     );
                 }
 
