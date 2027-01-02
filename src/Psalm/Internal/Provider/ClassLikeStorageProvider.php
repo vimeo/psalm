@@ -441,7 +441,7 @@ final class ClassLikeStorageProvider
     /**
      * @param string $file_path the file that declared the class-like, which keys its cache entry. Not the file of
      *                          the storage's stmt_location, which a stub moves.
-     * @psalm-capabilities read-props|write-props|write-refs|read-globals|write-globals
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals|write-globals
      */
     public function remove(string $fq_classlike_name, string $file_path): void
     {
