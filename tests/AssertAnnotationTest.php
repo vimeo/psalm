@@ -7693,6 +7693,85 @@ final class AssertAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.2',
             ],
+            'assertionOnAPropertyDeclaredByAParent' => [
+                'code' => '<?php
+                    class Base {
+                        public ?string $p = null;
+                    }
+                    class Middle extends Base {}
+                    final class Child extends Middle {}
+
+                    /** @psalm-assert-if-true !null $a->p */
+                    function has(Child $a): bool { return $a->p !== null; }
+
+                    function f(Child $a): string { return has($a) ? $a->p : ""; }',
+            ],
+            'assertionOnAPropertyDeclaredByATrait' => [
+                'code' => '<?php
+                    trait HasP {
+                        public ?string $p = null;
+                    }
+                    final class A {
+                        use HasP;
+                    }
+
+                    /** @psalm-assert-if-true !null $a->p */
+                    function has(A $a): bool { return $a->p !== null; }
+
+                    function f(A $a): string { return has($a) ? $a->p : ""; }',
+            ],
+            'assertionOnAProtectedPropertyOfAParentWithoutAPropertyTag' => [
+                'code' => '<?php
+                    class Base {
+                        protected ?string $p = null;
+                        public function __get(string $name): ?string { return rand(0, 1) ? "a" : null; }
+                    }
+                    final class Child extends Base {
+                        /** @psalm-assert-if-true !null $a->p */
+                        public static function has(Child $a): bool { return $a->p !== null; }
+
+                        public static function f(Child $a): string { return self::has($a) ? $a->p : ""; }
+                    }',
+            ],
+            'assertionOnAPrivatePropertyWithAPropertyTagReadInsideTheClass' => [
+                'code' => '<?php
+                    /** @property ?string $p */
+                    final class A {
+                        private ?string $p = null;
+                        public function __get(string $name): ?string { return rand(0, 1) ? "a" : null; }
+
+                        /** @psalm-assert-if-true !null $a->p */
+                        public static function has(A $a): bool { return $a->p !== null; }
+
+                        public static function f(A $a): string { return self::has($a) ? $a->p : ""; }
+                    }',
+            ],
+            'assertionOnAProtectedPropertyWithAPropertyTagReadInsideTheClass' => [
+                'code' => '<?php
+                    /** @property ?string $p */
+                    final class A {
+                        protected ?string $p = null;
+
+                        /** @psalm-assert-if-true !null $a->p */
+                        public static function has(A $a): bool { return $a->p !== null; }
+
+                        public static function f(A $a): string { return self::has($a) ? $a->p : ""; }
+                    }',
+            ],
+            'assertionOnAProtectedPropertyOfAParentWithAPropertyTagReadInsideTheChild' => [
+                'code' => '<?php
+                    class Base {
+                        protected ?string $p = null;
+                        public function __get(string $name): ?string { return rand(0, 1) ? "a" : null; }
+                    }
+                    /** @property ?string $p */
+                    final class Child extends Base {
+                        /** @psalm-assert-if-true !null $a->p */
+                        public static function has(Child $a): bool { return $a->p !== null; }
+
+                        public static function f(Child $a): string { return self::has($a) ? $a->p : ""; }
+                    }',
+            ],
             'assertionOnPropertyReturnedByMethod' => [
                 'code' => '<?php
                     class a {
@@ -12249,6 +12328,68 @@ final class AssertAnnotationTest extends TestCase
 
                     validate($shape);',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:21 - Property missing is not defined on variable shape so the assertion cannot be applied',
+            ],
+            'assertionAboutAPropertyNoParentDeclares' => [
+                'code' => '<?php
+                    class Base {
+                        public ?string $p = null;
+                    }
+                    final class Child extends Base {}
+
+                    /** @psalm-assert-if-true !null $a->q */
+                    function has(Child $a): bool { return $a->p !== null; }
+
+                    function f(Child $a): void {
+                        if (has($a)) {}
+                    }',
+                'error_message' => 'Property q is not defined on variable a so the assertion cannot be applied',
+            ],
+            'assertionOnAProtectedPropertyOfAParentReadThroughAnImpureGetter' => [
+                'code' => '<?php
+                    class Base {
+                        protected ?string $p = null;
+                        public function __get(string $name): ?string { return rand(0, 1) ? "a" : null; }
+                    }
+                    /** @property ?string $p */
+                    final class Child extends Base {}
+
+                    /** @psalm-assert-if-true !null $a->p */
+                    function has(Child $a): bool { return $a->p !== null; }
+
+                    function f(Child $a): string { return has($a) ? $a->p : ""; }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:59 - Child::__get needs more than read-props, so the assertion cannot be applied',
+            ],
+            'assertionOnAProtectedPropertyOfATraitReadThroughAnImpureGetter' => [
+                'code' => '<?php
+                    trait HasP {
+                        protected ?string $p = null;
+                    }
+                    class Base {
+                        use HasP;
+                        public function __get(string $name): ?string { return rand(0, 1) ? "a" : null; }
+                    }
+                    /** @property ?string $p */
+                    final class Child extends Base {}
+
+                    /** @psalm-assert-if-true !null $a->p */
+                    function has(Child $a): bool { return $a->p !== null; }
+
+                    function f(Child $a): string { return has($a) ? $a->p : ""; }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:59 - Child::__get needs more than read-props, so the assertion cannot be applied',
+            ],
+            'assertionOnAProtectedPropertyOfTheClassReadThroughAnImpureGetter' => [
+                'code' => '<?php
+                    /** @property ?string $p */
+                    final class Child {
+                        protected ?string $p = null;
+                        public function __get(string $name): ?string { return rand(0, 1) ? "a" : null; }
+                    }
+
+                    /** @psalm-assert-if-true !null $a->p */
+                    function has(Child $a): bool { return $a->p !== null; }
+
+                    function f(Child $a): string { return has($a) ? $a->p : ""; }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:59 - Child::__get needs more than read-props, so the assertion cannot be applied',
             ],
             'assertInstanceOfMultipleInterfaces' => [
                 'code' => '<?php
