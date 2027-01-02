@@ -570,6 +570,18 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             }
         }
 
+        foreach ($function_call_info->closure_argument_checks as [$closure_params, $closure_capabilities]) {
+            GlobalStateAnalyzer::checkArguments(
+                $statements_analyzer,
+                $context,
+                $stmt->getArgs(),
+                $closure_params,
+                $closure_capabilities,
+                ImpureFunctionCall::class,
+                'the closure',
+            );
+        }
+
         if ($passes_list_references) {
             self::forgetVarsPassedByReferenceToUnknownParams(
                 $statements_analyzer,
@@ -2805,15 +2817,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 );
             }
 
-            GlobalStateAnalyzer::checkArguments(
-                $statements_analyzer,
-                $context,
-                $stmt->getArgs(),
-                $closure->params,
-                $closure_capabilities,
-                ImpureFunctionCall::class,
-                'the closure',
-            );
+            $function_call_info->closure_argument_checks[] = [$closure->params, $closure_capabilities];
         }
 
         $function_call_info->addCallable(...(self::getFreshClosureMemoizedEffects(

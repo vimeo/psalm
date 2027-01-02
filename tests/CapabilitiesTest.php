@@ -6169,6 +6169,23 @@ final class CapabilitiesTest extends TestCase
                         return takesInt(Box::$count);
                     }',
             ],
+            'valuesWithoutObjectsReadFromGlobalStateArePassedByValueToClosuresWritingProperties' => [
+                'code' => '<?php
+                    final class Box {
+                        public static int $count = 0;
+                        public static ?string $name = null;
+                    }
+
+                    /**
+                     * @psalm-capabilities read-props|write-props|read-globals
+                     * @param Closure[write-props](int): void $c
+                     * @param callable[write-props](?string): void $d
+                     */
+                    function f(Closure $c, callable $d): void {
+                        $c(Box::$count);
+                        $d(Box::$name);
+                    }',
+            ],
             'valuesWithoutObjectsReadFromGlobalStateArePassedByValueToCalleesWritingProperties' => [
                 'code' => '<?php
                     final class Box {
@@ -10605,6 +10622,57 @@ final class CapabilitiesTest extends TestCase
                         return sum(...Box::$counts);
                     }',
                 'error_message' => 'passing a value reached from global state to function sum, which may mutate it, requires write-globals',
+            ],
+            'objectReadFromGlobalStateCannotBePassedToAClosureParameterWritingProperties' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $n = 0;
+                        public static ?Box $box = null;
+                    }
+
+                    /**
+                     * @psalm-capabilities read-props|write-props|read-globals
+                     * @param Closure[write-props](?Box): void $c
+                     */
+                    function viaClosure(Closure $c): void {
+                        $c(Box::$box);
+                    }',
+                'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:28 - The context is read-props|write-props|read-globals but passing a value reached from global state to the closure, which may mutate it, requires write-globals',
+            ],
+            'objectReadFromGlobalStateCannotBePassedToACallableParameterWritingProperties' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $n = 0;
+                        public static ?Box $box = null;
+                    }
+
+                    /**
+                     * @psalm-capabilities read-props|write-props|read-globals
+                     * @param callable[write-props](?Box): void $c
+                     */
+                    function viaCallable(callable $c): void {
+                        $c(Box::$box);
+                    }',
+                'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:28 - The context is read-props|write-props|read-globals but passing a value reached from global state to the closure, which may mutate it, requires write-globals',
+            ],
+            'objectReadFromGlobalStateCannotBePassedToALocalClosureWritingProperties' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $n = 0;
+                        public static ?Box $box = null;
+                    }
+
+                    /** @psalm-capabilities read-props|write-props|read-globals */
+                    function viaVariable(): void {
+                        $c = function (?Box $b): void {
+                            if ($b !== null) {
+                                $b->n = 0;
+                            }
+                        };
+                        $box = Box::$box;
+                        $c($box);
+                    }',
+                'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:28 - The context is read-props|write-props|read-globals but passing a value reached from global state to the closure, which may mutate it, requires write-globals',
             ],
             'intReadFromGlobalStateCannotBePassedToACallableWritingPropertiesWithUnknownParameters' => [
                 'code' => '<?php
