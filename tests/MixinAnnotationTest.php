@@ -5928,6 +5928,118 @@ final class MixinAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'callsThroughATemplateMixinBoundedByAnotherTemplateKeepTheOrderOfTheMixins' => [
+                'code' => '<?php
+                    interface Tagged
+                    {
+                        public static function tag(int $id): int;
+                    }
+
+                    class Reader
+                    {
+                        public static function read(int $id): int
+                        {
+                            return $id;
+                        }
+
+                        public function load(int $id): int
+                        {
+                            return $id;
+                        }
+                    }
+
+                    final class A extends Reader implements Tagged
+                    {
+                        public static function tag(int $id): int
+                        {
+                            return $id;
+                        }
+                    }
+
+                    final class B extends Reader implements Tagged
+                    {
+                        public static function tag(int $id): int
+                        {
+                            return $id;
+                        }
+                    }
+
+                    final class Other
+                    {
+                        public static function read(string $id): string
+                        {
+                            return $id;
+                        }
+
+                        public static function tag(string $id): string
+                        {
+                            return $id;
+                        }
+
+                        public function load(string $id): string
+                        {
+                            return $id;
+                        }
+                    }
+
+                    abstract class Magic
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    /**
+                     * @template U of Reader
+                     * @template T of U
+                     * @mixin T
+                     * @mixin Other
+                     */
+                    final class Host extends Magic {}
+
+                    /**
+                     * @template U of Reader
+                     * @template T of U&Tagged
+                     * @mixin T
+                     * @mixin Other
+                     */
+                    final class TaggedHost extends Magic {}
+
+                    /** @param class-string<Host<A|B, A|B>> $class */
+                    function fromStatic(string $class): int
+                    {
+                        return $class::read(42);
+                    }
+
+                    /** @param Host<A|B, A|B> $host */
+                    function fromInstance(Host $host): int
+                    {
+                        return $host->load(42) + $host->read(42);
+                    }
+
+                    /** @param class-string<TaggedHost<A|B, A|B>> $class */
+                    function fromStaticOfAnIntersection(string $class): int
+                    {
+                        return $class::read(42) + $class::tag(42);
+                    }
+
+                    /** @param TaggedHost<A|B, A|B> $host */
+                    function fromInstanceOfAnIntersection(TaggedHost $host): int
+                    {
+                        return $host->load(42) + $host->tag(42);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'callOnThisOfAHostWithATemplateMixinKeepsTheOrderOfTheMixins' => [
                 'code' => '<?php
                     class Reader

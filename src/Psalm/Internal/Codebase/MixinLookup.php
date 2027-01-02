@@ -170,18 +170,19 @@ final class MixinLookup
                 }
 
                 // a `@mixin T` the receiver binds to what doesn't have the member (`Host<A|B>`, `Host<Tagged&Reader>`)
-                // is looked up through T's bound next, at its place among the mixins
-                $through_bounds = $mixin instanceof TTemplateParam ? [false, true] : [false];
+                // is looked up through T's bound next, at its place among the mixins, then through the bound of that
+                // bound if it is a template (`T of U`), and so on
+                $mixin_types = $mixin instanceof TTemplateParam ? self::getTypesToBind($mixin) : [null];
 
-                foreach ($through_bounds as $through_bound) {
-                    $bound_mixin = $mixin instanceof TTemplateParam
+                foreach ($mixin_types as $mixin_type) {
+                    $bound_mixin = $mixin instanceof TTemplateParam && $mixin_type !== null
                         ? self::bindTemplate(
                             $this->codebase,
                             $mixin,
+                            $mixin_type,
                             $storage,
                             $receiver,
                             $self_call,
-                            $through_bound,
                         )
                         : self::bind(
                             $this->codebase,
@@ -394,17 +395,51 @@ final class MixinLookup
     }
 
     /**
-     * The type the receiver gives the template of a `@mixin T`, or null when that is a union
+     * The template of a `@mixin T`, its bound, the bound of that bound when it is a template, and so on
      *
-     * @param bool $through_bound whether the mixin is bound to T's bound instead of to the type the receiver gives T
+     * @return non-empty-list<Union>
+     * @psalm-pure
+     */
+    private static function getTypesToBind(TTemplateParam $mixin): array
+    {
+        $types = [new Union([$mixin])];
+        $template = $mixin;
+
+        while ($template instanceof TTemplateParam) {
+            $bound = $template->as;
+            $extra_types = $template->extra_types;
+            $template = $bound->isSingleAtomic() ? $bound->getSingleAtomic() : null;
+
+            // the bound of `U&Tagged` with `U of Reader` is `Reader&Tagged`
+            if ($extra_types !== []
+                && ($template instanceof TNamedObject
+                    || $template instanceof TTemplateParam
+                    || $template instanceof TIterable
+                    || $template instanceof TObjectWithProperties
+                    || $template instanceof TCallableObject)
+            ) {
+                $template = $template->setIntersectionTypes([...$template->extra_types, ...$extra_types]);
+                $bound = new Union([$template]);
+            }
+
+            $types[] = $bound;
+        }
+
+        return $types;
+    }
+
+    /**
+     * The type the receiver gives the template of a `@mixin T`, or one of its bounds, or null when that is a union
+     *
+     * @param Union $type the template or the bound
      */
     private static function bindTemplate(
         Codebase $codebase,
         TTemplateParam $mixin,
+        Union $type,
         ClassLikeStorage $storage,
         Atomic $receiver,
         bool $self_call,
-        bool $through_bound,
     ): ?Atomic {
         $declaring_storage = $codebase->classlikes->getStorageFor($mixin->defining_class);
 
@@ -431,7 +466,7 @@ final class MixinLookup
                 // the bound may name other templates of the class, which the receiver binds (`Coll<V>` of a
                 // `Host<int, IntColl|IntColl2>`)
                 TemplateInferredTypeReplacer::replace(
-                    $through_bound ? $mixin->as : new Union([$mixin]),
+                    $type,
                     new TemplateResult([], $template_params),
                     $codebase,
                 ),
