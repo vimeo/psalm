@@ -380,6 +380,27 @@ final class ResultCacheTest extends TestCase
             [' findUnusedCode="true"', ' findUnusedCode="true"'],
         ];
 
+        // B.php and D.php create a Store, in the order of their paths
+        yield 'orderOfTheCallsOfAConstructor' => [
+            [
+                'A.php' => '<?php final class Store {
+                    public function __construct(private string $prefix) {}
+                    public function put(string $id, string $v): void { apcu_store($this->prefix . $id, $v); }
+                    public function get(string $id): string { return (string) apcu_fetch($this->prefix . $id); }
+                }',
+                'B.php' => '<?php final class B { public function b(): Store { return new Store("b"); } }',
+                'D.php' => '<?php final class D { public function d(): Store { return new Store("d"); } }',
+                'F.php' => $unrelated,
+            ],
+            [
+                'B.php' => '<?php final class D { public function d(): Store { return new Store("d"); } }',
+                'D.php' => '<?php final class B { public function b(): Store { return new Store("b"); }
+                    public function e(): int { return "a"; } }',
+            ],
+            ['B.php', 'D.php'],
+            ['runTaintAnalysis="true"', 'runTaintAnalysis="true"'],
+        ];
+
         yield 'propertyInitializedByAnotherMethod' => [
             [
                 'A.php' => '<?php abstract class A { protected function init(): void {} }',
@@ -643,6 +664,22 @@ final class ResultCacheTest extends TestCase
         self::assertSame($expected, $issues);
         self::assertSame(['A.php'], $analyzed_files);
         self::assertNotSame($first, $issues);
+    }
+
+    /**
+     * The stubs are scanned at each run, and may have issues of their own, as that of the DOM classes
+     */
+    public function testClassExtendingOneOfAStub(): void
+    {
+        $files = [
+            'A.php' => '<?php class A extends DOMDocument { public function a(): void { $this->formatOutput = true; } }',
+        ];
+        [$analyzed_files, $first] = $this->runPsalm($files, '', true);
+        self::assertSame(['A.php'], $analyzed_files);
+
+        [$analyzed_files, $issues] = $this->runPsalm($files, '', true);
+        self::assertSame($first, $issues);
+        self::assertSame([], $analyzed_files);
     }
 
     private function loadConfig(string $attributes): Config

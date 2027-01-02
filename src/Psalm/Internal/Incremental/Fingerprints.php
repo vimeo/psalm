@@ -21,6 +21,7 @@ use function array_keys;
 use function array_values;
 use function hash;
 use function ksort;
+use function sort;
 use function str_contains;
 use function strpos;
 use function strtolower;
@@ -108,7 +109,11 @@ final class Fingerprints
                 return $this->hasher->hash($users);
 
             case self::CONSTRUCTOR_CALLS:
-                return $this->hasher->hash(StringStartScanner::getNews($codebase, $name));
+                // in the order of the scan, which the cache changes
+                $news = StringStartScanner::getNews($codebase, $name);
+                sort($news);
+
+                return $this->hasher->hash($news);
 
             case self::STRING_STARTS:
                 return $codebase->classlike_storage_provider->has($name)

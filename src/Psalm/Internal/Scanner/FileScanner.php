@@ -87,6 +87,11 @@ class FileScanner implements FileSource
         $contents = $codebase->file_provider->getContents($file_storage->file_path);
         $this->may_call_func_get_args = preg_match('/func_(?:get_arg|num_args)/i', $contents) === 1;
 
+        // a file scanned with the stubs is scanned even if its storage comes from the cache, with its issues
+        $file_storage->docblock_issues = [];
+        $file_storage->legacy_syntax_issues = [];
+        $file_storage->scan_issues = [];
+
         $traverser = new NodeTraverser();
         $traverser->addVisitor(
             new ReflectorVisitor($codebase, $this, $file_storage),
@@ -94,7 +99,7 @@ class FileScanner implements FileSource
 
         $traverser->traverse($stmts);
 
-        // a file scanned with the stubs is scanned even if its storage comes from the cache, with its constants
+        // as above
         $file_storage->declared_constants = [];
 
         // the scan skips the bodies of the function-likes of the files it doesn't analyze, and the code of the
