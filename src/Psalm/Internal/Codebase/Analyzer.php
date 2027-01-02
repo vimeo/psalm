@@ -102,6 +102,7 @@ use const PHP_INT_MAX;
  *      mixed_member_names: array<string, array<string, bool>>,
  *      file_manipulations: array<string, FileManipulation[]>,
  *      file_manipulation_vetoes: array<string, array<string, true>>,
+ *      files_with_parse_error: array<string, true>,
  *      method_dependencies: array<string, array<string,bool>>,
  *      method_param_uses: array<string, array<int, array<string, string>>>,
  *      analyzed_methods: array<string, array<string, int>>,
@@ -188,6 +189,13 @@ final class Analyzer
      * @var array<string>|null
      */
     private ?array $files_to_update = null;
+
+    /**
+     * The files updateFile() has changes for, but that Psalm could not read entirely
+     *
+     * @var list<string>
+     */
+    private array $files_left_unchanged = [];
 
     /**
      * @var array<string, true>
@@ -733,6 +741,7 @@ final class Analyzer
         }
 
         FileManipulationBuffer::addVetoes($pool_data['file_manipulation_vetoes']);
+        FileManipulationBuffer::addFilesWithParseError($pool_data['files_with_parse_error']);
 
         foreach ($pool_data['file_manipulations'] as $file_path => $manipulations) {
             FileManipulationBuffer::add($file_path, $manipulations);
@@ -1543,6 +1552,15 @@ final class Analyzer
     }
 
     /**
+     * @return list<string>
+     * @psalm-mutation-free
+     */
+    public function getFilesLeftUnchanged(): array
+    {
+        return $this->files_left_unchanged;
+    }
+
+    /**
      * @psalm-mutation-free
      */
     public function getChangedFilesCount(): int
@@ -1658,6 +1676,17 @@ final class Analyzer
         }
 
         if ($existing_contents === $original_contents) {
+            return;
+        }
+
+        // part of the code of the file is unknown, but a refactoring has to change every reference
+        if ((FileManipulationBuffer::hasParseError($file_path)
+                || ($this->file_storage_provider->has($file_path)
+                    && $this->file_storage_provider->get($file_path)->has_visitor_issues))
+            && !ProjectAnalyzer::getInstance()->isRefactoring()
+        ) {
+            $this->files_left_unchanged[] = $file_path;
+
             return;
         }
 

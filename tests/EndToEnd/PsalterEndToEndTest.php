@@ -770,6 +770,35 @@ final class PsalterEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringContainsString("\n       2 files changed        \n", $process->getOutput());
     }
 
+    public function testPsalterLeavesAFileItCannotReadEntirelyUnchangedAndSaysSo(): void
+    {
+        $this->runPsalmInit();
+        $psalmXml = file_get_contents(self::$tmpDir . '/psalm.xml');
+        $psalmXml = str_replace('<psalm', '<psalm runTaintAnalysis="false"', (string)$psalmXml);
+        file_put_contents(self::$tmpDir . '/psalm.xml', $psalmXml);
+        $contents = "<?php\n\nfinal class A {\n    private readonly int \$i;\n\n"
+            . "    public function get() {\n        return 1;\n    }\n}\n";
+        file_put_contents(self::$tmpDir . '/src/A.php', $contents);
+        file_put_contents(self::$tmpDir . '/src/B.php', "<?php\n\nfunction b() {\n    return 2;\n}\n");
+
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalter, '--no-cache', '--no-progress', '--php-version=8.0', '--issues=MissingReturnType'],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->mustRun();
+
+        $this->assertSame($contents, file_get_contents(self::$tmpDir . '/src/A.php'));
+        $this->assertSame(
+            "<?php\n\nfunction b(): int {\n    return 2;\n}\n",
+            file_get_contents(self::$tmpDir . '/src/B.php'),
+        );
+        $this->assertStringContainsString(
+            'Warning: src/A.php is left unchanged, as an error keeps Psalm from reading all its code',
+            $process->getErrorOutput(),
+        );
+    }
+
     public function testPsalterWritesNoReturnTypeInAnIgnoredFile(): void
     {
         $this->runPsalmInit();

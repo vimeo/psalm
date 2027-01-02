@@ -89,6 +89,142 @@ final class UndefinedThisPropertyManipulationTest extends FileManipulationTestCa
                 'issues_to_fix' => ['UndefinedThisPropertyFetch'],
                 'safe_types' => true,
             ],
+            'leaveAFileWithAPromotedPropertyThePhpVersionRejects' => [
+                'input' => '<?php
+                    final class Promoted {
+                        public function __construct(private readonly string $name) {}
+
+                        public function get(): string {
+                            return $this->name;
+                        }
+                    }',
+                'output' => '<?php
+                    final class Promoted {
+                        public function __construct(private readonly string $name) {}
+
+                        public function get(): string {
+                            return $this->name;
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['UndefinedThisPropertyFetch'],
+                'safe_types' => true,
+            ],
+            'leaveAFileWithAReadonlyPropertyThePhpVersionRejects' => [
+                'input' => '<?php
+                    final class Test {
+                        private readonly string $name;
+
+                        public function get(): string {
+                            return $this->name;
+                        }
+                    }',
+                'output' => '<?php
+                    final class Test {
+                        private readonly string $name;
+
+                        public function get(): string {
+                            return $this->name;
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['UndefinedThisPropertyFetch'],
+                'safe_types' => true,
+            ],
+            'leaveAFileWithAnAsymmetricVisibilityThePhpVersionRejects' => [
+                'input' => '<?php
+                    final class Test {
+                        public private(set) string $name;
+
+                        public function get(): string {
+                            return $this->name;
+                        }
+                    }',
+                'output' => '<?php
+                    final class Test {
+                        public private(set) string $name;
+
+                        public function get(): string {
+                            return $this->name;
+                        }
+                    }',
+                'php_version' => '8.3',
+                'issues_to_fix' => ['UndefinedThisPropertyFetch'],
+                'safe_types' => true,
+            ],
+            'leaveAFileWithASyntaxError' => [
+                'input' => '<?php
+                    final class Test {
+                        public function get(): string {
+                            $name = "a"
+                            return $this->name . $name;
+                        }
+                    }',
+                'output' => '<?php
+                    final class Test {
+                        public function get(): string {
+                            $name = "a"
+                            return $this->name . $name;
+                        }
+                    }',
+                'php_version' => '8.4',
+                'issues_to_fix' => ['UndefinedThisPropertyFetch'],
+                'safe_types' => true,
+            ],
+            'leaveAFileWhoseParseErrorIsSuppressed' => [
+                'input' => '<?php
+                    final class Promoted {
+                        public function __construct(private readonly string $name) {}
+
+                        public function get(): string {
+                            return $this->name;
+                        }
+                    }',
+                'output' => '<?php
+                    final class Promoted {
+                        public function __construct(private readonly string $name) {}
+
+                        public function get(): string {
+                            return $this->name;
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['UndefinedThisPropertyFetch'],
+                'safe_types' => true,
+                'allow_backwards_incompatible_changes' => true,
+                'other_files' => [],
+                'configure' => static function (TestConfig $config): void {
+                    $config->setCustomErrorLevel('ParseError', TestConfig::REPORT_SUPPRESS);
+                },
+            ],
+            'changeAFileUsingAClassOfAFileWithAParseError' => [
+                'input' => '<?php
+                    final class Test {
+                        public function get(Promoted $promoted): string {
+                            return $this->name . $promoted->get();
+                        }
+                    }',
+                'output' => '<?php
+                    final class Test {
+                        public $name;
+
+                        public function get(Promoted $promoted): string {
+                            return $this->name . $promoted->get();
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['UndefinedThisPropertyFetch'],
+                'safe_types' => true,
+                'allow_backwards_incompatible_changes' => true,
+                'other_files' => ['promoted.php' => '<?php
+                    final class Promoted {
+                        public function __construct(private readonly string $name) {}
+
+                        public function get(): string {
+                            return $this->name;
+                        }
+                    }'],
+            ],
             'declareThePropertyOfAnAnonymousClass' => [
                 'input' => '<?php
                     $o = new class {

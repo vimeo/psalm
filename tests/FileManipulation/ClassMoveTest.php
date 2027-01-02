@@ -67,6 +67,41 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
         $this->assertSame($output, $codebase->getFileContents($file_path));
     }
 
+    public function testReferencesInAFileWithAParseErrorAreChanged(): void
+    {
+        $this->project_analyzer = new ProjectAnalyzer(
+            new TestConfig(),
+            new Providers($this->file_provider, new FakeParserCacheProvider()),
+        );
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            namespace Ns;
+
+            class A {}
+
+            class B {
+                private readonly int $i;
+
+                public function get(): A { return new A(); }
+            }');
+        $this->project_analyzer->refactorCodeAfterCompletion(['Ns\A' => 'Ns\C']);
+        $this->analyzeFile($file_path, new Context());
+        $this->project_analyzer->prepareMigration();
+        $this->project_analyzer->getCodebase()->analyzer->updateFile($file_path, false);
+
+        $this->assertSame('<?php
+            namespace Ns;
+
+            class C {}
+
+            class B {
+                private readonly int $i;
+
+                public function get(): C { return new C(); }
+            }', $this->project_analyzer->getCodebase()->getFileContents($file_path));
+    }
+
     /**
      * @return array<string, array{string, array<string, string>, string}>
      * @psalm-pure

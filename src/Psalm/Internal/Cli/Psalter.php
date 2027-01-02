@@ -42,6 +42,7 @@ use function preg_split;
 use function realpath;
 use function rtrim;
 use function str_contains;
+use function str_replace;
 use function str_starts_with;
 use function strtolower;
 use function substr;
@@ -399,6 +400,14 @@ final class Psalter
             $project_analyzer->check($current_dir);
         } else {
             $project_analyzer->checkPaths($paths_to_check);
+        }
+
+        foreach ($project_analyzer->getCodebase()->analyzer->getFilesLeftUnchanged() as $file_path) {
+            fwrite(
+                STDERR,
+                'Warning: ' . str_replace('\\', '/', $config->shortenFileName($file_path))
+                    . ' is left unchanged, as an error keeps Psalm from reading all its code' . PHP_EOL,
+            );
         }
 
         IssueBuffer::finish($project_analyzer, false, $start_time);
