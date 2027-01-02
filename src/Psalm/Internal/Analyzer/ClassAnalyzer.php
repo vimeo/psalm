@@ -2084,7 +2084,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 true,
             );
 
-            if ($class_template_params) {
+            if ($class_template_params !== null && $class_template_params !== []) {
                 $this_object_type = self::getThisObjectType(
                     $storage,
                     $fq_class_name,
@@ -3910,7 +3910,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         string $original_fq_classlike_name,
         bool $is_static = false,
     ): TNamedObject {
-        if ($class_storage->template_types) {
+        if ($class_storage->template_types !== null && $class_storage->template_types !== []) {
             $template_params = [];
 
             foreach ($class_storage->template_types as $param_name => $template_map) {
@@ -4079,7 +4079,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $method_analyzer,
         );
 
-        if ($return_type && $class_storage->template_extended_params) {
+        if ($return_type
+            && $class_storage->template_extended_params !== null
+            && $class_storage->template_extended_params !== []
+        ) {
             $declaring_method_id = $codebase->methods->getDeclaringMethodId($analyzed_method_id);
 
             if ($declaring_method_id) {

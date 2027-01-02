@@ -3350,8 +3350,8 @@ final class AssignmentAnalyzer
                         && $prevent_null
                         && !$by_ref_type->isMixed()
                         && !$by_ref_type->isNullable()
-                        && !strpos($var_id, '->')
-                        && !strpos($var_id, '::')
+                        && !str_contains($var_id, '->')
+                        && !str_contains($var_id, '::')
                     ) {
                         IssueBuffer::maybeAdd(
                             $null_is_a_type_error

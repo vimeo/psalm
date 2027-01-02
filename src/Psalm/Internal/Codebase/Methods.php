@@ -457,7 +457,7 @@ final class Methods
         $class_storage = $codebase->classlike_storage_provider->get($appearing_fq_class_name);
         $extends = $class_storage->template_extended_params;
 
-        if (!$extends) {
+        if ($extends === null || $extends === []) {
             return $type;
         }
 
@@ -826,7 +826,7 @@ final class Methods
                         true,
                     );
 
-                    if ($found_generic_params) {
+                    if ($found_generic_params !== null && $found_generic_params !== []) {
                         $passed_template_result = $template_result;
                         $template_result = new TemplateResult(
                             [],

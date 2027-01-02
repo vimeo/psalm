@@ -362,7 +362,7 @@ final class ReturnTypeAnalyzer
             $localized_return_type = null;
         }
 
-        if (!$function->getStmts() &&
+        if (($function->getStmts() ?? []) === [] &&
             (
                 $function instanceof ClassMethod &&
                 ($source instanceof InterfaceAnalyzer || $function->isAbstract())
