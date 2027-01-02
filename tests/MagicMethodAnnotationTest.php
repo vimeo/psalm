@@ -431,12 +431,8 @@ final class MagicMethodAnnotationTest extends TestCase
     public function testClassInheritsSealsClearedByAPlugin(): void
     {
         $hook = new class implements AfterClassLikeVisitInterface {
-            /**
-             * @return void
-             * @phpcsSuppress SlevomatCodingStandard.TypeHints.ReturnTypeHint
-             */
             #[Override]
-            public static function afterClassLikeVisit(AfterClassLikeVisitEvent $event)
+            public static function afterClassLikeVisit(AfterClassLikeVisitEvent $event): void
             {
                 $storage = $event->getStorage();
                 if ($storage->name === 'Child') {
@@ -481,12 +477,8 @@ final class MagicMethodAnnotationTest extends TestCase
     public function testPseudoMethodAPluginAddsWithoutDeclaringIdIsInherited(): void
     {
         $hook = new class implements AfterClassLikeVisitInterface {
-            /**
-             * @return void
-             * @phpcsSuppress SlevomatCodingStandard.TypeHints.ReturnTypeHint
-             */
             #[Override]
-            public static function afterClassLikeVisit(AfterClassLikeVisitEvent $event)
+            public static function afterClassLikeVisit(AfterClassLikeVisitEvent $event): void
             {
                 $storage = $event->getStorage();
 
@@ -535,12 +527,8 @@ final class MagicMethodAnnotationTest extends TestCase
     public function testPseudoMethodsAPluginAddsWithoutDeclaringIdAreCallable(): void
     {
         $hook = new class implements AfterClassLikeVisitInterface {
-            /**
-             * @return void
-             * @phpcsSuppress SlevomatCodingStandard.TypeHints.ReturnTypeHint
-             */
             #[Override]
-            public static function afterClassLikeVisit(AfterClassLikeVisitEvent $event)
+            public static function afterClassLikeVisit(AfterClassLikeVisitEvent $event): void
             {
                 $storage = $event->getStorage();
 
@@ -597,12 +585,8 @@ final class MagicMethodAnnotationTest extends TestCase
     public function testPseudoMethodAPluginAddsWithoutDeclaringIdYieldsToProtectedMethodWhereItIsVisible(): void
     {
         $hook = new class implements AfterClassLikeVisitInterface {
-            /**
-             * @return void
-             * @phpcsSuppress SlevomatCodingStandard.TypeHints.ReturnTypeHint
-             */
             #[Override]
-            public static function afterClassLikeVisit(AfterClassLikeVisitEvent $event)
+            public static function afterClassLikeVisit(AfterClassLikeVisitEvent $event): void
             {
                 $storage = $event->getStorage();
 

@@ -473,6 +473,36 @@ final class NegatedAssertionReconciler extends Reconciler
             // code analysed for another class than its own (a trait, a constructor inherited by the analysed class)
             // can have branches that only that class never reaches
             if ($key === '$this' && self::isAnalysedForAnotherClass($statements_analyzer, $original_var_type)) {
+                $trait_analyzer = $statements_analyzer->getSource()->getSource();
+
+                // `!$this instanceof Order` in a trait used by `Order` and by `Invoice` is run for `Invoice`: the
+                // branch is analysed as for `Invoice` too, whose analysis of the trait reports what it finds there
+                if (!$statements_analyzer->collects_initializations
+                    && $assertion instanceof IsNotType
+                    && $assertion->type instanceof TNamedObject
+                    && $trait_analyzer instanceof TraitAnalyzer
+                ) {
+                    $other_users = $trait_analyzer->getUsersNotOf(
+                        $statements_analyzer->codebase,
+                        $assertion->type->value,
+                    );
+                    $intersected_parts = [];
+
+                    foreach ($original_var_type->getAtomicTypes() as $this_atomic) {
+                        if (!$this_atomic instanceof TNamedObject) {
+                            continue;
+                        }
+
+                        foreach ($other_users as $other_user) {
+                            $intersected_parts[] = $this_atomic->addIntersectionType(new TNamedObject($other_user));
+                        }
+                    }
+
+                    if ($intersected_parts !== []) {
+                        return new Union($intersected_parts);
+                    }
+                }
+
                 // the branch initialises nothing of that class (see getThisOfAnotherClass()), unless it is the checked
                 // one: `is_subclass_of($this, self::class)` is false
                 return $statements_analyzer->collects_initializations

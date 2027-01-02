@@ -798,7 +798,7 @@ final class AtomicStaticCallAnalyzer
                 } else {
                     if (IssueBuffer::acceptsOrRecords(
                         new UndefinedMethod(
-                            'Method ' . $method_id . ' does not exist',
+                            'Method ' . (string) $method_id . ' does not exist',
                             new CodeLocation($statements_analyzer, $stmt),
                             (string) $method_id,
                         ),
@@ -1775,7 +1775,7 @@ final class AtomicStaticCallAnalyzer
 
         IssueBuffer::maybeAdd(
             new UndefinedClass(
-                'Type ' . $lhs_type_part . ' cannot be called as a class',
+                'Type ' . (string) $lhs_type_part . ' cannot be called as a class',
                 new CodeLocation($statements_analyzer, $stmt),
                 (string) $lhs_type_part,
             ),

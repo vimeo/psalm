@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Tests\Internal\Codebase;
 
+use LanguageServerProtocol\CompletionItem;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Codebase;
@@ -75,7 +76,7 @@ final class MethodGetCompletionItemsForClassishThingTest extends TestCase
 
         $items = $this->codebase->getCompletionItemsForClassishThing($class_name, $gap, true);
 
-        return array_map(static fn($item) => $item->label, $items);
+        return array_map(static fn(CompletionItem $item): string => $item->label, $items);
     }
 
     /**

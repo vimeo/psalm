@@ -95,6 +95,7 @@ use Psalm\Node\Stmt\VirtualWhile;
 use Psalm\Node\VirtualIdentifier;
 use Psalm\Node\VirtualNode;
 use Psalm\Plugin\EventHandler\Event\AfterFunctionLikeAnalysisEvent;
+use Psalm\Storage\Assertion\IsType;
 use Psalm\Storage\AttributeStorage;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
@@ -768,6 +769,21 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     $atomic_type = $rule->getAtomicType();
 
                     if ($atomic_type !== null && $storage->location) {
+                        // `!number` is `!int|float`, which is reported when the docblock is scanned
+                        if (!$rule instanceof IsType
+                            && $atomic_type instanceof TNamedObject
+                            && count(TypeExpander::getTypesOfDocblockName($codebase, $atomic_type) ?? []) > 1
+                        ) {
+                            IssueBuffer::maybeAdd(
+                                new InvalidDocblock(
+                                    'Docblock assertions cannot have a prefix before '
+                                        . ($atomic_type->text ?? $atomic_type->value) . ', which is a union',
+                                    $storage->location,
+                                ),
+                                $storage->suppressed_issues + $this->suppressed_issues,
+                            );
+                        }
+
                         /** @psalm-suppress UnusedMethodCall This call actually has the side effect of creating issues */
                         TypeExpander::expandUnion(
                             $codebase,
@@ -1327,7 +1343,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 && $this instanceof MethodAnalyzer
                 && !$context->collect_initializations
             ) {
-                $new_hash = hash('xxh3', $real_method_id . '::' . $context->getScopeSummary());
+                $new_hash = hash('xxh3', (string) $real_method_id . '::' . $context->getScopeSummary());
 
                 if ($new_hash === $hash) {
                     self::$no_effects_hashes[$hash] = true;
@@ -4023,6 +4039,13 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             )
             : null;
 
+        if ($php_type !== null && ReturnTypeAnalyzer::namesMissingClass(
+            $codebase,
+            ReturnTypeAnalyzer::getNativeType($codebase, $inferred_return_type, $fqcln),
+        )) {
+            $php_type = null;
+        }
+
         // `static` is not written as the type of a param
         if ($this instanceof MethodAnalyzer
             && $php_type !== null
@@ -4085,7 +4108,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             return true;
         }
 
-        foreach ($codebase->classlike_storage_provider->getAll() as $class_storage) {
+        foreach ($codebase->classlike_storage_provider->getAllWithMethod($method_name) as $class_storage) {
             $declaring_method_id = $class_storage->declaring_method_ids[$method_name] ?? null;
 
             if ($declaring_method_id === null) {
@@ -4425,7 +4448,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         if ($this->function instanceof Function_) {
             $namespace = $this->source->getNamespace();
 
-            return ($namespace ? $namespace . '\\' : '') . $this->function->name;
+            return ($namespace ? $namespace . '\\' : '') . (string) $this->function->name;
         }
 
         if (!$this instanceof ClosureAnalyzer) {
@@ -4856,7 +4879,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
             if ($add_mutations) {
                 if (!$context->collect_initializations) {
-                    $hash = hash('xxh3', $real_method_id . '::' . $context->getScopeSummary());
+                    $hash = hash('xxh3', (string) $real_method_id . '::' . $context->getScopeSummary());
 
                     // if we know that the function has no effects on vars, we don't bother rechecking
                     if (isset(self::$no_effects_hashes[$hash])) {
@@ -4884,7 +4907,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     && $storage->specialize_call
                     && $storage->location
                 ) {
-                    $new_parent_node = DataFlowNode::getForAssignment('$this in ' . $method_id, $storage->location);
+                    $new_parent_node = DataFlowNode::getForAssignment(
+                        '$this in ' . (string) $method_id,
+                        $storage->location,
+                    );
 
                     $codebase->taint_flow_graph->addNode($new_parent_node);
                     $props['parent_nodes'] = [$new_parent_node->id => $new_parent_node];
