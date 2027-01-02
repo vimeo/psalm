@@ -29149,6 +29149,17 @@ final class TaintTest extends TestCase
                     echo implode("", array_map($name, strings()));',
                 'error_message' => 'TaintedHtml',
             ],
+            'arrayMapOfAClosureOrANameReturnsTheTaintsOfTheNamedFunction' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(): array { return [(string) $_GET["a"]]; }
+
+                    function same(string $s): string { return $s; }
+
+                    $callback = rand(0, 1) ? (static fn(string $_s): string => "safe") : "same";
+                    echo implode("", array_map($callback, strings()));',
+                'error_message' => 'TaintedHtml',
+            ],
             'callableOfAFunctionWithAKeySink' => [
                 'code' => '<?php // --taint-analysis
                     /**
