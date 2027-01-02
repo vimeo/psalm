@@ -888,6 +888,51 @@ final class ReferenceTest extends TestCase
                     '$b===' => '3',
                 ],
             ],
+            'unsetOfALiteralKeyDetachesTheItemReference' => [
+                'code' => '<?php
+                    /**
+                     * @param array{x: int, y: int} $a
+                     * @return array{x: int, y: int}
+                     */
+                    function f(array $a): array {
+                        $r = &$a["x"];
+                        unset($a["x"]);
+                        $a["x"] = 3;
+                        $r = "bad";
+                        return $a;
+                    }',
+            ],
+            'unsetOfAKnownKeyDetachesAPreviouslyPossibleItemReference' => [
+                'code' => '<?php
+                    /**
+                     * @param array{x: int, y: int} $a
+                     * @param "x"|"y" $key
+                     * @return array{x: int, y?: int}
+                     */
+                    function f(array $a, string $key): array {
+                        $r = &$a["x"];
+                        unset($a[$key]);
+                        $known_key = "x";
+                        unset($a[$known_key]);
+                        $a["x"] = 3;
+                        $r = "bad";
+                        return $a;
+                    }',
+            ],
+            'unsetThroughOneOfSeveralKeysKeepsOtherReferencesBoundToEachOther' => [
+                'code' => '<?php
+                    /**
+                     * @param array{x: int, y: int} $a
+                     * @param "x"|"y" $key
+                     */
+                    function f(array $a, string $key): string {
+                        $r = &$a["x"];
+                        $peer = &$r;
+                        unset($a[$key]);
+                        $r = "good";
+                        return $peer;
+                    }',
+            ],
             'recursiveReference' => [
                 'code' => '<?php
                     $a = 1;
@@ -5848,6 +5893,49 @@ final class ReferenceTest extends TestCase
                         return 0;
                     }',
                 'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'unsetThroughOneOfSeveralKeysMayKeepTheItemBoundByReference' => [
+                'code' => '<?php
+                    /**
+                     * @param array{x: int, y: int} $a
+                     * @param "x"|"y" $key
+                     */
+                    function f(array $a, string $key): int {
+                        $r = &$a["x"];
+                        unset($a[$key]);
+                        $r = "bad";
+                        return $a["x"] ?? 0;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'unsetThroughOneOfSeveralKeysMayKeepADescendantBoundByReference' => [
+                'code' => '<?php
+                    /**
+                     * @param array{x: array{n: int}, y: int} $a
+                     * @param "x"|"y" $key
+                     */
+                    function f(array $a, string $key): int {
+                        $r = &$a["x"]["n"];
+                        unset($a[$key]);
+                        $r = "bad";
+                        return $a["x"]["n"] ?? 0;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'unsetOfAComputedKeyMayKeepTheSeparateArrayItemBoundByReference' => [
+                'code' => '<?php
+                    /**
+                     * @param array{one: int, two: int} $a
+                     * @param array{x: "one"|"two", y: string} $keys
+                     * @param "x"|"y" $key
+                     */
+                    function f(array $a, array $keys, string $key): int {
+                        $r = &$a[$keys["x"]];
+                        unset($keys[$key]);
+                        $r = "bad";
+                        return $a["one"];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
             ],
             'unsetThroughAPossibleReferenceKeepsTheItemBoundByReference' => [
                 'code' => '<?php

@@ -7608,6 +7608,59 @@ final class ArrayAccessTest extends TestCase
                         /** @psalm-check-type-exact $a = array{x: array{c?: int, d: int}, y: array{c?: int, d: int}, z: array{c: int}} */;
                     }',
             ],
+            'unsetDisjointFromGuardedOffsetKeepsIssetFact' => [
+                'code' => '<?php
+                    /**
+                     * @param array{x?: string, y?: string, z?: string} $a
+                     * @param "y"|"z" $key
+                     */
+                    function printPresent(array $a, string $key): void {
+                        if (isset($a[$key])) {
+                            unset($a["x"]);
+                            echo $a[$key];
+                        }
+                    }',
+            ],
+            'unsetKeepsGuardForLiteralSiblingOffset' => [
+                'code' => '<?php
+                    /** @param array{x?: string, y?: string} $a */
+                    function printPresent(array $a): void {
+                        if (isset($a["y"])) {
+                            unset($a["x"]);
+                            echo $a["y"];
+                        }
+                    }',
+            ],
+            'issetUnderANestedOffsetIsKeptWhenTheKeyDiffers' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param array<string, string> $names
+                     * @param array<string, int|null> $counts
+                     */
+                    function f(array $names, array $counts, string $key): int {
+                        if ($key !== 'removed' && isset($counts[$names[$key]])) {
+                            unset($names['removed']);
+                            return $counts[$names[$key]];
+                        }
+                        return 0;
+                    }
+                PHP,
+            ],
+            'nestedUnsetKeepsIssetFactForTheParent' => [
+                'code' => '<?php
+                    /**
+                     * @param array{x?: array{value?: string}, y?: array{value?: string}} $a
+                     * @param "x"|"y" $key
+                     */
+                    function countPresent(array $a, string $key): int {
+                        if (isset($a[$key])) {
+                            unset($a["x"]["value"]);
+                            return count($a[$key]);
+                        }
+                        return 0;
+                    }',
+            ],
             'nestedUnsetUnderSeveralKeysKeepsTheShapeOfEachElement' => [
                 'code' => '<?php
                     /**
@@ -10513,6 +10566,77 @@ final class ArrayAccessTest extends TestCase
                         return $arr;
                     }',
                 'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'unsetPossibleKeyInvalidatesIssetFact' => [
+                'code' => '<?php
+                    /**
+                     * @param array{x?: string, y?: string} $a
+                     * @param "x"|"y" $key
+                     */
+                    function printPresent(array $a, string $key): void {
+                        if (isset($a[$key])) {
+                            unset($a["x"]);
+                            echo $a[$key];
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:34',
+            ],
+            'unsetStillInvalidatesAnOffsetWhenAnOrGuardAllowsTheKey' => [
+                'code' => '<?php
+                    /**
+                     * @param array{x?: string, y?: string} $a
+                     * @param "x"|"y" $key
+                     */
+                    function printPresent(array $a, string $key, bool $force): void {
+                        if (($key !== "x" || $force) && isset($a[$key])) {
+                            unset($a["x"]);
+                            echo $a[$key];
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:34',
+            ],
+            'unsetStillInvalidatesAnOffsetWhenANumericStringIsNotIdenticalToItsKey' => [
+                'code' => '<?php
+                    /**
+                     * @param array{0?: string, 1?: string} $a
+                     * @param 0|"0"|1 $key
+                     */
+                    function printPresent(array $a, $key): void {
+                        if ($key !== "0" && isset($a[$key])) {
+                            unset($a[0]);
+                            echo $a[$key];
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:34',
+            ],
+            'nestedUnsetPossibleKeyInvalidatesIssetFact' => [
+                'code' => '<?php
+                    /**
+                     * @param array{x: array{value?: string}, y: array{value?: string}} $a
+                     * @param "x"|"y" $key
+                     */
+                    function printPresent(array $a, string $key): void {
+                        if (isset($a[$key]["value"])) {
+                            unset($a["x"]["value"]);
+                            echo $a[$key]["value"];
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:34',
+            ],
+            'unsetPossibleKeyInvalidatesIssetFactThroughReference' => [
+                'code' => '<?php
+                    /**
+                     * @param array{x?: string, y?: string} $a
+                     * @param "x"|"y" $key
+                     */
+                    function printPresent(array $a, string $key): void {
+                        $alias =& $a;
+                        if (isset($alias[$key])) {
+                            unset($a["x"]);
+                            echo $alias[$key];
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:34',
             ],
             'simpleXmlArrayFetchResultCannotEqualString' => [
                 'code' => '<?php

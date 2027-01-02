@@ -156,6 +156,17 @@ final class UnsetAnalyzer
             self::forgetUnset($statements_analyzer, $stmt, $var, $context);
 
             if ($var instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+                $codebase = $statements_analyzer->codebase;
+                ArrayAssignmentAnalyzer::forgetOffsetsAliasedByUnset(
+                    $statements_analyzer,
+                    $var,
+                    $context,
+                    static fn(Union $array_type, array $path): Union => Type::combineUnionTypes(
+                        $array_type,
+                        self::removePath($codebase, $array_type, $path),
+                        $codebase,
+                    ),
+                );
                 self::updateHoldingArrays($statements_analyzer, $context, $var);
             }
         }

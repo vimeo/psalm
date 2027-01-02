@@ -11,6 +11,7 @@ use PhpParser\Node\Expr\Variable;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Algebra;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ReturnsThisAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
@@ -42,6 +43,8 @@ use Psalm\Issue\ImpurePropertyAssignment;
 use Psalm\Issue\InvalidArrayAssignment;
 use Psalm\IssueBuffer;
 use Psalm\Node\Scalar\VirtualInt;
+use Psalm\Storage\Assertion\IsNotIdentical;
+use Psalm\Storage\Assertion\IsNotLooselyEqual;
 use Psalm\Storage\Capabilities;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -81,6 +84,7 @@ use Psalm\Type\Union;
 
 use function array_all;
 use function array_any;
+use function array_column;
 use function array_fill;
 use function array_filter;
 use function array_key_last;
@@ -159,6 +163,54 @@ final class ArrayAssignmentAnalyzer
         if (!$statements_analyzer->node_data->getType($stmt->var) && $var_id) {
             $context->vars_in_scope[$var_id] = Type::getMixed();
         }
+    }
+
+    /**
+     * An unset can remove an item also known under a different offset expression.
+     *
+     * @param Closure(Union, non-empty-list<Union>): Union $update_aliased_container
+     */
+    public static function forgetOffsetsAliasedByUnset(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ArrayDimFetch $stmt,
+        Context $context,
+        Closure $update_aliased_container,
+    ): void {
+        $written_offsets = [];
+
+        while ($stmt instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+            $dim_type = $stmt->dim === null ? null : $statements_analyzer->node_data->getType($stmt->dim);
+
+            if ($dim_type === null) {
+                return;
+            }
+
+            [, $offset_id] = self::getArrayAssignmentOffsetType($statements_analyzer, $stmt, $dim_type);
+            $written_offsets[] = [$offset_id, self::getArrayKeysOfOffsetType($dim_type)];
+            $stmt = $stmt->var;
+        }
+
+        $root_var_id = ExpressionIdentifier::getExtendedVarId(
+            $stmt,
+            $statements_analyzer->getFQCLN(),
+            $statements_analyzer,
+        );
+
+        if ($root_var_id === null) {
+            return;
+        }
+
+        $written_offsets = array_reverse($written_offsets);
+        $codebase = $statements_analyzer->codebase;
+        self::removeAliasedOffsets($codebase, $context, $root_var_id, $written_offsets, $update_aliased_container);
+        self::removeOffsetsOfBoundArrays(
+            $codebase,
+            $context,
+            $root_var_id,
+            array_column($written_offsets, 0),
+            $written_offsets,
+            $update_aliased_container,
+        );
     }
 
     /**
@@ -4300,12 +4352,14 @@ final class ArrayAssignmentAnalyzer
      * @param list<array{string, Union}|null> $written_offsets each written key with the keys it may write to (see
      *     getArrayKeysOfOffsetType()), with the offsets of a string it may write to when what it is written to may
      *     not be an array, null for an appended one
+     * @param (Closure(Union, non-empty-list<Union>): Union)|null $update_aliased_container
      */
     private static function removeAliasedOffsets(
         Codebase $codebase,
         Context $context,
         string $root_var_id,
         array $written_offsets,
+        ?Closure $update_aliased_container = null,
     ): void {
         $key_types = [];
         $vars_in_scope = $context->vars_in_scope;
@@ -4313,8 +4367,14 @@ final class ArrayAssignmentAnalyzer
         $nested_offset_prefix = '[' . $offset_prefix;
         $written_literal_keys = [];
         $literal_keys = [];
+        $is_unset = $update_aliased_container !== null;
+        $excluded_string_keys = $is_unset ? self::getExcludedStringKeys($context) : [];
 
         $known_ids = $vars_in_scope + $context->list_key_bound_lists;
+
+        if ($is_unset) {
+            $known_ids += $context->references_possibly_bound_to;
+        }
 
         // a clause may be all that is known of an offset
         foreach ($context->clauses as $clause) {
@@ -4331,11 +4391,14 @@ final class ArrayAssignmentAnalyzer
                         $codebase,
                         $context,
                         $var_id,
+                        $offset_position + 1,
                         $offset_position + strlen($offset_prefix),
                         $written_offsets,
+                        $excluded_string_keys,
                     )) {
                         $context->releaseKeysBoundToList($var_id);
-                        $context->remove($var_id, false);
+                        // A changed key forgets which item the expression names. The item itself can still exist.
+                        $context->remove($var_id, false, keep_references_possibly_bound: $is_unset);
                         $context->removeVarFromConflictingClauses($var_id);
 
                         break;
@@ -4351,6 +4414,7 @@ final class ArrayAssignmentAnalyzer
             $array_position = $position;
             $is_written_path = true;
             $is_under_written_offset = true;
+            $reference_may_survive = false;
 
             foreach ($written_offsets as $depth => $written_offset) {
                 if ($written_offset === null) {
@@ -4385,6 +4449,20 @@ final class ArrayAssignmentAnalyzer
                 $key = self::getKeyAt($var_id, $position);
 
                 if ($key === null) {
+                    if (!$is_written_path
+                        && $update_aliased_container !== null
+                        && $position === strlen($var_id)
+                        && isset($vars_in_scope[$var_id])
+                    ) {
+                        // Unsetting a nested item can change its container's shape without removing the container.
+                        $path = [$written_key_type, ...array_column(array_slice($written_offsets, $depth + 1), 1)];
+                        $container_type = $update_aliased_container($vars_in_scope[$var_id], $path);
+                        $context->vars_in_scope[$var_id] = $container_type;
+                        $context->releaseKeysBoundToList($var_id);
+                        $context->removeVarFromConflictingClauses($var_id, $container_type);
+                        continue 2;
+                    }
+
                     $is_under_written_offset = false;
                     break;
                 }
@@ -4403,6 +4481,13 @@ final class ArrayAssignmentAnalyzer
                         if ($literal_key !== false && $literal_key !== $written_literal_key) {
                             continue 2;
                         }
+
+                        if (is_string($written_literal_key)
+                            && isset($excluded_string_keys[substr($key, 1, -1)][$written_literal_key])
+                            && ($vars_in_scope[substr($var_id, 0, $position)] ?? null)?->isArray()
+                        ) {
+                            continue 2;
+                        }
                     }
 
                     $key_types[$key] ??= self::getArrayKeysOfOffsetType(
@@ -4418,6 +4503,9 @@ final class ArrayAssignmentAnalyzer
                     }
 
                     $is_written_path = false;
+                    $reference_may_survive = $reference_may_survive
+                        || ($is_unset && ($written_literal_key === false
+                            || self::getOnlyLiteralKey($key_types[$key]) !== $written_literal_key));
                 }
 
                 $array_position = $position;
@@ -4426,7 +4514,7 @@ final class ArrayAssignmentAnalyzer
 
             if (!$is_written_path || ($is_under_written_offset && $position < strlen($var_id))) {
                 $context->releaseKeysBoundToList($var_id);
-                $context->remove($var_id, false);
+                $context->remove($var_id, false, keep_references_possibly_bound: $reference_may_survive);
                 $context->removeVarFromConflictingClauses($var_id);
             } elseif ($is_under_written_offset
                 && ($vars_in_scope[substr($var_id, 0, $array_position)] ?? null)?->hasObjectType()
@@ -4446,6 +4534,7 @@ final class ArrayAssignmentAnalyzer
      *
      * @param list<string> $var_id_additions
      * @param list<array{string, Union}|null> $written_offsets
+     * @param (Closure(Union, non-empty-list<Union>): Union)|null $update_aliased_container
      */
     private static function removeOffsetsOfBoundArrays(
         Codebase $codebase,
@@ -4453,10 +4542,17 @@ final class ArrayAssignmentAnalyzer
         string $array_id,
         array $var_id_additions,
         array $written_offsets,
+        ?Closure $update_aliased_container = null,
     ): void {
         foreach ($var_id_additions as $depth => $var_id_addition) {
             foreach ($context->getVarsBoundTo($array_id) as $bound_var_id) {
-                self::removeAliasedOffsets($codebase, $context, $bound_var_id, array_slice($written_offsets, $depth));
+                self::removeAliasedOffsets(
+                    $codebase,
+                    $context,
+                    $bound_var_id,
+                    array_slice($written_offsets, $depth),
+                    $update_aliased_container,
+                );
             }
 
             $array_id .= $var_id_addition;
@@ -4468,13 +4564,16 @@ final class ArrayAssignmentAnalyzer
      * $position in $var_id
      *
      * @param list<array{string, Union}|null> $written_offsets
+     * @param array<string, array<array-key, true>> $excluded_string_keys
      */
     private static function mayBeWritten(
         Codebase $codebase,
         Context $context,
         string $var_id,
+        int $array_start,
         int $position,
         array $written_offsets,
+        array $excluded_string_keys,
     ): bool {
         foreach ($written_offsets as $written_offset) {
             $key = self::getKeyAt($var_id, $position);
@@ -4488,20 +4587,69 @@ final class ArrayAssignmentAnalyzer
                 return false;
             }
 
-            if ($key !== $written_offset[0]
-                && !UnionTypeComparator::canExpressionTypesBeIdentical(
+            if ($key !== $written_offset[0]) {
+                $offset_id = substr($key, 1, -1);
+
+                if (isset($excluded_string_keys[$offset_id])) {
+                    $written_literal_key = self::getOnlyLiteralKey($written_offset[1]);
+                    $array_id = substr($var_id, $array_start, $position - $array_start);
+
+                    if (is_string($written_literal_key)
+                        && isset($excluded_string_keys[$offset_id][$written_literal_key])
+                        && ($context->vars_in_scope[$array_id] ?? null)?->isArray()
+                    ) {
+                        return false;
+                    }
+                }
+
+                if (!UnionTypeComparator::canExpressionTypesBeIdentical(
                     $codebase,
                     $written_offset[1],
-                    self::getArrayKeysOfOffsetType(self::getTypeOfOffset($context, substr($key, 1, -1))),
-                )
-            ) {
-                return false;
+                    self::getArrayKeysOfOffsetType(self::getTypeOfOffset($context, $offset_id)),
+                )) {
+                    return false;
+                }
             }
 
             $position += strlen($key);
         }
 
         return true;
+    }
+
+    /**
+     * An inequality can exclude a nonempty string key that PHP keeps as a string.
+     * Integer keys and the empty string can also come from coerced values.
+     *
+     * @return array<string, array<array-key, true>>
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function getExcludedStringKeys(Context $context): array
+    {
+        $excluded = [];
+
+        foreach (Algebra::getTruthsFromFormula($context->clauses) as $offset_id => $clauses) {
+            if (!ExpressionIdentifier::isPlainVarId($offset_id)) {
+                continue;
+            }
+
+            foreach ($clauses as $assertions) {
+                $assertion = $assertions[0] ?? null;
+
+                if (count($assertions) === 1
+                    && ($assertion instanceof IsNotLooselyEqual
+                        || ($assertion instanceof IsNotIdentical && !$assertion->of_operands))
+                    && $assertion->comparand === null
+                    && $assertion->type instanceof TLiteralString
+                    && $assertion->type->value !== ''
+                    && ArrayAnalyzer::getLiteralArrayKeyInt($assertion->type->value) === false
+                ) {
+                    $excluded[$offset_id][$assertion->type->value] = true;
+                }
+            }
+        }
+
+        return $excluded;
     }
 
     /**
