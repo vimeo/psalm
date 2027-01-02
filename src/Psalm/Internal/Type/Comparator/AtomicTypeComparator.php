@@ -94,6 +94,17 @@ final class AtomicTypeComparator
         bool $allow_float_int_equality = true,
         ?TypeComparisonResult $atomic_comparison_result = null,
     ): bool {
+        // `object{a: int}&T` is compared to a template or an intersection as `T&object{a: int}` is; a shape keeps
+        // being compared as a shape, which has only the properties it lists
+        if ($input_type_part instanceof TObjectWithProperties
+            && $input_type_part->extra_types
+            && ($container_type_part instanceof TTemplateParam
+                || ($container_type_part instanceof TNamedObject && $container_type_part->extra_types))
+        ) {
+            $input_type_part = $input_type_part->getIntersectionWithClassFirst(allow_template: true)
+                ?? $input_type_part;
+        }
+
         // an object of the same class without intersections is contained, unless only the container is static
         if ($input_type_part::class === TNamedObject::class
             && $container_type_part::class === TNamedObject::class
@@ -641,7 +652,9 @@ final class AtomicTypeComparator
             && ($container_type_part instanceof TNamedObject || $container_type_part instanceof TCallableObject)
         ) {
             foreach ($input_type_part->extra_types as $extra_type) {
-                if (($extra_type instanceof TNamedObject || $extra_type instanceof TCallableObject)
+                if (($extra_type instanceof TNamedObject
+                        || $extra_type instanceof TCallableObject
+                        || $extra_type instanceof TTemplateParam)
                     && self::isContainedBy(
                         $codebase,
                         $extra_type,
