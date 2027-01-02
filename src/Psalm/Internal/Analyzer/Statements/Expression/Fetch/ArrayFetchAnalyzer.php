@@ -520,26 +520,9 @@ final class ArrayFetchAnalyzer
                     && !$stmt_dim_type->hasMixed()
                 ) {
                     $new_offset_type = $stmt_dim_type->getBuilder();
-                    $const_array_key_atomic_types = $const_array_key_type->getAtomicTypes();
 
                     foreach ($new_offset_type->getAtomicTypes() as $offset_key => $offset_atomic_type) {
-                        if ($offset_atomic_type instanceof TString
-                            || $offset_atomic_type instanceof TInt
-                        ) {
-                            if (!isset($const_array_key_atomic_types[$offset_key])
-                                && !UnionTypeComparator::isContainedBy(
-                                    $codebase,
-                                    new Union([$offset_atomic_type]),
-                                    $const_array_key_type,
-                                )
-                            ) {
-                                $new_offset_type->removeType($offset_key);
-                            }
-                        } elseif (!UnionTypeComparator::isContainedBy(
-                            $codebase,
-                            $const_array_key_type,
-                            new Union([$offset_atomic_type]),
-                        )) {
+                        if (!self::mayReadAKeyOf($codebase, $offset_atomic_type, $const_array_key_type)) {
                             $new_offset_type->removeType($offset_key);
                         }
                     }
@@ -1930,6 +1913,41 @@ final class ArrayFetchAnalyzer
         }
 
         return $string_offset_may_be_missing || $int_offset_may_be_missing;
+    }
+
+    /**
+     * Whether an offset of this type may read one of the keys: PHP casts it to a key first, so `'1'` and `1.5` read
+     * the key `1`. An offset that is no scalar is kept
+     */
+    private static function mayReadAKeyOf(Codebase $codebase, Atomic $offset_type, Union $key_type): bool
+    {
+        if ($offset_type instanceof TNumeric) {
+            foreach ([new TInt(), new TFloat(), new TNumericString()] as $numeric_type) {
+                if (self::mayReadAKeyOf($codebase, $numeric_type, $key_type)) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        if (!$offset_type instanceof TInt
+            && !$offset_type instanceof TString
+            && !$offset_type instanceof TFloat
+            && !$offset_type instanceof TBool
+            && !$offset_type instanceof TNull
+        ) {
+            return true;
+        }
+
+        $offset_key_type = self::castOffsetTypeOfAWrite(self::replaceOffsetTypeWithInts(new Union([$offset_type])));
+
+        // a string that is no literal may be a decimal int, which is cast to an int
+        if ($offset_type instanceof TString && !$offset_type instanceof TLiteralString) {
+            $offset_key_type = Type::combineUnionTypes($offset_key_type, Type::getInt());
+        }
+
+        return UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $offset_key_type, $key_type);
     }
 
     /**
