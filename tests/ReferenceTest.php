@@ -5433,6 +5433,26 @@ final class ReferenceTest extends TestCase
                     }',
                 'error_message' => 'InvalidPropertyAssignmentValue',
             ],
+            'staticPropertyPassedByReferenceWithParamOutIsCheckedAgainstThePropertyType' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $list
+                     * @param-out list<int|string> $list
+                     */
+                    function add(array &$list): void {
+                        $list[] = 5;
+                    }
+
+                    final class Other {
+                        /** @var list<string> */
+                        public static array $static = [];
+                    }
+
+                    function f(): void {
+                        add(Other::$static);
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
             'itemOfAReferenceToAPropertyIsKeptByACallThatDoesNotWriteTheProperty' => [
                 'code' => '<?php
                     final class T {

@@ -3272,6 +3272,43 @@ final class AssignmentAnalyzer
             return;
         }
 
+        if ($stmt instanceof PhpParser\Node\Expr\StaticPropertyFetch
+            && InstancePropertyFetchAnalyzer::getPropertyName($statements_analyzer, $stmt) !== null
+        ) {
+            $operands = IncDecExpressionAnalyzer::getOperands($stmt);
+            $statements_analyzer->node_data->markEvaluated($operands);
+
+            try {
+                StaticPropertyAssignmentAnalyzer::analyze(
+                    $statements_analyzer,
+                    $stmt,
+                    null,
+                    $by_ref_out_type,
+                    $context,
+                );
+            } finally {
+                $statements_analyzer->node_data->unmarkEvaluated($operands);
+            }
+
+            $property_var_id = ExpressionIdentifier::getExtendedVarId(
+                $stmt,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+
+            if ($property_var_id !== null) {
+                $context->releaseKeysBoundToList($property_var_id);
+                $context->removeVarFromConflictingClauses(
+                    $property_var_id,
+                    $by_ref_out_type,
+                    $statements_analyzer,
+                );
+                $context->forgetMethodResultsDependingOn($property_var_id);
+            }
+
+            return;
+        }
+
         if ($stmt instanceof PhpParser\Node\Expr\PropertyFetch
             && !$stmt->name instanceof PhpParser\Node\Identifier
             && ($object_type = $statements_analyzer->node_data->getType($stmt->var)) !== null
@@ -3303,50 +3340,6 @@ final class AssignmentAnalyzer
         }
 
         $codebase = $statements_analyzer->codebase;
-
-        if ($stmt instanceof PhpParser\Node\Expr\StaticPropertyFetch) {
-            PropertyWrites::record($statements_analyzer, $context, $stmt, $by_ref_out_type);
-            $property_id = StaticPropertyAssignmentAnalyzer::getPropertyId($statements_analyzer, $stmt, $context);
-
-            if ($property_id !== null
-                && $codebase->propertyExists($property_id, false)
-            ) {
-                ClassLikeAnalyzer::checkPropertyVisibility(
-                    $property_id,
-                    $context,
-                    $statements_analyzer,
-                    new CodeLocation($statements_analyzer, $stmt),
-                    $statements_analyzer->getSuppressedIssues(),
-                    true,
-                    true,
-                );
-
-                // the property holds what the call leaves in it
-                StaticPropertyAssignmentAnalyzer::taintPropertyWrittenByRef(
-                    $statements_analyzer,
-                    $stmt,
-                    $by_ref_out_type,
-                    $context,
-                );
-
-                $property_storage = $codebase->properties->findStorage($property_id);
-
-                if ($property_storage !== null) {
-                    $by_ref_out_type = InstancePropertyAssignmentAnalyzer::getStoredType(
-                        $codebase,
-                        $by_ref_out_type,
-                        $property_storage->signature_type,
-                    );
-                }
-            }
-
-            StaticPropertyAssignmentAnalyzer::addAssignedTypeToAliases(
-                $statements_analyzer,
-                $stmt,
-                $context,
-                $by_ref_out_type,
-            );
-        }
 
         if ($stmt instanceof PhpParser\Node\Expr\ArrayDimFetch) {
             self::assignArrayItemByRef(
