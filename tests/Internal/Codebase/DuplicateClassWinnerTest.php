@@ -272,7 +272,8 @@ final class LAZY {}',
     }
 
     /**
-     * The project's declaration replaces a dependency's that the merging process scanned before the pool.
+     * The project's declaration replaces a dependency's that the merging process scanned before the pool, also for
+     * the descendants populated from it.
      */
     public function testPoolMergeKeepsTheProjectDeclarationOverADependencyOneScannedBeforeThePool(): void
     {
@@ -283,6 +284,11 @@ final class LAZY {}',
         $this->file_provider->registerFile($earlier_file, self::SOURCES['a']);
         $codebase->scanner->addFileToShallowScan($earlier_file);
         $codebase->scanner->scanFiles($codebase->classlikes);
+        $dependency = $codebase->classlike_storage_provider->get('lib\lazy');
+        $dependency->populated = true;
+        $dependency->dependent_classlikes = ['lib\child' => true];
+        $child = $codebase->classlike_storage_provider->create('Lib\Child');
+        $child->populated = true;
 
         $codebase->classlike_storage_provider->addMore($worker_storages, $codebase->analysis_php_version_id);
         $codebase->classlike_storage_provider->reportDuplicates();
@@ -292,6 +298,7 @@ final class LAZY {}',
 
         self::assertSame($worker_storages['lib\lazy'], $kept);
         self::assertFalse($kept->has_visitor_issues);
+        self::assertFalse($child->populated);
         self::assertSame($worker_file, $codebase->scanner->getClassLikeFilePath('lib\lazy'));
         self::assertSame([], IssueBuffer::getIssuesData());
     }
@@ -352,25 +359,21 @@ final class LAZY {}',
      */
     #[DataProvider('providerPolyfillVersion')]
     public function testPoolMergeReplacesAStubbedNativeClassOnlyBelowItsSince(
-        int $analysis_php_version_id,
+        string $php_version,
         bool $replaced,
     ): void {
-        [, $worker_storages] = $this->scanAlone('a');
-        [, $native_storages] = $this->scanAlone('b');
-        $codebase = $this->project_analyzer->getCodebase();
+        $this->project_analyzer->setPhpVersion($php_version, 'tests');
+        [$native_file, $native_storages] = $this->scanAlone('b');
 
         $native_storage = $native_storages['lib\lazy'];
         $native_storage->stubbed = true;
         $native_storage->user_defined = false;
         $native_storage->since_php_version_id = 8_02_00;
-        $codebase->classlike_storage_provider->addMore($native_storages, $analysis_php_version_id);
-
-        $codebase->classlike_storage_provider->addMore($worker_storages, $analysis_php_version_id);
-        $codebase->classlike_storage_provider->reportDuplicates();
+        $this->mergeProcesses([['a']], $native_storages);
 
         self::assertSame(
-            $replaced ? $worker_storages['lib\lazy'] : $native_storage,
-            ClassLikeStorageProvider::getAll()['lib\lazy'],
+            $replaced ? $this->dir . 'a.php' : $native_file,
+            ClassLikeStorageProvider::getAll()['lib\lazy']->location?->file_path,
         );
         self::assertSame(
             $replaced ? [] : ['DuplicateClass'],
@@ -382,14 +385,14 @@ final class LAZY {}',
     }
 
     /**
-     * @return iterable<string, array{int, bool}>
+     * @return iterable<string, array{string, bool}>
      * @psalm-pure
      */
     public static function providerPolyfillVersion(): iterable
     {
-        yield 'below the since: polyfill' => [8_01_00, true];
-        yield 'at the since: duplicate' => [8_02_00, false];
-        yield 'above the since: duplicate' => [8_03_00, false];
+        yield 'below the since: polyfill' => ['8.1', true];
+        yield 'at the since: duplicate' => ['8.2', false];
+        yield 'above the since: duplicate' => ['8.3', false];
     }
 
     /**
