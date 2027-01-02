@@ -405,6 +405,7 @@ final class TGenericObject extends TNamedObject
             $this->remapped_params,
             $this->is_static,
             $intersection ?? $this->extra_types,
+            $this->from_docblock,
         ))->setIsStatic($this->is_static, $this->is_static_resolved)->setProjections($this->projections);
     }
 
@@ -452,6 +453,7 @@ final class TGenericObject extends TNamedObject
             true,
             $this->is_static,
             $intersection ?? $this->extra_types,
+            $this->from_docblock,
         ))
             ->setIsStatic($this->is_static, $this->is_static_resolved)
             ->setProjections($projections);

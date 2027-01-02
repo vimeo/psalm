@@ -80,6 +80,69 @@ final class ConditionalTest extends TestCase
         self::assertSame($expected, $issues);
     }
 
+    public function testTemplateTypesKeepTheDocblockOriginWhenReplaced(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            /** @template-covariant T of string */
+            final class Config {
+                /** @param T $name */
+                public function __construct(string $name) {}
+            }
+
+            /** @return Config<"site"> */
+            function getSiteConfig() {
+                return new Config("site");
+            }
+
+            /**
+             * @template T of string
+             * @param T $name
+             * @return Config<T>
+             */
+            function getConfig(string $name) {
+                return new Config($name);
+            }
+
+            /** @return iterable<string> */
+            function getNames() {
+                return ["site"];
+            }
+
+            /**
+             * @template T
+             * @param T $value
+             * @return iterable<T>
+             */
+            function wrap($value) {
+                return [$value];
+            }
+
+            if (getSiteConfig()) { echo 1; }
+            if (getConfig("site")) { echo 2; }
+            if (getSiteConfig() === null) { echo 3; }
+            if (getConfig("site") === null) { echo 4; }
+            if (getNames() !== null) { echo 5; }
+            if (wrap("site") !== null) { echo 6; }');
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->type;
+        }
+
+        self::assertSame([
+            'RedundantConditionGivenDocblockType',
+            'RedundantConditionGivenDocblockType',
+            'DocblockTypeContradiction',
+            'DocblockTypeContradiction',
+            'RedundantConditionGivenDocblockType',
+            'RedundantConditionGivenDocblockType',
+        ], $issues);
+    }
+
     /**
      * @return iterable<string, array{string, list<string>}>
      * @psalm-pure
