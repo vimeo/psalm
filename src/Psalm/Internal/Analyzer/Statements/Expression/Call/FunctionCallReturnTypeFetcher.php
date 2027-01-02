@@ -2930,8 +2930,9 @@ final class FunctionCallReturnTypeFetcher
 
     /**
      * A node of the call's own, when what it removes depends on its arguments or the handlers add or remove taints:
-     * $function_call_node may be shared with the other calls, the last call deciding for all
+     * $call_nodes may be shared with the other calls, the last call deciding for all
      *
+     * @param array<string, DataFlowNode> $call_nodes
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     public static function addEscapedCallNode(
@@ -2939,7 +2940,7 @@ final class FunctionCallReturnTypeFetcher
         ?TaintFlowGraph $taint_flow_graph,
         string $function_id,
         CodeLocation $node_location,
-        DataFlowNode $function_call_node,
+        array $call_nodes,
         int $added_taints,
         int $removed_taints,
         int $call_added_taints,
@@ -2948,13 +2949,15 @@ final class FunctionCallReturnTypeFetcher
 
         $graph->addNode($assignment_node);
 
-        $graph->addPath(
-            $function_call_node,
-            $assignment_node,
-            'conditionally-escaped',
-            $added_taints,
-            $removed_taints,
-        );
+        foreach ($call_nodes as $call_node) {
+            $graph->addPath(
+                $call_node,
+                $assignment_node,
+                'conditionally-escaped',
+                $added_taints,
+                $removed_taints,
+            );
+        }
 
         // what a handler adds to the call is there whatever the call is given
         $source_taints = $call_added_taints & ~$removed_taints;
@@ -3028,7 +3031,7 @@ final class FunctionCallReturnTypeFetcher
                 $taint_flow_graph,
                 $function_id,
                 $node_location,
-                $function_call_node,
+                [$function_call_node->id => $function_call_node],
                 $added_taints,
                 $removed_taints | $conditionally_removed_taints,
                 $call_added_taints,

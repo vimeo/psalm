@@ -706,6 +706,42 @@ final class MethodCallReturnTypeFetcher
     }
 
     /**
+     * What a plugin that supplied the return type of a call gave its result flows on through what the method removes
+     * from its return, on a node of this call's own: the return node of the method may be shared with the other calls
+     *
+     * @param array<string, DataFlowNode> $provided_parent_nodes
+     */
+    public static function addProvidedParentNodes(
+        TaintFlowGraph|CombinedFlowGraph|VariableUseGraph $graph,
+        Union $return_type,
+        array $provided_parent_nodes,
+        MethodIdentifier $method_id,
+        CodeLocation $node_location,
+        int $added_taints,
+        int $removed_taints,
+    ): Union {
+        if (!$provided_parent_nodes) {
+            return $return_type;
+        }
+
+        $provided_node = DataFlowNode::getForAssignment((string) $method_id . '-provided', $node_location);
+
+        $graph->addNode($provided_node);
+
+        foreach ($provided_parent_nodes as $parent_node) {
+            $graph->addPath(
+                $parent_node,
+                $provided_node,
+                '=',
+                $added_taints,
+                $removed_taints,
+            );
+        }
+
+        return $return_type->addParentNodes([$provided_node->id => $provided_node]);
+    }
+
+    /**
      * Adds the sources a call of the method returns into $method_call_node: its own, and those of the methods it
      * implements or overrides. A method implementing or overriding a source is one too, unless it says what it returns
      * itself or opts out with `@psalm-taint-source none`. Its own `@psalm-taint-add` and `@psalm-taint-escape` apply
@@ -943,6 +979,8 @@ final class MethodCallReturnTypeFetcher
         }
         $taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
 
+        $provided_parent_nodes = $return_type_candidate->parent_nodes;
+
         $codebase = $statements_analyzer->codebase;
 
         [$added_taints, $removed_taints] = $statements_analyzer->getHandlerTaints($var_expr, $context);
@@ -1035,6 +1073,16 @@ final class MethodCallReturnTypeFetcher
             $method_call_node->id => $method_call_node,
         ]);
 
+        $return_type_candidate = self::addProvidedParentNodes(
+            $graph,
+            $return_type_candidate,
+            $provided_parent_nodes,
+            $method_id,
+            $node_location,
+            $method_storage->added_taints,
+            $method_storage->removed_taints,
+        );
+
         $conditionally_removed_taints = $template_result
             ? FunctionCallReturnTypeFetcher::getConditionallyRemovedTaints(
                 $codebase,
@@ -1050,7 +1098,7 @@ final class MethodCallReturnTypeFetcher
                 $taint_flow_graph,
                 (string) $method_id,
                 $node_location,
-                $method_call_node,
+                $return_type_candidate->parent_nodes,
                 0,
                 $conditionally_removed_taints,
                 0,
