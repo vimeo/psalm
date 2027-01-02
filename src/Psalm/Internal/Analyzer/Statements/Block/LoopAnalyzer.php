@@ -2144,18 +2144,8 @@ final class LoopAnalyzer
             return;
         }
 
-        $always_evaluated = match (true) {
-            $node instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd,
-            $node instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr,
-            $node instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd,
-            $node instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr,
-            $node instanceof PhpParser\Node\Expr\BinaryOp\Coalesce => $node->left,
-            $node instanceof PhpParser\Node\Expr\Ternary,
-            $node instanceof PhpParser\Node\Expr\Match_ => $node->cond,
-            $node instanceof PhpParser\Node\Expr\NullsafePropertyFetch,
-            $node instanceof PhpParser\Node\Expr\NullsafeMethodCall => $node->var,
-            default => null,
-        };
+        // `??=` returned above
+        $always_evaluated = ExpressionAnalyzer::getAlwaysEvaluatedOperand($node);
 
         if ($always_evaluated !== null) {
             self::addAlwaysWrittenVarIds(

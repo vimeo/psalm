@@ -954,7 +954,7 @@ final class DocblockInheritanceTest extends TestCase
                     '$a===' => 'A',
                     '$b===' => 'B',
                 ],
-                'ignored_issues' => [],
+                'ignored_issues' => ['InfiniteRecursion'],
                 'php_version' => '8.3',
             ],
             'aRedeclaredTemplateWithAWiderBoundIsTheOneOfTheInheritedParameterType' => [
@@ -987,7 +987,7 @@ final class DocblockInheritanceTest extends TestCase
                 'assertions' => [
                     '$b===' => 'B',
                 ],
-                'ignored_issues' => [],
+                'ignored_issues' => ['InfiniteRecursion'],
                 'php_version' => '8.3',
             ],
             'aRedeclaredTemplateIsTheOneOfTheParametersTheOverrideDocumentsToo' => [

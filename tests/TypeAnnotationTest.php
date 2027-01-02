@@ -3670,6 +3670,7 @@ final class TypeAnnotationTest extends TestCase
                     'MixedArgument',
                     'MixedArrayAccess',
                     'MixedAssignment',
+                    'InfiniteRecursion',
                 ],
             ],
             'keyOfAndValueOfAnImportThatFailsAreNotKnown' => [
@@ -3821,7 +3822,7 @@ final class TypeAnnotationTest extends TestCase
                      */
                     final class LineBox implements Box {}',
                 'assertions' => [],
-                'ignored_issues' => ['InvalidTypeImport', 'UndefinedDocblockClass'],
+                'ignored_issues' => ['InvalidTypeImport', 'UndefinedDocblockClass', 'InfiniteRecursion'],
                 'php_version' => '8.0',
             ],
             'assertionsOfAnImportThatFailsSayNothing' => [

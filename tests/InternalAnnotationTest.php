@@ -574,6 +574,8 @@ final class InternalAnnotationTest extends TestCase
                             }
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['InfiniteRecursion'],
             ],
             'psalmInternalWithADescription' => [
                 'code' => '<?php

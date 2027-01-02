@@ -22,6 +22,7 @@ use Psalm\Exception\DocblockParseException;
 use Psalm\Exception\UnresolvableConstantException;
 use Psalm\FileManipulation;
 use Psalm\Internal\Algebra\FormulaGenerator;
+use Psalm\Internal\Analyzer\FunctionLike\InfiniteRecursionAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLike\ReturnTypeAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLike\ReturnTypeCollector;
 use Psalm\Internal\Analyzer\Statements\DeclareAnalyzer;
@@ -1123,6 +1124,13 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $storage->location->file_path ?? $this->getFilePath(),
                 $docblock_suppressed_issues + $this->getSuppressedIssues(),
             );
+        }
+
+        if (!$this->analysis_stopped
+            && !$context->collect_initializations
+            && !$this->function instanceof VirtualNode
+        ) {
+            InfiniteRecursionAnalyzer::analyze($statements_analyzer, $this, $function_stmts, $context->self);
         }
 
         if ($cli_instance_guard !== null) {

@@ -898,6 +898,29 @@ final class ExpressionAnalyzer
     }
 
     /**
+     * The operand of a node that always runs when the others may not: the left one of `&&`, `||` or `??`, the condition
+     * of `?:` or `match`, the receiver of `?->`, and the variable of `??=`
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function getAlwaysEvaluatedOperand(PhpParser\Node $node): ?PhpParser\Node\Expr
+    {
+        return match (true) {
+            $node instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd,
+            $node instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr,
+            $node instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd,
+            $node instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr,
+            $node instanceof PhpParser\Node\Expr\BinaryOp\Coalesce => $node->left,
+            $node instanceof PhpParser\Node\Expr\Ternary,
+            $node instanceof PhpParser\Node\Expr\Match_ => $node->cond,
+            $node instanceof PhpParser\Node\Expr\AssignOp\Coalesce,
+            $node instanceof PhpParser\Node\Expr\NullsafePropertyFetch,
+            $node instanceof PhpParser\Node\Expr\NullsafeMethodCall => $node->var,
+            default => null,
+        };
+    }
+
+    /**
      * @psalm-capabilities read-props
      */
     public static function isMock(string $fq_class_name): bool

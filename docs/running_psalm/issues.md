@@ -68,6 +68,7 @@
  - [InaccessibleMethod](issues/InaccessibleMethod.md)
  - [InaccessibleProperty](issues/InaccessibleProperty.md)
  - [IncompatibleTypeParameters](issues/IncompatibleTypeParameters.md)
+ - [InfiniteRecursion](issues/InfiniteRecursion.md)
  - [InheritorViolation](issues/InheritorViolation.md)
  - [InsecureCookie](issues/InsecureCookie.md)
  - [InterfaceInstantiation](issues/InterfaceInstantiation.md)

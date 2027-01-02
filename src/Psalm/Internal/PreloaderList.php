@@ -1444,6 +1444,7 @@ final class PreloaderList {
         \Psalm\Issue\InaccessibleMethod::class,
         \Psalm\Issue\InaccessibleProperty::class,
         \Psalm\Issue\IncompatibleTypeParameters::class,
+        \Psalm\Issue\InfiniteRecursion::class,
         \Psalm\Issue\InheritorViolation::class,
         \Psalm\Issue\InsecureCookie::class,
         \Psalm\Issue\IntMaskComparison::class,
