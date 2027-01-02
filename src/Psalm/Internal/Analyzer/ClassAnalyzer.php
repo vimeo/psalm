@@ -4141,6 +4141,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     $interface_return_type_location,
                     [$analyzed_method_id->__toString()],
                     $did_explicitly_return,
+                    context: $context,
                 );
             }
         }
@@ -4168,6 +4169,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $overridden_method_ids,
             $did_explicitly_return,
             localized_return_type: $localized_return_type,
+            context: $context,
         );
     }
 

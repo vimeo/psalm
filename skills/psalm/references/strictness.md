@@ -78,11 +78,10 @@ where `#[…]` is a comment, propose `ensureOverrideAttribute="false"`.
 
 Fix in this order and rerun the preview between the steps: each step removes issues of the next.
 
-1. Declarations: `Missing*Type`, `Invalid*ReturnType`, `MismatchingDocblock*`, template issues
-   (`MissingTemplateParam`, `TooManyTemplateParams`).
-2. `Possibly*`: `null` and `false` handling, see SKILL.md. `PossiblyInvalidReturnStatement` and
-   `PossiblyInvalidReturnType` (errors at levels 1 to 3): only some types of the returned value fit, so narrow the value or
-   correct the return type.
+1. Declarations: `Missing*Type`, `Invalid*ReturnType`, `PossiblyInvalidReturnType` (only some types of the returned value
+   fit: correct the return type or narrow the value), `MismatchingDocblock*`, template issues (`MissingTemplateParam`,
+   `TooManyTemplateParams`).
+2. The other `Possibly*`: `null` and `false` handling, see SKILL.md.
 3. `Mixed*` (level 1): narrow outside data, add templates and shapes; many go once step 1 is done.
 4. The other types of level 1, each as its `--explain` page says: `RedundantNullsafeOperator`,
    `DynamicPropertyAssignment`, `MissingStrictParameter` and `LooseEqualityComparison`. The last two are a choice the code

@@ -678,10 +678,11 @@ final class InstancePropertyAssignmentAnalyzer
             }
 
             $not_callable_here = CallableTypeComparator::getNonStaticMethodsNotCallableInScope(
-                $statements_analyzer,
+                $codebase,
                 $assignment_type,
                 $class_property_type,
                 $context,
+                $statements_analyzer->isStatic(),
                 $stmt instanceof PropertyItem,
             );
 

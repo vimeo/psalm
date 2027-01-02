@@ -35,6 +35,7 @@ use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\FileManipulation\FunctionDocblockManipulator;
 use Psalm\Internal\PhpVisitor\ReturnVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\IterationPurity;
@@ -310,6 +311,7 @@ final class ReturnTypeAnalyzer
      * @param string[]            $compatible_method_ids
      * @param ?Union             $localized_return_type $return_type in the terms of the analysed class only, when
      *                                                  $return_type also names the templates of a trait
+     * @param ?Context           $context the context of the body
      * @psalm-suppress ComplexMethod Unavoidably complex method
      */
     public static function verifyReturnType(
@@ -326,6 +328,7 @@ final class ReturnTypeAnalyzer
         bool $did_explicitly_return = false,
         bool $closure_inside_call = false,
         ?Union $localized_return_type = null,
+        ?Context $context = null,
     ): void {
         $suppressed_issues = $function_like_analyzer->getSuppressedIssues();
         $codebase = $source->getCodebase();
@@ -897,6 +900,8 @@ final class ReturnTypeAnalyzer
                         $source,
                         $generator_type ? [$inferred_return_type] : $inferred_return_type_parts,
                         $declared_return_type,
+                        $context,
+                        $function_like_analyzer->isStatic(),
                     );
 
                     if (!$is_in_trait
@@ -1594,16 +1599,16 @@ final class ReturnTypeAnalyzer
         SourceAnalyzer $source,
         array $return_type_parts,
         Union $declared_return_type,
+        ?Context $context,
+        bool $is_static,
     ): bool {
-        $parts = array_filter(
-            $return_type_parts,
-            static fn(Union $part): bool => array_any(
-                $part->getAtomicTypes(),
-                static fn(Atomic $type): bool => !$type instanceof TNull
-                    && !$type instanceof TFalse
-                    && !$type instanceof TVoid,
-            ),
+        $has_value = static fn(Union $part): bool => array_any(
+            $part->getAtomicTypes(),
+            static fn(Atomic $type): bool => !$type instanceof TNull
+                && !$type instanceof TFalse
+                && !$type instanceof TVoid,
         );
+        $parts = array_filter($return_type_parts, $has_value);
 
         $accepts_string_cast = $declared_return_type->from_docblock
             || !DeclareAnalyzer::declaresStrictTypes($codebase, $source->getFilePath());
@@ -1614,6 +1619,9 @@ final class ReturnTypeAnalyzer
                 $codebase,
                 $source,
                 $declared_return_type,
+                $context,
+                $is_static,
+                $has_value,
                 $accepts_string_cast,
             ): bool {
                 $part = TypeExpander::expandUnion(
@@ -1623,6 +1631,25 @@ final class ReturnTypeAnalyzer
                     $source->getFQCLN(),
                     $source->getParentFQCLN(),
                 );
+
+                // the return statement is reported for a callable PHP refuses there
+                if ($context !== null) {
+                    $part = TypeMismatchReporter::withoutParts(
+                        $part,
+                        CallableTypeComparator::getNonStaticMethodsNotCallableInScope(
+                            $codebase,
+                            $part,
+                            $declared_return_type,
+                            $context,
+                            $is_static,
+                        ),
+                    );
+
+                    if ($part === null || !$has_value($part)) {
+                        return false;
+                    }
+                }
+
                 $comparison_result = new TypeComparisonResult();
 
                 // a conversion PHP makes, such as int to float, fits the whole value but none of its parts

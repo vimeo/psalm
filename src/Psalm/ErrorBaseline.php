@@ -179,7 +179,7 @@ final class ErrorBaseline
             $existingIssuesCount = self::renameFormerTypes($existingIssuesCount, $newIssues[$file]);
 
             foreach ($existingIssuesCount as $issueType => $existingIssueType) {
-                $samples = self::intersectCodeSamples(
+                [$samples] = self::splitCodeSamples(
                     $existingIssueType['s'],
                     $newIssues[$file][$issueType]['s'] ?? [],
                 );
@@ -215,9 +215,9 @@ final class ErrorBaseline
             }
 
             $samples = $existing[$type]['s'] ?? [];
-            $moved = self::intersectCodeSamples(
-                self::subtractCodeSamples($existing[$formerType]['s'], $new[$formerType]['s'] ?? []),
-                self::subtractCodeSamples($new[$type]['s'], $samples),
+            [$moved] = self::splitCodeSamples(
+                self::splitCodeSamples($existing[$formerType]['s'], $new[$formerType]['s'] ?? [])[1],
+                self::splitCodeSamples($new[$type]['s'], $samples)[1],
             );
 
             if ($moved !== []) {
@@ -231,49 +231,29 @@ final class ErrorBaseline
     }
 
     /**
+     * Each sample of $other takes one away: a sample listed twice is in both lists when $other has it once
+     *
      * @param array<int, string> $samples
-     * @param array<int, string> $subtracted each takes one sample away
-     * @return list<string>
+     * @param array<int, string> $other
+     * @return array{list<string>, list<string>} the samples $other has too, and the rest
      * @psalm-pure
      */
-    private static function subtractCodeSamples(array $samples, array $subtracted): array
+    private static function splitCodeSamples(array $samples, array $other): array
     {
-        $left = array_count_values($subtracted);
-        $kept = [];
+        $left = array_count_values($other);
+        $common = [];
+        $rest = [];
 
         foreach ($samples as $sample) {
             if (($left[$sample] ?? 0) > 0) {
                 --$left[$sample];
+                $common[] = $sample;
             } else {
-                $kept[] = $sample;
+                $rest[] = $sample;
             }
         }
 
-        return $kept;
-    }
-
-    /**
-     * The code samples of the baseline that the issues still have, each kept as many times as an issue has it: a
-     * sample listed twice stays once when only one of its issues is left
-     *
-     * @param array<int, string> $existing
-     * @param array<int, string> $new
-     * @return list<string>
-     * @psalm-pure
-     */
-    private static function intersectCodeSamples(array $existing, array $new): array
-    {
-        $left = array_count_values($new);
-        $kept = [];
-
-        foreach ($existing as $sample) {
-            if (($left[$sample] ?? 0) > 0) {
-                --$left[$sample];
-                $kept[] = $sample;
-            }
-        }
-
-        return $kept;
+        return [$common, $rest];
     }
 
     /**

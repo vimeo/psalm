@@ -127,20 +127,36 @@ abstract class TypeMismatchReporter
     }
 
     /**
+     * @param list<Atomic> $removed
+     * @return Union|null null when no part is left
+     * @psalm-pure
+     */
+    final public static function withoutParts(Union $type, array $removed): ?Union
+    {
+        if ($removed === []) {
+            return $type;
+        }
+
+        $parts = array_filter(
+            $type->getAtomicTypes(),
+            static fn(Atomic $part): bool => !in_array($part, $removed, true),
+        );
+
+        return $parts === [] ? null : $type->setTypes($parts);
+    }
+
+    /**
      * Whether some of the values of the type can fit the expected type
      *
      * @param list<Atomic> $refused_parts the parts of the type that don't fit, whatever the types say
      */
     final public function canFit(array $refused_parts = []): bool
     {
-        $parts = array_filter(
-            $this->value_type->getAtomicTypes(),
-            static fn(Atomic $part): bool => !in_array($part, $refused_parts, true),
-        );
+        $value_type = self::withoutParts($this->value_type, $refused_parts);
 
-        return $this->can_fit && $parts !== [] && UnionTypeComparator::canBeContainedBy(
+        return $this->can_fit && $value_type !== null && UnionTypeComparator::canBeContainedBy(
             $this->statements_analyzer->getCodebase(),
-            $refused_parts === [] ? $this->value_type : $this->value_type->setTypes($parts),
+            $value_type,
             $this->expected_type,
             true,
             true,

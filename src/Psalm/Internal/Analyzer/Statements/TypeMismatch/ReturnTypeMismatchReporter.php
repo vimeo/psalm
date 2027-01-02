@@ -67,10 +67,11 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
     private function getRefusedCallables(): array
     {
         return CallableTypeComparator::getNonStaticMethodsNotCallableInScope(
-            $this->statements_analyzer,
+            $this->statements_analyzer->getCodebase(),
             $this->value_type,
             $this->expected_type,
             $this->context,
+            $this->statements_analyzer->isStatic(),
         );
     }
 
