@@ -7,6 +7,7 @@ namespace Psalm\Internal\Analyzer\Statements\Expression\Call\Method;
 use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\ExperimentalCodeUse;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -14,6 +15,7 @@ use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Issue\DeprecatedMethod;
+use Psalm\Issue\ExperimentalMethod;
 use Psalm\Issue\ForbiddenCode;
 use Psalm\Issue\InternalClass;
 use Psalm\Issue\InternalMethod;
@@ -49,6 +51,7 @@ final class MethodCallProhibitionAnalyzer
         self::checkBuiltinDeprecation($statements_analyzer, $method_id, $code_location, $suppressed_issues);
         self::checkForbidden($statements_analyzer, $method_id, $code_location, $suppressed_issues);
         self::checkDeprecated($statements_analyzer, $method_id, $code_location, $suppressed_issues);
+        self::checkExperimental($statements_analyzer, $context, $method_id, $code_location, $suppressed_issues);
 
         $method_id = $codebase_methods->getDeclaringMethodId($method_id);
 
@@ -101,6 +104,42 @@ final class MethodCallProhibitionAnalyzer
                 new DeprecatedMethod(
                     'The method ' . $codebase_methods->getCasedMethodId($declaring_method_id) .
                         ' has been marked as deprecated',
+                    $code_location,
+                    (string) $declaring_method_id,
+                ),
+                $suppressed_issues,
+            );
+        }
+    }
+
+    /**
+     * Reports a call of a method marked as experimental
+     *
+     * @param  string[]     $suppressed_issues
+     */
+    public static function checkExperimental(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        MethodIdentifier $method_id,
+        CodeLocation $code_location,
+        array $suppressed_issues,
+    ): void {
+        $codebase_methods = $statements_analyzer->codebase->methods;
+        $declaring_method_id = $codebase_methods->getDeclaringMethodId($method_id);
+
+        if ($declaring_method_id !== null
+            && $codebase_methods->getStorage($declaring_method_id)->experimental
+            && ExperimentalCodeUse::isReported(
+                $statements_analyzer,
+                $context->self,
+                $declaring_method_id->fq_class_name,
+                $code_location,
+            )
+        ) {
+            IssueBuffer::maybeAdd(
+                new ExperimentalMethod(
+                    'The method ' . $codebase_methods->getCasedMethodId($declaring_method_id)
+                        . ' has been marked as experimental',
                     $code_location,
                     (string) $declaring_method_id,
                 ),

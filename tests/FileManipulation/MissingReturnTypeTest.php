@@ -58,6 +58,190 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingReturnType'],
                 'safe_types' => false,
             ],
+            'addMissingReturnTypeOfARecursiveType' => [
+                'input' => '<?php
+                    function item() {
+                        return $_REQUEST["new"];
+                    }',
+                'output' => '<?php
+                    /**
+                     * @psalm-return array<int|non-empty-string, mixed>|string
+                     */
+                    function item(): array|string {
+                        return $_REQUEST["new"];
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingReturnTypeOfARecursiveShapeWithANamedObject' => [
+                'input' => '<?php
+                    /** @psalm-type DateTree = array{node: DateTimeImmutable, children: list<DateTree>} */
+                    final class A {
+                        /**
+                         * @param DateTree $tree
+                         */
+                        public function child($tree) {
+                            return $tree["children"][0];
+                        }
+                    }',
+                'output' => '<?php
+                    /** @psalm-type DateTree = array{node: DateTimeImmutable, children: list<DateTree>} */
+                    final class A {
+                        /**
+                         * @param DateTree $tree
+                         *
+                         * @return (DateTimeImmutable|array)[]
+                         *
+                         * @psalm-return array{node: DateTimeImmutable, children: list<mixed>}
+                         */
+                        public function child($tree) {
+                            return $tree["children"][0];
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingReturnTypeOfARecursiveShapeWithMixed' => [
+                'input' => '<?php
+                    /** @psalm-type MixedTree = array{data: mixed, children: list<MixedTree>} */
+                    final class A {
+                        /**
+                         * @param MixedTree $tree
+                         */
+                        public function child($tree) {
+                            return $tree["children"][0];
+                        }
+                    }',
+                'output' => '<?php
+                    /** @psalm-type MixedTree = array{data: mixed, children: list<MixedTree>} */
+                    final class A {
+                        /**
+                         * @param MixedTree $tree
+                         *
+                         * @return (array|mixed)[]
+                         *
+                         * @psalm-return array{data: mixed, children: list<mixed>}
+                         */
+                        public function child($tree) {
+                            return $tree["children"][0];
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingReturnTypeOfARecursiveShapeWithAnOpenShape' => [
+                'input' => '<?php
+                    /** @psalm-type OpenTree = array{data: array{name: string, ...}, children: list<OpenTree>} */
+                    final class A {
+                        /**
+                         * @param OpenTree $tree
+                         */
+                        public function child($tree) {
+                            return $tree["children"][0];
+                        }
+                    }',
+                'output' => '<?php
+                    /** @psalm-type OpenTree = array{data: array{name: string, ...}, children: list<OpenTree>} */
+                    final class A {
+                        /**
+                         * @param OpenTree $tree
+                         *
+                         * @return (mixed|string)[][]
+                         *
+                         * @psalm-return array{data: array{name: string, ...}, children: list<mixed>}
+                         */
+                        public function child($tree) {
+                            return $tree["children"][0];
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMixedReturnTypeOfARecursiveShapeWithAGenericObject' => [
+                'input' => '<?php
+                    /** @psalm-type GenericTree = array{children: ArrayObject<int, GenericTree>} */
+                    final class A {
+                        /**
+                         * @param GenericTree $tree
+                         */
+                        public function child($tree) {
+                            return $tree["children"][0];
+                        }
+                    }',
+                'output' => '<?php
+                    /** @psalm-type GenericTree = array{children: ArrayObject<int, GenericTree>} */
+                    final class A {
+                        /**
+                         * @param GenericTree $tree
+                         *
+                         * @return mixed
+                         */
+                        public function child($tree) {
+                            return $tree["children"][0];
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMixedReturnTypeOfARecursiveClosure' => [
+                'input' => '<?php
+                    /** @psalm-type F = Closure(F):F */
+                    final class A {
+                        /**
+                         * @param F $f
+                         */
+                        public function call($f) {
+                            return $f($f);
+                        }
+                    }',
+                'output' => '<?php
+                    /** @psalm-type F = Closure(F):F */
+                    final class A {
+                        /**
+                         * @param F $f
+                         *
+                         * @return mixed
+                         */
+                        public function call($f) {
+                            return $f($f);
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMixedReturnTypeOfARecursiveShapeWithACallable' => [
+                'input' => '<?php
+                    /** @psalm-type C = array{cb: callable(C):void, children: list<C>} */
+                    final class A {
+                        /**
+                         * @param C $f
+                         */
+                        public function call($f) {
+                            return $f["children"][0];
+                        }
+                    }',
+                'output' => '<?php
+                    /** @psalm-type C = array{cb: callable(C):void, children: list<C>} */
+                    final class A {
+                        /**
+                         * @param C $f
+                         *
+                         * @return mixed
+                         */
+                        public function call($f) {
+                            return $f["children"][0];
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
             'returnTypeWithInvalidReturnTypeSuppressed' => [
                 'input' => '<?php
                     function foo() {

@@ -14,15 +14,19 @@ use function array_values;
 use function basename;
 use function file_get_contents;
 use function file_put_contents;
+use function implode;
 use function in_array;
 use function json_decode;
 use function mkdir;
+use function preg_replace;
 use function sort;
 use function str_contains;
 use function str_replace;
 use function substr_count;
+use function ucfirst;
 use function unlink;
 
+use const FILE_APPEND;
 use const JSON_THROW_ON_ERROR;
 use const PHP_BINARY;
 
@@ -263,6 +267,152 @@ final class PsalmThreadsEndToEndTest extends PsalmEndToEndTestCase
                 $types[] = basename($issue['file_name']) . ': ' . $issue['type'];
             }
             $this->assertSame(['JsonException.php: DuplicateClass'], $types, "$threads threads");
+        }
+    }
+
+    #[RequiresPhpExtension('pcntl')]
+    #[RequiresPhpExtension('posix')]
+    public function testTheScanPoolReportsTheDuplicatesAProcessDroppedLikeASingleProcess(): void
+    {
+        $this->runPsalmInit(1);
+        unlink(self::$tmpDir . '/src/FileWithErrors.php');
+
+        $expected = [];
+        for ($i = 0; $i < 20; $i++) {
+            file_put_contents(self::$tmpDir . "/src/a$i.php", "<?php\nfinal class Item$i {}\n");
+            // the process that scans this file without the other one keeps the first declaration, and drops the second
+            file_put_contents(
+                self::$tmpDir . "/src/z$i.php",
+                "<?php\nfinal class Item$i {}\nfinal class Item$i {}\n",
+            );
+            $expected[] = "z$i.php:2: Item$i in a$i.php";
+            $expected[] = "z$i.php:3: Item$i in a$i.php";
+        }
+        sort($expected);
+
+        for ($i = 0; $i < 520; $i++) {
+            file_put_contents(self::$tmpDir . "/src/f$i.php", "<?php\n\nfunction f$i(): void {}\n");
+        }
+
+        foreach ([1, 2] as $threads) {
+            $process = $this->runPsalmInTheProject(
+                ['--no-cache', '--debug', "--threads=$threads", "--scan-threads=$threads", '--output-format=json'],
+            );
+            $this->assertSame(
+                $threads - 1,
+                substr_count($process->getErrorOutput(), 'Forking process for scanning'),
+            );
+
+            /** @var list<array{type: string, file_name: string, line_from: int, message: string}> $issues */
+            $issues = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+            $duplicates = [];
+            foreach ($issues as $issue) {
+                if ($issue['type'] === 'DuplicateClass') {
+                    $duplicates[] = basename($issue['file_name']) . ':' . $issue['line_from'] . ': '
+                        . preg_replace('~^Class (\w+) has already been defined in .*/~', '$1 in ', $issue['message']);
+                }
+            }
+            sort($duplicates);
+            $this->assertSame($expected, $duplicates, "$threads threads");
+        }
+    }
+
+    /**
+     * The classes the autoloader's file names are scanned before the files of the project, so they keep the
+     * declaration the autoloader gives: another one in a smaller or larger path is the duplicate.
+     */
+    #[RequiresPhpExtension('pcntl')]
+    #[RequiresPhpExtension('posix')]
+    public function testTheKeptDeclarationOfAClassIsAnalysedWhateverTheProcessesAndTheCache(): void
+    {
+        $this->runPsalmInit(1, '8.1');
+        unlink(self::$tmpDir . '/src/FileWithErrors.php');
+        file_put_contents(self::$tmpDir . '/psalm.xml', str_replace(
+            '<psalm',
+            '<psalm autoloader="bootstrap.php"',
+            (string) file_get_contents(self::$tmpDir . '/psalm.xml'),
+        ));
+
+        $kinds = [
+            'class' => ['final class', ''],
+            'enum' => ['enum', 'case A;'],
+            'trait' => ['trait', ''],
+        ];
+        $params = $expected = [];
+
+        foreach ($kinds as $kind => [$declaration, $members]) {
+            foreach (['Before' => ['a'], 'After' => ['z'], 'Both' => ['a', 'z']] as $place => $duplicates) {
+                $name = ucfirst($kind) . $place;
+                // a docblock, as a trait is no type
+                $params[] = " * @throws $name\n";
+                file_put_contents(
+                    self::$tmpDir . "/src/m$name.php",
+                    "<?php\n$declaration $name {\n$members\npublic function f(): int { return 'kept'; }\n}\n",
+                );
+                $expected[] = "m$name.php:4: InvalidReturnType";
+
+                foreach ($duplicates as $prefix) {
+                    file_put_contents(
+                        self::$tmpDir . "/src/$prefix$name.php",
+                        "<?php\n$declaration $name {\n$members\npublic function g(): int { return 'dropped'; }\n}\n",
+                    );
+                    $expected[] = "$prefix$name.php:2: DuplicateClass";
+                }
+
+                if ($kind === 'trait') {
+                    file_put_contents(
+                        self::$tmpDir . "/src/u$name.php",
+                        "<?php\nfinal class Uses$name { use $name; }\n",
+                    );
+                }
+            }
+        }
+        sort($expected);
+
+        file_put_contents(
+            self::$tmpDir . '/bootstrap.php',
+            "<?php\nspl_autoload_register(static function (string \$class): void {\n"
+                . "    if (is_file(\$file = __DIR__ . \"/src/m\$class.php\")) {\n        require \$file;\n    }\n});\n"
+                . "/**\n" . implode('', $params) . " */\nfunction boot(): void {}\n",
+        );
+        for ($i = 0; $i < 520; $i++) {
+            file_put_contents(self::$tmpDir . "/src/f$i.php", "<?php\n\nfunction f$i(): void {}\n");
+        }
+
+        foreach ([1, 2] as $threads) {
+            foreach (['no cache', 'empty cache', 'full cache', 'partial cache'] as $cache) {
+                if ($cache === 'empty cache') {
+                    $this->runPsalmInTheProject(['--clear-cache']);
+                } elseif ($cache === 'partial cache') {
+                    // enough changed files for the scan to fork, while the duplicates come from the cache
+                    for ($i = 0; $i < 400; $i++) {
+                        file_put_contents(self::$tmpDir . "/src/f$i.php", "\n", FILE_APPEND);
+                    }
+                }
+
+                $process = $this->runPsalmInTheProject([
+                    $cache === 'no cache' ? '--no-cache' : '--no-diff',
+                    '--debug',
+                    "--threads=$threads",
+                    "--scan-threads=$threads",
+                    '--output-format=json',
+                ]);
+                $this->assertSame(
+                    $threads === 2 && $cache !== 'full cache' ? 1 : 0,
+                    substr_count($process->getErrorOutput(), 'Forking process for scanning'),
+                    "$threads threads, $cache",
+                );
+                /** @var list<array{type: string, file_name: string, line_from: int}> $issues */
+                $issues = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+                $reported = [];
+                foreach ($issues as $issue) {
+                    if (in_array($issue['type'], ['DuplicateClass', 'InvalidReturnType'], true)) {
+                        $reported[] = basename($issue['file_name']) . ":{$issue['line_from']}: {$issue['type']}";
+                    }
+                }
+                sort($reported);
+                $this->assertSame($expected, $reported, "$threads threads, $cache");
+            }
         }
     }
 

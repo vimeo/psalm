@@ -25,6 +25,8 @@ Psalm uses the following PHPDoc tags to understand your code:
   Used to mark functions, methods, classes and interfaces as being deprecated
 - [`@internal`](https://docs.phpdoc.org/guide/references/phpdoc/tags/internal.html)
    Used to mark classes, functions and properties that are internal to an application or library.
+- `@experimental`
+  Used to mark classes, functions, methods, properties, class constants and enum cases as experimental. With [reportExperimentalUsage](../running_psalm/configuration.md#reportexperimentalusage), Psalm reports their use outside the code declaring them.
 - [`@mixin`](#mixins)
     Used to tell Psalm that the current class proxies the methods and properties of the referenced class.
 

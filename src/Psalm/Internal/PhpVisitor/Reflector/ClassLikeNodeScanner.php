@@ -58,7 +58,6 @@ use Psalm\Internal\TypeVisitor\FromDocblockSetter;
 use Psalm\Internal\TypeVisitor\TypeAliasCollector;
 use Psalm\Internal\TypeVisitor\TypeScanner;
 use Psalm\Issue\ConstantDeclarationInTrait;
-use Psalm\Issue\DuplicateClass;
 use Psalm\Issue\DuplicateConstant;
 use Psalm\Issue\DuplicateEnumCase;
 use Psalm\Issue\DuplicateProperty;
@@ -202,10 +201,9 @@ final class ClassLikeNodeScanner
                 $this->codebase->scanner->registerReflectedClassLikeStorage($fq_classlike_name);
             }
 
-            if ($this->codebase->classlike_storage_provider->has($fq_classlike_name_lc)) {
-                $duplicate_storage = $this->codebase->classlike_storage_provider->get(
-                    $fq_classlike_name_lc,
-                );
+            $duplicate_storage = $this->codebase->classlike_storage_provider->getDeclared($fq_classlike_name_lc);
+
+            if ($duplicate_storage !== null) {
                 $replaced_storage = $duplicate_storage;
 
                 // don't override data from files that are getting analyzed with data from stubs
@@ -245,19 +243,12 @@ final class ClassLikeNodeScanner
                             || !$duplicate_storage->location
                             || $analyzer->isOwnCodeFile($duplicate_storage->location->file_path)
                         ) {
-                            IssueBuffer::maybeAdd(
-                                new DuplicateClass(
-                                    'Class ' . $fq_classlike_name . ' has already been defined'
-                                    . ($duplicate_storage->location
-                                        ? ' in ' . $duplicate_storage->location->file_path
-                                        : ''),
-                                    $name_location,
-                                ),
+                            $this->codebase->classlike_storage_provider->addDuplicate(
+                                $fq_classlike_name,
+                                $name_location,
                             );
 
                             $this->file_storage->has_visitor_issues = true;
-
-                            $duplicate_storage->has_visitor_issues = true;
 
                             return false;
                         }
@@ -709,6 +700,7 @@ final class ClassLikeNodeScanner
             }
 
             $storage->deprecated = $docblock_info->deprecated || $storage->deprecated;
+            $storage->experimental = $docblock_info->experimental || $storage->experimental;
             $storage->named_arguments = $docblock_info->named_arguments ?? $storage->named_arguments;
 
             if (count($docblock_info->psalm_internal) !== 0) {
@@ -1849,6 +1841,7 @@ final class ClassLikeNodeScanner
         $comment = $stmt->getDocComment();
         $var_comment = null;
         $deprecated = false;
+        $experimental = false;
         $description = null;
         $since_php_version_id = null;
         $taint_source_types = 0;
@@ -1862,6 +1855,8 @@ final class ClassLikeNodeScanner
             if (isset($comments->tags['deprecated'])) {
                 $deprecated = true;
             }
+
+            $experimental = isset($comments->tags['experimental']);
 
             $since_php_version_id = $comments->parseSincePhpVersionId($this->file_path);
 
@@ -2019,6 +2014,7 @@ final class ClassLikeNodeScanner
                 $signature_type,
                 $taint_source_types,
                 $this->getValueConstants($const->value, $fq_classlike_name, $storage->parent_class),
+                $experimental,
             );
 
             // a docblock type is declared too: an override is checked against it
@@ -2208,6 +2204,7 @@ final class ClassLikeNodeScanner
 
         if (!isset($storage->enum_cases[$stmt->name->name])) {
             $deprecated = false;
+            $experimental = false;
             $taint_source_types = 0;
 
             $attrs = $this->getAttributes($stmt->attrGroups, $storage);
@@ -2232,6 +2229,8 @@ final class ClassLikeNodeScanner
                     $deprecated = true;
                 }
 
+                $experimental = isset($comments->tags['experimental']);
+
                 $taint_source_types = $this->getTaintSources($comments, $storage, $case_location, 'constant') ?? 0;
             }
             $storage->enum_cases[$stmt->name->name] = new EnumCaseStorage(
@@ -2241,6 +2240,7 @@ final class ClassLikeNodeScanner
                 $attrs,
                 $taint_source_types,
                 $non_literal_value_type,
+                $experimental,
             );
         } else {
             $this->file_storage->scan_issues[] = new DuplicateEnumCase(
@@ -2412,6 +2412,7 @@ final class ClassLikeNodeScanner
                 ? self::getLiteralDefaultId($property->default)
                 : null;
             $property_storage->deprecated = $var_comment ? $var_comment->deprecated : false;
+            $property_storage->experimental = $var_comment && $var_comment->experimental;
             $property_storage->since_php_version_id = $since_php_version_id;
             $property_storage->suppressed_issues = $suppressed_issues;
             $property_storage->internal = $var_comment ? $var_comment->psalm_internal : [];

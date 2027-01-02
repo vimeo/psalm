@@ -4,12 +4,15 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Analyzer\Statements\Expression\Call\Method;
 
+use Psalm\Internal\Analyzer\Statements\Expression\Call\CallTargetsVars;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Union;
 
 /**
+ * @psalm-import-type CapabilitySet from Capabilities
  * @internal
  */
 final class AtomicMethodCallAnalysisResult
@@ -31,11 +34,22 @@ final class AtomicMethodCallAnalysisResult
     public bool $has_mixed_method_call = false;
 
     /**
+     * What the targets of the call may do whose effects Psalm hasn't charged: a method of a value of unknown type, of
+     * a missing or mock class, or one called by an unknown name, which a contract of its class may limit
+     *
+     * @var CapabilitySet
+     */
+    public int $unresolved_target_capabilities = Capabilities::NONE;
+
+    /**
      * Whether a call that found no method analysed the arguments: they are evaluated once
      */
     public bool $arguments_analyzed = false;
 
     public bool $arguments_analysis_failed = false;
+
+    /** Set while the types of a receiver with several types are analysed */
+    public ?CallTargetsVars $targets_vars = null;
 
     /**
      * @var array<string>
@@ -103,6 +117,20 @@ final class AtomicMethodCallAnalysisResult
     public bool $target_may_have_effect = true;
 
     /**
+     * What the methods the call may run can do
+     *
+     * @var CapabilitySet
+     */
+    public int $capabilities = Capabilities::NONE;
+
+    /**
+     * What the target of the call being analysed can do, null when that is not known
+     *
+     * @var CapabilitySet|null
+     */
+    public ?int $target_capabilities = null;
+
+    /**
      * What was known of the properties the call writes before it, by var id
      *
      * @var array<string, ?Union>
@@ -166,6 +194,7 @@ final class AtomicMethodCallAnalysisResult
         $this->returns_by_ref = false;
         $this->returns_by_value = false;
         $this->target_may_have_effect = true;
+        $this->target_capabilities = null;
 
         return $aside;
     }
@@ -189,6 +218,8 @@ final class AtomicMethodCallAnalysisResult
         ] = $aside;
 
         $this->may_have_effect = $this->may_have_effect || $this->target_may_have_effect;
+        $this->capabilities |= $this->target_capabilities
+            ?? ($this->target_may_have_effect ? Capabilities::ALL : Capabilities::NONE);
 
         // the parts of an intersection are one object, which returns a reference if one of them does
         $this->returns_by_value = $returns_by_value || ($this->returns_by_value && !$this->returns_by_ref);

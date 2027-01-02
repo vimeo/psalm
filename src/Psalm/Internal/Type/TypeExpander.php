@@ -275,6 +275,8 @@ final class TypeExpander
         $expanding_properties = self::$expanding_properties;
         // what the comparison reading the union assumes isn't true of the types kept here
         $comparisons = UnionTypeComparator::setComparisons([[], [], 0]);
+        // nor what is combined around it
+        $combining_elements = TypeCombiner::setCombiningElements([]);
         self::$unfolding[$id] = $position;
         self::$read_again = PHP_INT_MAX;
         self::$expanding_aliases = [];
@@ -304,6 +306,7 @@ final class TypeExpander
             self::$expanding_aliases = $expanding_aliases;
             self::$expanding_properties = $expanding_properties;
             UnionTypeComparator::setComparisons($comparisons);
+            TypeCombiner::setCombiningElements($combining_elements);
             unset(self::$unfolding[$id]);
         }
 
@@ -1388,6 +1391,16 @@ final class TypeExpander
                 && $this->codebase->classlike_storage_provider->has($return_type->value)
             ) {
                 $class_storage = $this->codebase->classlike_storage_provider->get($return_type->value);
+                $read_type = TemplateDefaults::readTheOnlyArgumentAsTheValue(
+                    $return_type,
+                    $class_storage,
+                    $this->codebase,
+                );
+
+                if ($read_type !== $return_type) {
+                    $return_type = $read_type;
+                    $type_params = [$this->expand($read_type->type_params[0]), ...$type_params];
+                }
 
                 // the variance of the template's declaration written again (`Source<covariant X>` for
                 // `@template-covariant T`) is the same type as without it
@@ -1500,7 +1513,7 @@ final class TypeExpander
             || $return_type instanceof TClosure
         ) {
             $params = $return_type->params;
-            if ($params) {
+            if ($params !== null && $params !== []) {
                 foreach ($params as &$param) {
                     if ($param->type) {
                         $param = $param->setType($this->expand($param->type));

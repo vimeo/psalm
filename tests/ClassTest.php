@@ -3683,7 +3683,7 @@ final class ClassTest extends TestCase
                     $a = box(rand(0, 1) ? $bag->toInt() : $bag->toFloat());
                     $b = $a->same();',
                 'assertions' => [
-                    '$b===' => 'Box<Bag<float>|Bag<int>>',
+                    '$b===' => 'Box<`_0:Bag<float>|Bag<int>>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -5759,6 +5759,30 @@ final class ClassTest extends TestCase
 
                     class B extends A { }',
                 'error_message' => 'UnimplementedAbstractMethod',
+            ],
+            'unimplementedAbstractProperty' => [
+                'code' => '<?php
+                    abstract class Base {
+                        abstract public string $title { get; set; }
+                    }
+
+                    abstract class Middle extends Base {}
+
+                    final class Page extends Middle {}',
+                'error_message' => 'UnimplementedAbstractMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:33 - Methods Base::$title::get, Base::$title::set are not defined on class Page, defined abstract in Base',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'unimplementedAbstractPropertyWithOneImplementedHook' => [
+                'code' => '<?php
+                    abstract class A {
+                        abstract public string $a { get => "x"; set; }
+                    }
+
+                    final class B extends A {}',
+                'error_message' => 'Method A::$a::set is not defined on class B, defined abstract in A',
+                'error_levels' => [],
+                'php_version' => '8.4',
             ],
             'abstractReflectedClassMethod' => [
                 'code' => '<?php

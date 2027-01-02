@@ -17,6 +17,7 @@ use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\ForeachAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
@@ -57,6 +58,7 @@ use Psalm\Issue\ParentNotFound;
 use Psalm\Issue\PositionalArgumentNotAllowed;
 use Psalm\Issue\PossiblyInvalidArgument;
 use Psalm\IssueBuffer;
+use Psalm\Node\Expr\VirtualPipeValue;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualNode;
 use Psalm\Storage\FunctionLikeParameter;
@@ -97,6 +99,7 @@ use UnexpectedValueException;
 
 use function array_any;
 use function array_filter;
+use function array_key_last;
 use function array_keys;
 use function array_map;
 use function array_shift;
@@ -137,6 +140,16 @@ final class ArgumentAnalyzer
         'strval' => 0,
         'implode' => true,
         'join' => true,
+    ];
+
+    /**
+     * The builtins that convert what their callback returns to a string, with the offset of the callback and whether
+     * it is passed in an array of callbacks
+     */
+    private const CALLBACK_RESULT_TO_STRING_BUILTINS = [
+        'mb_ereg_replace_callback' => [1, false],
+        'preg_replace_callback' => [1, false],
+        'preg_replace_callback_array' => [0, true],
     ];
 
     /**
@@ -1551,6 +1564,26 @@ final class ArgumentAnalyzer
     }
 
     /**
+     * The arguments a variadic parameter takes after the first are numbered after it, but their types belong to it
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getVariadicParamOffset(
+        Codebase $codebase,
+        MethodIdentifier $declaring_method_id,
+        int $argument_offset,
+    ): int {
+        if (!$codebase->methods->hasStorage($declaring_method_id)) {
+            return $argument_offset;
+        }
+
+        $params = $codebase->methods->getStorage($declaring_method_id)->params;
+        $last_offset = array_key_last($params);
+
+        return $last_offset !== null && $params[$last_offset]->is_variadic ? $last_offset : $argument_offset;
+    }
+
+    /**
      * @param (Closure(): Union)|null $signature_param_type
      * @param ?int $unpacked_argument_offset the position of the parameter among those an unpacked argument fills
      * @param TKeyedArray|TArray|TClassStringMap|null $unpacked_array the unpacked array, if the parameter takes all
@@ -1592,7 +1625,9 @@ final class ArgumentAnalyzer
                     $codebase->analyzer->addPossibleMethodParamType(
                         $codebase,
                         $declaring_method_id,
-                        $argument_offset,
+                        $function_param->is_variadic
+                            ? self::getVariadicParamOffset($codebase, $declaring_method_id, $argument_offset)
+                            : $argument_offset,
                         $input_type,
                     );
                 }
@@ -2934,6 +2969,57 @@ final class ArgumentAnalyzer
     }
 
     /**
+     * Signals the __toString calls of the objects that the callback passed to a builtin of
+     * CALLBACK_RESULT_TO_STRING_BUILTINS returns: the builtin converts them to strings
+     */
+    private static function signalCallbackResultToStringCalls(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        string $builtin_id,
+        int $argument_offset,
+        Union $input_type,
+        PhpParser\Node\Expr $expr,
+    ): void {
+        $callback = self::CALLBACK_RESULT_TO_STRING_BUILTINS[strtolower($builtin_id)] ?? null;
+
+        if ($callback === null || $callback[0] !== $argument_offset) {
+            return;
+        }
+
+        $callback_type = $callback[1] ? CastAnalyzer::getArrayValueType($input_type) : $input_type;
+
+        foreach ($callback_type?->getAtomicTypes() ?? [] as $atomic_type) {
+            $callable = CallableTypeComparator::getCallableFromAtomic(
+                $statements_analyzer->codebase,
+                $atomic_type,
+                null,
+                $statements_analyzer,
+                $context,
+            );
+
+            if ($callable?->return_type === null) {
+                continue;
+            }
+
+            $returned_types = array_values($callable->return_type->getAtomicTypes());
+
+            // the receiver of __toString is what the callback returns, located at the callback
+            $result = new VirtualPipeValue($callable->return_type, $expr->getAttributes());
+            $statements_analyzer->node_data->setType($result, $callable->return_type);
+
+            foreach (CastAnalyzer::getStringConvertedObjects($returned_types) as $object) {
+                MethodCallPurityAnalyzer::signalImplicitToStringCall(
+                    $statements_analyzer,
+                    $context,
+                    $result,
+                    $object,
+                    $expr,
+                );
+            }
+        }
+    }
+
+    /**
      * The argument with the objects its parameter converts to strings converted: their __toString calls are signalled,
      * and what they return goes into the argument. A builtin (named by $builtin_id) without a string parameter that
      * takes an array of strings (vsprintf, str_replace) converts the objects among its values, and one in
@@ -3348,6 +3434,17 @@ final class ArgumentAnalyzer
                 $function_param,
                 $unpacked_argument_offset,
                 $context,
+            );
+        }
+
+        if ($in_call_map) {
+            self::signalCallbackResultToStringCalls(
+                $statements_analyzer,
+                $context,
+                $cased_method_id,
+                $argument_offset,
+                $input_type,
+                $expr,
             );
         }
 

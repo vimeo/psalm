@@ -492,6 +492,14 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             );
         }
 
+        ExperimentalCodeUse::checkClass(
+            $statements_analyzer,
+            $context->self,
+            $storage,
+            $code_location,
+            $statements_analyzer->getSuppressedIssues(),
+        );
+
         // the initializations pass analyzes the code again
         if ($uses_class && !$context->collect_initializations && $storage->internal !== []) {
             $caller_identifier = $statements_analyzer->getFullyQualifiedFunctionMethodOrNamespaceName() ?? '';
@@ -1803,7 +1811,10 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         $type_template_count = PurityArguments::countTypeTemplates($parent_storage);
         $purity_template_count = $expected_param_count - $type_template_count;
 
-        if ($parent_storage->getRequiredTemplateParamCount() > $given_param_count) {
+        // a purity argument is not a type argument
+        if ($parent_storage->getRequiredTemplateParamCount() > $given_param_count
+            || TemplateDefaults::getRequiredTypeTemplateCount($parent_storage) > $given_param_count - $purity_arg_count
+        ) {
             IssueBuffer::maybeAdd(
                 new MissingTemplateParam(
                     $storage->name . ' has missing template params when extending ' . $parent_storage->name

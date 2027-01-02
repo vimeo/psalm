@@ -15,6 +15,7 @@ use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\AttributesAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
+use Psalm\Internal\Analyzer\ExperimentalCodeUse;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\NewAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
@@ -30,6 +31,7 @@ use Psalm\Internal\TypeVisitor\MixedToTypeVariableReplacer;
 use Psalm\Issue\AmbiguousConstantInheritance;
 use Psalm\Issue\CircularReference;
 use Psalm\Issue\DeprecatedConstant;
+use Psalm\Issue\ExperimentalConstant;
 use Psalm\Issue\InaccessibleClassConstant;
 use Psalm\Issue\InvalidClassConstantType;
 use Psalm\Issue\InvalidConstantAssignmentValue;
@@ -50,14 +52,22 @@ use Psalm\Storage\ClassConstantStorage;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TClassString;
+use Psalm\Type\Atomic\TClosedResource;
 use Psalm\Type\Atomic\TDependentGetClass;
+use Psalm\Type\Atomic\TFalse;
+use Psalm\Type\Atomic\TFloat;
+use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
+use Psalm\Type\Atomic\TResource;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
@@ -513,6 +523,11 @@ final class ClassConstAnalyzer
         }
 
         $lhs_type = TypeExpander::expandTemplateKeyOfAndValueOf($statements_analyzer->codebase, $lhs_type);
+        $lhs_type = self::filterClassOperandTypes($statements_analyzer, $stmt->class, $lhs_type);
+
+        if ($lhs_type === null) {
+            return true;
+        }
 
         // ::class retrieves a class name; it is not a use of a string literal
         // instead of ::class. In particular, do not report a class-string made by Foo::class.
@@ -638,6 +653,59 @@ final class ClassConstAnalyzer
         }
 
         return true;
+    }
+
+    private static function filterClassOperandTypes(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $class,
+        Union $type,
+        bool $ignore_nullable_issues = false,
+        bool $ignore_falsable_issues = false,
+    ): ?Union {
+        $ignore_nullable_issues = $ignore_nullable_issues || $type->ignore_nullable_issues;
+        $ignore_falsable_issues = $ignore_falsable_issues || $type->ignore_falsable_issues;
+        $remaining = [];
+
+        foreach ($type->getAtomicTypes() as $key => $part) {
+            if ($part instanceof TTemplateParam && $part->extra_types === []) {
+                $bound = self::filterClassOperandTypes(
+                    $statements_analyzer,
+                    $class,
+                    $part->as,
+                    $ignore_nullable_issues,
+                    $ignore_falsable_issues,
+                );
+                if ($bound !== null) {
+                    $remaining[$key] = $part->replaceAs($bound);
+                }
+            } elseif ($part instanceof TInt
+                || $part instanceof TFloat
+                || $part instanceof TBool
+                || $part instanceof TArray
+                || $part instanceof TKeyedArray
+                || $part instanceof TResource
+                || $part instanceof TClosedResource
+                || $part instanceof TNull
+            ) {
+                if (!($part instanceof TFalse && $ignore_falsable_issues)
+                    && !($part instanceof TNull && $ignore_nullable_issues)
+                ) {
+                    $type_id = $part->getId();
+                    IssueBuffer::maybeAdd(
+                        new UndefinedClass(
+                            'Type ' . $type_id . ' cannot be used as a class',
+                            new CodeLocation($statements_analyzer, $class),
+                            $type_id,
+                        ),
+                        $statements_analyzer->getSuppressedIssues(),
+                    );
+                }
+            } else {
+                $remaining[$key] = $part;
+            }
+        }
+
+        return $remaining === [] ? null : $type->setTypes($remaining);
     }
 
     /**
@@ -808,6 +876,26 @@ final class ClassConstAnalyzer
                     $statements_analyzer->getSuppressedIssues(),
                 );
             }
+
+            // the class reference reports an experimental enum
+            if ($case !== null
+                && $case->experimental
+                && !$const_class_storage->experimental
+                && ExperimentalCodeUse::isReported(
+                    $statements_analyzer,
+                    $context->self,
+                    $const_class_storage->name,
+                    new CodeLocation($statements_analyzer, $stmt),
+                )
+            ) {
+                IssueBuffer::maybeAdd(
+                    new ExperimentalConstant(
+                        "Enum Case $const_id is marked as experimental",
+                        new CodeLocation($statements_analyzer, $stmt),
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
+            }
         }
 
         if ($fq_class_name === $context->self
@@ -970,6 +1058,25 @@ final class ClassConstAnalyzer
                     );
                 }
             }
+        }
+
+        // the class reference reports an experimental class
+        if ($const_storage?->experimental === true
+            && !$const_class_storage->experimental
+            && ExperimentalCodeUse::isReported(
+                $statements_analyzer,
+                $context->self,
+                $codebase->classlikes->getConstantDeclaringStorage($const_class_storage, $const_name)->name,
+                new CodeLocation($statements_analyzer, $stmt),
+            )
+        ) {
+            IssueBuffer::maybeAdd(
+                new ExperimentalConstant(
+                    'Constant ' . $const_id . ' is marked as experimental',
+                    new CodeLocation($statements_analyzer, $stmt),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
         }
 
         $class_keyword = $stmt->class instanceof PhpParser\Node\Name
@@ -1775,11 +1882,10 @@ final class ClassConstAnalyzer
     }
 
     /**
-     * Each class the variable may be an object or a name of, or null when one of its types is none of them. PHP fails
-     * on a constant fetched on null, as on a static call: the null of a union with classes is reported, and the other
-     * classes are checked
+     * Each class the operand may be an object or a name of, or null when a part is unresolved.
      *
      * @return list<array{string, bool, bool}>|null
+     * @psalm-capabilities read-props
      */
     private static function getClassesOfAVariable(
         StatementsAnalyzer $statements_analyzer,
@@ -1811,20 +1917,9 @@ final class ClassConstAnalyzer
                 && $codebase->classlike_storage_provider->has(ltrim($atomic_type->value, '\\'))
             ) {
                 $lhs_classes[] = [ltrim($atomic_type->value, '\\'), true, false];
-            } elseif (!$atomic_type instanceof TNull || $lhs_type->isNull()) {
+            } elseif (!$atomic_type instanceof TNull) {
                 return null;
             }
-        }
-
-        if ($lhs_type->isNullable() && !$lhs_type->ignore_nullable_issues) {
-            IssueBuffer::maybeAdd(
-                new UndefinedClass(
-                    'Type null cannot be used as a class',
-                    new CodeLocation($statements_analyzer, $class),
-                    'null',
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
         }
 
         return $lhs_classes;

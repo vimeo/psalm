@@ -56,6 +56,7 @@ use Psalm\Issue\DeprecatedProperty;
 use Psalm\Issue\DeprecatedTrait;
 use Psalm\Issue\DuplicateEnumCaseValue;
 use Psalm\Issue\DuplicateProperty;
+use Psalm\Issue\ExperimentalProperty;
 use Psalm\Issue\ExtensionRequirementViolation;
 use Psalm\Issue\ImmutableDependency;
 use Psalm\Issue\ImplementationRequirementViolation;
@@ -587,7 +588,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     }
 
                     if ($codebase->alter_code) {
-                        $property_id = strtolower($this->fq_class_name) . '::$' . $prop->name;
+                        $property_id = strtolower($this->fq_class_name) . '::$' . (string) $prop->name;
 
                         $property_storage = $codebase->properties->getStorage($property_id);
 
@@ -1620,10 +1621,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             );
         }
 
-        if ($guide_property_storage->deprecated
+        // overriding the property of the parent class is a use of it, implementing an abstract one is not
+        if (($guide_property_storage->deprecated || $guide_property_storage->experimental)
             && !$guide_property_storage->is_abstract
-            && !$property_storage->deprecated
-            && !$storage->deprecated
             && $appears_in_class
             && $property_storage->location
             && $storage->parent_class !== null
@@ -1632,16 +1632,35 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     ->declaring_property_ids[$property_name] ?? '',
             )
         ) {
-            IssueBuffer::maybeAdd(
-                new DeprecatedProperty(
-                    'Property ' . $fq_class_name . '::$' . $property_name
-                        . ' overrides the deprecated property '
-                        . $guide_class_name . '::$' . $property_name,
-                    $property_storage->location,
-                    $guide_class_name . '::$' . $property_name,
-                ),
-                $suppressed_issues,
-            );
+            if ($guide_property_storage->deprecated && !$property_storage->deprecated && !$storage->deprecated) {
+                IssueBuffer::maybeAdd(
+                    new DeprecatedProperty(
+                        'Property ' . $fq_class_name . '::$' . $property_name
+                            . ' overrides the deprecated property '
+                            . $guide_class_name . '::$' . $property_name,
+                        $property_storage->location,
+                        $guide_class_name . '::$' . $property_name,
+                    ),
+                    $suppressed_issues,
+                );
+            }
+
+            if ($guide_property_storage->experimental
+                && !$property_storage->experimental
+                && !$storage->experimental
+                && $codebase->config->report_experimental_usage
+            ) {
+                IssueBuffer::maybeAdd(
+                    new ExperimentalProperty(
+                        'Property ' . $fq_class_name . '::$' . $property_name
+                            . ' overrides the experimental property '
+                            . $guide_class_name . '::$' . $property_name,
+                        $property_storage->location,
+                        $guide_class_name . '::$' . $property_name,
+                    ),
+                    $suppressed_issues,
+                );
+            }
         }
 
         // a readonly property may implement an abstract (get-only hooked) one
@@ -2084,7 +2103,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 true,
             );
 
-            if ($class_template_params) {
+            if ($class_template_params !== null && $class_template_params !== []) {
                 $this_object_type = self::getThisObjectType(
                     $storage,
                     $fq_class_name,
@@ -3053,6 +3072,24 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 );
             }
 
+            // the use of the trait is what makes it part of the class
+            if ($trait_storage->experimental
+                && ExperimentalCodeUse::isReported(
+                    $previous_trait_analyzer ?? $this,
+                    $this->getFQCLN(),
+                    null,
+                    new CodeLocation($previous_trait_analyzer ?? $this, $trait_name),
+                )
+            ) {
+                IssueBuffer::maybeAdd(
+                    ExperimentalCodeUse::getClassIssue(
+                        $trait_storage,
+                        new CodeLocation($previous_trait_analyzer ?? $this, $trait_name),
+                    ),
+                    $use_suppressed_issues,
+                );
+            }
+
             self::checkInternalInheritance(
                 $trait_storage,
                 $fq_trait_name,
@@ -3766,7 +3803,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $project_analyzer = $source->getProjectAnalyzer();
 
             $project_analyzer->progress->debug(
-                'Skipping analysis of pre-analyzed method ' . $analyzed_method_id . "\n",
+                'Skipping analysis of pre-analyzed method ' . (string) $analyzed_method_id . "\n",
             );
 
             $existing_issues = $codebase->analyzer->getExistingIssuesForFile(
@@ -3910,7 +3947,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         string $original_fq_classlike_name,
         bool $is_static = false,
     ): TNamedObject {
-        if ($class_storage->template_types) {
+        if ($class_storage->template_types !== null && $class_storage->template_types !== []) {
             $template_params = [];
 
             foreach ($class_storage->template_types as $param_name => $template_map) {
@@ -4079,7 +4116,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $method_analyzer,
         );
 
-        if ($return_type && $class_storage->template_extended_params) {
+        if ($return_type
+            && $class_storage->template_extended_params !== null
+            && $class_storage->template_extended_params !== []
+        ) {
             $declaring_method_id = $codebase->methods->getDeclaringMethodId($analyzed_method_id);
 
             if ($declaring_method_id) {
@@ -4219,6 +4259,34 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 && IssueBuffer::accepts(
                     new UnimplementedAbstractMethod(
                         'Method ' . $method_name_lc . ' is not defined on class ' .
+                        $this->fq_class_name . ', defined abstract in ' . $declaring_class_name,
+                        new CodeLocation(
+                            $this,
+                            $class->name ?? $class,
+                            $class_context->include_location,
+                            true,
+                        ),
+                    ),
+                    $storage->suppressed_issues + $this->getSuppressedIssues(),
+                )
+            ) {
+                return;
+            }
+        }
+
+        foreach ($storage->declaring_property_ids as $property_name => $declaring_class_name) {
+            $property_storage = $codebase->properties->findStorage($storage->name . '::$' . $property_name);
+
+            if (!$property_storage?->is_abstract) {
+                continue;
+            }
+
+            $hook_ids = self::getHookIds($declaring_class_name, $property_name, $property_storage);
+
+            if ($hook_ids !== []
+                && IssueBuffer::accepts(
+                    new UnimplementedAbstractMethod(
+                        self::describeHookIds($hook_ids) . ' not defined on class ' .
                         $this->fq_class_name . ', defined abstract in ' . $declaring_class_name,
                         new CodeLocation(
                             $this,
@@ -4439,6 +4507,14 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 );
             }
 
+            ExperimentalCodeUse::checkClass(
+                $this,
+                $fq_class_name,
+                $interface_storage,
+                $code_location,
+                $suppressed_issues,
+            );
+
             if ($fq_interface_name_lc === 'serializable'
                 && (!$codebase->methodExists($fq_class_name . '::__serialize')
                     || !$codebase->methodExists($fq_class_name . '::__unserialize'))
@@ -4571,9 +4647,64 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     false,
                 );
             }
+
+            // the hooks of a property of the interface are abstract methods that a concrete class must implement
+            if (!$storage->abstract && !$storage->is_enum) {
+                foreach ($interface_storage->properties as $property_name => $interface_property_storage) {
+                    if (isset($storage->declaring_property_ids[$property_name])) {
+                        continue;
+                    }
+
+                    $hook_ids = self::getHookIds($interface_storage->name, $property_name, $interface_property_storage);
+
+                    if ($hook_ids !== []) {
+                        IssueBuffer::maybeAdd(
+                            new UnimplementedInterfaceMethod(
+                                self::describeHookIds($hook_ids) . ' not defined on class ' . $storage->name,
+                                $code_location,
+                            ),
+                            $suppressed_issues,
+                        );
+
+                        return true;
+                    }
+                }
+            }
         }
 
         return true;
+    }
+
+    /**
+     * The methods PHP names the abstract hooks of the property: `A::$name::get`
+     *
+     * @return list<string>
+     * @psalm-mutation-free
+     */
+    private static function getHookIds(string $class_name, string $property_name, PropertyStorage $storage): array
+    {
+        $hook_ids = [];
+
+        if ($storage->hook_get?->is_abstract) {
+            $hook_ids[] = $class_name . '::$' . $property_name . '::get';
+        }
+
+        if ($storage->hook_set?->is_abstract) {
+            $hook_ids[] = $class_name . '::$' . $property_name . '::set';
+        }
+
+        return $hook_ids;
+    }
+
+    /**
+     * @param non-empty-list<string> $hook_ids
+     * @psalm-pure
+     */
+    private static function describeHookIds(array $hook_ids): string
+    {
+        return count($hook_ids) === 1
+            ? 'Method ' . $hook_ids[0] . ' is'
+            : 'Methods ' . implode(', ', $hook_ids) . ' are';
     }
 
     private function checkParentClass(
@@ -4667,6 +4798,14 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     $suppressed_issues,
                 );
             }
+
+            ExperimentalCodeUse::checkClass(
+                $this,
+                $fq_class_name,
+                $parent_class_storage,
+                $code_location,
+                $suppressed_issues,
+            );
 
             self::checkInternalInheritance(
                 $parent_class_storage,

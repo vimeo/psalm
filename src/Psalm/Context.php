@@ -424,7 +424,7 @@ final class Context
      * still there, while a branch, a loop or a try may forget them
      *
      * @internal
-     * @var array<string, true>
+     * @var array<string, string> file => where the include is
      */
     public array $included_files = [];
 
@@ -1065,10 +1065,11 @@ final class Context
     /**
      * The other variables bound to the variable, directly or through other references, or possibly bound to it
      *
+     * @internal
      * @return list<string>
      * @psalm-mutation-free
      */
-    private function getVarsPossiblyBoundWith(string $var_id): array
+    public function getVarsPossiblyBoundWith(string $var_id): array
     {
         $bound_var_ids = [$var_id => true];
 
@@ -2596,6 +2597,19 @@ final class Context
             if (($this->parent_remove_vars[$var_id] ?? null) !== $stamp) {
                 $this->markChanged($var_id, $stamp);
             }
+        }
+    }
+
+    /**
+     * Marks the variables as changed here
+     *
+     * @param array<string, true> $changed_ids ids of $parent_remove_vars
+     * @internal
+     */
+    public function markVarsChanged(array $changed_ids): void
+    {
+        foreach ($changed_ids as $var_id => $_) {
+            $this->markChanged($var_id, ++self::$clause_removal_count);
         }
     }
 

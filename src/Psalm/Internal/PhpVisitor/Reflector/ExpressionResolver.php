@@ -409,6 +409,12 @@ final class ExpressionResolver
                 $expr->left,
                 $declared_classlikes,
             );
+
+            // as PHP does: the right side may check a class that keeps the file out of the cache
+            if ($enter_conditional_left === false) {
+                return false;
+            }
+
             $enter_conditional_right = self::enterConditional(
                 $codebase,
                 $file_path,
@@ -416,7 +422,7 @@ final class ExpressionResolver
                 $declared_classlikes,
             );
 
-            if ($enter_conditional_left === false || $enter_conditional_right === false) {
+            if ($enter_conditional_right === false) {
                 return false;
             }
 
@@ -432,6 +438,11 @@ final class ExpressionResolver
                 $expr->left,
                 $declared_classlikes,
             );
+
+            if ($enter_conditional_left === true) {
+                return true;
+            }
+
             $enter_conditional_right = self::enterConditional(
                 $codebase,
                 $file_path,
@@ -439,7 +450,7 @@ final class ExpressionResolver
                 $declared_classlikes,
             );
 
-            if ($enter_conditional_left === true || $enter_conditional_right === true) {
+            if ($enter_conditional_right === true) {
                 return true;
             }
 
@@ -746,17 +757,17 @@ final class ExpressionResolver
             return defined($name . '::' . $constant_name);
         }
 
-        $defining_file = self::getComposerFilePath($codebase, $name);
+        $codebase->scanner->doNotCacheCurrentFile();
 
-        if ($defining_file === null) {
-            return null;
-        }
+        $defining_file = self::getComposerFilePath($codebase, $name);
 
         if ($defining_file === $file_path) {
             return self::isClassConstantDeclaredEarlierInTheFile($codebase, $name, $constant_name, $file_path);
         }
 
-        return self::fileDeclaresClassConstant($codebase, $defining_file, $name, $constant_name);
+        return $defining_file !== null
+            ? self::fileDeclaresClassConstant($codebase, $defining_file, $name, $constant_name)
+            : null;
     }
 
     /**
@@ -891,15 +902,18 @@ final class ExpressionResolver
             : ($kind === 'enum' ? enum_exists($name, false) : class_exists($name, false))
         ) {
             $defining_file = (new ReflectionClass($name))->getFileName();
+            $is_defined = true;
         } else {
             $defining_file = self::getComposerFilePath($codebase, $name);
-
-            if ($defining_file === null || !self::fileDeclaresKind($defining_file, $name, $kind)) {
-                return false;
-            }
+            $is_defined = $defining_file !== null && self::fileDeclaresKind($defining_file, $name, $kind);
         }
 
-        if ($defining_file === $file_path) {
+        // another file may declare the class by the next run, unless it is a native one, which has no file
+        if ($defining_file !== false) {
+            $codebase->scanner->doNotCacheCurrentFile();
+        }
+
+        if (!$is_defined || $defining_file === $file_path) {
             return false;
         }
 

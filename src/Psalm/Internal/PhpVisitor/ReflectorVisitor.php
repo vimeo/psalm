@@ -70,7 +70,6 @@ use function preg_replace;
 use function reset;
 use function spl_object_id;
 use function str_contains;
-use function strpos;
 use function strtolower;
 use function substr;
 use function substr_count;
@@ -1602,9 +1601,9 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         }
 
         foreach ($storage->docblock_issues as $docblock_issue) {
-            if (strpos($docblock_issue->code_location->file_path, 'CoreGenericFunctions.phpstub')
-                || strpos($docblock_issue->code_location->file_path, 'CoreGenericClasses.phpstub')
-                || strpos($this->file_path, 'CoreGenericIterators.phpstub')
+            if (str_contains($docblock_issue->code_location->file_path, 'CoreGenericFunctions.phpstub')
+                || str_contains($docblock_issue->code_location->file_path, 'CoreGenericClasses.phpstub')
+                || str_contains($this->file_path, 'CoreGenericIterators.phpstub')
             ) {
                 $e = reset($storage->docblock_issues);
 
@@ -1725,11 +1724,8 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         return $this->aliases;
     }
 
-    /**
-     * @phpcsSuppress SlevomatCodingStandard.TypeHints.ReturnTypeHint.MissingAnyTypeHint
-     */
     #[Override]
-    public function afterTraverse(array $nodes)
+    public function afterTraverse(array $nodes): null
     {
         $this->file_storage->type_aliases = $this->type_aliases;
 

@@ -4593,6 +4593,86 @@ final class MagicPropertyTest extends TestCase
                     }',
                 'error_message' => 'UndefinedThisPropertyFetch',
             ],
+            'undefinedPropertyReadThroughThisInAClassWithAMagicGetter' => [
+                'code' => '<?php
+                    class User {
+                        public function __get(string $name): string {
+                            return $name;
+                        }
+
+                        public function greet(): string {
+                            return "Hello " . $this->name;
+                        }
+                    }',
+                'error_message' => 'UndefinedMagicPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:47 - Magic instance property User::$name is not defined',
+            ],
+            'undefinedPropertyWrittenThroughThisInAClassWithAMagicSetter' => [
+                'code' => '<?php
+                    class User {
+                        public function __set(string $name, string $value): void {
+                            echo $name . $value;
+                        }
+
+                        public function rename(): void {
+                            $this->name = "a";
+                        }
+                    }',
+                'error_message' => 'UndefinedMagicPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29 - Magic instance property User::$name is not defined',
+            ],
+            'undefinedPropertyReadThroughThisInAClassWithOnlyAMagicSetter' => [
+                'code' => '<?php
+                    class User {
+                        public function __set(string $name, string $value): void {
+                            echo $name . $value;
+                        }
+
+                        public function greet(): string {
+                            return "Hello " . (string) $this->name;
+                        }
+                    }',
+                'error_message' => 'UndefinedThisPropertyFetch',
+            ],
+            'undefinedPropertyWrittenThroughThisInAClassWithOnlyAMagicGetter' => [
+                'code' => '<?php
+                    class User {
+                        public function __get(string $name): string {
+                            return $name;
+                        }
+
+                        public function rename(): void {
+                            $this->name = "a";
+                        }
+                    }',
+                'error_message' => 'UndefinedThisPropertyAssignment',
+            ],
+            'undefinedPropertyReadInTheMagicGetterItself' => [
+                'code' => '<?php
+                    class User {
+                        public function __get(string $name): string {
+                            return $name . $this->suffix;
+                        }
+                    }',
+                'error_message' => 'UndefinedMagicPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:44 - Magic instance property User::$suffix is not defined',
+            ],
+            'undefinedPropertyReadThroughThisInAClassInheritingAMagicGetter' => [
+                'code' => '<?php
+                    trait Magic {
+                        public function __get(string $name): string {
+                            return $name;
+                        }
+                    }
+
+                    class Model {
+                        use Magic;
+                    }
+
+                    class User extends Model {
+                        public function greet(): string {
+                            return "Hello " . $this->name;
+                        }
+                    }',
+                'error_message' => 'UndefinedMagicPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:47 - Magic instance property User::$name is not defined',
+            ],
             'annotationWithoutGetterSaysHowToReadItThroughThis' => [
                 'code' => '<?php
                     /**
@@ -4983,7 +5063,7 @@ final class MagicPropertyTest extends TestCase
                             $this->__set("foo", "value");
                         }
                     }',
-                'error_message' => 'UndefinedThisPropertyAssignment',
+                'error_message' => 'UndefinedMagicPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:29 - Magic instance property A::$foo is not defined',
             ],
             /**
              * The property $foo is not defined on the object, but accessed with the magic getter.
@@ -5011,7 +5091,46 @@ final class MagicPropertyTest extends TestCase
                             $this->__get("foo");
                         }
                     }',
-                'error_message' => 'UndefinedThisPropertyFetch',
+                'error_message' => 'UndefinedMagicPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:29 - Magic instance property A::$foo is not defined',
+            ],
+            'undefinedPropertyPassedToTheMagicGetterOfAnotherObject' => [
+                'code' => '<?php
+                    class User {
+                        public function __get(string $name): string {
+                            return $name;
+                        }
+                    }
+
+                    echo (new User())->__get("name");',
+                'error_message' => 'UndefinedMagicPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:26 - Magic instance property User::$name is not defined',
+            ],
+            'undefinedPropertyPassedToTheMagicGetterThroughSelf' => [
+                'code' => '<?php
+                    class User {
+                        public function __get(string $name): string {
+                            return $name;
+                        }
+
+                        public function greet(): string {
+                            return self::__get("name");
+                        }
+                    }',
+                'error_message' => 'UndefinedMagicPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:36 - Magic instance property User::$name is not defined',
+            ],
+            'undefinedPropertyPassedToTheMagicGetterWithANullsafeCall' => [
+                'code' => '<?php
+                    class User {
+                        public function __get(string $name): string {
+                            return $name;
+                        }
+                    }
+
+                    function greet(?User $user): ?string {
+                        return $user?->__get("name");
+                    }',
+                'error_message' => 'UndefinedMagicPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:32 - Magic instance property User::$name is not defined',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             /**
              * The property $foo is defined as a string with the `@property` annotation, but

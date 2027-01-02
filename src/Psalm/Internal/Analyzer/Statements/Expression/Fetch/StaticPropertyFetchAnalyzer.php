@@ -336,11 +336,12 @@ final class StaticPropertyFetchAnalyzer
         if ($declaring_property_class !== null) {
             $class_storage = $codebase->classlike_storage_provider->get($declaring_property_class);
 
-            PropertyAccessAnalyzer::checkDeprecation(
+            PropertyAccessAnalyzer::checkDeprecatedOrExperimentalUse(
                 $statements_analyzer,
                 $stmt,
                 $prop_name,
                 $class_storage,
+                $context,
             );
 
             // null for a property only a plugin knows

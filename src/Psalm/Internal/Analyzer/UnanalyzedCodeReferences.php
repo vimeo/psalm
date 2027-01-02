@@ -45,7 +45,7 @@ final class UnanalyzedCodeReferences
         Context $context,
     ): void {
         // creating a closure uses what it captures, by reference too
-        $used_variables = $variables->reads_every_variable
+        $used_variables = $variables->mayReadEveryVariable()
             ? $context->vars_in_scope
             : $variables->read_variables + $variables->captured_variables;
 
@@ -61,6 +61,30 @@ final class UnanalyzedCodeReferences
             foreach ($context->vars_in_scope[$var_id]->parent_nodes ?? [] as $parent_node) {
                 $graph->addPath($parent_node, DataFlowNode::getForVariableUse(), 'variable-use');
             }
+        }
+    }
+
+    /**
+     * PHP throws before it evaluates these arguments: what they write isn't written
+     *
+     * @param array<PhpParser\Node\Arg> $args
+     */
+    public static function addArguments(StatementsAnalyzer $statements_analyzer, array $args, Context $context): void
+    {
+        if ($args === []) {
+            return;
+        }
+
+        if ($statements_analyzer->variable_use_graph !== null) {
+            self::addVariables(
+                $statements_analyzer->variable_use_graph,
+                ReadVariablesVisitor::collect($args),
+                $context,
+            );
+        }
+
+        if ($statements_analyzer->codebase->find_unused_code && !$context->collect_initializations) {
+            self::add($statements_analyzer, $args, $context);
         }
     }
 

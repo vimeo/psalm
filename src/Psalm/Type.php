@@ -73,6 +73,8 @@ use UnexpectedValueException;
 use function array_any;
 use function array_key_exists;
 use function array_key_first;
+use function array_keys;
+use function array_map;
 use function array_merge;
 use function array_pop;
 use function array_replace;
@@ -85,6 +87,7 @@ use function is_int;
 use function ksort;
 use function preg_quote;
 use function preg_replace;
+use function range;
 use function str_contains;
 use function strcasecmp;
 use function stripos;
@@ -1537,6 +1540,158 @@ abstract class Type
     }
 
     /**
+     * A shape whose keys another array has, with the intersection of their values, e.g. list{mixed} and array<int>
+     * are list{int}. An optional key whose value is of no type of the other array is left out, and in a list the keys
+     * after it too. With $other_is_list, the other array is a list of its values.
+     */
+    private static function intersectShapeValues(
+        TKeyedArray $shape,
+        TArray|TIterable $other,
+        Codebase $codebase,
+        bool $allow_interface_equality,
+        bool $allow_float_int_equality,
+        bool $other_is_list = false,
+    ): TKeyedArray|TArray|null {
+        if ($shape->disjoint_shapes !== null || $shape->disjoint_shapes_beside_empty !== null) {
+            $members = [];
+
+            foreach ($shape->getDisjointMembers() as $member) {
+                $member_intersection = $member instanceof TKeyedArray
+                    ? self::intersectShapeValues(
+                        $member,
+                        $other,
+                        $codebase,
+                        $allow_interface_equality,
+                        $allow_float_int_equality,
+                        $other_is_list,
+                    )
+                    : self::intersectUnionTypes(
+                        new Union([$member]),
+                        new Union([$other]),
+                        $codebase,
+                        $allow_interface_equality,
+                        $allow_float_int_equality,
+                    )?->getSingleAtomic();
+
+                if ($member_intersection !== null) {
+                    $members[] = $member_intersection;
+                }
+            }
+
+            $combined = $members === [] ? null : TypeCombiner::combine($members, $codebase);
+
+            $single = $combined !== null && $combined->isSingleAtomic() ? $combined->getSingleAtomic() : null;
+
+            return $single instanceof TKeyedArray || $single instanceof TArray ? $single : null;
+        }
+
+        // a list has its keys in order from 0
+        if ($other_is_list
+            && !$shape->is_list
+            && ($shape->fallback_params !== null
+                || array_keys($shape->properties) !== range(0, count($shape->properties) - 1)
+                || array_any($shape->properties, static fn(Union $value): bool => $value->possibly_undefined))
+        ) {
+            return null;
+        }
+
+        [$other_key_type, $other_value_type] = $other->type_params;
+        $properties = [];
+        $left_out_a_list_item = false;
+
+        foreach ($shape->properties as $key => $value) {
+            if ($left_out_a_list_item) {
+                continue;
+            }
+
+            $key_type = new Union([match (true) {
+                is_int($key) => new TLiteralInt($key),
+                isset($shape->class_strings[$key]) => new TLiteralClassString($key),
+                default => TLiteralString::make($key),
+            }]);
+            $value_intersection = UnionTypeComparator::isContainedBy($codebase, $key_type, $other_key_type)
+                ? self::intersectUnionTypes(
+                    $value,
+                    $other_value_type,
+                    $codebase,
+                    $allow_interface_equality,
+                    $allow_float_int_equality,
+                )
+                : null;
+
+            if ($value_intersection === null || $value_intersection->isNever()) {
+                if (!$value->possibly_undefined) {
+                    return null;
+                }
+
+                $left_out_a_list_item = $shape->is_list || $other_is_list;
+
+                continue;
+            }
+
+            $properties[$key] = $value_intersection->setPossiblyUndefined($value->possibly_undefined);
+        }
+
+        $fallback_params = null;
+
+        if ($shape->fallback_params !== null) {
+            $fallback_key = self::intersectUnionTypes(
+                $shape->fallback_params[0],
+                $other_key_type,
+                $codebase,
+                $allow_interface_equality,
+                $allow_float_int_equality,
+            );
+            $fallback_value = self::intersectUnionTypes(
+                $shape->fallback_params[1],
+                $other_value_type,
+                $codebase,
+                $allow_interface_equality,
+                $allow_float_int_equality,
+            );
+            $fallback_params = $fallback_key !== null && $fallback_value !== null
+                ? [$fallback_key, $fallback_value]
+                : null;
+        }
+
+        $other_is_non_empty = $other instanceof TNonEmptyArray;
+
+        if ($properties === []) {
+            if ($fallback_params !== null) {
+                return $other_is_non_empty ? new TNonEmptyArray($fallback_params) : new TArray($fallback_params);
+            }
+
+            return $other_is_non_empty ? null : self::getEmptyArrayAtomic();
+        }
+
+        $intersection = $shape->withItems($properties, $left_out_a_list_item ? null : $fallback_params);
+
+        if ($other_is_list && $intersection instanceof TKeyedArray && !$intersection->is_list) {
+            $intersection = TKeyedArray::make(
+                $intersection->properties,
+                null,
+                $intersection->fallback_params,
+                true,
+                $intersection->from_docblock,
+            );
+        }
+
+        if (!$other_is_non_empty || !$intersection instanceof TKeyedArray || $intersection->isNonEmpty()) {
+            return $intersection;
+        }
+
+        // the only key that is left is the one a non-empty array has
+        if ($fallback_params === null && count($properties) === 1) {
+            return $intersection->withItems(
+                array_map(static fn(Union $value): Union => $value->setPossiblyUndefined(false), $properties),
+                null,
+            );
+        }
+
+        return new TNonEmptyArray($intersection->getGenericArrayType()->type_params);
+    }
+
+    /**
      * The intersection of two atomic types neither of which contains the other
      */
     private static function intersectOverlappingAtomics(
@@ -1598,19 +1753,48 @@ abstract class Type
             return null;
         }
 
+        // a shape and a list, e.g. list{mixed} and list<int> are list{int}
+        if ($type_1_atomic instanceof TKeyedArray
+            && $type_2_atomic instanceof TKeyedArray
+            && $type_1_atomic->isGenericList() !== $type_2_atomic->isGenericList()
+        ) {
+            [$shape, $list] = $type_1_atomic->isGenericList()
+                ? [$type_2_atomic, $type_1_atomic]
+                : [$type_1_atomic, $type_2_atomic];
+            $list_params = [self::getListKey(), $list->fallback_params[1] ?? self::getMixed()];
+
+            return self::intersectShapeValues(
+                $shape,
+                $list->isNonEmpty() ? new TNonEmptyArray($list_params) : new TArray($list_params),
+                $codebase,
+                $allow_interface_equality,
+                $allow_float_int_equality,
+                true,
+            );
+        }
+
         if ($array instanceof TKeyedArray && ($other instanceof TArray || $other instanceof TIterable)) {
             // e.g. list<int|string> and iterable<int, string|bool> are list<string>; a list with fewer keys, e.g. of
             // array<0, string>, is no generic list
-            return $array->isGenericList()
-                && UnionTypeComparator::isContainedBy($codebase, self::getListKey(), $other->type_params[0])
-                    ? self::intersectListValues(
-                        $array,
-                        $other,
-                        $codebase,
-                        $allow_interface_equality,
-                        $allow_float_int_equality,
-                    )
-                    : null;
+            if (!$array->isGenericList()) {
+                return self::intersectShapeValues(
+                    $array,
+                    $other,
+                    $codebase,
+                    $allow_interface_equality,
+                    $allow_float_int_equality,
+                );
+            }
+
+            return UnionTypeComparator::isContainedBy($codebase, self::getListKey(), $other->type_params[0])
+                ? self::intersectListValues(
+                    $array,
+                    $other,
+                    $codebase,
+                    $allow_interface_equality,
+                    $allow_float_int_equality,
+                )
+                : null;
         }
 
         return self::intersectArrayWithIterable(

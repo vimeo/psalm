@@ -414,9 +414,25 @@ final class UndefinedThisPropertyManipulationTest extends FileManipulationTestCa
                 'issues_to_fix' => ['UndefinedThisPropertyAssignment'],
                 'safe_types' => true,
             ],
-            'dontDeclareAPropertyOfAClassWithOnlyAMagicGetter' => [
+            'dontDeclareAPropertyOfAClassThatAllowsDynamicProperties' => [
                 'input' => '<?php
                     #[\AllowDynamicProperties]
+                    final class Node
+                    {
+                        public function mark(): void { $this->marked = true; }
+                    }',
+                'output' => '<?php
+                    #[\AllowDynamicProperties]
+                    final class Node
+                    {
+                        public function mark(): void { $this->marked = true; }
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['UndefinedThisPropertyAssignment'],
+                'safe_types' => true,
+            ],
+            'dontDeclareAPropertyOfAClassWithOnlyAMagicGetter' => [
+                'input' => '<?php
                     final class Lazy
                     {
                         public function __get(string $name): mixed
@@ -425,7 +441,6 @@ final class UndefinedThisPropertyManipulationTest extends FileManipulationTestCa
                         }
                     }',
                 'output' => '<?php
-                    #[\AllowDynamicProperties]
                     final class Lazy
                     {
                         public function __get(string $name): mixed
@@ -439,7 +454,6 @@ final class UndefinedThisPropertyManipulationTest extends FileManipulationTestCa
             ],
             'dontDeclareAPropertyOfAClassWithOnlyAMagicSetter' => [
                 'input' => '<?php
-                    #[\AllowDynamicProperties]
                     final class Store
                     {
                         public function __set(string $name, mixed $value): void {}
@@ -450,7 +464,6 @@ final class UndefinedThisPropertyManipulationTest extends FileManipulationTestCa
                         }
                     }',
                 'output' => '<?php
-                    #[\AllowDynamicProperties]
                     final class Store
                     {
                         public function __set(string $name, mixed $value): void {}

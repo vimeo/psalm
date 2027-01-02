@@ -425,6 +425,10 @@ final class FunctionLikeDocblockScanner
             $storage->deprecated = true;
         }
 
+        if ($docblock_info->experimental) {
+            $storage->experimental = true;
+        }
+
         self::applyInternalAndNamedArgumentTags($docblock_info, $storage, $aliases, $classlike_storage, $config);
 
         if ($docblock_info->variadic) {
@@ -1473,7 +1477,7 @@ final class FunctionLikeDocblockScanner
 
             if (!$storage_param->type
                 || $storage_param->type->hasMixed()
-                || ($storage->template_types && $new_param_type->getTemplateTypes() !== [])
+                || (($storage->template_types ?? []) !== [] && $new_param_type->getTemplateTypes() !== [])
             ) {
                 if ($storage_param->is_nullable
                     && !UnionTypeComparator::allowsNull($new_param_type)

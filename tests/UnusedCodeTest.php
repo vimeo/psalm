@@ -1993,6 +1993,238 @@ final class UnusedCodeTest extends TestCase
         );
     }
 
+    /**
+     * @param list<string> $expected_issues
+     */
+    #[DataProvider('providerUnusedMembersWithMissingDependencies')]
+    public function testUnusedMembersWithMissingDependencies(string $code, array $expected_issues): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile($file_path, $code);
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $types = array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type');
+        sort($types);
+
+        self::assertSame($expected_issues, $types);
+    }
+
+    /**
+     * @return array<string, array{string, list<string>}>
+     * @psalm-pure
+     */
+    public static function providerUnusedMembersWithMissingDependencies(): array
+    {
+        return [
+            'missingParent' => [
+                '<?php
+                    final class SettingRecord extends Vendor\Model {
+                        public bool $timestamps = false;
+                        protected string $table = "settings";
+
+                        public function configure(string $option): void {}
+                        protected function boot(): void {}
+                        private function unused(): void {}
+                    }
+
+                    new SettingRecord();',
+                ['MissingDependency', 'UnanalyzedCode', 'UndefinedClass', 'UnusedMethod'],
+            ],
+            'missingInterface' => [
+                '<?php
+                    final class Hook implements Missing\HookInterface {
+                        public function run(string $name): void {}
+                    }
+
+                    echo Hook::class;',
+                ['MissingDependency', 'UnanalyzedCode', 'UndefinedClass'],
+            ],
+            'missingNestedTrait' => [
+                '<?php
+                    trait Inner {
+                        use Missing\SomeTrait;
+                    }
+
+                    trait Outer {
+                        use Inner;
+                    }
+
+                    final class Widget {
+                        use Outer;
+
+                        private int $unused = 1;
+                        private int $constructorOnly = 2;
+
+                        public function __construct() {
+                            echo $this->constructorOnly;
+                        }
+
+                        public function hook(string $name): void {}
+                        private function helper(): void {}
+                    }
+
+                    new Widget();',
+                ['UndefinedTrait'],
+            ],
+            'discardedReturnWithMissingTrait' => [
+                '<?php
+                    final class Widget {
+                        use \Missing\SomeTrait;
+
+                        public function label(): int {
+                            echo "label";
+
+                            return 1;
+                        }
+                    }
+
+                    function callLabel(Widget $widget): void {
+                        $widget->label();
+                    }
+
+                    callLabel(new Widget());',
+                ['UndefinedTrait'],
+            ],
+            'missingGrandparent' => [
+                '<?php
+                    class Base extends Missing\Model {}
+
+                    final class Child extends Base {
+                        protected function boot(): void {}
+                    }
+
+                    new Child();',
+                ['MissingDependency', 'MissingDependency', 'UnanalyzedCode', 'UndefinedClass'],
+            ],
+            'parentUsesMissingTrait' => [
+                '<?php
+                    class Base {
+                        use Missing\SomeTrait;
+                    }
+
+                    final class Child extends Base {
+                        protected function hook(): void {}
+                        private function unused(): void {}
+                    }
+
+                    new Child();',
+                ['UndefinedTrait', 'UnusedMethod'],
+            ],
+            'membersUsedByHookForMissingTrait' => [
+                '<?php
+                    class Base {
+                        use \Missing\SomeTrait;
+                    }
+
+                    final class Kid extends Base {
+                        protected function hook(): void {
+                            $this->helper();
+                            echo $this->p;
+                        }
+
+                        private function helper(): void {}
+                        private int $p = 1;
+                    }
+
+                    new Kid();',
+                ['UndefinedTrait'],
+            ],
+            'inheritedMembersWithMissingInterface' => [
+                '<?php
+                    class Base {
+                        public function run(): void {}
+                        protected string $opt = "o";
+                    }
+
+                    final class Child extends Base implements \Missing\HookInterface {}
+
+                    echo Child::class;',
+                ['MissingDependency', 'UndefinedClass'],
+            ],
+            'discardedInheritedReturnWithMissingInterface' => [
+                '<?php
+                    class Base {
+                        public function label(): int {
+                            echo "label";
+
+                            return 1;
+                        }
+                    }
+
+                    final class Child extends Base implements \Missing\HookInterface {}
+
+                    (new Base())->label();
+                    echo Child::class;',
+                ['MissingDependency', 'UndefinedClass'],
+            ],
+            'discardedReturnOfInvokeWithMissingTrait' => [
+                '<?php
+                    final class Widget {
+                        use \Missing\SomeTrait;
+
+                        public function __invoke(): int {
+                            echo "label";
+
+                            return 1;
+                        }
+                    }
+
+                    (new Widget())->__invoke();',
+                ['UndefinedTrait'],
+            ],
+            'inheritedTraitMethodVisibilityWithMissingTrait' => [
+                '<?php
+                    trait Hooks {
+                        private function hidden(): void {}
+
+                        private function hook(): void {
+                            $this->helper();
+                        }
+                    }
+
+                    class Base {
+                        use Hooks { hook as protected; }
+
+                        private function helper(): void {}
+                        private int $unused = 1;
+                    }
+
+                    final class Child extends Base {
+                        use \Missing\SomeTrait;
+                    }
+
+                    echo Child::class;',
+                ['UndefinedTrait', 'UnusedMethod', 'UnusedProperty'],
+            ],
+            'unusedClassWithMissingParent' => [
+                '<?php
+                    final class Child extends \Missing\ParentClass {
+                        protected function hook(): void {}
+                        protected string $opt = "o";
+                    }',
+                ['UnanalyzedCode', 'UndefinedClass', 'UnusedClass'],
+            ],
+            'knownDependencies' => [
+                '<?php
+                    trait Hooks {}
+
+                    class Base {}
+
+                    final class Child extends Base {
+                        use Hooks;
+
+                        protected function unused(): void {}
+                    }
+
+                    new Child();',
+                ['PossiblyUnusedMethod'],
+            ],
+        ];
+    }
+
     public function testSeesUnusedClassReferencedByUnevaluatedCode(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
@@ -3197,6 +3429,106 @@ final class UnusedCodeTest extends TestCase
                     A::foo();',
                 'ignored_issues' => ['DeprecatedSyntax'],
             ],
+            'paramOfInheritedMethodRequiredByInterfaceOfChild' => [
+                'code' => '<?php
+                    interface Hook {
+                        public function run(string $name): void;
+                    }
+
+                    class Base {
+                        public function run(string $name): void {}
+                    }
+
+                    final class Child extends Base implements Hook {}
+
+                    function callRun(Hook $hook): void {
+                        $hook->run("a");
+                    }
+
+                    callRun(new Child());',
+            ],
+            'paramOfInheritedMethodRequiredByInterfaceOfGrandchild' => [
+                'code' => '<?php
+                    interface Hook {
+                        public function run(string $name): void;
+                    }
+
+                    class Base {
+                        public function run(string $name): void {}
+                    }
+
+                    class Child extends Base {}
+
+                    final class Grandchild extends Child implements Hook {}
+
+                    function callRun(Hook $hook): void {
+                        $hook->run("a");
+                    }
+
+                    callRun(new Grandchild());',
+            ],
+            'paramOfInheritedMethodRequiredByParentInterfaceOfChild' => [
+                'code' => '<?php
+                    interface Hook {
+                        public function run(string $name): void;
+                    }
+
+                    interface NamedHook extends Hook {}
+
+                    class Base {
+                        public function run(string $name): void {}
+                    }
+
+                    final class Child extends Base implements NamedHook {}
+
+                    function callRun(Hook $hook): void {
+                        $hook->run("a");
+                    }
+
+                    callRun(new Child());',
+            ],
+            'paramOfInheritedMethodRequiredByAbstractTraitMethodOfChild' => [
+                'code' => '<?php
+                    trait CallsRun {
+                        abstract public function run(string $name): void;
+
+                        public function callRun(): void {
+                            $this->run("a");
+                        }
+                    }
+
+                    class Base {
+                        public function run(string $name): void {}
+                    }
+
+                    final class Child extends Base {
+                        use CallsRun;
+                    }
+
+                    (new Child())->callRun();',
+            ],
+            'paramOfInheritedTraitMethodRequiredByInterfaceOfChild' => [
+                'code' => '<?php
+                    interface Hook {
+                        public function run(string $name): void;
+                    }
+
+                    trait Runs {
+                        public function run(string $name): void {}
+                    }
+
+                    class Base {
+                        use Runs;
+                    }
+
+                    final class Child extends Base implements Hook {}
+
+                    function callRun(Hook $hook): void {
+                        $hook->run("a");
+                    }
+
+                    callRun(new Child());',
+            ],
             'usedClass' => [
                 'code' => '<?php
                     final class A { }
@@ -3414,6 +3746,75 @@ final class UnusedCodeTest extends TestCase
                     }
 
                     foo(new B());',
+            ],
+            'propertyImplementingAnInterfacePropertyReadThroughTheInterfaceIsUsed' => [
+                'code' => '<?php
+                    interface Shape
+                    {
+                        public int $sides { get; }
+                    }
+
+                    final class Square implements Shape
+                    {
+                        public int $sides = 4;
+                    }
+
+                    function describe(Shape $shape): string
+                    {
+                        return $shape->sides . " sides";
+                    }
+
+                    echo describe(new Square());',
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'propertyImplementingAPropertyOfAParentInterfaceOfTheParentClassIsUsed' => [
+                'code' => '<?php
+                    interface Named
+                    {
+                        public string $name { get; }
+                    }
+
+                    interface Titled extends Named {}
+
+                    abstract class Item implements Titled {}
+
+                    final class Book extends Item
+                    {
+                        public string $name = "b";
+                    }
+
+                    function title(Named $n): string
+                    {
+                        return $n->name;
+                    }
+
+                    echo title(new Book());',
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'inheritedPropertyImplementingAnInterfacePropertyOfTheChildIsUsed' => [
+                'code' => '<?php
+                    interface Shape
+                    {
+                        public int $sides { get; }
+                    }
+
+                    abstract class Base
+                    {
+                        public int $sides = 4;
+                    }
+
+                    final class Square extends Base implements Shape {}
+
+                    function describe(Shape $shape): string
+                    {
+                        return $shape->sides . " sides";
+                    }
+
+                    echo describe(new Square());',
+                'ignored_issues' => [],
+                'php_version' => '8.4',
             ],
             'protectedPropertyOverriddenDownstream' => [
                 'code' => '<?php
@@ -3982,6 +4383,28 @@ final class UnusedCodeTest extends TestCase
                     final class Foo extends FooBase {}
 
                     createFoo(Foo::class)->baz();',
+            ],
+            'methodsUsedInArgumentsThatAreNotEvaluated' => [
+                'code' => '<?php
+                    interface I {}
+
+                    final class NoParent {
+                        public function go(): void {
+                            parent::config($this->forParent());
+                            new I($this->forInterface());
+                        }
+
+                        private function forParent(): int {
+                            return 1;
+                        }
+
+                        private function forInterface(): int {
+                            return 2;
+                        }
+                    }
+
+                    (new NoParent())->go();',
+                'ignored_issues' => ['ParentNotFound', 'InterfaceInstantiation'],
             ],
             'usedInterfaceConstructorInstantiatedFromClassString' => [
                 'code' => '<?php
@@ -5990,6 +6413,56 @@ final class UnusedCodeTest extends TestCase
                 'error_message' => 'Cannot find any references to property ChildRow::$note',
                 'php_version' => '8.0',
             ],
+            'propertyNotDeclaredByAnInterfaceOfItsClassIsUnused' => [
+                'code' => '<?php
+                    interface Named
+                    {
+                        public string $name { get; }
+                    }
+
+                    final class Book implements Named
+                    {
+                        public string $name = "b";
+                        public string $isbn = "x";
+                    }
+
+                    function title(Named $n): string
+                    {
+                        return $n->name;
+                    }
+
+                    echo title(new Book());',
+                'error_message' => 'PossiblyUnusedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:39 - Cannot find any references to property Book::$isbn',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'propertyOfAParentRedeclaredByAChildImplementingAnInterfacePropertyIsUnused' => [
+                'code' => '<?php
+                    interface Shape
+                    {
+                        public int $sides { get; }
+                    }
+
+                    abstract class Base
+                    {
+                        public int $sides = 4;
+                    }
+
+                    final class Square extends Base implements Shape
+                    {
+                        public int $sides = 5;
+                    }
+
+                    function describe(Shape $shape): string
+                    {
+                        return $shape->sides . " sides";
+                    }
+
+                    echo describe(new Square());',
+                'error_message' => 'PossiblyUnusedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:36 - Cannot find any references to property Base::$sides',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
             'propertyOnlyWrittenAtAStringOffset' => [
                 'code' => '<?php
                     final class A {
@@ -6595,6 +7068,29 @@ final class UnusedCodeTest extends TestCase
                     (new A)->foo(4);',
                 'error_message' => 'PossiblyUnusedParam - src' . DIRECTORY_SEPARATOR
                     . 'somefile.php:4:49 - Param #1 is never referenced in this method',
+            ],
+            'possiblyUnusedParamOfMethodInheritedByChildWithUnrelatedInterface' => [
+                'code' => '<?php
+                    interface Hook {
+                        public function stop(): void;
+                    }
+
+                    class Base {
+                        public function run(string $name): void {}
+                    }
+
+                    final class Child extends Base implements Hook {
+                        public function stop(): void {}
+                    }
+
+                    function callStop(Hook $hook): void {
+                        $hook->stop();
+                    }
+
+                    callStop(new Child());
+                    (new Child())->run("a");',
+                'error_message' => 'PossiblyUnusedParam - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:7:52 - Param #1 is never referenced in this method',
             ],
             'unusedParam' => [
                 'code' => '<?php

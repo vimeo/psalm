@@ -380,7 +380,9 @@ final class ParamClosureThisTest extends TestCase
                         public function run(Closure $callback): void {}
                     }
 
-                    class ZUnboundReceiver {}
+                    class ZUnboundReceiver {
+                        public function run(Closure $callback): void {}
+                    }
 
                     $receiver = rand(0, 1)
                         ? new ABoundReceiver()
@@ -391,7 +393,6 @@ final class ParamClosureThisTest extends TestCase
                     });
                 ',
                 'error_message' => 'InvalidScope',
-                'error_levels' => ['PossiblyUndefinedMethod'],
             ],
             'selfOnInheritedMethodStaysAtDeclaringClass' => [
                 'code' => '<?php

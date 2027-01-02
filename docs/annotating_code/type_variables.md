@@ -200,6 +200,40 @@ The practical differences:
   }
   ```
 
+  An object that one of its methods returns with the same template is widened together with it:
+
+  ```php
+  <?php
+
+  /**
+   * @template TKey of array-key
+   * @template TValue
+   */
+  final class Deck {
+      /** @param array<TKey, TValue> $cards */
+      public function __construct(private array $cards) {}
+
+      /**
+       * @template R
+       * @param callable(TValue): R $convert
+       * @return Deck<TKey, R>
+       */
+      public function convert(callable $convert): Deck {
+          return new Deck(array_map($convert, $this->cards));
+      }
+  }
+
+  /** @param Deck<int, string> $deck */
+  function display(Deck $deck): void {}
+
+  /** @param Deck<int<0, 1>, string> $pair */
+  function displayAll(Deck $pair): void {
+      $suits = new Deck(['spade', 'heart']);
+      display($suits->convert(fn(string $suit): string => $suit . '!')); // no issue, $suits is a Deck<int, ...> too
+      display($pair->convert(fn(string $suit): string => $suit . '!')); // InvalidArgument: $pair is declared
+  }
+  ```
+
   If the arguments give it nothing, the object fits any one type argument:
 
   ```php

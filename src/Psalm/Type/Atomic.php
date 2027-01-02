@@ -811,7 +811,8 @@ abstract class Atomic implements TypeNode, Stringable
     }
 
     /**
-     * @phpcsSuppress SlevomatCodingStandard.TypeHints.ParameterTypeHint.MissingAnyTypeHint
+     * @param static $node
+     * @param-out static $node
      */
     #[Override]
     public static function visitMutable(MutableTypeVisitor $visitor, &$node, bool $cloned): bool

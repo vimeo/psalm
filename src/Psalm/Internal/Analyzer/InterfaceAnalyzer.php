@@ -160,6 +160,14 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
                 );
             }
 
+            ExperimentalCodeUse::checkClass(
+                $this,
+                $fq_interface_name,
+                $extended_interface_storage,
+                $code_location,
+                $suppressed_issues,
+            );
+
             self::checkInternalInheritance(
                 $extended_interface_storage,
                 $extended_interface_name,

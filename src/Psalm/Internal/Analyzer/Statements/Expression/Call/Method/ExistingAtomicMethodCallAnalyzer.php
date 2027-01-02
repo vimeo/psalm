@@ -20,6 +20,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\NewAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\MismatchReasonPrinter;
@@ -41,8 +42,8 @@ use Psalm\Issue\InvalidPropertyAssignmentValue;
 use Psalm\Issue\MixedPropertyTypeCoercion;
 use Psalm\Issue\PossiblyInvalidPropertyAssignmentValue;
 use Psalm\Issue\PropertyTypeCoercion;
-use Psalm\Issue\UndefinedThisPropertyAssignment;
-use Psalm\Issue\UndefinedThisPropertyFetch;
+use Psalm\Issue\UndefinedMagicPropertyAssignment;
+use Psalm\Issue\UndefinedMagicPropertyFetch;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualFuncCall;
 use Psalm\Node\VirtualNode;
@@ -190,7 +191,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             $codebase->analyzer->addNodeReference(
                 $statements_analyzer->getFilePath(),
                 $stmt_name,
-                $method_id . '()',
+                (string) $method_id . '()',
             );
         }
 
@@ -440,6 +441,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                 $context,
                 $method_storage,
                 $stmt->getArgs(),
+                $class_storage->name,
             );
         }
 
@@ -872,14 +874,18 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
 
         if ($pseudo_type === null) {
             // If `@psalm-seal-properties` is set, the property must be defined with
-            // a `@property` annotation
-            if ($class_storage->hasSealedProperties($codebase->config)) {
-                $message = 'Instance property ' . $property_id . ' is not defined';
+            // a `@property` annotation. The call made for a property fetch or assignment has no position: the issue
+            // is reported there, and would only mark a suppression as used here
+            if ($stmt->getStartLine() !== -1
+                && $class_storage->hasSealedProperties($codebase->config)
+                && !PropertyAccessAnalyzer::allowsUndeclaredProperty($codebase, $property_id)
+            ) {
+                $message = 'Magic instance property ' . $property_id . ' is not defined';
 
                 IssueBuffer::maybeAdd(
                     $is_get
-                        ? new UndefinedThisPropertyFetch($message, $location, $property_id)
-                        : new UndefinedThisPropertyAssignment($message, $location, $property_id),
+                        ? new UndefinedMagicPropertyFetch($message, $location, $property_id)
+                        : new UndefinedMagicPropertyAssignment($message, $location, $property_id),
                     $statements_analyzer->getSuppressedIssues(),
                 );
             }

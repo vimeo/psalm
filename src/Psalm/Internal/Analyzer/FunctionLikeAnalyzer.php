@@ -666,7 +666,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             }
         }
 
-        if ($storage->template_types) {
+        if ($storage->template_types !== null && $storage->template_types !== []) {
             foreach ($storage->template_types as $param_name => $_) {
                 $fq_classlike_name = Type::getFQCLNFromString(
                     $param_name,
@@ -1343,7 +1343,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 && $this instanceof MethodAnalyzer
                 && !$context->collect_initializations
             ) {
-                $new_hash = hash('xxh3', $real_method_id . '::' . $context->getScopeSummary());
+                $new_hash = hash('xxh3', (string) $real_method_id . '::' . $context->getScopeSummary());
 
                 if ($new_hash === $hash) {
                     self::$no_effects_hashes[$hash] = true;
@@ -4448,7 +4448,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         if ($this->function instanceof Function_) {
             $namespace = $this->source->getNamespace();
 
-            return ($namespace ? $namespace . '\\' : '') . $this->function->name;
+            return ($namespace ? $namespace . '\\' : '') . (string) $this->function->name;
         }
 
         if (!$this instanceof ClosureAnalyzer) {
@@ -4879,7 +4879,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
             if ($add_mutations) {
                 if (!$context->collect_initializations) {
-                    $hash = hash('xxh3', $real_method_id . '::' . $context->getScopeSummary());
+                    $hash = hash('xxh3', (string) $real_method_id . '::' . $context->getScopeSummary());
 
                     // if we know that the function has no effects on vars, we don't bother rechecking
                     if (isset(self::$no_effects_hashes[$hash])) {
@@ -4907,7 +4907,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     && $storage->specialize_call
                     && $storage->location
                 ) {
-                    $new_parent_node = DataFlowNode::getForAssignment('$this in ' . $method_id, $storage->location);
+                    $new_parent_node = DataFlowNode::getForAssignment(
+                        '$this in ' . (string) $method_id,
+                        $storage->location,
+                    );
 
                     $codebase->taint_flow_graph->addNode($new_parent_node);
                     $props['parent_nodes'] = [$new_parent_node->id => $new_parent_node];

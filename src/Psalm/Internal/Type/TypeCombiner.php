@@ -12,6 +12,7 @@ use Psalm\Internal\Perf;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\TypeVisitor\ClassStringMapBoundReplacer;
+use Psalm\Internal\TypeVisitor\RecursiveUnionFinder;
 use Psalm\Storage\Capabilities;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -94,6 +95,7 @@ use function implode;
 use function is_int;
 use function min;
 use function sort;
+use function spl_object_id;
 use function strcasecmp;
 use function strcspn;
 use function strlen;
@@ -107,6 +109,13 @@ use const ARRAY_FILTER_USE_BOTH;
  */
 final class TypeCombiner
 {
+    /**
+     * The pairs of types of elements being combined around this one, by their hashes
+     *
+     * @var array<string, true>
+     */
+    private static array $combining_elements = [];
+
     /**
      * The union of two types when one is inside a recursive alias, null otherwise: it is combined when it is unfolded,
      * as combining the types below it could never end
@@ -172,6 +181,22 @@ final class TypeCombiner
     private const GATHERED_ENTRY_MIN_PARENT_NODES = 16;
 
     /**
+     * How many of these results are kept: a level of nested shapes combines its value again right after the first time
+     */
+    private const MAX_COMBINED_ARRAYS = 128;
+
+    private static int $combining_depth = 0;
+
+    /**
+     * What the arrays inside the types being combined combined to, by the ids of these arrays. The value of a key is
+     * combined for the shapes kept apart and for the entry of the key: doing the work each time would double it at
+     * each level of nested shapes.
+     *
+     * @var array<string, array{non-empty-list<Atomic>, Union}> with the arrays, as the id of a freed object is reused
+     */
+    private static array $combined_arrays = [];
+
+    /**
      * Combines the parts of a declared type. A type variable that stands for `never` until bound adds no value to a
      * union, and neither does the class-string of a template to a `scalar`, but what is passed for a param of that type
      * (`T|null`, `scalar|class-string<T>`) still binds it.
@@ -225,14 +250,25 @@ final class TypeCombiner
             return new Union([$types[0]]);
         }
 
-        $combined = self::combineUnrelated($types, $codebase, $literal_limit) ?? self::combineRelated(
-            $types,
-            $codebase,
-            $overwrite_empty_array,
-            $allow_mixed_union,
-            $literal_limit,
-            $overwrite_array_values,
-        );
+        $combined = self::combineUnrelated($types, $codebase, $literal_limit);
+
+        if ($combined === null) {
+            $is_plain = !$overwrite_empty_array && $allow_mixed_union && $literal_limit === self::LITERAL_LIMIT;
+
+            $combined = $is_plain && array_any(
+                $types,
+                static fn(Atomic $type): bool => $type instanceof TKeyedArray || $type instanceof TArray,
+            )
+                ? self::combineArraysOnce($types, $codebase)
+                : self::combineRelated(
+                    $types,
+                    $codebase,
+                    $overwrite_empty_array,
+                    $allow_mixed_union,
+                    $literal_limit,
+                    $overwrite_array_values,
+                );
+        }
 
         foreach ($types as $type) {
             // unset() removed the last items of one of the arrays
@@ -246,6 +282,58 @@ final class TypeCombiner
             if ($type->isFromTypeVariable()) {
                 return $combined->setFromTypeVariable(true);
             }
+        }
+
+        return $combined;
+    }
+
+    /**
+     * Combines types as combine() does by default, once for all the places they are at inside the types being combined.
+     * Keeping the result changes none, so it is typed as writing no more than references.
+     *
+     * @param non-empty-list<Atomic> $types
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     * @psalm-suppress ImpureStaticProperty Used only for caching
+     */
+    private static function combineArraysOnce(array $types, ?Codebase $codebase): Union
+    {
+        // the types combine to something else while the recursive types they may hold are unfolded or compared
+        /** @psalm-suppress ImpureMethodCall Used only for caching */
+        $is_inside = self::$combining_depth > 0
+            && !TypeExpander::isUnfoldingAny()
+            && !UnionTypeComparator::isComparingRecursiveTypes();
+        $key = '';
+
+        if ($is_inside) {
+            $key = $codebase === null ? '' : 'codebase';
+            foreach ($types as $type) {
+                $key .= ' ' . spl_object_id($type);
+            }
+
+            if (isset(self::$combined_arrays[$key])) {
+                // a copy, as the caller sets the flags of the type it gets
+                return self::$combined_arrays[$key][1]->getBuilder()->freeze();
+            }
+        }
+
+        self::$combining_depth++;
+
+        try {
+            $combined = self::combineRelated($types, $codebase, false, true, self::LITERAL_LIMIT, true);
+        } finally {
+            self::$combining_depth--;
+
+            if (self::$combining_depth === 0) {
+                self::$combined_arrays = [];
+            }
+        }
+
+        if ($is_inside) {
+            if (count(self::$combined_arrays) >= self::MAX_COMBINED_ARRAYS) {
+                unset(self::$combined_arrays[array_key_first(self::$combined_arrays)]);
+            }
+
+            self::$combined_arrays[$key] = [$types, $combined->getBuilder()->freeze()];
         }
 
         return $combined;
@@ -358,11 +446,11 @@ final class TypeCombiner
             )
             && !$combination->builtin_type_params
             && !$combination->object_type_params
-            && !$combination->named_object_types
-            && !$combination->strings
+            && ($combination->named_object_types ?? []) === []
+            && ($combination->strings ?? []) === []
             && !$combination->class_string_types
-            && !$combination->ints
-            && !$combination->floats
+            && ($combination->ints ?? []) === []
+            && ($combination->floats ?? []) === []
         ) {
             if (isset($combination->value_types['false'])) {
                 return Type::getFalse($from_docblock);
@@ -472,7 +560,7 @@ final class TypeCombiner
                 ))->setProjections($combination->getProjections($generic_type));
                 $new_types[] = $generic_object;
 
-                if ($combination->named_object_types) {
+                if ($combination->named_object_types !== null && $combination->named_object_types !== []) {
                     unset($combination->named_object_types[$generic_type]);
                 }
             }
@@ -496,7 +584,7 @@ final class TypeCombiner
         }
 
         if ($combination->class_string_types) {
-            if ($combination->strings) {
+            if ($combination->strings !== null && $combination->strings !== []) {
                 foreach ($combination->strings as $k => $string) {
                     if ($string instanceof TLiteralClassString) {
                         $combination->class_string_types = self::addPlainClassStringBound(
@@ -516,15 +604,15 @@ final class TypeCombiner
             );
         }
 
-        if ($combination->strings) {
+        if ($combination->strings !== null && $combination->strings !== []) {
             $new_types = array_merge($new_types, array_values($combination->strings));
         }
 
-        if ($combination->ints) {
+        if ($combination->ints !== null && $combination->ints !== []) {
             $new_types = array_merge($new_types, array_values($combination->ints));
         }
 
-        if ($combination->floats) {
+        if ($combination->floats !== null && $combination->floats !== []) {
             $new_types = array_merge($new_types, array_values($combination->floats));
         }
 
@@ -916,6 +1004,79 @@ final class TypeCombiner
         return $combined !== null && $overwrite_empty_array
             ? Type::combineArrayWithWrite($combined, $type, $codebase, false)
             : Type::combineUnionTypes($combined, $type, $codebase);
+    }
+
+    /**
+     * @param array<string, true> $combining_elements
+     * @return array<string, true> the previous ones
+     */
+    public static function setCombiningElements(array $combining_elements): array
+    {
+        $previous = self::$combining_elements;
+        self::$combining_elements = $combining_elements;
+
+        return $previous;
+    }
+
+    /**
+     * Combines the types of the elements of arrays that are combined. Next to mixed, a recursive alias is unfolded, and
+     * its arrays may hold the same two types again: these are mixed then, as combining them would never end.
+     *
+     * @psalm-external-mutation-free
+     * @psalm-suppress ImpureStaticProperty what it holds is gone when this returns
+     */
+    private static function combineElementTypes(
+        ?Union $type_1,
+        ?Union $type_2,
+        ?Codebase $codebase,
+        bool $overwrite_empty_array,
+        bool $allow_mixed_union,
+        ?bool $possibly_undefined = null,
+    ): Union {
+        $pair = null;
+
+        // only arrays have elements to combine, and a recursive alias is unfolded only next to mixed
+        if ($type_1 !== null
+            && $type_2 !== null
+            // the types of a recursive union can't be read while it is unfolded
+            && ($type_1->getRecursiveParts() !== null
+                || $type_2->getRecursiveParts() !== null
+                || $type_1->hasMixed()
+                || $type_2->hasMixed()
+            )
+            && ($type_1->getRecursiveParts() !== null || $type_1->hasArray())
+            && ($type_2->getRecursiveParts() !== null || $type_2->hasArray())
+            && (new RecursiveUnionFinder())->isInAny([$type_1, $type_2])
+        ) {
+            $pair = StructureHasher::hash($type_1) . StructureHasher::hash($type_2);
+
+            if (isset(self::$combining_elements[$pair])) {
+                return new Union([new TMixed()], [
+                    'from_docblock' => $type_1->from_docblock || $type_2->from_docblock,
+                    'possibly_undefined' => $possibly_undefined
+                        ?? ($type_1->possibly_undefined || $type_2->possibly_undefined),
+                    'parent_nodes' => DataFlowNode::combineParentNodes($type_1->parent_nodes, $type_2->parent_nodes),
+                ]);
+            }
+
+            self::$combining_elements[$pair] = true;
+        }
+
+        try {
+            return Type::combineUnionTypes(
+                $type_1,
+                $type_2,
+                $codebase,
+                $overwrite_empty_array,
+                $allow_mixed_union,
+                self::LITERAL_LIMIT,
+                $possibly_undefined,
+            );
+        } finally {
+            if ($pair !== null) {
+                unset(self::$combining_elements[$pair]);
+            }
+        }
     }
 
     /**
@@ -2775,7 +2936,7 @@ final class TypeCombiner
             $combination->value_types[$type_key] = $type;
         } else {
             if ($type instanceof TNonspecificLiteralInt) {
-                if ($combination->ints || !isset($combination->value_types['int'])) {
+                if (($combination->ints ?? []) !== [] || !isset($combination->value_types['int'])) {
                     $combination->value_types['int'] = $type;
                 } elseif ($combination->value_types['int']::class !== $type::class) {
                     $combination->value_types['int'] = new TInt();
@@ -2783,7 +2944,7 @@ final class TypeCombiner
             } elseif ($type instanceof TIntRange) {
                 $old_type = $combination->value_types['int'] ?? null;
 
-                if ($combination->ints) {
+                if ($combination->ints !== null && $combination->ints !== []) {
                     $ranges = [$type];
                     foreach ($combination->ints as $int) {
                         $ranges[] = new TIntRange($int->value, $int->value);
@@ -3511,13 +3672,12 @@ final class TypeCombiner
 
             foreach ($combination->objectlike_entries as $property_name => $property_type) {
                 if (!$value_is_mixed) {
-                    $objectlike_generic_type = Type::combineUnionTypes(
+                    $objectlike_generic_type = self::combineElementTypes(
                         $property_type,
                         $objectlike_generic_type,
                         $codebase,
                         $overwrite_values,
                         true,
-                        self::LITERAL_LIMIT,
                         false,
                     );
                 }
@@ -3532,13 +3692,12 @@ final class TypeCombiner
             }
 
             if ($combination->objectlike_value_type && !$value_is_mixed) {
-                $objectlike_generic_type = Type::combineUnionTypes(
+                $objectlike_generic_type = self::combineElementTypes(
                     $combination->objectlike_value_type,
                     $objectlike_generic_type,
                     $codebase,
                     $overwrite_values,
                     true,
-                    self::LITERAL_LIMIT,
                     false,
                 );
             }
@@ -3561,7 +3720,7 @@ final class TypeCombiner
             );
 
             if (!$value_is_mixed) {
-                $generic_type_params[1] = Type::combineUnionTypes(
+                $generic_type_params[1] = self::combineElementTypes(
                     $generic_type_params[1],
                     $objectlike_generic_type,
                     $codebase,
@@ -3582,7 +3741,7 @@ final class TypeCombiner
             $array_type = new TNonEmptyArray(
                 $generic_type_params,
                 null,
-                $combination->array_min_counts
+                $combination->array_min_counts !== null && $combination->array_min_counts !== []
                     ? min(array_keys($combination->array_min_counts))
                     : null,
             );

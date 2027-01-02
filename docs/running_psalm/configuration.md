@@ -430,6 +430,14 @@ Defaults to `true`.
 ```
 When `true`, Psalm will emit issues when using literal keys on unshaped arrays (useful to enforce usage of shaped arrays). Defaults to `false`.
 
+#### reportExperimentalUsage
+```xml
+<psalm
+  reportExperimentalUsage="[bool]"
+>
+```
+When `true`, Psalm reports the use of classes, methods, functions, properties, class constants and enum cases marked `@experimental` (`ExperimentalClass`, `ExperimentalMethod`, …), except inside the class declaring them or a class using the trait declaring them, and inside code that is itself `@experimental`. Defaults to `false`.
+
 #### allFunctionsGlobal
 ```xml
 <psalm
@@ -633,7 +641,7 @@ When `true`, Psalm will treat all classes as if they had sealed methods, meaning
 >
 ```
 
-When `true`, Psalm will treat all classes as if they had sealed properties, meaning that Psalm will disallow getting and setting any properties not contained in a list of `@property` (or `@property-read`/`@property-write`) annotations and not explicitly defined as a `property`. Defaults to true.
+When `true`, Psalm will treat all classes as if they had sealed properties, meaning that Psalm will disallow getting and setting any properties not contained in a list of `@property` (or `@property-read`/`@property-write`) annotations and not explicitly defined as a `property`. A class with `#[AllowDynamicProperties]` is not sealed by this setting. Defaults to true.
 
 #### runTaintAnalysis
 
@@ -777,7 +785,7 @@ Defaults to `false`.
 ```
 Whether or not to process files after the first `require_once()` or `include_once()` call.  
 
-By default, Psalm treats `require_once()` and `include_once()` calls as if they were `require()` or `include()` calls in an attempt to consider all possible permutations of file include order, except for files whose top-level code only declares functions and classes or includes other files.  Respecting `require_once()` and `include_once()` behavior can significantly speed up scans on codebases with circular `require_once()` or `include_once()` calls.  While potentially less comprehensive, this setting aims to more closely mimic PHP's runtime behavior.
+By default, Psalm treats `require_once()` and `include_once()` calls as if they were `require()` or `include()` calls in an attempt to consider all possible permutations of file include order, except for a file already included earlier in the same scope and block, and for files whose top-level code only declares functions and classes or includes other files.  Respecting `require_once()` and `include_once()` behavior can significantly speed up scans on codebases with circular `require_once()` or `include_once()` calls.  While potentially less comprehensive, this setting aims to more closely mimic PHP's runtime behavior.
 
 Defaults to `false`.
 

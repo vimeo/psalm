@@ -22,9 +22,10 @@ use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
-use Psalm\Internal\TypeVisitor\FunctionPurityTemplateReplacer;
+use Psalm\Internal\TypeVisitor\FunctionTemplateBoundReplacer;
 use Psalm\Issue\ConstructorSignatureMismatch;
 use Psalm\Issue\DeprecatedMethod;
+use Psalm\Issue\ExperimentalMethod;
 use Psalm\Issue\ImmutableDependency;
 use Psalm\Issue\ImplementedParamTypeMismatch;
 use Psalm\Issue\ImplementedReturnTypeMismatch;
@@ -184,24 +185,44 @@ final class MethodComparator
     private function compareMethods(string $guide_method_name_lc, int $implementer_visibility): void
     {
         // a method that has to be implemented is not a choice of the class implementing it
-        if ($this->guide_method_storage->deprecated
+        if (($this->guide_method_storage->deprecated || $this->guide_method_storage->experimental)
             && !$this->guide_method_storage->abstract
             && !$this->guide_classlike_storage->is_interface
-            && !$this->implementer_method_storage->deprecated
-            && !$this->implementer_classlike_storage->deprecated
-            && !$this->implementer_class_storage->deprecated
             && $this->guide_method_storage->cased_name !== '__construct'
             && $this->isClosestOverriddenMethod()
         ) {
-            IssueBuffer::maybeAdd(
-                new DeprecatedMethod(
-                    'Method ' . $this->cased_implementer_method_id . ' overrides the deprecated method '
-                        . $this->cased_guide_method_id,
-                    $this->code_location,
-                    strtolower($this->cased_guide_method_id),
-                ),
-                $this->suppressed_issues + $this->implementer_class_storage->suppressed_issues,
-            );
+            if ($this->guide_method_storage->deprecated
+                && !$this->implementer_method_storage->deprecated
+                && !$this->implementer_classlike_storage->deprecated
+                && !$this->implementer_class_storage->deprecated
+            ) {
+                IssueBuffer::maybeAdd(
+                    new DeprecatedMethod(
+                        'Method ' . $this->cased_implementer_method_id . ' overrides the deprecated method '
+                            . $this->cased_guide_method_id,
+                        $this->code_location,
+                        strtolower($this->cased_guide_method_id),
+                    ),
+                    $this->suppressed_issues + $this->implementer_class_storage->suppressed_issues,
+                );
+            }
+
+            if ($this->guide_method_storage->experimental
+                && !$this->implementer_method_storage->experimental
+                && !$this->implementer_classlike_storage->experimental
+                && !$this->implementer_class_storage->experimental
+                && $this->codebase->config->report_experimental_usage
+            ) {
+                IssueBuffer::maybeAdd(
+                    new ExperimentalMethod(
+                        'Method ' . $this->cased_implementer_method_id . ' overrides the experimental method '
+                            . $this->cased_guide_method_id,
+                        $this->code_location,
+                        strtolower($this->cased_guide_method_id),
+                    ),
+                    $this->suppressed_issues + $this->implementer_class_storage->suppressed_issues,
+                );
+            }
         }
 
         $this->checkForObviousMethodMismatches($implementer_visibility);
@@ -301,7 +322,9 @@ final class MethodComparator
                 || $this->implementer_method_storage->signature_return_type
                     !== $this->implementer_method_storage->return_type)
             && $this->implementer_classlike_storage->user_defined
-            && (!$this->guide_classlike_storage->stubbed || $this->guide_classlike_storage->template_types)
+            && (!$this->guide_classlike_storage->stubbed
+                || ($this->guide_classlike_storage->template_types ?? []) !== []
+            )
         ) {
             $this->compareMethodDocblockReturnTypes(
                 $this->guide_method_storage->return_type,
@@ -1859,6 +1882,11 @@ final class MethodComparator
             $guide_self_storage->parent_class,
         );
 
+        // before the templates of the classes, which the bounds may name
+        $bound_replacer = new FunctionTemplateBoundReplacer($this->codebase);
+        $implementer_method_storage_param_type = $bound_replacer->replace($implementer_method_storage_param_type);
+        $guide_method_storage_param_type = $bound_replacer->replace($guide_method_storage_param_type);
+
         $guide_class_name = $this->guide_classlike_storage->name;
 
         if ($this->implementer_classlike_storage->is_trait) {
@@ -1881,13 +1909,6 @@ final class MethodComparator
                 $this->implementer_called_class_name,
             );
         }
-
-        $implementer_method_storage_param_type = self::replaceFunctionTemplatesWithBounds(
-            $implementer_method_storage_param_type,
-        );
-        $guide_method_storage_param_type = self::replaceFunctionTemplatesWithBounds(
-            $guide_method_storage_param_type,
-        );
 
         self::transformTemplates(
             $this->codebase,
@@ -2035,7 +2056,7 @@ final class MethodComparator
      *
      * @psalm-capabilities read-props
      */
-    private static function getClassUsingTrait(
+    public static function getClassUsingTrait(
         Codebase $codebase,
         ClassLikeStorage $implementer,
         ClassLikeStorage $guide,
@@ -2064,7 +2085,7 @@ final class MethodComparator
      *
      * @psalm-capabilities read-props
      */
-    private static function usesTrait(Codebase $codebase, ClassLikeStorage $storage, string $trait_name): bool
+    public static function usesTrait(Codebase $codebase, ClassLikeStorage $storage, string $trait_name): bool
     {
         $used_traits = $storage->used_traits;
         $seen_traits = [];
@@ -2640,35 +2661,6 @@ final class MethodComparator
             union_comparison_result: $comparison_result,
             allow_float_int_equality: $allow_float_int_equality,
         ) && !$comparison_result->to_string_cast;
-    }
-
-    /**
-     * The type with the templates of the method, including its purity templates at any depth
-     * (`Closure[_](): int`, `list<Closure[P](): int>`, `Traversable[_]<int, int>`), replaced by
-     * their bounds: the method accepts whatever they may be bound to.
-     */
-    private static function replaceFunctionTemplatesWithBounds(Union $type): Union
-    {
-        $builder = $type->getBuilder();
-
-        foreach ($builder->getAtomicTypes() as $k => $t) {
-            if ($t instanceof TTemplateParam
-                && str_starts_with($t->defining_class, 'fn-')
-            ) {
-                $builder->removeType($k);
-
-                // a bound may be another template of the method
-                foreach (self::replaceFunctionTemplatesWithBounds($t->as)->getAtomicTypes() as $as_t) {
-                    $builder->addType($as_t);
-                }
-            }
-        }
-
-        $type = $builder->freeze();
-
-        (new FunctionPurityTemplateReplacer())->traverse($type);
-
-        return $type;
     }
 
     /**

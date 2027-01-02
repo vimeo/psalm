@@ -422,6 +422,7 @@ final class ForeachAnalyzer
         );
 
         self::addOffsetsOfEveryItem($statements_analyzer, $stmt, $inner_loop_context, $loop_scope);
+        KeysWrittenByForeach::markAsSet($statements_analyzer, $stmt, $inner_loop_context, $loop_scope);
 
         LoopAnalyzer::leaveLoop(
             $statements_analyzer,
@@ -952,7 +953,7 @@ final class ForeachAnalyzer
     /**
      * @psalm-capabilities read-props
      */
-    private static function isSharedByReference(
+    public static function isSharedByReference(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         string $var_id,
@@ -1220,13 +1221,7 @@ final class ForeachAnalyzer
         }
 
         // a goto may leave the loop early
-        if ($offset_types === []
-            || (new NodeFinder())->findFirst(
-                $stmt->stmts,
-                static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Stmt\Goto_
-                    || ExpressionIdentifier::mayWriteAnyVariable($node),
-            ) !== null
-        ) {
+        if ($offset_types === [] || KeysWrittenByForeach::mayJumpOrWriteAnyVariable($stmt->stmts)) {
             return;
         }
 
@@ -2134,7 +2129,7 @@ final class ForeachAnalyzer
 
             IssueBuffer::maybeAdd(
                 new PossiblyNullIterator(
-                    'Cannot iterate over nullable var ' . $iterator_type,
+                    'Cannot iterate over nullable var ' . (string) $iterator_type,
                     new CodeLocation($statements_analyzer, $expr),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -2144,7 +2139,7 @@ final class ForeachAnalyzer
 
             IssueBuffer::maybeAdd(
                 new PossiblyFalseIterator(
-                    'Cannot iterate over falsable var ' . $iterator_type,
+                    'Cannot iterate over falsable var ' . (string) $iterator_type,
                     new CodeLocation($statements_analyzer, $expr),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -2948,7 +2943,8 @@ final class ForeachAnalyzer
                 return [null, null];
             }
 
-            if ($generic_storage->template_types
+            if ($generic_storage->template_types !== null
+                && $generic_storage->template_types !== []
                 || $iterator_atomic_type instanceof TGenericObject
             ) {
                 // if we're just being passed the non-generic class itself, assume
@@ -3434,7 +3430,10 @@ final class ForeachAnalyzer
         ?array $calling_type_params = null,
     ): ?Union {
         if ($calling_class === $template_class) {
-            if (isset($class_template_types[$template_name]) && $calling_type_params) {
+            if (isset($class_template_types[$template_name])
+                && $calling_type_params !== null
+                && $calling_type_params !== []
+            ) {
                 $offset = array_search($template_name, array_keys($class_template_types), true);
 
                 if ($offset !== false && isset($calling_type_params[$offset])) {

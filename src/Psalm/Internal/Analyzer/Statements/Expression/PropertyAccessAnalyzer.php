@@ -14,6 +14,7 @@ use Psalm\Context;
 use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\ExperimentalCodeUse;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\MixinLookup;
@@ -23,6 +24,7 @@ use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Issue\DeprecatedProperty;
+use Psalm\Issue\ExperimentalProperty;
 use Psalm\Issue\InternalClass;
 use Psalm\Issue\InternalProperty;
 use Psalm\Issue\UndefinedClass;
@@ -516,15 +518,36 @@ final class PropertyAccessAnalyzer
     }
 
     /**
-     * Reports a deprecated property by its declaring class, whichever class it is reached through
+     * Reports a deprecated or experimental property by its declaring class, whichever class it is reached through
      */
-    public static function checkDeprecation(
+    public static function checkDeprecatedOrExperimentalUse(
         StatementsAnalyzer $statements_analyzer,
         PropertyFetch|StaticPropertyFetch $stmt,
         string $prop_name,
         ClassLikeStorage $declaring_class_storage,
+        Context $context,
     ): void {
         $declaring_property_id = $declaring_class_storage->name . '::$' . $prop_name;
+
+        $code_location = new CodeLocation($statements_analyzer, $stmt);
+
+        if (($declaring_class_storage->properties[$prop_name] ?? null)?->experimental === true
+            && ExperimentalCodeUse::isReported(
+                $statements_analyzer,
+                $context->self,
+                $declaring_class_storage->name,
+                $code_location,
+            )
+        ) {
+            IssueBuffer::maybeAdd(
+                new ExperimentalProperty(
+                    $declaring_property_id . ' is marked experimental',
+                    $code_location,
+                    $declaring_property_id,
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
 
         if (isset($declaring_class_storage->properties[$prop_name])
             && $declaring_class_storage->properties[$prop_name]->deprecated
@@ -563,7 +586,11 @@ final class PropertyAccessAnalyzer
         bool $through_magic_method = false,
         bool $is_static_property = false,
     ): void {
-        $kind = $is_static_property ? 'Static' : ($through_magic_method && !$on_this ? 'Magic instance' : 'Instance');
+        if (!$is_static_property && self::allowsUndeclaredProperty($statements_analyzer->codebase, $property_id)) {
+            return;
+        }
+
+        $kind = $is_static_property ? 'Static' : ($through_magic_method ? 'Magic instance' : 'Instance');
         $message = $kind . ' property ' . $property_id . ' is not defined';
 
         if (!$is_static_property && !$through_magic_method) {
@@ -572,14 +599,14 @@ final class PropertyAccessAnalyzer
 
         $code_location = new CodeLocation($statements_analyzer, $stmt);
 
-        if ($on_this) {
-            $issue = $is_write
-                ? new UndefinedThisPropertyAssignment($message, $code_location, $property_id)
-                : new UndefinedThisPropertyFetch($message, $code_location, $property_id);
-        } elseif ($through_magic_method) {
+        if ($through_magic_method) {
             $issue = $is_write
                 ? new UndefinedMagicPropertyAssignment($message, $code_location, $property_id)
                 : new UndefinedMagicPropertyFetch($message, $code_location, $property_id);
+        } elseif ($on_this) {
+            $issue = $is_write
+                ? new UndefinedThisPropertyAssignment($message, $code_location, $property_id)
+                : new UndefinedThisPropertyFetch($message, $code_location, $property_id);
         } else {
             $issue = $is_write
                 ? new UndefinedPropertyAssignment($message, $code_location, $property_id)
@@ -591,6 +618,28 @@ final class PropertyAccessAnalyzer
         if ($on_this && !$through_magic_method && !$is_static_property) {
             self::declareUndefinedProperty($statements_analyzer, $issue::getIssueType(), $property_id);
         }
+    }
+
+    /**
+     * Whether `#[AllowDynamicProperties]` lets the objects of the class have the property, which the class doesn't
+     * declare. `@psalm-seal-properties` or a `@property` tag still limits them to the properties of the docblock.
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function allowsUndeclaredProperty(Codebase $codebase, string $property_id): bool
+    {
+        $parts = explode('::$', $property_id, 2);
+
+        if (count($parts) !== 2 || !$codebase->classlike_storage_provider->has($parts[0])) {
+            return false;
+        }
+
+        $class_storage = $codebase->classlike_storage_provider->get($parts[0]);
+
+        // a static property reached through an object is declared
+        return $class_storage->sealed_properties !== true
+            && !isset($class_storage->declaring_property_ids[$parts[1]])
+            && $class_storage->hasAttributeIncludingParents('AllowDynamicProperties', $codebase);
     }
 
     /**

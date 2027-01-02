@@ -16,6 +16,7 @@ use Psalm\Exception\CodeException;
 use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\IncludedBodies;
 use Psalm\Internal\Analyzer\IssueData;
+use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
@@ -51,6 +52,7 @@ use function set_time_limit;
 use function sort;
 use function str_contains;
 use function str_replace;
+use function str_starts_with;
 use function strtoupper;
 use function sys_get_temp_dir;
 use function tempnam;
@@ -152,7 +154,7 @@ final class IncludeTest extends TestCase
      * @param list<string> $analyzed_files the file, then those it includes, as often as they are analyzed
      */
     #[DataProvider('providerFilesIncludingEachOther')]
-    public function testFileThatOnlyDeclaresIsIncludedOnce(string $code, string $values, array $analyzed_files): void
+    public function testFilesIncludingEachOtherAreAnalyzedOnce(string $code, string $values, array $analyzed_files): void
     {
         $hook = new class implements BeforeFileAnalysisInterface {
             /** @var list<string> */
@@ -206,8 +208,12 @@ final class IncludeTest extends TestCase
         yield 'includedFileWithOtherCode' => [
             '<?php use Foo\Bar;' . $includes . 'require_once "values.php";' . $function,
             '<?php $x = 5;',
-            ['a.php', 'b.php', 'c.php', 'd.php', 'values.php', 'values.php', 'values.php', 'values.php'],
+            ['a.php', 'b.php', 'c.php', 'd.php', 'values.php'],
         ];
+
+        yield 'otherCode' => ['<?php $x = 5;' . $includes . $function, '<?php', $files];
+        yield 'otherCodeInNamespace' => ['<?php namespace Foo; $x = 5;' . $includes . $function, '<?php', $files];
+        yield 'otherCodeAfterTheIncludes' => ['<?php' . $includes . $function . '$x = 5;', '<?php', $files];
 
         yield 'includesInFunctions' => [
             '<?php use Foo\Bar; function {name}(): void {' . $includes . '}',
@@ -220,6 +226,117 @@ final class IncludeTest extends TestCase
             '<?php',
             $files,
         ];
+    }
+
+    /**
+     * `require_once` runs the file unless it ran before, which only the code of the same scope and block is sure of
+     */
+    #[DataProvider('providerCodeRequiringAFileAgain')]
+    public function testFileRequiredAgain(string $code, string $expected_type): void
+    {
+        $dir = (string) getcwd() . DIRECTORY_SEPARATOR;
+        $this->addFile($dir . 'values.php', '<?php $x = 5; return "values";');
+        $this->addFile($dir . 'guarded.php', '<?php if (rand(0, 1)) { return; } require_once "values.php";');
+        $this->addFile($dir . 'unguarded.php', '<?php require_once "values.php"; return 1;');
+        $this->addFile($dir . 'classes.php', '<?php
+            class A { public static function f(string $s): void {} public function g(string $s): void {} }
+            class B { public static function f(string $s): void {} public function g(string $s): void {} }
+        ');
+        $this->addFile($dir . 'main.php', '<?php
+            require_once "classes.php";
+            /** @param A|B $o */
+            function run(bool $b, $o): void {
+                ' . $code . '
+                /** @psalm-trace $x */;
+            }
+        ');
+
+        $this->assertSame(['main.php: Trace@6'], $this->analyzeFilesInOrder(['main.php']));
+        $this->assertSame(
+            '$x: ' . $expected_type,
+            IssueBuffer::getIssuesDataForFile($dir . 'main.php')[0]->message,
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function providerCodeRequiringAFileAgain(): iterable
+    {
+        $require = 'require_once "values.php";';
+
+        yield 'keepsTheVariables' => [$require . ' $x = "changed"; ' . $require, "'changed'"];
+        yield 'returnsTrue' => [$require . ' $x = require_once "values.php";', 'true'];
+        yield 'withRequire' => [$require . ' $x = "changed"; require "values.php";', '5'];
+        yield 'afterRequire' => ['require "values.php"; $x = "changed"; ' . $require, "'changed'"];
+        yield 'afterIf' => ['if ($b) { ' . $require . ' } ' . $require, '5'];
+        yield 'afterElse' => ['if ($b) { echo 1; } else { ' . $require . ' } ' . $require, '5'];
+        yield 'afterAnd' => ['$b && require_once "values.php"; ' . $require, '5'];
+        yield 'afterOr' => ['$b || require_once "values.php"; ' . $require, '5'];
+        yield 'afterTernary' => ['$b ? require_once "values.php" : 1; ' . $require, '5'];
+        yield 'afterSwitch' => ['switch ($b) { case true: ' . $require . ' } ' . $require, '5'];
+        yield 'afterWhile' => ['while (rand(0, 1)) { ' . $require . ' } ' . $require, '5'];
+        yield 'afterForeach' => ['foreach ([1, 2] as $_) { ' . $require . ' } ' . $require, '5'];
+        yield 'afterTry' => [
+            'try { if ($b) { throw new Exception(); } ' . $require . ' } catch (Exception $_) {} ' . $require,
+            '5',
+        ];
+        yield 'afterClosure' => ['(function (): void { ' . $require . ' })(); ' . $require, '5'];
+        yield 'afterAFileThatMayReturnBefore' => [
+            'require_once "guarded.php"; $x = require_once "values.php";',
+            "'values'",
+        ];
+        yield 'afterAFileThatReturnsAfter' => [
+            'require_once "unguarded.php"; $x = require_once "values.php";',
+            'true',
+        ];
+        yield 'inAnArgumentOfSeveralStaticMethods' => [
+            '($b ? A::class : B::class)::f(require_once "values.php");',
+            '5',
+        ];
+        yield 'inAnArgumentOfSeveralMethods' => ['$o->g(require_once "values.php");', '5'];
+        yield 'afterArrowFunction' => ['(fn() => require_once "values.php")(); ' . $require, '5'];
+    }
+
+    /**
+     * The constructor and the method it calls have their own variables, which each sets with its own include
+     */
+    #[DataProvider('providerConstructorsCallingAMethodThatRequiresTheSameFile')]
+    public function testFileRequiredByAConstructorAndTheMethodItCalls(string $constructor_code): void
+    {
+        $dir = (string) getcwd() . DIRECTORY_SEPARATOR;
+        $this->addFile($dir . 'values.php', '<?php $x = 5; return "values";');
+        $this->addFile($dir . 'main.php', '<?php
+            final class A {
+                public string $p;
+
+                public function __construct(bool $b) {
+                    ' . $constructor_code . '
+                    $this->p = "a" . $x;
+                }
+
+                private function init(bool $b): void {
+                    if ($b) {
+                        return;
+                    }
+
+                    echo strlen(require_once "values.php") + $x;
+                }
+            }
+        ');
+
+        $this->assertSame([], $this->analyzeFilesInOrder(['main.php']));
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function providerConstructorsCallingAMethodThatRequiresTheSameFile(): iterable
+    {
+        yield 'callsBefore' => ['$this->init($b); require_once "values.php";'];
+        yield 'callsAfter' => ['require_once "values.php"; $this->init($b);'];
     }
 
     /**
@@ -3125,6 +3242,226 @@ final class IncludeTest extends TestCase
         yield 'reading file first' => [['reader.php', 'constants.php']];
     }
 
+    /**
+     * PHP ignores the case of the namespace of a constant, not that of its own name
+     *
+     * @param list<string> $expected_issues
+     */
+    #[DataProvider('providerConstantsReadInADifferentlyCasedNamespace')]
+    public function testConstantReadInADifferentlyCasedNamespaceIsKnownWhicheverFileIsAnalysedFirst(
+        string $constants,
+        string $reader,
+        array $expected_issues,
+    ): void {
+        $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . 'constants.php', $constants);
+        $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . 'reader.php', $reader);
+
+        foreach (self::providerConstantFileOrders() as $order => [$file_names]) {
+            IssueBuffer::clear();
+            NamespaceAnalyzer::clearCache();
+
+            $this->assertSame($expected_issues, $this->analyzeFilesInOrder($file_names), $order);
+        }
+    }
+
+    /**
+     * @return iterable<string, array{string, string, list<string>}>
+     * @psalm-pure
+     */
+    public static function providerConstantsReadInADifferentlyCasedNamespace(): iterable
+    {
+        $declaration = '<?php
+            namespace Foo;
+            const VALUE = 1;';
+
+        yield 'in a function' => [
+            $declaration,
+            '<?php
+                namespace Bar;
+                function f(): int { return \foo\VALUE; }',
+            [],
+        ];
+        yield 'in top-level code' => [
+            $declaration,
+            '<?php
+                namespace Bar;
+                /** @psalm-check-type-exact $value = 1 */
+                $value = \foo\VALUE;',
+            [],
+        ];
+        yield 'with the wrong type' => [
+            $declaration,
+            '<?php
+                namespace Bar;
+                echo strlen(\foo\VALUE);',
+            ['reader.php: InvalidScalarArgument@3'],
+        ];
+        yield 'imported' => [
+            $declaration,
+            '<?php
+                namespace Bar;
+                use const foo\VALUE;
+                /** @psalm-check-type-exact $value = 1 */
+                $value = VALUE;',
+            [],
+        ];
+        yield 'given to constant()' => [
+            $declaration,
+            '<?php
+                namespace Bar;
+                /** @psalm-check-type-exact $value = 1 */
+                $value = constant("foo\\\\VALUE");',
+            [],
+        ];
+        yield 'defined with define()' => [
+            '<?php
+                define("Foo\\\\VALUE", 1);',
+            '<?php
+                namespace Bar;
+                /** @psalm-check-type-exact $value = 1 */
+                $value = \foo\VALUE;',
+            [],
+        ];
+        yield 'instead of the global constant of that name' => [
+            '<?php
+                namespace Foo { const VALUE = 1; }
+                namespace { const VALUE = "global"; }',
+            '<?php
+                namespace foo;
+                /** @psalm-check-type-exact $value = 1 */
+                $value = VALUE;',
+            [],
+        ];
+        yield 'by the value of a class constant' => [
+            $declaration,
+            '<?php
+                namespace Bar;
+                final class C { public const VALUES = [\foo\VALUE]; }
+                /** @psalm-check-type-exact $value = 1 */
+                $value = C::VALUES[0];',
+            [],
+        ];
+        yield 'by the value of a constant' => [
+            $declaration,
+            '<?php
+                namespace Bar;
+                const COPY = \foo\VALUE;
+                function f(): int { return COPY; }',
+            [],
+        ];
+        yield 'whose value is the constant of a class scanned later' => [
+            '<?php
+                namespace Foo;
+                const VALUE = \Bar\Later::ONE;',
+            '<?php
+                namespace Bar;
+                final class Later { public const ONE = 1; }
+                function f(): int { return \foo\VALUE; }',
+            [],
+        ];
+        yield 'before the global constant of that name is declared' => [
+            $declaration,
+            '<?php
+                namespace foo { echo VALUE; }
+                namespace { const VALUE = 2; }',
+            [],
+        ];
+        yield 'deprecated' => [
+            '<?php
+                namespace Foo;
+                /** @deprecated */
+                const VALUE = 1;',
+            '<?php
+                namespace Bar;
+                echo \foo\VALUE;',
+            ['reader.php: DeprecatedConstant@3'],
+        ];
+        yield 'in docblock types' => [
+            $declaration,
+            '<?php
+                namespace Bar;
+                /**
+                 * @param \FOO\VALUE $value
+                 * @param \FOO\VAL* $wildcard
+                 */
+                function f(int $value, int $wildcard): void {
+                    /** @psalm-check-type-exact $value = 1 */
+                    /** @psalm-check-type-exact $wildcard = 1 */
+                }',
+            [],
+        ];
+        yield 'before the file itself defines it if needed' => [
+            $declaration,
+            '<?php
+                echo \foo\VALUE;
+                if (!defined("Foo\\\\VALUE")) {
+                    define("Foo\\\\VALUE", 1);
+                }',
+            [],
+        ];
+        yield 'checked with defined() before the file defines it' => [
+            '<?php',
+            '<?php
+                if (defined("foo\\\\ONE")) { echo \Foo\ONE; }
+                if (defined("Foo\\\\TWO")) { echo \foo\TWO; }
+                echo \foo\THREE;
+                define("Foo\\\\ONE", 1);
+                define("Foo\\\\TWO", 1);
+                define("Foo\\\\THREE", 1);',
+            ['reader.php: UndefinedConstant@4'],
+        ];
+        yield 'by the value of a constant in a docblock type' => [
+            $declaration,
+            '<?php
+                namespace Bar;
+                const COPY = \foo\VALUE;
+                /** @param COPY $value */
+                function f(int $value): void {
+                    /** @psalm-check-type-exact $value = 1 */
+                }',
+            [],
+        ];
+        yield 'checked with defined()' => [
+            $declaration,
+            '<?php
+                namespace Bar;
+                function f(): int { return defined("foo\\\\VALUE") ? \foo\VALUE : 2; }',
+            [],
+        ];
+        yield 'by another name in another case' => [
+            $declaration,
+            '<?php
+                namespace Bar;
+                echo \foo\Value;',
+            ['reader.php: UndefinedConstant@3', 'reader.php: MixedArgument@3'],
+        ];
+        yield 'defined with a leading backslash, which no fetch reads' => [
+            '<?php
+                define("\\\\Foo\\\\VALUE", 1);',
+            '<?php
+                namespace Bar;
+                echo \foo\VALUE;',
+            ['reader.php: UndefinedConstant@3', 'reader.php: MixedArgument@3'],
+        ];
+    }
+
+    public function testConstantOfAStubReadInADifferentlyCasedNamespace(): void
+    {
+        $stub = (string) getcwd() . DIRECTORY_SEPARATOR . 'constants.phpstub';
+        $this->addFile($stub, '<?php
+            namespace Foo;
+            const VALUE = 1;');
+        $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . 'reader.php', '<?php
+            namespace Bar;
+            function f(): int { return \foo\VALUE; }');
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->addStubFile($stub);
+        $codebase->config->visitStubFiles($codebase);
+
+        $this->assertSame([], $this->analyzeFilesInOrder(['reader.php']));
+    }
+
     public function testNamespaceConstantThatOnlyTheAnalysisOfAnotherFileFindsStaysKnown(): void
     {
         $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . 'constants.php', '<?php
@@ -4243,6 +4580,483 @@ final class IncludeTest extends TestCase
                 }',
             'expected_issues' => ['inc.php: UnusedVariable@4'],
         ];
+    }
+
+    /**
+     * @param array<string, string> $files the first one is the included one
+     * @param list<string> $expected_issues
+     */
+    #[DataProvider('providerVariablesLeftToTheIncluder')]
+    public function testVariablesAnIncludedFileLeavesMayBeUsed(array $files, array $expected_issues): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->reportUnusedVariables();
+        $codebase->config->throw_exception = false;
+        $file_paths = [];
+
+        foreach ($files as $file_name => $contents) {
+            $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . $file_name;
+            $this->addFile($file_path, $contents);
+            $file_paths[$file_path] = $file_path;
+        }
+
+        $codebase->addFilesToAnalyze($file_paths);
+        $codebase->scanFiles();
+
+        foreach ($file_paths as $file_path) {
+            $file_name = $codebase->config->shortenFileName($file_path);
+            (new FileAnalyzer($this->project_analyzer, $file_path, $file_name))->analyze();
+        }
+
+        $issues = [];
+
+        foreach ($files as $file_name => $_) {
+            foreach (IssueBuffer::getIssuesDataForFile((string) getcwd() . DIRECTORY_SEPARATOR . $file_name) as $issue) {
+                if (str_starts_with($issue->type, 'Unused')) {
+                    $issues[$file_name . ': ' . $issue->type . '@' . $issue->line_from] = true;
+                }
+            }
+        }
+
+        $this->assertSame($expected_issues, array_keys($issues));
+    }
+
+    /**
+     * @return iterable<string, array{files: array<string, string>, expected_issues: list<string>}>
+     * @psalm-pure
+     */
+    public static function providerVariablesLeftToTheIncluder(): iterable
+    {
+        yield 'read by the including file' => [
+            'files' => [
+                'inc.php' => '<?php
+                    $title = "a";
+                    $unused = "b";',
+                'main.php' => '<?php
+                    $other = 1;
+                    require __DIR__ . "/inc.php";
+                    echo $title;',
+            ],
+            'expected_issues' => ['inc.php: UnusedVariable@3', 'main.php: UnusedVariable@2'],
+        ];
+
+        yield 'only the last value is left' => [
+            'files' => [
+                'inc.php' => '<?php
+                    $title = "a";
+                    $title = "b";',
+                'main.php' => '<?php
+                    require __DIR__ . "/inc.php";
+                    echo $title;',
+            ],
+            'expected_issues' => ['inc.php: UnusedVariable@2'],
+        ];
+
+        yield 'only written by the including file' => [
+            'files' => [
+                'inc.php' => '<?php
+                    $title = "a";',
+                'main.php' => '<?php
+                    require __DIR__ . "/inc.php";
+                    $title = "b";
+                    echo "c";',
+            ],
+            'expected_issues' => ['inc.php: UnusedVariable@2', 'main.php: UnusedVariable@3'],
+        ];
+
+        yield 'value the one left is made of' => [
+            'files' => [
+                'inc.php' => '<?php
+                    $name = "a";
+                    $title = [$name];',
+                'main.php' => '<?php
+                    require __DIR__ . "/inc.php";
+                    print_r($title);',
+            ],
+            'expected_issues' => [],
+        ];
+
+        yield 'assigned in a branch' => [
+            'files' => [
+                'inc.php' => '<?php
+                    if (rand(0, 1)) {
+                        $title = "a";
+                        $unused = "b";
+                    }',
+                'main.php' => '<?php
+                    require __DIR__ . "/inc.php";
+                    echo $title ?? "";',
+            ],
+            'expected_issues' => ['inc.php: UnusedVariable@4'],
+        ];
+
+        yield 'item of an array' => [
+            'files' => [
+                'inc.php' => '<?php
+                    $config = [];
+                    $config["a"] = 1;',
+                'main.php' => '<?php
+                    require __DIR__ . "/inc.php";
+                    print_r($config);',
+            ],
+            'expected_issues' => [],
+        ];
+
+        yield 'left by a return' => [
+            'files' => [
+                'inc.php' => '<?php
+                    if (rand(0, 1)) {
+                        $title = "a";
+                        $unused = "b";
+                        return;
+                    }
+                    $title = "c";',
+                'main.php' => '<?php
+                    require __DIR__ . "/inc.php";
+                    echo $title;',
+            ],
+            'expected_issues' => ['inc.php: UnusedVariable@4'],
+        ];
+
+        yield 'nothing is left by an exit' => [
+            'files' => [
+                'inc.php' => '<?php
+                    $title = "a";
+                    exit;',
+                'main.php' => '<?php
+                    if (rand(0, 1)) {
+                        require __DIR__ . "/inc.php";
+                    }
+                    $title = "b";
+                    echo $title;',
+            ],
+            'expected_issues' => ['inc.php: UnusedVariable@2'],
+        ];
+
+        yield 'included in a namespace' => [
+            'files' => [
+                'inc.php' => '<?php
+                    namespace Config;
+                    $title = "a";
+                    $unused = "b";',
+                'main.php' => '<?php
+                    namespace App;
+                    require __DIR__ . "/inc.php";
+                    echo $title;',
+            ],
+            'expected_issues' => ['inc.php: UnusedVariable@4'],
+        ];
+
+        yield 'read by the function including it' => [
+            'files' => [
+                'inc.php' => '<?php
+                    $title = "a";
+                    $local = "b";',
+                'main.php' => '<?php
+                    final class Page {
+                        public function load(): void {
+                            require __DIR__ . "/inc.php";
+                            echo $title;
+                        }
+                        public function other(string $local): void {
+                            echo $local;
+                        }
+                    }',
+            ],
+            'expected_issues' => ['inc.php: UnusedVariable@3'],
+        ];
+
+        yield 'read by a function as a global' => [
+            'files' => [
+                'inc.php' => '<?php
+                    $title = "a";
+                    $subtitle = "b";',
+                'main.php' => '<?php
+                    require __DIR__ . "/inc.php";
+                    function title(): void {
+                        global $title;
+                        echo $title;
+                        echo $GLOBALS["subtitle"];
+                    }',
+            ],
+            'expected_issues' => [],
+        ];
+
+        yield 'read by another file the including one includes' => [
+            'files' => [
+                'inc.php' => '<?php
+                    $title = "a";
+                    $unused = "b";',
+                'main.php' => '<?php
+                    require __DIR__ . "/inc.php";
+                    require __DIR__ . "/template.php";',
+                'template.php' => '<?php
+                    echo $title;',
+            ],
+            'expected_issues' => ['inc.php: UnusedVariable@3'],
+        ];
+
+        yield 'read by a file including the including one' => [
+            'files' => [
+                'inc.php' => '<?php
+                    $title = "a";
+                    $unused = "b";',
+                'main.php' => '<?php
+                    require_once __DIR__ . "/inc.php";',
+                'page.php' => '<?php
+                    require __DIR__ . "/main.php";
+                    echo $title;',
+            ],
+            'expected_issues' => ['inc.php: UnusedVariable@3'],
+        ];
+
+        yield 'read by one of the including files' => [
+            'files' => [
+                'inc.php' => '<?php
+                    $title = "a";',
+                'main.php' => '<?php
+                    require __DIR__ . "/inc.php";',
+                'page.php' => '<?php
+                    require __DIR__ . "/inc.php";
+                    echo $title;',
+            ],
+            'expected_issues' => [],
+        ];
+
+        yield 'may be read by any code' => [
+            'files' => [
+                'inc.php' => '<?php
+                    $title = "a";',
+                'main.php' => '<?php
+                    require __DIR__ . "/inc.php";
+                    print_r(get_defined_vars());',
+            ],
+            'expected_issues' => [],
+        ];
+
+        yield 'may be read by a file psalm does not know' => [
+            'files' => [
+                'inc.php' => '<?php
+                    $title = "a";',
+                'main.php' => '<?php
+                    require __DIR__ . "/inc.php";
+                    require (string) getenv("TEMPLATE");',
+            ],
+            'expected_issues' => [],
+        ];
+
+        yield 'read by the file itself in a loop' => [
+            'files' => [
+                'inc.php' => '<?php
+                    echo $previous ?? "";
+                    $previous = "a";',
+                'main.php' => '<?php
+                    foreach ([1, 2] as $_) {
+                        require __DIR__ . "/inc.php";
+                    }',
+            ],
+            'expected_issues' => [],
+        ];
+
+        yield 'read by the file itself included twice' => [
+            'files' => [
+                'inc.php' => '<?php
+                    echo $previous ?? "";
+                    $previous = "a";',
+                'main.php' => '<?php
+                    require __DIR__ . "/inc.php";
+                    require __DIR__ . "/inc.php";',
+            ],
+            'expected_issues' => [],
+        ];
+
+        yield 'read by the file itself included by two files' => [
+            'files' => [
+                'inc.php' => '<?php
+                    echo $previous ?? "";
+                    $previous = "a";',
+                'main.php' => '<?php
+                    require __DIR__ . "/header.php";
+                    require __DIR__ . "/footer.php";',
+                'header.php' => '<?php
+                    require __DIR__ . "/inc.php";',
+                'footer.php' => '<?php
+                    require __DIR__ . "/inc.php";',
+            ],
+            'expected_issues' => [],
+        ];
+
+        yield 'read by the file itself included by two files included once' => [
+            'files' => [
+                'inc.php' => '<?php
+                    echo $previous ?? "";
+                    $previous = "a";',
+                'main.php' => '<?php
+                    require_once __DIR__ . "/header.php";
+                    require_once __DIR__ . "/footer.php";',
+                'header.php' => '<?php
+                    require __DIR__ . "/inc.php";',
+                'footer.php' => '<?php
+                    require __DIR__ . "/inc.php";',
+            ],
+            'expected_issues' => [],
+        ];
+
+        yield 'read by the file itself included once, then again' => [
+            'files' => [
+                'inc.php' => '<?php
+                    echo $previous ?? "";
+                    $previous = "a";',
+                'main.php' => '<?php
+                    require_once __DIR__ . "/inc.php";
+                    require __DIR__ . "/inc.php";',
+            ],
+            'expected_issues' => [],
+        ];
+
+        yield 'not read again by a file two files include once' => [
+            'files' => [
+                'inc.php' => '<?php
+                    echo $previous ?? "";
+                    $previous = "a";',
+                'main.php' => '<?php
+                    require __DIR__ . "/header.php";
+                    require __DIR__ . "/footer.php";',
+                'header.php' => '<?php
+                    require_once __DIR__ . "/inc.php";',
+                'footer.php' => '<?php
+                    require_once __DIR__ . "/inc.php";',
+            ],
+            'expected_issues' => ['inc.php: UnusedVariable@3'],
+        ];
+
+        yield 'not read again by a file included once' => [
+            'files' => [
+                'inc.php' => '<?php
+                    echo $previous ?? "";
+                    $previous = "a";',
+                'main.php' => '<?php
+                    foreach ([1, 2] as $_) {
+                        require_once __DIR__ . "/inc.php";
+                    }',
+            ],
+            'expected_issues' => ['inc.php: UnusedVariable@3'],
+        ];
+
+        yield 'may be read by a missing file' => [
+            'files' => [
+                'inc.php' => '<?php
+                    $title = "a";',
+                'main.php' => '<?php
+                    require __DIR__ . "/inc.php";
+                    if (is_file(__DIR__ . "/generated.php")) {
+                        require __DIR__ . "/generated.php";
+                    }',
+            ],
+            'expected_issues' => [],
+        ];
+
+        yield 'read by a branch of a ternary include' => [
+            'files' => [
+                'inc.php' => '<?php
+                    $title = "a";
+                    $unused = "b";',
+                'main.php' => '<?php
+                    require __DIR__ . "/inc.php";
+                    require rand(0, 1) ? __DIR__ . "/a.php" : __DIR__ . "/b.php";',
+                'a.php' => '<?php
+                    echo $title;',
+                'b.php' => '<?php
+                    echo "b";',
+            ],
+            'expected_issues' => ['inc.php: UnusedVariable@3'],
+        ];
+
+        yield 'read by a function including another file' => [
+            'files' => [
+                'inc.php' => '<?php
+                    $title = "a";',
+                'main.php' => '<?php
+                    function load(): void {
+                        require __DIR__ . "/inc.php";
+                    }
+                    function render(string $title, string $file): void {
+                        echo $title;
+                        require $file;
+                    }',
+            ],
+            'expected_issues' => ['inc.php: UnusedVariable@2'],
+        ];
+
+        yield 'left by a throw' => [
+            'files' => [
+                'inc.php' => '<?php
+                    if (rand(0, 1)) {
+                        $error = "a";
+                        $unused = "b";
+                        throw new Exception();
+                    }',
+                'main.php' => '<?php
+                    try {
+                        require __DIR__ . "/inc.php";
+                    } catch (Exception) {
+                        echo $error ?? "";
+                    }',
+            ],
+            'expected_issues' => ['inc.php: UnusedVariable@4'],
+        ];
+
+        yield 'assigned by a finally after a return' => [
+            'files' => [
+                'inc.php' => '<?php
+                    try {
+                        echo "a";
+                        return;
+                    } finally {
+                        $done = "b";
+                        $unused = "c";
+                    }',
+                'main.php' => '<?php
+                    require __DIR__ . "/inc.php";
+                    echo $done;',
+            ],
+            'expected_issues' => ['inc.php: UnusedVariable@7'],
+        ];
+
+        yield 'read by a file that only uses the class' => [
+            'files' => [
+                'inc.php' => '<?php
+                    class A {}
+                    $title = "a";',
+                'main.php' => '<?php
+                    final class B extends A {}
+                    $title = "b";
+                    echo $title;',
+            ],
+            'expected_issues' => ['inc.php: UnusedVariable@3'],
+        ];
+    }
+
+    public function testVariableIsUnusedOnceTheReloadedIncluderNoLongerReadsIt(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->reportUnusedVariables();
+        $codebase->config->throw_exception = false;
+        $included = (string) getcwd() . DIRECTORY_SEPARATOR . 'inc.php';
+        $includer = (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php';
+        $this->addFile($included, '<?php $title = "a";');
+        $this->addFile($includer, '<?php require __DIR__ . "/inc.php"; echo $title;');
+        $this->analyzeFilesInOrder(['inc.php', 'main.php']);
+        $this->assertSame([], IssueBuffer::getIssuesDataForFile($included));
+
+        $this->addFile($includer, '<?php require __DIR__ . "/inc.php";');
+        $codebase->reloadFiles($this->project_analyzer, [$includer], true);
+
+        $this->analyzeFilesInOrder(['inc.php']);
+        $this->assertSame(['UnusedVariable'], array_map(
+            static fn(IssueData $issue): string => $issue->type,
+            IssueBuffer::getIssuesDataForFile($included),
+        ));
     }
 
     public function testFileFoundInARelativeDirectoryOfTheIncludePathIsTheOneScanned(): void

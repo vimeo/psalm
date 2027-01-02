@@ -1558,6 +1558,234 @@ final class ForeachTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'foreachPuttingObjectsOfOneClassIntoEachOther' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Node {
+                        /** @var list<T> */
+                        public array $children = [];
+
+                        /** @param T $child */
+                        public function add(mixed $child): void { $this->children[] = $child; }
+                    }
+
+                    /** @param array<int, int> $parents */
+                    function tree(array $parents): int {
+                        $nodes = [];
+                        foreach ($parents as $id => $parent) {
+                            $nodes[$id] = new Node();
+                            $nodes[$parent]->add($nodes[$id]);
+                        }
+
+                        return count($nodes);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'foreachIntArgumentOfObjectsPutIntoEachOtherIsWidened' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Node {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+
+                        /** @param T $value */
+                        public function set(mixed $value): void { $this->value = $value; }
+                    }
+
+                    /** @return list<int> */
+                    function ids(): array { return [1, 2]; }
+
+                    $nodes = [];
+                    $count = 0;
+                    foreach (ids() as $id) {
+                        $nodes[$id] = new Node($count);
+                        $nodes[$id]->set($nodes[$id]);
+                        $count++;
+                    }
+
+                    $value = end($nodes)->value;
+                    $last_count = is_int($value) ? $value : 0;',
+                'assertions' => [
+                    '$last_count' => 'int<0, max>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'foreachPuttingObjectsIntoOneWithConcreteTypeArguments' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Node {
+                        /** @var list<T> */
+                        public array $children = [];
+
+                        /** @param T $child */
+                        public function add(mixed $child): void { $this->children[] = $child; }
+                    }
+
+                    /** @return Node<int> */
+                    function intNode(): Node {
+                        /** @var Node<int> */
+                        return new Node();
+                    }
+
+                    /** @param array<int, int> $parents */
+                    function tree(array $parents): int {
+                        $nodes = [intNode()];
+                        foreach ($parents as $id => $parent) {
+                            $node = new Node();
+                            $nodes[$id] = $node;
+                            $node->add($nodes[$parent]);
+                        }
+
+                        return count($nodes);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'foreachPuttingSeveralObjectsOfOneClassIntoEachOther' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Node {
+                        /** @var list<T> */
+                        public array $children = [];
+
+                        /** @param T $child */
+                        public function add(mixed $child): void { $this->children[] = $child; }
+                    }
+
+                    /** @param array<int, int> $parents */
+                    function tree(array $parents): int {
+                        $nodes = [];
+                        foreach ($parents as $id => $parent) {
+                            $header = new Node();
+                            $nodes[$id] = $header;
+                            $header->add($nodes[$parent]);
+                            $body = new Node();
+                            $nodes[$id + 1] = $body;
+                            $body->add($nodes[$parent]);
+                            $aside = new Node();
+                            $nodes[$id + 2] = $aside;
+                            $aside->add($nodes[$parent]);
+                            $footer = new Node();
+                            $nodes[$id + 3] = $footer;
+                            $footer->add($nodes[$parent]);
+                        }
+
+                        return count($nodes);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'foreachIntArgumentOfAnObjectInAnotherOfItsClassIsWidened' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Node {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $id
+                     * @return Node<array{id: T}>
+                     */
+                    function withId(mixed $id): Node { return new Node(["id" => $id]); }
+
+                    /** @return list<int> */
+                    function ids(): array { return [1, 2]; }
+
+                    $node = withId(withId(0));
+                    foreach (ids() as $_) {
+                        $node = withId(withId($node->value["id"]->value["id"] + rand(1, 2)));
+                    }
+
+                    $last_id = $node->value["id"]->value["id"];',
+                'assertions' => [
+                    '$last_id===' => 'int<0, max>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'foreachIntArgumentOfAnObjectAtOffsetsStartingWithOtherIntsIsWidened' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Node {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /** @return list<int> */
+                    function ids(): array { return [1, 2]; }
+
+                    $nodes = [new Node(count(ids())), new Node(0)];
+                    foreach (ids() as $_) {
+                        $node = new Node($nodes[1]->value + rand(1, 2));
+                        $nodes = [$node, $node];
+                    }
+
+                    $value = $nodes[1]->value;',
+                'assertions' => [
+                    '$value===' => 'int<0, max>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'foreachTypeArgumentsOfObjectsNextToAnIncrementedIntAreKept' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /**
+                     * @template T
+                     * @template S
+                     */
+                    final class Pair {
+                        /**
+                         * @param T $value
+                         * @param S $tag
+                         */
+                        public function __construct(public mixed $value, public mixed $tag) {}
+                    }
+
+                    /**
+                     * @template T
+                     * @param Box<T> $b
+                     * @return Pair<T, "left">
+                     */
+                    function left(Box $b): Pair { return new Pair($b->value, "left"); }
+
+                    /**
+                     * @template T
+                     * @param Box<T> $b
+                     * @return Pair<T, "right">
+                     */
+                    function right(Box $b): Pair { return new Pair($b->value, "right"); }
+
+                    /** @return list<int> */
+                    function ids(): array { return [1, 2]; }
+
+                    $count = 0;
+                    $box = new Box("x");
+                    $pairs = ["l" => left($box), "r" => right($box), "n" => 0];
+                    foreach (ids() as $_) {
+                        $count++;
+                        $pairs["n"] = $count;
+                    }
+
+                    $r = $pairs["r"]->tag;',
+                'assertions' => [
+                    '$r===' => "'right'",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'foreachIntRangeSummedInArrayValuesIsWidened' => [
                 'code' => '<?php
                     /**

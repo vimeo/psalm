@@ -228,7 +228,7 @@ final class CallableTemplateTest extends TestCase
                      * @param Closure<T>(T): list<T> $wrap
                      * @param Closure(int): int|Closure(int): string $plain
                      * @param list<int> $ints
-                     * @return list<int>
+                     * @return list<int|string>
                      */
                     function f(Closure $id, Closure $wrap, Closure $plain, array $ints): array {
                         $mapped = array_map($id, $ints);

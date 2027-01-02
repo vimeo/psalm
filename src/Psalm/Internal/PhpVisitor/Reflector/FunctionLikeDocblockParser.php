@@ -187,6 +187,8 @@ final readonly class FunctionLikeDocblockParser
             $info->deprecated = true;
         }
 
+        $info->experimental = isset($parsed_docblock->tags['experimental']);
+
         if (isset($parsed_docblock->tags['internal'])) {
             $info->internal = true;
         }

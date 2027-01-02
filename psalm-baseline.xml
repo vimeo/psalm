@@ -5,12 +5,6 @@
       <code><![CDATA[!$function_storage->cased_name]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
-  <file src="examples/plugins/composer-based/echo-checker/EchoChecker.php">
-    <ImplicitToStringCast>
-      <code><![CDATA[$expr_type]]></code>
-      <code><![CDATA[$expr_type]]></code>
-    </ImplicitToStringCast>
-  </file>
   <file src="src/Psalm/CodeLocation.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$this->docblock_line_number]]></code>
@@ -20,11 +14,6 @@
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Codebase.php">
-    <ImplicitToStringCast>
-      <code><![CDATA[$method_id]]></code>
-      <code><![CDATA[$param->type ?: 'mixed']]></code>
-      <code><![CDATA[$type]]></code>
-    </ImplicitToStringCast>
     <ImpureStaticProperty>
       <code><![CDATA[self::$stubbed_constants]]></code>
       <code><![CDATA[self::$stubbed_constants]]></code>
@@ -38,18 +27,10 @@
       <code><![CDATA[$aliases->namespace]]></code>
       <code><![CDATA[$aliases->namespace]]></code>
       <code><![CDATA[$aliases->namespace]]></code>
-      <code><![CDATA[$aliases->namespace_first_stmt_start]]></code>
-      <code><![CDATA[$aliases->uses_end]]></code>
       <code><![CDATA[$item->insertText]]></code>
-      <code><![CDATA[strpos($reference->symbol, '()')]]></code>
-      <code><![CDATA[strpos($reference->symbol, '()')]]></code>
-      <code><![CDATA[strpos($symbol, '::')]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Config.php">
-    <ImplicitToStringCast>
-      <code><![CDATA[$config_xml['errorLevel']]]></code>
-    </ImplicitToStringCast>
     <ImpureStaticProperty>
       <code><![CDATA[self::$instance]]></code>
       <code><![CDATA[self::$instance]]></code>
@@ -62,7 +43,6 @@
       <code><![CDATA[addAttribute]]></code>
     </PossiblyNullReference>
     <RiskyTruthyFalsyComparison>
-      <code><![CDATA[!strpos($issue_type, 'Reference')]]></code>
       <code><![CDATA[$e->function_id]]></code>
       <code><![CDATA[$igbinary_version = phpversion('igbinary')]]></code>
       <code><![CDATA[$issue_handler_children]]></code>
@@ -103,10 +83,6 @@
     </ComplexMethod>
   </file>
   <file src="src/Psalm/Internal/Analyzer/ClassAnalyzer.php">
-    <ImplicitToStringCast>
-      <code><![CDATA[$analyzed_method_id]]></code>
-      <code><![CDATA[$prop->name]]></code>
-    </ImplicitToStringCast>
     <PossiblyUndefinedIntArrayOffset>
       <code><![CDATA[$property_name]]></code>
     </PossiblyUndefinedIntArrayOffset>
@@ -116,9 +92,6 @@
       <code><![CDATA[$class_context->self]]></code>
       <code><![CDATA[$class_context->self]]></code>
       <code><![CDATA[$class_context->self]]></code>
-      <code><![CDATA[$class_storage->template_extended_params]]></code>
-      <code><![CDATA[$class_storage->template_types]]></code>
-      <code><![CDATA[$class_template_params]]></code>
       <code><![CDATA[$end_type->initialized_class]]></code>
       <code><![CDATA[$parent_fq_class_name]]></code>
     </RiskyTruthyFalsyComparison>
@@ -154,19 +127,12 @@
   </file>
   <file src="src/Psalm/Internal/Analyzer/FunctionLike/ReturnTypeAnalyzer.php">
     <RiskyTruthyFalsyComparison>
-      <code><![CDATA[!$function->getStmts()]]></code>
       <code><![CDATA[$context->self]]></code>
       <code><![CDATA[$fq_class_name]]></code>
       <code><![CDATA[$self_fq_class_name]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Analyzer/FunctionLikeAnalyzer.php">
-    <ImplicitToStringCast>
-      <code><![CDATA[$method_id]]></code>
-      <code><![CDATA[$real_method_id]]></code>
-      <code><![CDATA[$real_method_id]]></code>
-      <code><![CDATA[$this->function->name]]></code>
-    </ImplicitToStringCast>
     <PossiblyNullArgument>
       <code><![CDATA[$storage->location]]></code>
     </PossiblyNullArgument>
@@ -179,15 +145,9 @@
       <code><![CDATA[$context_self]]></code>
       <code><![CDATA[$hash]]></code>
       <code><![CDATA[$namespace]]></code>
-      <code><![CDATA[$storage->template_types]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Analyzer/MethodAnalyzer.php">
-    <ImplicitToStringCast>
-      <code><![CDATA[$method_id]]></code>
-      <code><![CDATA[$method_id]]></code>
-      <code><![CDATA[$original_method_id]]></code>
-    </ImplicitToStringCast>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$context_self]]></code>
     </RiskyTruthyFalsyComparison>
@@ -195,7 +155,6 @@
   <file src="src/Psalm/Internal/Analyzer/MethodComparator.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$guide_method_storage->cased_name]]></code>
-      <code><![CDATA[$this->guide_classlike_storage->template_types]]></code>
       <code><![CDATA[$this->guide_method_storage->cased_name]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
@@ -217,22 +176,14 @@
     <ComplexMethod>
       <code><![CDATA[checkIteratorType]]></code>
     </ComplexMethod>
-    <ImplicitToStringCast>
-      <code><![CDATA[$iterator_type]]></code>
-      <code><![CDATA[$iterator_type]]></code>
-    </ImplicitToStringCast>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$var_comment->var_id]]></code>
       <code><![CDATA[!$var_comment->var_id]]></code>
-      <code><![CDATA[$calling_type_params]]></code>
-      <code><![CDATA[$generic_storage->template_types]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Block/IfElseAnalyzer.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$context->branch_point]]></code>
-      <code><![CDATA[$if_scope->new_vars]]></code>
-      <code><![CDATA[$if_scope->redefined_vars]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Block/LoopAnalyzer.php">
@@ -246,11 +197,6 @@
       <code><![CDATA[$traverser->traverse([$switch_condition])[0]]]></code>
     </PossiblyUndefinedIntArrayOffset>
   </file>
-  <file src="src/Psalm/Internal/Analyzer/Statements/DeclareAnalyzer.php">
-    <ImplicitToStringCast>
-      <code><![CDATA[$declaration->key]]></code>
-    </ImplicitToStringCast>
-  </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/AssertionFinder.php">
     <PossiblyUndefinedIntArrayOffset>
       <code><![CDATA[$get_debug_type_expr->getArgs()[0]]]></code>
@@ -258,8 +204,6 @@
     </PossiblyUndefinedIntArrayOffset>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$var_name]]></code>
-      <code><![CDATA[!strpos($first_var_name, '->')]]></code>
-      <code><![CDATA[!strpos($first_var_name, '[')]]></code>
       <code><![CDATA[$var_name]]></code>
       <code><![CDATA[$var_name]]></code>
       <code><![CDATA[$var_type]]></code>
@@ -273,13 +217,9 @@
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/Assignment/InstancePropertyAssignmentAnalyzer.php">
-    <ImplicitToStringCast>
-      <code><![CDATA[$lhs_type]]></code>
-    </ImplicitToStringCast>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$context->self]]></code>
       <code><![CDATA[$appearing_property_class]]></code>
-      <code><![CDATA[$class_template_params]]></code>
       <code><![CDATA[$context->self]]></code>
       <code><![CDATA[$context->self]]></code>
       <code><![CDATA[$property_storage->getter_method]]></code>
@@ -288,27 +228,14 @@
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/AssignmentAnalyzer.php">
-    <ImplicitToStringCast>
-      <code><![CDATA[$var_comment_type]]></code>
-    </ImplicitToStringCast>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$var_comment->var_id]]></code>
-      <code><![CDATA[!strpos($var_id, '->')]]></code>
-      <code><![CDATA[!strpos($var_id, '::')]]></code>
     </RiskyTruthyFalsyComparison>
     <UnsupportedPropertyReferenceUsage>
       <code><![CDATA[$context->vars_in_scope[$lhs_var_id] = &$context->vars_in_scope[$rhs_var_id]]]></code>
     </UnsupportedPropertyReferenceUsage>
   </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/BinaryOp/ArithmeticOpAnalyzer.php">
-    <ImplicitToStringCast>
-      <code><![CDATA[$left_type_part]]></code>
-      <code><![CDATA[$left_type_part]]></code>
-      <code><![CDATA[$left_type_part]]></code>
-      <code><![CDATA[$right_type_part]]></code>
-      <code><![CDATA[$right_type_part]]></code>
-      <code><![CDATA[$right_type_part]]></code>
-    </ImplicitToStringCast>
     <InvalidOperand>
       <code><![CDATA[$operand1 * $operand2]]></code>
       <code><![CDATA[$operand1 + $operand2]]></code>
@@ -316,24 +243,10 @@
       <code><![CDATA[$operand1 / $operand2]]></code>
     </InvalidOperand>
   </file>
-  <file src="src/Psalm/Internal/Analyzer/Statements/Expression/BinaryOp/ConcatAnalyzer.php">
-    <ImplicitToStringCast>
-      <code><![CDATA[$operand_type]]></code>
-      <code><![CDATA[$operand_type]]></code>
-      <code><![CDATA[$operand_type]]></code>
-      <code><![CDATA[$operand_type]]></code>
-      <code><![CDATA[$operand_type]]></code>
-    </ImplicitToStringCast>
-  </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/BinaryOp/OrAnalyzer.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$context->branch_point]]></code>
     </RiskyTruthyFalsyComparison>
-  </file>
-  <file src="src/Psalm/Internal/Analyzer/Statements/Expression/BitwiseNotAnalyzer.php">
-    <ImplicitToStringCast>
-      <code><![CDATA[$unacceptable_type]]></code>
-    </ImplicitToStringCast>
   </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/Call/ArgumentAnalyzer.php">
     <ComplexMethod>
@@ -375,25 +288,15 @@
   </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/Call/FunctionCallAnalyzer.php">
     <RiskyTruthyFalsyComparison>
-      <code><![CDATA[!$function_call_info->function_storage?->assertions]]></code>
       <code><![CDATA[$function_call_info->function_id]]></code>
       <code><![CDATA[$function_call_info->function_id]]></code>
       <code><![CDATA[$function_call_info->function_id]]></code>
       <code><![CDATA[$function_call_info->function_id]]></code>
       <code><![CDATA[$function_call_info->function_id]]></code>
       <code><![CDATA[$function_call_info->function_id]]></code>
-    </RiskyTruthyFalsyComparison>
-  </file>
-  <file src="src/Psalm/Internal/Analyzer/Statements/Expression/Call/FunctionCallReturnTypeFetcher.php">
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$function_storage->template_types]]></code>
-      <code><![CDATA[$function_storage->template_types]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/Call/Method/AtomicMethodCallAnalyzer.php">
-    <ImplicitToStringCast>
-      <code><![CDATA[$lhs_type_part]]></code>
-    </ImplicitToStringCast>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$context->self]]></code>
     </RiskyTruthyFalsyComparison>
@@ -402,9 +305,6 @@
     <ComplexMethod>
       <code><![CDATA[analyze]]></code>
     </ComplexMethod>
-    <ImplicitToStringCast>
-      <code><![CDATA[$method_id]]></code>
-    </ImplicitToStringCast>
   </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/Call/Method/MethodCallProhibitionAnalyzer.php">
     <RiskyTruthyFalsyComparison>
@@ -412,9 +312,6 @@
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/Call/Method/MethodVisibilityAnalyzer.php">
-    <ImplicitToStringCast>
-      <code><![CDATA[$method_id]]></code>
-    </ImplicitToStringCast>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$context->self]]></code>
       <code><![CDATA[!$context->self]]></code>
@@ -422,9 +319,6 @@
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/Call/MethodCallAnalyzer.php">
-    <ImplicitToStringCast>
-      <code><![CDATA[$error_method_id]]></code>
-    </ImplicitToStringCast>
     <PossiblyUndefinedIntArrayOffset>
       <code><![CDATA[$result->invalid_method_call_types[0]]]></code>
       <code><![CDATA[$result->non_existent_magic_method_ids[0]]]></code>
@@ -441,35 +335,15 @@
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/Call/NewAnalyzer.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$fq_class_name]]></code>
-      <code><![CDATA[$storage->template_types]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
-  <file src="src/Psalm/Internal/Analyzer/Statements/Expression/Call/StaticMethod/AtomicStaticCallAnalyzer.php">
-    <ImplicitToStringCast>
-      <code><![CDATA[$lhs_type_part]]></code>
-      <code><![CDATA[$method_id]]></code>
-    </ImplicitToStringCast>
-  </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/Call/StaticMethod/ExistingAtomicStaticCallAnalyzer.php">
-    <ImplicitToStringCast>
-      <code><![CDATA[$method_id]]></code>
-      <code><![CDATA[$method_id]]></code>
-    </ImplicitToStringCast>
     <PossiblyUndefinedIntArrayOffset>
       <code><![CDATA[$new_method_name]]></code>
     </PossiblyUndefinedIntArrayOffset>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$context->self]]></code>
       <code><![CDATA[$context->self]]></code>
-      <code><![CDATA[$found_generic_params]]></code>
-      <code><![CDATA[$self_class_storage->template_extended_params]]></code>
-    </RiskyTruthyFalsyComparison>
-  </file>
-  <file src="src/Psalm/Internal/Analyzer/Statements/Expression/CallAnalyzer.php">
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$calling_class_storage->template_extended_params]]></code>
-      <code><![CDATA[$declaring_class_storage->template_types]]></code>
-      <code><![CDATA[$documenting_method_storage->template_types]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/ClassConstAnalyzer.php">
@@ -492,11 +366,6 @@
     <ComplexMethod>
       <code><![CDATA[handleArrayAccessOnKeyedArray]]></code>
     </ComplexMethod>
-    <ImplicitToStringCast>
-      <code><![CDATA[$array_type]]></code>
-      <code><![CDATA[$array_type]]></code>
-      <code><![CDATA[$array_type]]></code>
-    </ImplicitToStringCast>
   </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/Fetch/AtomicPropertyFetchAnalyzer.php">
     <RiskyTruthyFalsyComparison>
@@ -504,9 +373,6 @@
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/Fetch/InstancePropertyFetchAnalyzer.php">
-    <ImplicitToStringCast>
-      <code><![CDATA[$stmt_var_type]]></code>
-    </ImplicitToStringCast>
     <PossiblyUndefinedIntArrayOffset>
       <code><![CDATA[$invalid_fetch_types[0]]]></code>
     </PossiblyUndefinedIntArrayOffset>
@@ -528,11 +394,6 @@
     <ComplexMethod>
       <code><![CDATA[infer]]></code>
     </ComplexMethod>
-  </file>
-  <file src="src/Psalm/Internal/Analyzer/Statements/Expression/ThrowAnalyzer.php">
-    <ImplicitToStringCast>
-      <code><![CDATA[$throw_type_part]]></code>
-    </ImplicitToStringCast>
   </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/ReturnAnalyzer.php">
     <RiskyTruthyFalsyComparison>
@@ -564,11 +425,6 @@
       <code><![CDATA[getenv('PSALM_SHEPHERD')]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
-  <file src="src/Psalm/Internal/Cli/Psalter.php">
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$paths_to_check]]></code>
-    </RiskyTruthyFalsyComparison>
-  </file>
   <file src="src/Psalm/Internal/Cli/Refactor.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$last_arg]]></code>
@@ -581,7 +437,6 @@
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$path_to_config]]></code>
       <code><![CDATA[$version = $config->getPhpVersionFromConfig()]]></code>
-      <code><![CDATA[strpos(__NAMESPACE__, 'HumbugBox')]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Codebase/ClassLikes.php">
@@ -633,25 +488,9 @@
     </ImpureStaticProperty>
   </file>
   <file src="src/Psalm/Internal/Codebase/Methods.php">
-    <ImplicitToStringCast>
-      <code><![CDATA[$callmap_id]]></code>
-      <code><![CDATA[$method_id]]></code>
-      <code><![CDATA[$method_id]]></code>
-      <code><![CDATA[$method_id]]></code>
-    </ImplicitToStringCast>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$calling_class_name]]></code>
-      <code><![CDATA[!$extends]]></code>
-      <code><![CDATA[$found_generic_params]]></code>
       <code><![CDATA[$source_file_path]]></code>
-    </RiskyTruthyFalsyComparison>
-  </file>
-  <file src="src/Psalm/Internal/Codebase/Populator.php">
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[!strpos($fq_classlike_name_lc, '\\')]]></code>
-      <code><![CDATA[$parent_storage->template_extended_params]]></code>
-      <code><![CDATA[$parent_storage->template_extended_params]]></code>
-      <code><![CDATA[$parent_storage->template_types]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Codebase/Properties.php">
@@ -720,11 +559,6 @@
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$manipulator->new_php_return_type]]></code>
       <code><![CDATA[$manipulator->new_phpdoc_return_type]]></code>
-      <code><![CDATA[$manipulator->return_typehint_colon_start]]></code>
-      <code><![CDATA[$manipulator->return_typehint_end]]></code>
-      <code><![CDATA[$manipulator->return_typehint_end]]></code>
-      <code><![CDATA[$manipulator->return_typehint_start]]></code>
-      <code><![CDATA[$manipulator->return_typehint_start]]></code>
       <code><![CDATA[$php_type]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
@@ -774,16 +608,12 @@
       <code><![CDATA[$docblock_info->return_type_line_number]]></code>
       <code><![CDATA[$docblock_info->return_type_line_number]]></code>
       <code><![CDATA[$docblock_info->return_type_start]]></code>
-      <code><![CDATA[$storage->template_types]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/PhpVisitor/Reflector/FunctionLikeNodeScanner.php">
     <RiskyTruthyFalsyComparison>
-      <code><![CDATA[!$stmt->stmts]]></code>
       <code><![CDATA[!$this->aliases->namespace]]></code>
       <code><![CDATA[!$this->aliases->namespace]]></code>
-      <code><![CDATA[$stmt->stmts]]></code>
-      <code><![CDATA[$stmt->stmts]]></code>
       <code><![CDATA[$this->aliases->namespace]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
@@ -795,14 +625,10 @@
   <file src="src/Psalm/Internal/PhpVisitor/ReflectorVisitor.php">
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$this->aliases->uses_start]]></code>
-      <code><![CDATA[strpos($docblock_issue->code_location->file_path, 'CoreGenericClasses.phpstub')]]></code>
-      <code><![CDATA[strpos($docblock_issue->code_location->file_path, 'CoreGenericFunctions.phpstub')]]></code>
-      <code><![CDATA[strpos($this->file_path, 'CoreGenericIterators.phpstub')]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/PhpVisitor/SimpleNameResolver.php">
     <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$offset_map]]></code>
       <code><![CDATA[$this->end_change]]></code>
       <code><![CDATA[$this->start_change]]></code>
     </RiskyTruthyFalsyComparison>
@@ -851,9 +677,6 @@
       <code><![CDATA[self::$issues]]></code>
       <code><![CDATA[self::$issues]]></code>
     </ImpureStaticProperty>
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[empty(self::$method_param_uses[$method_id][$offset])]]></code>
-    </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Provider/FileStorageProvider.php">
     <ImpureStaticProperty>
@@ -878,17 +701,6 @@
       <code><![CDATA[string]]></code>
     </InvalidFalsableReturnType>
   </file>
-  <file src="src/Psalm/Internal/Provider/ReturnTypeProvider/PdoStatementSetFetchMode.php">
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[!$call_args]]></code>
-    </RiskyTruthyFalsyComparison>
-  </file>
-  <file src="src/Psalm/Internal/Provider/StatementsProvider.php">
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$existing_statements]]></code>
-      <code><![CDATA[$file_changes]]></code>
-    </RiskyTruthyFalsyComparison>
-  </file>
   <file src="src/Psalm/Internal/Scanner/DocblockParser.php">
     <PossiblyUndefinedIntArrayOffset>
       <code><![CDATA[$data_info]]></code>
@@ -907,10 +719,6 @@
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Type/AssertionReconciler.php">
-    <ImplicitToStringCast>
-      <code><![CDATA[$existing_var_type]]></code>
-      <code><![CDATA[$existing_var_type]]></code>
-    </ImplicitToStringCast>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$key]]></code>
       <code><![CDATA[$var_id]]></code>
@@ -955,19 +763,9 @@
       <code><![CDATA[$key]]></code>
       <code><![CDATA[$key]]></code>
       <code><![CDATA[$key]]></code>
-      <code><![CDATA[$key]]></code>
-      <code><![CDATA[strpos($key, '[')]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Type/SimpleNegatedAssertionReconciler.php">
-    <ImplicitToStringCast>
-      <code><![CDATA[$existing_var_type]]></code>
-      <code><![CDATA[$existing_var_type]]></code>
-      <code><![CDATA[$existing_var_type]]></code>
-      <code><![CDATA[$existing_var_type]]></code>
-      <code><![CDATA[$existing_var_type]]></code>
-      <code><![CDATA[$existing_var_type]]></code>
-    </ImplicitToStringCast>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$key]]></code>
       <code><![CDATA[$key]]></code>
@@ -978,10 +776,7 @@
       <code><![CDATA[handleTemplateParamStandin]]></code>
     </ComplexMethod>
     <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$input_template_types]]></code>
       <code><![CDATA[empty($class_storage->template_extended_params[$container_class])]]></code>
-      <code><![CDATA[empty($classlike_storage->template_extended_params[$base_type->value])]]></code>
-      <code><![CDATA[strpos($key, '&')]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Type/TypeCombiner.php">
@@ -991,25 +786,6 @@
       <code><![CDATA[$combination->array_type_params[1]]]></code>
       <code><![CDATA[$combination->array_type_params[1]]]></code>
     </PossiblyUndefinedIntArrayOffset>
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[!$combination->floats]]></code>
-      <code><![CDATA[!$combination->ints]]></code>
-      <code><![CDATA[!$combination->named_object_types]]></code>
-      <code><![CDATA[!$combination->strings]]></code>
-      <code><![CDATA[$combination->array_min_counts]]></code>
-      <code><![CDATA[$combination->floats]]></code>
-      <code><![CDATA[$combination->ints]]></code>
-      <code><![CDATA[$combination->ints]]></code>
-      <code><![CDATA[$combination->ints]]></code>
-      <code><![CDATA[$combination->named_object_types]]></code>
-      <code><![CDATA[$combination->strings]]></code>
-      <code><![CDATA[$combination->strings]]></code>
-    </RiskyTruthyFalsyComparison>
-  </file>
-  <file src="src/Psalm/Internal/Type/TypeExpander.php">
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$params]]></code>
-    </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Type/TypeParser.php">
     <RiskyTruthyFalsyComparison>
@@ -1040,7 +816,6 @@
     </ImpureMethodCall>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$fq_classlike_name]]></code>
-      <code><![CDATA[$class_storage->template_types]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/TypeVisitor/TypeScanner.php">
@@ -1348,9 +1123,6 @@
     <ImmutableDependency>
       <code><![CDATA[#[Override]]]></code>
     </ImmutableDependency>
-    <ImplicitToStringCast>
-      <code><![CDATA[$this->type]]></code>
-    </ImplicitToStringCast>
   </file>
   <file src="src/Psalm/Storage/Assertion/IsIdentical.php">
     <ImmutableDependency>
@@ -1366,9 +1138,6 @@
     <ImmutableDependency>
       <code><![CDATA[#[Override]]]></code>
     </ImmutableDependency>
-    <ImplicitToStringCast>
-      <code><![CDATA[$this->type]]></code>
-    </ImplicitToStringCast>
   </file>
   <file src="src/Psalm/Storage/Assertion/IsNotIdentical.php">
     <ImmutableDependency>
@@ -1394,12 +1163,6 @@
     <ImpureMethodCall>
       <code><![CDATA[ConstantTypeResolver::resolveUnion($classlikes, $this->value)]]></code>
     </ImpureMethodCall>
-  </file>
-  <file src="src/Psalm/Storage/FunctionLikeStorage.php">
-    <ImplicitToStringCast>
-      <code><![CDATA[$param->type ?: 'mixed']]></code>
-      <code><![CDATA[$this->return_type ?: 'mixed']]></code>
-    </ImplicitToStringCast>
   </file>
   <file src="src/Psalm/Storage/HasAttributesInterface.php">
     <MissingInterfaceImmutableAnnotation>
@@ -1504,10 +1267,6 @@
             $add_lower_bound,
         )]]></code>
     </ImpureMethodCall>
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$params]]></code>
-      <code><![CDATA[$params]]></code>
-    </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Type/Atomic/GenericTrait.php">
     <ImpureMethodCall>
@@ -1573,10 +1332,6 @@
       <code><![CDATA[#[Override]]]></code>
       <code><![CDATA[#[Override]]]></code>
     </ImmutableDependency>
-    <ImplicitToStringCast>
-      <code><![CDATA[$this->as_type]]></code>
-      <code><![CDATA[$this->as_type]]></code>
-    </ImplicitToStringCast>
     <ImpureMethodCall>
       <code><![CDATA[TemplateStandinTypeReplacer::replace(
             new Union([$this->as_type]),
@@ -1599,9 +1354,6 @@
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Type/Atomic/TClassStringMap.php">
-    <ImplicitToStringCast>
-      <code><![CDATA[$this->as_type]]></code>
-    </ImplicitToStringCast>
     <ImpureMethodCall>
       <code><![CDATA[TemplateInferredTypeReplacer::replace(
             $this->value_param,
@@ -1693,9 +1445,6 @@
     <ImmutableDependency>
       <code><![CDATA[#[Override]]]></code>
     </ImmutableDependency>
-    <ImplicitToStringCast>
-      <code><![CDATA[$this->type]]></code>
-    </ImplicitToStringCast>
   </file>
   <file src="src/Psalm/Type/Atomic/TKeyedArray.php">
     <ImpureMethodCall>
@@ -1808,11 +1557,6 @@
             )]]></code>
     </ImpureMethodCall>
   </file>
-  <file src="src/Psalm/Type/Atomic/TPropertiesOf.php">
-    <ImplicitToStringCast>
-      <code><![CDATA[$this->classlike_type]]></code>
-    </ImplicitToStringCast>
-  </file>
   <file src="src/Psalm/Type/Atomic/TTemplateKeyOf.php">
     <ImplementedReturnTypeMismatch>
       <code><![CDATA[TArrayKey|static]]></code>
@@ -1858,11 +1602,6 @@
       <code><![CDATA[static|TMixed]]></code>
     </MoreSpecificReturnType>
   </file>
-  <file src="src/Psalm/Type/Atomic/TValueOf.php">
-    <ImplicitToStringCast>
-      <code><![CDATA[$this->type]]></code>
-    </ImplicitToStringCast>
-  </file>
   <file src="src/Psalm/Type/MutableUnion.php">
     <PropertyTypeCoercion>
       <code><![CDATA[$this->types[$type_string]]]></code>
@@ -1880,11 +1619,6 @@
     </PossiblyUndefinedIntArrayOffset>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!strpos($key, '$')]]></code>
-      <code><![CDATA[!strpos($key, '[')]]></code>
-      <code><![CDATA[strpos($base_key, '::')]]></code>
-      <code><![CDATA[strpos($key, '::')]]></code>
-      <code><![CDATA[strpos($nk, '->')]]></code>
-      <code><![CDATA[strpos($nk, '[')]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Type/TypeNode.php">
@@ -1927,14 +1661,7 @@
       <code><![CDATA[$this->exact_id]]></code>
       <code><![CDATA[$this->id]]></code>
       <code><![CDATA[$this->id]]></code>
-      <code><![CDATA[strpos($type, ' as ')]]></code>
     </RiskyTruthyFalsyComparison>
-  </file>
-  <file src="tests/CodebaseTest.php">
-    <ImplicitToStringCast>
-      <code><![CDATA[$expected_key_type]]></code>
-      <code><![CDATA[$expected_value_type]]></code>
-    </ImplicitToStringCast>
   </file>
   <file src="tests/Config/ConfigFileTest.php">
     <ImmutableDependency>
@@ -1950,17 +1677,6 @@
     <UnusedMethodCall>
       <code><![CDATA[toArray]]></code>
     </UnusedMethodCall>
-  </file>
-  <file src="tests/DocumentationTest.php">
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[strpos($error_message, 'ArrayOffset')]]></code>
-    </RiskyTruthyFalsyComparison>
-  </file>
-  <file src="tests/FileManipulation/FileManipulationTestCase.php">
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[strpos(static::class, 'Unnecessary')]]></code>
-      <code><![CDATA[strpos(static::class, 'Unused')]]></code>
-    </RiskyTruthyFalsyComparison>
   </file>
   <file src="tests/MutationStatementsCacheTest.php">
     <ImmutableDependency>

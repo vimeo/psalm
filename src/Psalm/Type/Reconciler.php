@@ -280,9 +280,9 @@ class Reconciler
         foreach ($new_types as $key => $new_type_parts) {
             // a class constant of a single type is what it is, but the one of `static` depends on the called class.
             // In a trait, the classes that Psalm knows may not be all those using it
-            if (strpos($key, '::')
+            if (str_contains($key, '::')
                 && !strpos($key, '$')
-                && !strpos($key, '[')
+                && !str_contains($key, '[')
                 && !str_starts_with($key, 'static::')
                 && (!isset($existing_types[$key])
                     || $existing_types[$key]->isSingleAtomic()
@@ -1782,7 +1782,7 @@ class Reconciler
         }
 
         foreach ($new_types as $nk => $type) {
-            if (strpos($nk, '[') || strpos($nk, '->')) {
+            if (str_contains($nk, '[') || str_contains($nk, '->')) {
                 $type = array_values($type);
                 if (!isset($type[0][0])) {
                     continue;
@@ -2800,7 +2800,7 @@ class Reconciler
                 $existing_keys[$base_key] = $static_property_type;
             }
         } elseif (!isset($existing_keys[$base_key])) {
-            $class_constant = strpos($base_key, '::')
+            $class_constant = str_contains($base_key, '::')
                 ? self::getClassConstantTypeOfKey($codebase, $base_key, $statements_analyzer)
                 : null;
 

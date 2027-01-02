@@ -17,6 +17,7 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\CalledOverridesResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallProhibitionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\OverloadSelector;
@@ -299,6 +300,10 @@ abstract class CallAnalyzer
                 // the followed method starts without the conditions of its caller (see ClassLikeAnalyzer)
                 $local_clauses = $context->clauses;
 
+                // it has its own variables, which the files included by its caller don't set
+                $local_included_files = $context->included_files;
+                $context->included_files = [];
+
                 $old_calling_method_id = $context->calling_method_id;
 
                 // the class whose code has the method: the class using the trait that declares it, or the ancestor
@@ -340,6 +345,7 @@ abstract class CallAnalyzer
                 }
 
                 $context->clauses = $local_clauses;
+                $context->included_files = $local_included_files;
 
                 foreach ($local_vars_possibly_in_scope as $var => $_) {
                     $context->vars_possibly_in_scope[$var] = true;
@@ -457,6 +463,7 @@ abstract class CallAnalyzer
      *
      * @param list<PhpParser\Node\Arg> $args
      * @param CapabilitySet|null $capabilities those of $function_storage if null
+     * @param ?string $called_class the class a method is called on
      */
     public static function forgetArgumentPropertiesWrittenByCallee(
         StatementsAnalyzer $statements_analyzer,
@@ -464,6 +471,7 @@ abstract class CallAnalyzer
         FunctionLikeStorage $function_storage,
         array $args,
         ?int $capabilities = null,
+        ?string $called_class = null,
     ): void {
         if ((($capabilities ?? $function_storage->capabilities) & Capabilities::WRITE_PROPS) !== 0) {
             foreach ($args as $arg) {
@@ -483,6 +491,7 @@ abstract class CallAnalyzer
         $param_property_mutations = ParamPropertyMutationResolver::getParamPropertyMutations(
             $statements_analyzer,
             $function_storage,
+            $called_class,
         );
 
         if ($param_property_mutations === []) {
@@ -704,6 +713,13 @@ abstract class CallAnalyzer
             $method_id,
         );
 
+        self::forgetStaticPropertiesWrittenByOverrides(
+            $statements_analyzer,
+            $context,
+            $storage,
+            $method_id->fq_class_name,
+        );
+
         if ($callable instanceof PhpParser\Node\Expr\MethodCall) {
             $object = $callable->var;
         } elseif ($callable instanceof PhpParser\Node\Expr\Array_) {
@@ -737,8 +753,38 @@ abstract class CallAnalyzer
             $statements_analyzer,
             $context,
             $object_id,
-            ParamPropertyMutationResolver::getReceiverPropertyMutations($statements_analyzer, $storage),
+            ParamPropertyMutationResolver::getReceiverPropertyMutations(
+                $statements_analyzer,
+                $storage,
+                $codebase->classlike_storage_provider->has($method_id->fq_class_name)
+                    ? $codebase->classlike_storage_provider->get($method_id->fq_class_name)
+                    : null,
+            ),
         );
+    }
+
+    /**
+     * Forgets what is known of the static properties that the overrides of the class a method is called on write (see
+     * CalledOverridesResolver)
+     */
+    public static function forgetStaticPropertiesWrittenByOverrides(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        MethodStorage $storage,
+        string $class_name,
+    ): void {
+        foreach (CalledOverridesResolver::getOverrides(
+            $statements_analyzer->codebase,
+            $storage,
+            $class_name,
+        ) as $method_name => $override) {
+            self::forgetStaticPropertiesWrittenDirectlyByFunctionLike(
+                $statements_analyzer,
+                $context,
+                $override,
+                new MethodIdentifier($class_name, $method_name),
+            );
+        }
     }
 
     /**
@@ -1033,7 +1079,9 @@ abstract class CallAnalyzer
                 // the inherited parameter types refer to the templates of the documenting method, bound by the call
                 // (by the arguments and by the defaults of the params not passed); the method keeps its own storage
                 // otherwise (its taint sinks, named arguments)
-                if ($documenting_method_storage->template_types) {
+                if ($documenting_method_storage->template_types !== null
+                    && $documenting_method_storage->template_types !== []
+                ) {
                     $template_result->template_types += $template_result->bindReceiverTemplatesInBounds(
                         $documenting_method_storage->template_types,
                         $codebase,
@@ -1389,7 +1437,8 @@ abstract class CallAnalyzer
         if ($declaring_class_storage) {
             if ($calling_class_storage
                 && $declaring_class_storage !== $calling_class_storage
-                && $calling_class_storage->template_extended_params
+                && $calling_class_storage->template_extended_params !== null
+                && $calling_class_storage->template_extended_params !== []
             ) {
                 $extended_params = $calling_class_storage->template_extended_params[$declaring_class_storage->name]
                     ?? [];
@@ -1445,7 +1494,9 @@ abstract class CallAnalyzer
 
                     $template_types[$template_name][$declaring_class_storage->name] = $output_type;
                 }
-            } elseif ($declaring_class_storage->template_types) {
+            } elseif ($declaring_class_storage->template_types !== null
+                && $declaring_class_storage->template_types !== []
+            ) {
                 foreach ($declaring_class_storage->template_types as $template_name => $type_map) {
                     foreach ($type_map as $key => $type) {
                         $template_types[$template_name][$key]
@@ -3620,12 +3671,9 @@ abstract class CallAnalyzer
                     }
 
                     // type variables of different instantiations that stand for the same type are one type
-                    $equality_types = array_map(
-                        static fn(TemplateBound $bound): Union => TypeVariableResolver::resolveForMessage(
-                            TypeVariableTracker::resolveTypeVariables(
-                                $bound->type,
-                                $statements_analyzer->codebase,
-                            ),
+                    $resolved_types = array_map(
+                        static fn(TemplateBound $bound): Union => TypeVariableTracker::resolveTypeVariables(
+                            $bound->type,
                             $statements_analyzer->codebase,
                         ),
                         $bounds_with_equality,
@@ -3634,11 +3682,23 @@ abstract class CallAnalyzer
                     $are_compatible = self::areEqualityBoundsCompatible(
                         $statements_analyzer->codebase,
                         $bounds_with_equality,
-                        $equality_types,
+                        array_map(
+                            static fn(Union $type): Union => TypeVariableResolver::resolveCallResults(
+                                $type,
+                                $statements_analyzer->codebase,
+                            ),
+                            $resolved_types,
+                        ),
                     );
 
                     $equality_types = array_unique(
-                        array_map(static fn(Union $type): string => $type->getId(), $equality_types),
+                        array_map(
+                            static fn(Union $type): string => TypeVariableResolver::resolveForMessage(
+                                $type,
+                                $statements_analyzer->codebase,
+                            )->getId(),
+                            $resolved_types,
+                        ),
                     );
 
                     if (!$are_compatible) {

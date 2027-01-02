@@ -227,6 +227,8 @@ final class ArithmeticOpAnalyzer
                         $left,
                         $right,
                         $parent,
+                        $left_type,
+                        $right_type,
                         $left_type_part,
                         $right_type_part,
                         $is_left_key,
@@ -336,6 +338,29 @@ final class ArithmeticOpAnalyzer
         return $part instanceof TString
             && !$part instanceof TClassString
             && (!$part instanceof TLiteralString || is_numeric($part->value));
+    }
+
+    /**
+     * The 0 PHP converts null or false to next to an int, a float, null or false, of the same type as a number next to
+     * it so that no int and float are mixed. Not for a null or a false the type of the operand says to ignore
+     * (`@psalm-ignore-nullable-return`, `@psalm-ignore-falsable-return`)
+     *
+     * @psalm-pure
+     */
+    private static function getZeroNextTo(Atomic $part, Atomic $other_part, Union $type): ?Atomic
+    {
+        if (!($part instanceof TNull && !$type->ignore_nullable_issues)
+            && !($part instanceof TFalse && !$type->ignore_falsable_issues)
+        ) {
+            return null;
+        }
+
+        return match (true) {
+            $other_part instanceof TInt, $other_part instanceof TNull, $other_part instanceof TFalse
+                => new TLiteralInt(0),
+            $other_part instanceof TFloat => new TLiteralFloat(0.0),
+            default => null,
+        };
     }
 
     /**
@@ -769,6 +794,8 @@ final class ArithmeticOpAnalyzer
         PhpParser\Node\Expr $left,
         PhpParser\Node\Expr $right,
         PhpParser\Node $parent,
+        Union $left_type,
+        Union $right_type,
         Atomic $left_type_part,
         Atomic $right_type_part,
         bool $is_left_key,
@@ -790,6 +817,56 @@ final class ArithmeticOpAnalyzer
             $left_type_part = new TLiteralFloat(0.0);
         }
 
+        $left_zero = null;
+        $right_zero = null;
+
+        // null and false are 0 next to a number (their operands are reported), and `++` and `--` leave them as they are
+        if (!self::isIncrementOrDecrement($parent)) {
+            $left_zero = self::getZeroNextTo($left_type_part, $right_type_part, $left_type);
+            $right_zero = self::getZeroNextTo($right_type_part, $left_type_part, $right_type);
+
+            // adding or subtracting that 0 leaves the other operand as it is, whatever a loop does to it
+            $kept_type_part = match (true) {
+                $right_zero !== null && $left_zero === null
+                    && ($parent instanceof PhpParser\Node\Expr\BinaryOp\Plus
+                        || $parent instanceof PhpParser\Node\Expr\BinaryOp\Minus) => $left_type_part,
+                $left_zero !== null && $right_zero === null
+                    && $parent instanceof PhpParser\Node\Expr\BinaryOp\Plus => $right_type_part,
+                default => null,
+            };
+
+            // an ignored null or false is left to the operation
+            if ($kept_type_part !== null && !$kept_type_part instanceof TNull && !$kept_type_part instanceof TFalse) {
+                $result_type = Type::combineUnionTypes(new Union([$kept_type_part]), $result_type);
+                $has_valid_left_operand = true;
+                $has_valid_right_operand = true;
+
+                return false;
+            }
+
+            // multiplying a number by that 0 gives 0, whatever a loop does to the number
+            $multiplied_type_part = match (true) {
+                !$parent instanceof PhpParser\Node\Expr\BinaryOp\Mul => null,
+                $right_zero !== null && $left_zero === null => $left_type_part,
+                $left_zero !== null && $right_zero === null => $right_type_part,
+                default => null,
+            };
+
+            if ($multiplied_type_part instanceof TInt || $multiplied_type_part instanceof TFloat) {
+                $result_type = Type::combineUnionTypes(
+                    new Union([$multiplied_type_part instanceof TInt ? new TLiteralInt(0) : new TLiteralFloat(0.0)]),
+                    $result_type,
+                );
+                $has_valid_left_operand = true;
+                $has_valid_right_operand = true;
+
+                return false;
+            }
+
+            $left_type_part = $left_zero ?? $left_type_part;
+            $right_type_part = $right_zero ?? $right_type_part;
+        }
+
         $are_bitwise_strings = $left_type_part instanceof TString
             && $right_type_part instanceof TString
             && self::isBitwiseOperator($parent);
@@ -797,10 +874,16 @@ final class ArithmeticOpAnalyzer
         if (!$are_bitwise_strings
             && ($left_number = self::getLiteralNumber($left_type_part)) !== null
             && ($right_number = self::getLiteralNumber($right_type_part)) !== null
-            // we don't try to do arithmetics on what a loop can change in loops: variables, items, properties
-            && ($computes_literal_pairs ??= $context === null
-                || $context->inside_loop === false
-                || (!self::isChangeableByLoop($left, $context) && !self::isChangeableByLoop($right, $context)))
+            // we don't try to do arithmetics on what a loop can change in loops: variables, items, properties. The 0 of
+            // a null or a false is the same whatever the loop does to its operand
+            && ($left_zero !== null || $right_zero !== null
+                ? $context === null
+                    || $context->inside_loop === false
+                    || (($left_zero !== null || !self::isChangeableByLoop($left, $context))
+                        && ($right_zero !== null || !self::isChangeableByLoop($right, $context)))
+                : ($computes_literal_pairs ??= $context === null
+                    || $context->inside_loop === false
+                    || (!self::isChangeableByLoop($left, $context) && !self::isChangeableByLoop($right, $context))))
         ) {
             // get_class is fine here because both classes are final.
             if ($left_number::class !== $right_number::class) {
@@ -1021,12 +1104,12 @@ final class ArithmeticOpAnalyzer
                 return false;
             }
         } elseif ($left_is_array) {
-            $invalid_right_message ??= 'Cannot add an array to a non-array ' . $right_type_part;
+            $invalid_right_message ??= 'Cannot add an array to a non-array ' . (string) $right_type_part;
             $has_valid_left_operand = true;
 
             return false;
         } elseif ($right_is_array) {
-            $invalid_left_message ??= 'Cannot add an array to a non-array ' . $left_type_part;
+            $invalid_left_message ??= 'Cannot add an array to a non-array ' . (string) $left_type_part;
             $has_valid_right_operand = true;
 
             return false;
@@ -1175,17 +1258,20 @@ final class ArithmeticOpAnalyzer
         }
 
         if (!$left_type_part->isNumericType() && !$right_type_part->isNumericType()) {
-            $invalid_left_message ??= 'Cannot perform a numeric operation with non-numeric types ' . $left_type_part
-                . ' and ' . $right_type_part;
+            $invalid_left_message ??= 'Cannot perform a numeric operation with non-numeric types '
+                . (string) $left_type_part
+                . ' and ' . (string) $right_type_part;
 
             return false;
         }
 
         if ($right_type_part->isNumericType()) {
-            $invalid_left_message ??= 'Cannot perform a numeric operation with a non-numeric type ' . $left_type_part;
+            $invalid_left_message ??= 'Cannot perform a numeric operation with a non-numeric type '
+                . (string) $left_type_part;
             $has_valid_right_operand = true;
         } else {
-            $invalid_right_message ??= 'Cannot perform a numeric operation with a non-numeric type ' . $right_type_part;
+            $invalid_right_message ??= 'Cannot perform a numeric operation with a non-numeric type '
+                . (string) $right_type_part;
             $has_valid_left_operand = true;
         }
 

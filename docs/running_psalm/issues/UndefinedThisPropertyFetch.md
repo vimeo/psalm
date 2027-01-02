@@ -11,3 +11,19 @@ class A {
     }
 }
 ```
+
+In a class with `__get()`, Psalm reports [UndefinedMagicPropertyFetch](UndefinedMagicPropertyFetch.md) instead:
+
+```php
+<?php
+
+class B {
+    public function __get(string $name): string {
+        return $name;
+    }
+
+    public function bar(): void {
+        echo $this->foo; // UndefinedMagicPropertyFetch
+    }
+}
+```

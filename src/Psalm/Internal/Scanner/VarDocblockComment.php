@@ -33,6 +33,8 @@ final class VarDocblockComment
      */
     public bool $deprecated = false;
 
+    public bool $experimental = false;
+
     /**
      * Whether or not the property is internal
      */

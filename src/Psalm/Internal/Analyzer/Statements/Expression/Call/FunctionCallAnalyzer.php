@@ -14,6 +14,7 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
+use Psalm\Internal\Analyzer\ExperimentalCodeUse;
 use Psalm\Internal\Analyzer\ExtensionRequirementAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
@@ -63,6 +64,7 @@ use Psalm\Internal\TypeVisitor\AmbiguousTemplateRemover;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\DeprecatedFunction;
+use Psalm\Issue\ExperimentalFunction;
 use Psalm\Issue\ImpureFunctionCall;
 use Psalm\Issue\ImpureMethodCall;
 use Psalm\Issue\InternalClass;
@@ -591,6 +593,18 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     $context,
                 );
             }
+        }
+
+        foreach ($function_call_info->closure_argument_checks as [$closure_params, $closure_capabilities]) {
+            GlobalStateAnalyzer::checkArguments(
+                $statements_analyzer,
+                $context,
+                $stmt->getArgs(),
+                $closure_params,
+                $closure_capabilities,
+                ImpureFunctionCall::class,
+                'the closure',
+            );
         }
 
         if ($passes_list_references) {
@@ -3093,15 +3107,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 );
             }
 
-            GlobalStateAnalyzer::checkArguments(
-                $statements_analyzer,
-                $context,
-                $stmt->getArgs(),
-                $closure->params,
-                $closure_capabilities,
-                ImpureFunctionCall::class,
-                'the closure',
-            );
+            $function_call_info->closure_argument_checks[] = [$closure->params, $closure_capabilities];
         }
 
         $function_call_info->addCallable(...(self::getFreshClosureMemoizedEffects(
@@ -3178,6 +3184,20 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 IssueBuffer::maybeAdd(
                     new DeprecatedFunction(
                         'The function ' . $function_call_info->function_id . ' has been marked as deprecated',
+                        $code_location,
+                        $function_call_info->function_id,
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
+            }
+
+            if ($function_storage->experimental
+                && $function_call_info->function_id !== null
+                && ExperimentalCodeUse::isReported($statements_analyzer, $context->self, null, $code_location)
+            ) {
+                IssueBuffer::maybeAdd(
+                    new ExperimentalFunction(
+                        'The function ' . $function_call_info->function_id . ' has been marked as experimental',
                         $code_location,
                         $function_call_info->function_id,
                     ),
@@ -3977,6 +3997,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     'function ' . ($function_call_info->function_id ?? 'unknown function'),
                 );
 
+                NewAnalyzer::addCalleeCapabilities($real_stmt, $has_other_callees ? Capabilities::ALL : $mutations);
+
                 if (!$config->remember_property_assignments_after_call) {
                     $context->removeMutableObjectVars(false, $mutations);
                 }
@@ -3992,7 +4014,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 // another callee of the union may have an effect
                 && !$has_other_callees
                 && $mutations === Capabilities::NONE
-                && !$function_call_info->function_storage?->assertions
+                && ($function_call_info->function_storage->assertions ?? []) === []
                 && !self::isGivenAClosureWritingByReference($stmt->getArgs())
                 && !ArgumentsAnalyzer::passesByReference(
                     $function_call_info->function_params ?? [],

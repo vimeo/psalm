@@ -238,13 +238,15 @@ final class FunctionLikeNodeScanner
 
         if ($stmt instanceof PhpParser\Node\Stmt\ClassMethod
             && $storage instanceof MethodStorage
-            && $stmt->stmts
+            && $stmt->stmts !== null
+            && $stmt->stmts !== []
         ) {
             $this->inferFromMethodBody($stmt, $stmt->stmts, $storage, $classlike_storage);
         }
 
         if (($stmt instanceof PhpParser\Node\Stmt\Function_ || $stmt instanceof PhpParser\Node\Stmt\ClassMethod)
-            && $stmt->stmts
+            && $stmt->stmts !== null
+            && $stmt->stmts !== []
             && str_starts_with($stmt->name->name, 'assert')
         ) {
             $storage->assertions = $this->inferAssertions($stmt->stmts, $storage, $existing_params);
@@ -922,6 +924,7 @@ final class FunctionLikeNodeScanner
             $property_storage->allow_private_mutation = $var_comment->allow_private_mutation;
             $property_storage->suppressed_issues = $var_comment->suppressed_issues;
             $property_storage->deprecated = $var_comment->deprecated;
+            $property_storage->experimental = $var_comment->experimental;
             $property_storage->description = $var_comment->description;
             $property_storage->internal = $var_comment->psalm_internal;
 
@@ -1364,7 +1367,7 @@ final class FunctionLikeNodeScanner
         MethodStorage $storage,
         ClassLikeStorage $classlike_storage,
     ): void {
-        if (!$stmt->stmts) {
+        if ($stmt->stmts === null || $stmt->stmts === []) {
             return;
         }
 

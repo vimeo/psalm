@@ -10,3 +10,14 @@ abstract class A {
 }
 class B extends A {}
 ```
+
+An abstract property that a class leaves out is reported for each of its abstract hooks:
+
+```php
+<?php
+
+abstract class A {
+    abstract public string $name { get; }
+}
+class B extends A {}
+```
