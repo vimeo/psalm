@@ -1544,18 +1544,22 @@ final class Context
         $changed = false;
 
         foreach ($type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TObjectWithProperties
-                && isset($atomic_type->narrowed_from[$property_name])
-            ) {
-                $properties = $atomic_type->properties;
-                $properties[$property_name] = $new_type ?? $atomic_type->narrowed_from[$property_name];
-                $narrowed_from = $atomic_type->narrowed_from;
+            // the shape of `stdClass&object{a: int}` too
+            $shape = AtomicPropertyFetchAnalyzer::findShapeWithPropertyOf($atomic_type, $property_name);
+
+            if ($shape !== null && isset($shape->narrowed_from[$property_name])) {
+                $properties = $shape->properties;
+                $properties[$property_name] = $new_type ?? $shape->narrowed_from[$property_name];
+                $narrowed_from = $shape->narrowed_from;
 
                 if ($new_type === null) {
                     unset($narrowed_from[$property_name]);
                 }
 
-                $atomic_type = $atomic_type->setProperties($properties)->setNarrowedFrom($narrowed_from);
+                $shape = $shape->setProperties($properties)->setNarrowedFrom($narrowed_from);
+                $atomic_type = $atomic_type instanceof TNamedObject
+                    ? $atomic_type->addIntersectionType($shape)
+                    : $shape;
                 $changed = true;
             }
 
@@ -3133,10 +3137,21 @@ final class Context
                 $vars_to_remove[] = $var_id;
             }
 
-            // a shape can still have a property narrowed when nothing else is known of that property
-            $shape = $methods_only ? null : $type->getAtomicTypes()['object'] ?? null;
+            if ($methods_only) {
+                continue;
+            }
 
-            if ($shape instanceof TObjectWithProperties) {
+            // a shape can still have a property narrowed when nothing else is known of that property, also the
+            // shape of `stdClass&object{a: int}`
+            foreach ($type->getAtomicTypes() as $atomic_type) {
+                $shape = $atomic_type instanceof TNamedObject
+                    ? $atomic_type->extra_types['object'] ?? null
+                    : $atomic_type;
+
+                if (!$shape instanceof TObjectWithProperties) {
+                    continue;
+                }
+
                 foreach ($shape->narrowed_from as $property_name => $_) {
                     $property_id = $var_id . '->' . $property_name;
 

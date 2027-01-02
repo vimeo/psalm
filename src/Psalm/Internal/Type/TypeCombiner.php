@@ -1082,12 +1082,41 @@ final class TypeCombiner
         $parts = $type->is_static ? [$type->value, 'static'] : [$type->value];
 
         foreach ($type->extra_types as $extra_type) {
-            $parts[] = $extra_type instanceof TCallableObject ? $extra_type->getKey() : $extra_type->getId();
+            $parts[] = match (true) {
+                $extra_type instanceof TCallableObject => $extra_type->getKey(),
+                // the narrowings of one shape are combined: they are of one object
+                $extra_type instanceof TObjectWithProperties => $extra_type
+                    ->setProperties([...$extra_type->properties, ...$extra_type->narrowed_from])
+                    ->getId(),
+                default => $extra_type->getId(),
+            };
         }
 
         sort($parts);
 
         return implode('&', $parts);
+    }
+
+    /**
+     * $type with its shape combined with the one of $existing, a narrowing of the same shape
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function withCombinedShape(TNamedObject $type, ?Atomic $existing, ?Codebase $codebase): TNamedObject
+    {
+        $shape = $type->extra_types['object'] ?? null;
+        $existing_shape = $existing instanceof TNamedObject ? $existing->extra_types['object'] ?? null : null;
+
+        if (!$shape instanceof TObjectWithProperties
+            || !$existing_shape instanceof TObjectWithProperties
+            || $existing_shape->getId() === $shape->getId()
+        ) {
+            return $type;
+        }
+
+        $combined_shape = self::combineObjects($existing_shape, $shape, $codebase);
+
+        return $combined_shape instanceof TObjectWithProperties ? $type->addIntersectionType($combined_shape) : $type;
     }
 
     /**
@@ -1378,6 +1407,17 @@ final class TypeCombiner
             $type_key = $type->value;
         } elseif ($type::class === TNamedObject::class && $type->extra_types) {
             $type_key = self::getIntersectionKey($type);
+            $combined_type = self::withCombinedShape(
+                $type,
+                $combination->value_types[$type_key] ?? $combination->named_object_types[$type_key] ?? null,
+                $codebase,
+            );
+
+            if ($combined_type !== $type && $combination->named_object_types !== null) {
+                unset($combination->named_object_types[$type_key]);
+            }
+
+            $type = $combined_type;
         } else {
             $type_key = $type->getKey();
         }

@@ -2249,6 +2249,16 @@ final class AtomicPropertyFetchAnalyzer
     }
 
     /**
+     * The shape of $type that has the property: $type itself, or the one it is intersected with
+     *
+     * @psalm-pure
+     */
+    public static function findShapeWithPropertyOf(Atomic $type, string $prop_name): ?TObjectWithProperties
+    {
+        return self::findShapeWithProperty($type instanceof TNamedObject ? $type->extra_types : [$type], $prop_name);
+    }
+
+    /**
      * An interface of enums is read together with the other parts of the intersection it is in, as one of them
      * may have the property
      *
