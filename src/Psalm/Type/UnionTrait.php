@@ -828,6 +828,23 @@ trait UnionTrait
     }
 
     /**
+     * Whether the type has an object other than the one a mixed value may be once its offset is checked
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function hasKnownObjectType(): bool
+    {
+        foreach ($this->types as $type) {
+            if ($type->isObjectType() && !($type instanceof TNamedObject && $type->from_checked_offset)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * @psalm-mutation-free
      */
     public function canContainObjectType(Codebase $codebase): bool
