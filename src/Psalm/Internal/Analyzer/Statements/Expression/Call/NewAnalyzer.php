@@ -824,13 +824,20 @@ final class NewAnalyzer extends CallAnalyzer
         $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id;
         $method_storage = $codebase->methods->getStorage($declaring_method_id);
 
-        GlobalAnalyzer::readGlobalsWrittenBy($statements_analyzer, $context, $method_storage, $stmt->getArgs());
+        GlobalAnalyzer::readGlobalsWrittenBy(
+            $statements_analyzer,
+            $context,
+            $method_storage,
+            $stmt->getArgs(),
+            $method_id->fq_class_name,
+        );
 
         CallAnalyzer::forgetArgumentPropertiesWrittenByCallee(
             $statements_analyzer,
             $context,
             $method_storage,
             $stmt->getArgs(),
+            called_class: $method_id->fq_class_name,
         );
 
         if (!$method_storage->assertions || !$stmt->class instanceof PhpParser\Node\Name) {
@@ -934,6 +941,10 @@ final class NewAnalyzer extends CallAnalyzer
         // whether the constructor, if any, can't keep a reference to the new object (see analyzeConstructorPurity())
         $keeps_no_reference = true;
         $method_storage = null;
+
+        if (!$can_extend && $codebase->methods->getDeclaringMethodId($method_id) === null) {
+            self::addCalleeCapabilities($stmt, Capabilities::NONE);
+        }
 
         if ($codebase->methodExists(
             $method_id,
@@ -1057,7 +1068,7 @@ final class NewAnalyzer extends CallAnalyzer
                 );
             }
 
-            if ($storage->template_types) {
+            if ($storage->template_types !== null && $storage->template_types !== []) {
                 self::setGenericType(
                     $statements_analyzer,
                     $stmt,
@@ -1528,8 +1539,7 @@ final class NewAnalyzer extends CallAnalyzer
     }
 
     /**
-     * The capabilities recorded in the CALLEE_CAPABILITIES_ATTRIBUTE of a `new` or static call,
-     * null when none were.
+     * The capabilities recorded in the CALLEE_CAPABILITIES_ATTRIBUTE of a call, null when none were.
      *
      * @return CapabilitySet|null
      * @psalm-pure
@@ -1709,7 +1719,7 @@ final class NewAnalyzer extends CallAnalyzer
     }
 
     public static function addCalleeCapabilities(
-        PhpParser\Node\Expr\New_|PhpParser\Node\Expr\StaticCall $stmt,
+        PhpParser\Node\Expr\CallLike $stmt,
         int $capabilities,
     ): void {
         $stmt->setAttribute(

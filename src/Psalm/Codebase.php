@@ -31,6 +31,7 @@ use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\ForeachAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\CalledOverridesResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\NativeClassTaintAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ParamPropertyMutationResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
@@ -142,7 +143,6 @@ use function str_ends_with;
 use function str_replace;
 use function str_starts_with;
 use function strlen;
-use function strpos;
 use function strtolower;
 use function substr;
 use function uasort;
@@ -1174,6 +1174,7 @@ final class Codebase
         GlobalAnalyzer::clearCache();
         ObjectHandOffAnalyzer::clearCache();
         ParamPropertyMutationResolver::clearCache();
+        CalledOverridesResolver::clearCache();
         IncludedBodies::clearCache();
         IncluderReads::clearCache();
         TraitAnalyzer::clearCache();
@@ -2435,7 +2436,7 @@ final class Codebase
     {
         $function_id = substr($symbol, 0, -2);
 
-        if (strpos($symbol, '::')) {
+        if (str_contains($symbol, '::')) {
             return $this->getMethodStorageForSymbol($function_id);
         }
 
@@ -2514,7 +2515,7 @@ final class Codebase
         }
 
         //Method or Procedural Function
-        if (strpos($reference->symbol, '()')) {
+        if (str_contains($reference->symbol, '()')) {
             $storage = $this->getFunctionStorageForSymbol($reference->file_path, $reference->symbol);
 
             if ($storage === null) {
@@ -2638,7 +2639,7 @@ final class Codebase
         }
 
         try {
-            if (strpos($reference->symbol, '()')) {
+            if (str_contains($reference->symbol, '()')) {
                 return $this->getFunctionStorageForSymbol($reference->file_path, $reference->symbol)?->location;
             }
 
@@ -3213,13 +3214,13 @@ final class Codebase
                 && !$fq_suggestion
                 && $aliases->namespace
                 && $insertion_text === '\\' . $fq_class_name
-                && $aliases->namespace_first_stmt_start
+                && $aliases->namespace_first_stmt_start !== null
             ) {
                 $file_contents = $this->getFileContents($file_path);
 
                 $class_name = (string) preg_replace('/^.*\\\/', '', $fq_class_name, 1);
 
-                if ($aliases->uses_end) {
+                if ($aliases->uses_end !== null) {
                     $position = PositionConverter::fromOffset($aliases->uses_end, $file_contents);
                     $extra_edits[] = new TextEdit(
                         new Range(

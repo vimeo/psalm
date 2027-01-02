@@ -179,7 +179,25 @@ final class MethodCallAnalyzer extends CallAnalyzer
         // calls can still constrain it.
         $class_type = TypeVariableResolver::resolveTopLevel($class_type, $codebase);
 
-        $lhs_types = self::getReceiverAtomicTypes($codebase, $class_type, $called_method_names);
+        $called_type = $class_type;
+
+        // the array of `$decks[0]` or the declared type of `$this->deck` would not be widened with the receiver
+        $opened_types = (($scope_type && $stmt->var instanceof PhpParser\Node\Expr\Variable)
+                || $stmt->var instanceof PhpParser\Node\Expr\CallLike)
+            && $called_method_names !== null
+            && !$stmt->isFirstClassCallable()
+            ? ReturnTypeVariables::openReceiver($statements_analyzer, $stmt, $class_type, $called_method_names)
+            : null;
+
+        if ($opened_types) {
+            [$called_type, $class_type] = $opened_types;
+
+            if ($scope_type && $lhs_var_id) {
+                $context->vars_in_scope[$lhs_var_id] = $class_type;
+            }
+        }
+
+        $lhs_types = self::getReceiverAtomicTypes($codebase, $called_type, $called_method_names);
 
         $result = new AtomicMethodCallAnalysisResult();
 
@@ -214,6 +232,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
         );
 
         UnusedAssignmentRemover::markCall($statements_analyzer, $context, $stmt, $result->may_have_effect);
+        NewAnalyzer::addCalleeCapabilities($stmt, $result->capabilities);
 
         MethodCallPurityAnalyzer::keepPropertiesNotWrittenForEveryReceiverType(
             $statements_analyzer,

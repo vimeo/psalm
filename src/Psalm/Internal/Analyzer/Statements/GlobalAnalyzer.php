@@ -12,6 +12,7 @@ use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\IncludedBodies;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\CalledOverridesResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -27,6 +28,7 @@ use Psalm\Issue\InvalidScope;
 use Psalm\IssueBuffer;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeStorage;
+use Psalm\Storage\MethodStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TKeyedArray;
@@ -452,19 +454,28 @@ final class GlobalAnalyzer
      * by-reference parameter or a local that shares the name of the global keeps its type.
      *
      * @param array<PhpParser\Node\Arg> $args
+     * @param ?string $called_class the class a method is called on
      */
     public static function readGlobalsWrittenBy(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         FunctionLikeStorage $storage,
         array $args,
+        ?string $called_class = null,
     ): void {
         if (!$context->is_global && !$context->bound_globals) {
             return;
         }
 
-        $analysis_php_version_id = $statements_analyzer->codebase->analysis_php_version_id;
+        $codebase = $statements_analyzer->codebase;
+        $analysis_php_version_id = $codebase->analysis_php_version_id;
         $global_variables = self::getGlobalsWrittenBy($statements_analyzer, $storage);
+
+        if ($called_class !== null && $storage instanceof MethodStorage) {
+            foreach (CalledOverridesResolver::getOverrides($codebase, $storage, $called_class) as $override) {
+                $global_variables += self::getGlobalsWrittenBy($statements_analyzer, $override);
+            }
+        }
 
         if (array_intersect_key($global_variables, self::FUNCTIONS_RUNNING_HANDLERS) !== []) {
             self::forgetGlobals($statements_analyzer, $context, $args);

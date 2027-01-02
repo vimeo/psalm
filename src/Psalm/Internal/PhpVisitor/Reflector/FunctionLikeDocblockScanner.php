@@ -1473,7 +1473,7 @@ final class FunctionLikeDocblockScanner
 
             if (!$storage_param->type
                 || $storage_param->type->hasMixed()
-                || ($storage->template_types && $new_param_type->getTemplateTypes() !== [])
+                || (($storage->template_types ?? []) !== [] && $new_param_type->getTemplateTypes() !== [])
             ) {
                 if ($storage_param->is_nullable
                     && !UnionTypeComparator::allowsNull($new_param_type)
