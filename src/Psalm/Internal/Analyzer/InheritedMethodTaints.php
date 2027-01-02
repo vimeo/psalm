@@ -7,12 +7,16 @@ namespace Psalm\Internal\Analyzer;
 use InvalidArgumentException;
 use PhpParser\Node\Expr\PropertyFetch;
 use PhpParser\Node\Expr\Variable;
+use PhpParser\Node\Stmt\ClassMethod;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Codebase\Properties;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\IssueBuffer;
+use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\MethodStorage;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 
@@ -76,13 +80,20 @@ final class InheritedMethodTaints
 
         self::$bodies[$key] = null;
 
+        $storage_method_id = $codebase->methods->getDeclaringMethodId($declaring_method_id);
+
+        if ($storage_method_id === null) {
+            return null;
+        }
+
         try {
-            $method_storage = $codebase->methods->getStorage($declaring_method_id);
+            $method_storage = $codebase->methods->getStorage($storage_method_id);
         } catch (InvalidArgumentException) {
             return null;
         }
 
         $declaring_class_storage = $codebase->classlike_storage_provider->get($declaring_method_id->fq_class_name);
+        $declaring_file_path = $declaring_class_storage->location?->file_path;
 
         // the taints of an object of a class specialized per instance already travel with the object
         if ($method_storage->is_static
@@ -90,6 +101,7 @@ final class InheritedMethodTaints
             || $class_storage->specialize_instance
             || $method_storage->abstract
             || $method_storage->location === null
+            || $declaring_file_path === null
             || !$declaring_class_storage->user_defined
             || $declaring_class_storage->is_trait
             || $declaring_class_storage->is_interface
@@ -101,6 +113,7 @@ final class InheritedMethodTaints
             // Scanner::queueFilesOfInheritedMethods()), but the body of a file only shallow-scanned (e.g. through a
             // class only a body analyzed again names) may name a class that wasn't scanned, e.g. narrowing `$this`
             || !($codebase->scanner->getScannedFiles()[$method_storage->location->file_path] ?? false)
+            || !($codebase->scanner->getScannedFiles()[$declaring_file_path] ?? false)
             || !$codebase->classExtends($class_storage->name, $declaring_class_storage->name)
         ) {
             return null;
@@ -112,6 +125,22 @@ final class InheritedMethodTaints
         $class = $class_storage->name;
         $declaring_class = $declaring_class_storage->name;
 
+        if ($codebase->classlikes->hasFullyQualifiedTraitName($storage_method_id->fq_class_name)) {
+            self::analyzeTraitMethodBody(
+                $codebase,
+                $statements_analyzer->getRootFilePath(),
+                $statements_analyzer->getRootFileName(),
+                $class,
+                $declaring_class_storage,
+                $declaring_method_id,
+                $storage_method_id,
+                $method_storage,
+                $suffix,
+            );
+
+            return $suffix;
+        }
+
         ProjectAnalyzer::getInstance()->analyzeInFileOfClassLike(
             $declaring_class,
             $statements_analyzer->getRootFilePath(),
@@ -120,9 +149,17 @@ final class InheritedMethodTaints
                 $class,
                 $declaring_class,
                 $declaring_method_id,
+                $method_storage,
                 $suffix,
             ): void {
-                self::analyzeBody($file_analyzer, $class, $declaring_class, $declaring_method_id, $suffix);
+                self::analyzeBody(
+                    $file_analyzer,
+                    $class,
+                    $declaring_class,
+                    $declaring_method_id,
+                    $method_storage,
+                    $suffix,
+                );
             },
         );
 
@@ -134,6 +171,7 @@ final class InheritedMethodTaints
         string $class,
         string $declaring_class,
         MethodIdentifier $declaring_method_id,
+        MethodStorage $method_storage,
         string $suffix,
     ): void {
         $class_analyzer = $file_analyzer->getClassAnalyzer(strtolower($declaring_class));
@@ -142,6 +180,99 @@ final class InheritedMethodTaints
             return;
         }
 
+        self::runWithBodyContext(
+            $file_analyzer->getCodebase(),
+            $class,
+            $declaring_class,
+            $declaring_method_id,
+            $method_storage,
+            $suffix,
+            static function (Context $context) use ($class_analyzer, $declaring_method_id): void {
+                $class_analyzer->analyzeMethodForInheritingClass($declaring_method_id->method_name, $context);
+            },
+        );
+    }
+
+    private static function analyzeTraitMethodBody(
+        Codebase $codebase,
+        string $root_file_path,
+        string $root_file_name,
+        string $class,
+        ClassLikeStorage $declaring_class_storage,
+        MethodIdentifier $declaring_method_id,
+        MethodIdentifier $storage_method_id,
+        MethodStorage $method_storage,
+        string $suffix,
+    ): void {
+        $fq_trait_name = $storage_method_id->fq_class_name;
+        $declaring_class = $declaring_class_storage->name;
+
+        self::runWithBodyContext(
+            $codebase,
+            $class,
+            $declaring_class,
+            $declaring_method_id,
+            $method_storage,
+            $suffix,
+            static function (Context $context) use (
+                $codebase,
+                $root_file_path,
+                $root_file_name,
+                $declaring_class_storage,
+                $declaring_class,
+                $storage_method_id,
+                $fq_trait_name,
+            ): void {
+                $trait_file_analyzer = ProjectAnalyzer::getInstance()->getFileAnalyzerForClassLike($fq_trait_name);
+                $trait_file_analyzer->setRootFilePath($root_file_path, $root_file_name);
+                $strict_types = $context->strict_types;
+
+                try {
+                    $trait_node = $codebase->classlikes->getTraitNode($fq_trait_name);
+
+                    $trait_analyzer = TraitAnalyzer::ofClassUsing(
+                        $codebase,
+                        $trait_file_analyzer,
+                        $fq_trait_name,
+                        $declaring_class_storage->parent_class,
+                        $declaring_class,
+                    );
+
+                    if ($trait_analyzer === null) {
+                        return;
+                    }
+
+                    foreach ($trait_node->stmts as $trait_stmt) {
+                        if ($trait_stmt instanceof ClassMethod
+                            && strtolower($trait_stmt->name->name) === $storage_method_id->method_name
+                        ) {
+                            $method_analyzer = new MethodAnalyzer($trait_stmt, $trait_analyzer);
+                            $method_analyzer->nameAsAliasIn($declaring_class_storage);
+                            $method_analyzer->analyze($context, new NodeDataProvider(), null, true);
+
+                            return;
+                        }
+                    }
+                } finally {
+                    $context->strict_types = $strict_types;
+                    $trait_file_analyzer->clearSourceBeforeDestruction();
+                }
+            },
+        );
+    }
+
+    /**
+     * @param callable(Context): void $analyze
+     */
+    private static function runWithBodyContext(
+        Codebase $codebase,
+        string $class,
+        string $declaring_class,
+        MethodIdentifier $declaring_method_id,
+        MethodStorage $method_storage,
+        string $suffix,
+        callable $analyze,
+    ): void {
         // the body of the declaring class, run on an object of $class
         $context = new Context($declaring_class);
         $context->vars_in_scope['$this'] = new Union([new TNamedObject($class)]);
@@ -161,7 +292,23 @@ final class InheritedMethodTaints
         $code_use_graph->enterReplayedCode();
 
         try {
-            $class_analyzer->analyzeMethodForInheritingClass($declaring_method_id->method_name, $context);
+            $taint_flow_graph = $codebase->taint_flow_graph;
+
+            if ($taint_flow_graph !== null
+                && $method_storage->specialize_call
+                && $method_storage->location !== null
+            ) {
+                $this_in_node = DataFlowNode::getForAssignment(
+                    '$this in ' . (string) $declaring_method_id,
+                    $method_storage->location,
+                );
+                $taint_flow_graph->addNode($this_in_node);
+                $context->vars_in_scope['$this'] = $context->vars_in_scope['$this']->setParentNodes([
+                    $this_in_node->id => $this_in_node,
+                ]);
+            }
+
+            $analyze($context);
         } finally {
             $code_use_graph->leaveReplayedCode();
             IssueBuffer::stopDiscardedRecording($edits_before);

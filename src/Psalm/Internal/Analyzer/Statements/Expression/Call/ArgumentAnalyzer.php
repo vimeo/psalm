@@ -3272,15 +3272,34 @@ final class ArgumentAnalyzer
             return null;
         }
 
-        $declaring_method_id = $statements_analyzer->codebase->methods->getDeclaringMethodId($method_id);
+        $codebase = $statements_analyzer->codebase;
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
 
         if ($declaring_method_id === null) {
             return null;
         }
 
-        $suffix = InheritedMethodTaints::getBodySuffix($statements_analyzer, $body_class, $declaring_method_id);
+        $body_method_id = FunctionLikeAnalyzer::getBodyMethodId($codebase, $method_id);
+        $suffix = InheritedMethodTaints::getBodySuffix($statements_analyzer, $body_class, $body_method_id);
 
-        return $suffix === null ? null : [$declaring_method_id, $suffix];
+        return $suffix === null ? null : [$body_method_id, $suffix];
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function getCasedParameterMethodId(
+        Codebase $codebase,
+        string $cased_method_id,
+        ?MethodIdentifier $method_id,
+    ): string {
+        // The parameters of a method are keyed by the class and the name it is called by: the declaring id, which
+        // Methods::getCasedMethodId() gives for an alias, is shared by every class using the trait.
+        if ($method_id !== null && $codebase->methods->getDeclaringMethodId($method_id) !== null) {
+            return $method_id->fq_class_name . '::' . $codebase->methods->getCasedMethodName($method_id);
+        }
+
+        return $cased_method_id;
     }
 
     /**
@@ -3305,17 +3324,25 @@ final class ArgumentAnalyzer
         ?CodeLocation $specialization_location,
     ): ?DataFlowNode {
         $methods = $statements_analyzer->codebase->methods;
-        $called_body = self::getCalledBody($statements_analyzer, $method_id, $expr);
+        $cased_method_id = self::getCasedParameterMethodId(
+            $statements_analyzer->codebase,
+            $cased_method_id,
+            $method_id,
+        );
+        $called_body = $method_id !== null
+            ? self::getCalledBody($statements_analyzer, $method_id, $expr)
+            : null;
 
-        if ($called_body !== null) {
-            [$declaring_method_id, $body_suffix] = $called_body;
+        if ($method_id !== null && $called_body !== null) {
+            [$body_method_id, $body_suffix] = $called_body;
+            $declaring_method_id = $methods->getDeclaringMethodId($body_method_id) ?? $body_method_id;
             $declaring_storage = $methods->getStorage($declaring_method_id);
 
             return InheritedMethodTaints::withMethodSuffix(
-                $declaring_method_id,
+                $body_method_id,
                 $body_suffix,
                 static fn(): DataFlowNode => DataFlowNode::getForMethodArgument(
-                    $methods->getCasedMethodId($declaring_method_id),
+                    FunctionLikeAnalyzer::getCasedBodyMethodId($statements_analyzer->codebase, $method_id),
                     DataFlowNode::getParameterOffset($declaring_storage, $function_param, $offset),
                     $declaring_storage,
                     $specialization_location,
@@ -3362,6 +3389,7 @@ final class ArgumentAnalyzer
         bool $converts_to_string = false,
     ): void {
         $codebase = $statements_analyzer->codebase;
+        $cased_method_id = self::getCasedParameterMethodId($codebase, $cased_method_id, $method_id);
 
         if ($unpacked_argument_offset !== null) {
             $input_type = self::addUnpackedElementFlow(
@@ -3476,18 +3504,19 @@ final class ArgumentAnalyzer
             if (self::getCalledBody($statements_analyzer, $method_id, $expr) === null
                 && strtolower($cased_body_method_id) !== strtolower($cased_method_id)
             ) {
+                $body_method_id = FunctionLikeAnalyzer::getBodyMethodId($codebase, $method_id);
                 // the body of the method analyzed for the class of the object, if it is (see InheritedMethodTaints)
                 $body_suffix = InheritedMethodTaints::getBodySuffix(
                     $statements_analyzer,
                     $method_id->fq_class_name,
-                    $declaring_method_id,
+                    $body_method_id,
                 );
                 // Specialized like $method_node: that node has an outgoing edge, so it is
                 // propagated from as-is rather than entered as a specialized call. An edge
                 // into the unspecialized declaring parameter would take the flow into the body
                 // with no call-site context, and out of it through every call's return.
                 $get_body_node = static fn(int $offset): DataFlowNode => InheritedMethodTaints::withMethodSuffix(
-                    $declaring_method_id,
+                    $body_method_id,
                     $body_suffix,
                     static fn(): DataFlowNode => DataFlowNode::getForMethodArgument(
                         $cased_body_method_id,

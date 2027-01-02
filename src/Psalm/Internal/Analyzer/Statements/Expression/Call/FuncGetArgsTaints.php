@@ -364,12 +364,14 @@ final class FuncGetArgsTaints
             return self::getExtraNode($cased_body_id, $storage, $specialization_location);
         }
 
+        $body_method_id = FunctionLikeAnalyzer::getBodyMethodId($statements_analyzer->codebase, $method_id);
+
         return InheritedMethodTaints::withMethodSuffix(
-            $declaring_method_id,
+            $body_method_id,
             InheritedMethodTaints::getBodySuffix(
                 $statements_analyzer,
                 $method_id->fq_class_name,
-                $declaring_method_id,
+                $body_method_id,
             ),
             static fn(): DataFlowNode => self::getExtraNode($cased_body_id, $storage, $specialization_location),
         );

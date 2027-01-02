@@ -39,9 +39,11 @@ use UnexpectedValueException;
 use function Amp\Future\await;
 use function array_diff_key;
 use function array_filter;
+use function array_flip;
 use function array_keys;
 use function array_merge;
 use function array_pop;
+use function array_push;
 use function ceil;
 use function class_exists;
 use function count;
@@ -561,7 +563,7 @@ final class Scanner
                 }
 
                 // the methods declared on the way from the class up, which it doesn't inherit from further up
-                $declared = $class_storage->methods;
+                $declared = $class_storage->methods + $class_storage->trait_alias_map;
                 $visited = [$class_lc => true];
 
                 while ($class_storage->parent_class !== null) {
@@ -575,31 +577,83 @@ final class Scanner
                     $class_storage = $classlike_storage_provider->get($parent_lc);
                     $parent_file = $class_storage->location?->file_path;
 
-                    if ($parent_file !== null
-                        && $class_storage->user_defined
-                        && !($this->scanned_files[$parent_file] ?? false)
-                        && !isset($this->files_to_deep_scan[$parent_file])
-                        && $this->config->isInProjectDirs($parent_file)
-                    ) {
-                        foreach ($class_storage->methods as $method_name_lc => $method_storage) {
-                            if (!isset($declared[$method_name_lc])
-                                && !$method_storage->is_static
-                                && !$method_storage->abstract
-                            ) {
-                                $this->addFileToDeepScan($parent_file);
-                                $queued = true;
+                    foreach ($class_storage->methods as $method_name_lc => $method_storage) {
+                        if (!isset($declared[$method_name_lc])
+                            && !$method_storage->is_static
+                            && !$method_storage->abstract
+                        ) {
+                            $queued = $this->queueInheritedMethodFile($parent_file, $class_storage->user_defined)
+                                || $queued;
+
+                            break;
+                        }
+                    }
+
+                    $trait_declared = [];
+                    $visited_traits = [];
+                    $trait_stack = array_keys($class_storage->used_traits);
+                    // the methods inherited under an alias, whatever overrides the name they have in their trait
+                    $inherited_as_alias = array_flip(array_diff_key($class_storage->trait_alias_map, $declared));
+
+                    while ($trait_stack !== []) {
+                        $trait_lc = array_pop($trait_stack);
+
+                        if (isset($visited_traits[$trait_lc]) || !$classlike_storage_provider->has($trait_lc)) {
+                            continue;
+                        }
+
+                        $visited_traits[$trait_lc] = true;
+                        $trait_storage = $classlike_storage_provider->get($trait_lc);
+
+                        $inherited_as_alias += array_flip(array_diff_key($trait_storage->trait_alias_map, $declared));
+
+                        foreach ($trait_storage->methods as $method_name_lc => $method_storage) {
+                            if ($method_storage->is_static || $method_storage->abstract) {
+                                continue;
+                            }
+
+                            if (!isset($declared[$method_name_lc]) || isset($inherited_as_alias[$method_name_lc])) {
+                                $queued = $this->queueInheritedMethodFile($parent_file, $class_storage->user_defined)
+                                    || $queued;
+                                $queued = $this->queueInheritedMethodFile(
+                                    $trait_storage->location?->file_path,
+                                    $trait_storage->user_defined,
+                                ) || $queued;
 
                                 break;
                             }
                         }
+
+                        $trait_declared += $trait_storage->methods + $trait_storage->trait_alias_map;
+
+                        array_push($trait_stack, ...array_keys($trait_storage->used_traits));
                     }
 
-                    $declared += $class_storage->methods;
+                    $declared += $class_storage->methods + $class_storage->trait_alias_map + $trait_declared;
                 }
             }
         }
 
         return $queued;
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private function queueInheritedMethodFile(?string $file, bool $user_defined): bool
+    {
+        if ($file !== null
+            && $user_defined
+            && !($this->scanned_files[$file] ?? false)
+            && !isset($this->files_to_deep_scan[$file])
+            && $this->config->isInProjectDirs($file)
+        ) {
+            $this->addFileToDeepScan($file);
+
+            return true;
+        }
+
+        return false;
     }
 
     private function shouldScan(string $file_path): bool

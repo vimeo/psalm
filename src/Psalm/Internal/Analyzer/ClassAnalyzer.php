@@ -754,20 +754,18 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
             $trait_storage = $codebase->classlike_storage_provider->get($fq_trait_name);
             $trait_node = $codebase->classlikes->getTraitNode($fq_trait_name);
-            $trait_aliases = $trait_storage->aliases;
 
-            if ($trait_aliases === null) {
-                continue;
-            }
-
-            $trait_analyzer = new TraitAnalyzer(
-                $trait_node,
+            $trait_analyzer = TraitAnalyzer::ofClassUsing(
+                $codebase,
                 $trait_file_analyzer,
                 $trait_storage->name,
-                $trait_aliases,
                 $this->parent_fq_class_name,
                 $this->fq_class_name,
             );
+
+            if ($trait_analyzer === null) {
+                continue;
+            }
 
             // the type arguments of a trait used by another trait are written in that one
             if ($using_traits === []) {
@@ -785,7 +783,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 if ($trait_stmt instanceof PhpParser\Node\Stmt\TraitUse) {
                     $this->analyzePropertiesOfUsedTraits(
                         $trait_stmt,
-                        $trait_aliases,
+                        $trait_analyzer->getAliases(),
                         $project_analyzer,
                         $class_context,
                         $using_traits + [$fq_trait_name_lc => true],
@@ -3125,19 +3123,18 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
             $trait_file_analyzer = $project_analyzer->getFileAnalyzerForClassLike($fq_trait_name_resolved);
             $trait_node = $codebase->classlikes->getTraitNode($fq_trait_name_resolved);
-            $trait_aliases = $trait_storage->aliases;
-            if ($trait_aliases === null) {
-                continue;
-            }
 
-            $trait_analyzer = new TraitAnalyzer(
-                $trait_node,
+            $trait_analyzer = TraitAnalyzer::ofClassUsing(
+                $codebase,
                 $trait_file_analyzer,
                 $fq_trait_name_resolved,
-                $trait_aliases,
                 $this->parent_fq_class_name,
                 $this->fq_class_name,
             );
+
+            if ($trait_analyzer === null) {
+                continue;
+            }
 
             ClosureAnalyzer::resetInferredParamTypesInRange(
                 $codebase,
@@ -3198,7 +3195,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     }
                 } elseif ($trait_stmt instanceof PhpParser\Node\Stmt\TraitUse) {
                     $this->analyzeTraitUse(
-                        $trait_aliases,
+                        $trait_analyzer->getAliases(),
                         $trait_stmt,
                         $project_analyzer,
                         $storage,
@@ -3674,13 +3671,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
             $declaring_method_id = $codebase->methods->getDeclaringMethodId($analyzed_method_id);
 
-            $alias = (string) $actual_method_id !== (string) $declaring_method_id
-                ? FunctionLikeAnalyzer::getAliasOfTraitMethod($class_storage, $actual_method_id)
-                : null;
-
-            if ($alias !== null) {
+            if ($method_analyzer->nameAsAliasIn($class_storage)) {
                 // the class has the method only under an alias: analyse it as that method of the class
-                $method_analyzer->name_in_class = $alias;
                 $analyzed_method_id = $method_analyzer->getMethodId($class_context->self);
             } elseif ((string) $actual_method_id !== (string) $declaring_method_id) {
                 // the method is an abstract trait method

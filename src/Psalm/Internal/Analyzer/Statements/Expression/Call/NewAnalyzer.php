@@ -1315,10 +1315,12 @@ final class NewAnalyzer extends CallAnalyzer
             $method_storage = $codebase->methods->getStorage($declaring_method_id);
         }
 
+        $body_method_id = FunctionLikeAnalyzer::getBodyMethodId($codebase, $method_id);
+
         // an inherited constructor analyzed for the class of the object (see InheritedMethodTaints) returns into a node
         // of its own
-        $body_suffix = $method_storage && $declaring_method_id && (string) $declaring_method_id !== (string) $method_id
-            ? InheritedMethodTaints::getBodySuffix($statements_analyzer, $fq_class_name, $declaring_method_id)
+        $body_suffix = $method_storage && $declaring_method_id && (string) $body_method_id !== (string) $method_id
+            ? InheritedMethodTaints::getBodySuffix($statements_analyzer, $fq_class_name, $body_method_id)
             : null;
 
         // the node the body of the constructor returns into, wherever it is declared (see
@@ -1334,7 +1336,7 @@ final class NewAnalyzer extends CallAnalyzer
             );
         } else {
             $method_source = InheritedMethodTaints::withMethodSuffix(
-                $declaring_method_id ?? $method_id,
+                $body_method_id,
                 $body_suffix,
                 static fn(): DataFlowNode => DataFlowNode::getForMethodReturn(
                     $cased_constructor_id,
@@ -1369,7 +1371,7 @@ final class NewAnalyzer extends CallAnalyzer
             : null;
         if ($constructor_location) {
             $this_out_node = InheritedMethodTaints::withMethodSuffix(
-                $declaring_method_id ?? $method_id,
+                $body_method_id,
                 $body_suffix,
                 static fn(): DataFlowNode => DataFlowNode::getForAssignment(
                     '$this out of ' . $cased_constructor_id,

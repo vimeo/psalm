@@ -5642,23 +5642,25 @@ final class ArgumentsAnalyzer
             return [$out_node->id => $out_node];
         }
 
+        $body_method_id = FunctionLikeAnalyzer::getBodyMethodId($codebase, $method_id);
+
         // like the argument (see ArgumentAnalyzer::processTaintedness())
         /** @var string|null $body_class set by StaticCallAnalyzer */
         $body_class = $expr->getAttribute(InheritedMethodTaints::BODY_CLASS_ATTRIBUTE);
         $body_suffix = $body_class === null
             ? null
-            : InheritedMethodTaints::getBodySuffix($statements_analyzer, $body_class, $declaring_method_id);
+            : InheritedMethodTaints::getBodySuffix($statements_analyzer, $body_class, $body_method_id);
         $body_suffix ??= InheritedMethodTaints::getBodySuffix(
             $statements_analyzer,
             $method_id->fq_class_name,
-            $declaring_method_id,
+            $body_method_id,
         );
 
         if ($body_suffix === null) {
             return [$out_node->id => $out_node];
         }
 
-        $body_out_node = InheritedMethodTaints::withMethodSuffix($declaring_method_id, $body_suffix, $get_out_node);
+        $body_out_node = InheritedMethodTaints::withMethodSuffix($body_method_id, $body_suffix, $get_out_node);
 
         if ($is_final
             || $expr->getAttribute(ArgumentAnalyzer::NON_VIRTUAL_CALL_ATTRIBUTE) === true

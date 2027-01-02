@@ -485,6 +485,29 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
     }
 
     /**
+     * Names the method of a trait after its first alias in $class_storage, if that class has it only under an alias
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function nameAsAliasIn(ClassLikeStorage $class_storage): bool
+    {
+        $trait_method_id = $this->getMethodId();
+        $methods = $this->getCodebase()->methods;
+        $declaring_method_id = $methods->getDeclaringMethodId($this->getMethodId($class_storage->name));
+        $alias = (string) $trait_method_id !== (string) $declaring_method_id
+            ? FunctionLikeAnalyzer::getAliasOfTraitMethod($class_storage, $trait_method_id)
+            : null;
+
+        if ($alias === null) {
+            return false;
+        }
+
+        $this->name_in_class = $alias;
+
+        return true;
+    }
+
+    /**
      * @psalm-mutation-free
      */
     public function getMethodId(?string $context_self = null): MethodIdentifier
