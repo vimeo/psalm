@@ -4511,6 +4511,11 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                         return "1e2";
                     }
 
+                    function paddedNumericStringToInt(): int
+                    {
+                        return " 42 ";
+                    }
+
                     function nullableString(bool $flag): ?string
                     {
                         return $flag ? 5 : null;
@@ -4563,6 +4568,11 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                     function scientificNumericStringToInt(): int
                     {
                         return "1e2";
+                    }
+
+                    function paddedNumericStringToInt(): int
+                    {
+                        return " 42 ";
                     }
 
                     function nullableString(bool $flag): ?string
