@@ -1741,6 +1741,39 @@ final class TryCatchTest extends TestCase
                             }
                         }
                         takesString(B::$s);
+                    }
+
+                    function propertyAssignedInTheTryNarrowedByFinally(B $o): void {
+                        try {
+                            $o->p = rand(0, 1) ? "a" : null;
+                        } finally {
+                            if ($o->p === null) {
+                                throw new Exception();
+                            }
+                        }
+                        takesString($o->p);
+                    }
+
+                    function propertyReadInTheTryNarrowedByFinally(B $o): void {
+                        try {
+                            echo $o->p ?? "";
+                        } finally {
+                            if ($o->p === null) {
+                                throw new Exception();
+                            }
+                        }
+                        takesString($o->p);
+                    }
+
+                    function staticPropertyReadInTheTryNarrowedByFinally(): void {
+                        try {
+                            echo B::$s ?? "";
+                        } finally {
+                            if (B::$s === null) {
+                                throw new Exception();
+                            }
+                        }
+                        takesString(B::$s);
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -5740,6 +5773,26 @@ final class TryCatchTest extends TestCase
                         return $h;
                     }',
                 'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:32',
+            ],
+            'propertyAssignedInTheTryAndOnlyReadByTheFinallyKeepsItsTypeAfterTheTry' => [
+                'code' => '<?php
+                    final class B {
+                        public ?string $p = null;
+                    }
+
+                    function takesString(string $s): void {
+                        echo $s;
+                    }
+
+                    function assignedInTheTry(B $o): void {
+                        try {
+                            $o->p = rand(0, 1) ? "a" : null;
+                        } finally {
+                            echo $o->p ?? "";
+                        }
+                        takesString($o->p);
+                    }',
+                'error_message' => 'PossiblyNullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:37',
             ],
             'propertyOnlyReadInTheFinallyKeepsItsTypeAfterTheTry' => [
                 'code' => '<?php
