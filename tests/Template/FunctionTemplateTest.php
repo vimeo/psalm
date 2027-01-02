@@ -8089,6 +8089,184 @@ final class FunctionTemplateTest extends TestCase
                         return array_map("from_other", $a);
                     }',
             ],
+            'closureWithoutSignatureForATemplateOrACallableReturningItIsCalled' => [
+                'code' => '<?php
+                    interface Values {
+                        /**
+                         * @template T
+                         * @param T|callable(): T $value
+                         * @return T
+                         */
+                        public function value(mixed $value): mixed;
+                    }
+
+                    /** @param (Closure(): int)|int $sort */
+                    function typedOrder(Values $values, Closure|int $sort): int {
+                        return $values->value($sort);
+                    }
+
+                    function order(Values $values, Closure|int $sort): void {
+                        $result = $values->value($sort);
+                        /** @psalm-check-type-exact $result = mixed */;
+                    }
+
+                    function closure(Values $values, Closure $sort): void {
+                        $result = $values->value($sort);
+                        /** @psalm-check-type-exact $result = mixed */;
+                    }
+
+                    function returnedOrder(Values $values, Closure|int $sort): int {
+                        return $values->value($sort);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment', 'MixedReturnStatement'],
+                'php_version' => '8.0',
+            ],
+            'closureWithoutSignatureForATemplateOrACallableTakingAndReturningItStaysInTheTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|callable(T): T $value
+                     * @return T
+                     */
+                    function transform(mixed $value): mixed { throw new Exception(); }
+
+                    /**
+                     * @template T
+                     * @param T|callable(int=): T $value
+                     * @return T
+                     */
+                    function valueOrOptional(mixed $value): mixed { throw new Exception(); }
+
+                    function getClosure(): Closure { throw new Exception(); }
+
+                    $v = getClosure();
+                    $transformed = transform($v);
+                    $given = valueOrOptional($v);',
+                'assertions' => [
+                    '$transformed===' => 'Closure[impure]',
+                    '$given===' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'closureWithoutSignatureForATemplateOrACallableReturningItGivenToAFunction' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|callable(): T $value
+                     * @return T
+                     */
+                    function value(mixed $value): mixed { throw new Exception(); }
+
+                    function f(Closure $c): void {
+                        $result = value($c);
+                        /** @psalm-check-type-exact $result = mixed */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'closureWithoutSignatureForACallableOfATemplateAnotherArgumentBindsBindsNothing' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function __construct(public mixed $v) {}
+                    }
+
+                    /**
+                     * @template T
+                     * @param Box<T> $box
+                     * @param callable(): T $f
+                     * @return T
+                     */
+                    function boxOrElse(Box $box, callable $f): mixed { throw new Exception(); }
+
+                    /** @param Box<int> $box */
+                    function g(Box $box, Closure $c): void {
+                        $result = boxOrElse($box, $c);
+                        /** @psalm-check-type-exact $result = int */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgumentTypeCoercion'],
+                'php_version' => '8.0',
+            ],
+            'closureWithoutSignatureForABoundedTemplateOrACallableReturningItGivesTheBound' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    /**
+                     * @template T of Foo
+                     * @param T|callable(): T $value
+                     * @return T
+                     */
+                    function fooValue(mixed $value): mixed { throw new Exception(); }
+
+                    function m(Closure|Foo $v): void {
+                        $result = fooValue($v);
+                        /** @psalm-check-type-exact $result = Foo */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgumentTypeCoercion'],
+                'php_version' => '8.0',
+            ],
+            'closureWithoutSignatureForATemplateOrAClosureTakingArgumentsAndReturningItIsCalled' => [
+                'code' => '<?php
+                    /**
+                     * @template TValue
+                     * @template TArgs
+                     * @param TValue|\\Closure(TArgs): TValue $value
+                     * @param TArgs ...$args
+                     * @return TValue
+                     */
+                    function value($value, ...$args) {
+                        return $value instanceof Closure ? $value(...$args) : $value;
+                    }
+
+                    function f(Closure|int $c, stdClass $o): void {
+                        $a = value($c, $o);
+                        /** @psalm-check-type-exact $a = int|mixed */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment', 'MixedReturnStatement'],
+                'php_version' => '8.0',
+            ],
+            'closureWithoutSignatureForATemplateBoundedByATemplateOrACallableReturningIt' => [
+                'code' => '<?php
+                    /**
+                     * @template U of int|string
+                     * @template T of U
+                     * @param U $item
+                     * @param T|callable(): T $f
+                     * @return T
+                     */
+                    function sameAs(mixed $item, mixed $f): mixed { throw new Exception(); }
+
+                    function returnsSame(Closure|int $ci): int {
+                        return sameAs(5, $ci);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgumentTypeCoercion', 'MixedReturnStatement'],
+                'php_version' => '8.0',
+            ],
+            'closureWithoutSignatureForATemplateOrACallableReturningItOrNullIsCalled' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|callable(): ?T $f
+                     * @return T
+                     */
+                    function orNull(mixed $f): mixed { throw new Exception(); }
+
+                    function n(Closure|int $ci): void {
+                        $n = orNull($ci);
+                        /** @psalm-check-type-exact $n = int|mixed */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
             'templateFlipIntersection' => [
                 'code' => '<?php
                     /**
@@ -15090,6 +15268,38 @@ final class FunctionTemplateTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:44',
+            ],
+            'closureWithoutSignatureForATemplateOrACallableReturningAListOfItStaysInTheTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|callable(): list<T> $value
+                     * @return T
+                     */
+                    function listValue(mixed $value): mixed { throw new Exception(); }
+
+                    function h(Closure|int $v): int {
+                        return listValue($v);
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:32',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'closureWithoutSignatureForATemplateOrACallableTakingItStaysInTheTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|callable(T): void $value
+                     * @return T
+                     */
+                    function consumer(mixed $value): mixed { throw new Exception(); }
+
+                    function k(Closure|int $v): int {
+                        return consumer($v);
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:32',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'closureReturningNullForCallableReturningAFunctionTemplate' => [
                 'code' => '<?php

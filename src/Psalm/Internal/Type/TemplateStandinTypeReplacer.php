@@ -1132,7 +1132,7 @@ final class TemplateStandinTypeReplacer
         ));
 
         // only what the atom takes: `Box<int>` is a candidate for the bare `T` of `Box<array<T>>|T`
-        return self::withoutAtomicTypes(
+        $input_type = self::withoutAtomicTypes(
             $input_type,
             // `[]` stays in the bare `T`, as beside `array<T>`: taking it from there would leave `T` with `never`
             static fn(Atomic $input_atomic_type): bool => !($input_atomic_type instanceof TArray
@@ -1145,6 +1145,63 @@ final class TemplateStandinTypeReplacer
                     : $non_callable_atomic_types,
             ),
         );
+
+        if ($input_type === null
+            || !array_any(
+                $union_atomic_types,
+                static fn(Atomic $union_atomic_type): bool => self::returnsTheTemplate($union_atomic_type, $template),
+            )
+        ) {
+            return $input_type;
+        }
+
+        // a closure is called by `callable(): T`, unlike a string or an array that may be data: given without
+        // signature, it returns what isn't known, so `T` takes any type of its bound
+        $input_without_closures = self::withoutAtomicTypes(
+            $input_type,
+            static fn(Atomic $input_atomic_type): bool => $input_atomic_type instanceof TClosure
+                && $input_atomic_type->params === null
+                && $input_atomic_type->return_type === null,
+        );
+
+        if ($input_without_closures === $input_type) {
+            return $input_type;
+        }
+
+        // a bound naming another template stands for what that one is bound to at the call
+        $bound = $template->as->hasTemplate() ? Type::getMixed() : $template->as;
+
+        return $input_without_closures === null
+            ? $bound
+            : Type::combineUnionTypes($input_without_closures, $bound, $codebase);
+    }
+
+    /**
+     * Whether the atom is a callable returning the template itself, or null, as `callable(): T` and `callable(): ?T`.
+     * One that takes the template (`callable(T): T`) transforms a value rather than giving one
+     *
+     * @psalm-pure
+     */
+    private static function returnsTheTemplate(Atomic $atomic_type, TTemplateParam $template): bool
+    {
+        $is_template = static fn(Atomic $atomic): bool => $atomic instanceof TTemplateParam
+            && $atomic->param_name === $template->param_name
+            && $atomic->defining_class === $template->defining_class;
+
+        if ((!$atomic_type instanceof TClosure && !$atomic_type instanceof TCallable)
+            || array_any(
+                $atomic_type->params ?? [],
+                static fn(FunctionLikeParameter $param): bool => $param->type !== null
+                    && array_any($param->type->getTemplateTypes(), $is_template),
+            )
+        ) {
+            return false;
+        }
+
+        $returned = $atomic_type->return_type?->getAtomicTypes() ?? [];
+
+        return array_any($returned, $is_template)
+            && array_all($returned, static fn(Atomic $atomic): bool => $is_template($atomic) || $atomic instanceof TNull);
     }
 
     private static function hasKnownReturnType(Codebase $codebase, Atomic $atomic_type): bool
