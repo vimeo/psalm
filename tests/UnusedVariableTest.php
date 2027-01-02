@@ -5555,6 +5555,18 @@ final class UnusedVariableTest extends TestCase
                     }',
                 'error_message' => 'UnusedVariable',
             ],
+            'mixedVariableOverwrittenInADoWhileWithoutReference' => [
+                'code' => '<?php
+                    /** @psalm-suppress MixedAssignment, MixedArgument */
+                    function f(array $a): void {
+                        $x = $a[0];
+                        do {
+                            $x = $a[1];
+                        } while (rand(0, 1));
+                        echo $x;
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25',
+            ],
             'doWhileOverwrittenBeforeContinueWithoutReference' => [
                 'code' => '<?php
                     $a = 5;

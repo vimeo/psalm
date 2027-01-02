@@ -1419,6 +1419,121 @@ final class DoTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'doWhileConditionOnAnOptionalOffsetHoldsNoMoreOnceTheLoopIsLeft' => [
+                'code' => '<?php
+                    /** @return array{items: list<int>, next?: string} */
+                    function fetchPage(int $page): array {
+                        return ["items" => [$page], "next" => "b"];
+                    }
+
+                    function import(): void {
+                        $pages = 0;
+                        do {
+                            $page = fetchPage($pages++);
+                        } while ($pages < 5 && isset($page["next"]));
+
+                        if (($page["next"] ?? null) === null) {
+                            echo "that was the last page";
+                        }
+                    }',
+            ],
+            'doWhileConditionOnAnOptionalOffsetKnownBeforeTheLoopHoldsNoMoreOnceTheLoopIsLeft' => [
+                'code' => '<?php
+                    /** @return array{items: list<int>, next?: string} */
+                    function fetchPage(int $page): array {
+                        return ["items" => [$page], "next" => "b"];
+                    }
+
+                    function import(): void {
+                        $pages = 0;
+                        $page = fetchPage($pages++);
+                        if (!isset($page["next"])) {
+                            return;
+                        }
+                        do {
+                            $page = fetchPage($pages++);
+                        } while ($pages < 5 && isset($page["next"]));
+
+                        if (($page["next"] ?? null) === null) {
+                            echo "that was the last page";
+                        }
+                    }',
+            ],
+            'doWhileConditionOnAnOffsetAssignedBeforeTheLoopHoldsNoMoreOnceTheLoopIsLeft' => [
+                'code' => '<?php
+                    /** @return array<string, int> */
+                    function fetch(): array {
+                        return [];
+                    }
+
+                    $a = fetch();
+                    $a["k"] = 1;
+                    do {
+                        $a = fetch();
+                    } while (rand(0, 1) && isset($a["k"]));
+                    $b = $a["k"] ?? null;',
+                'assertions' => [
+                    '$b===' => 'int|null',
+                ],
+            ],
+            'doWhileConditionOnAPropertyKnownBeforeTheLoopHoldsNoMoreOnceTheLoopIsLeft' => [
+                'code' => '<?php
+                    class Node {
+                        public ?Node $parent = null;
+                        public ?string $name = null;
+                    }
+
+                    function f(Node $node, bool $skip): void {
+                        if ($node->name === null) {
+                            return;
+                        }
+                        do {
+                            $node = $node->parent ?? $node;
+                            if ($skip) {
+                                continue;
+                            }
+                            echo "";
+                        } while (rand(0, 1) && $node->name !== null);
+
+                        if ($node->name === null) {
+                            echo "unnamed";
+                        }
+                    }',
+            ],
+            'doWhileConditionThatMayClearAnArrayForgetsItsOffsetOnceTheLoopIsLeft' => [
+                'code' => '<?php
+                    /** @param-out array<string, int> $a */
+                    function clear(array &$a): bool {
+                        $a = [];
+                        return true;
+                    }
+
+                    /** @var array<string, int> */
+                    $a = [];
+                    $a["k"] = 1;
+                    do {
+                        $a["k"] = 5;
+                        if (rand(0, 1)) {
+                            break;
+                        }
+                    } while (rand(0, 1) && clear($a) && rand(0, 1));
+                    $b = $a["k"] ?? null;',
+                'assertions' => [
+                    '$b===' => 'int|null',
+                ],
+            ],
+            'doWhileConditionOnAnOffsetNotSetHoldsNoMoreOnceTheLoopIsLeft' => [
+                'code' => '<?php
+                    /** @var array<string, int> */
+                    $a = [];
+                    do {
+                        echo "";
+                    } while (!isset($a["k"]) && rand(0, 1));
+                    $b = $a["k"] ?? null;',
+                'assertions' => [
+                    '$b===' => 'int|null',
+                ],
+            ],
             'doWhileBodyThatAlwaysBreaksNeverEvaluatesTheCondition' => [
                 'code' => '<?php
                     function f(string $s): void {
