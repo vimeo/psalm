@@ -591,7 +591,9 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 ? Type::combineUnionTypes($result->return_type, Type::getClosure())
                 : Type::getMixed();
 
-            self::analyzeArgumentsOnce($statements_analyzer, $stmt, $context, $result);
+            if (!$is_intersection) {
+                self::analyzeArgumentsOnce($statements_analyzer, $stmt, $context, $result);
+            }
 
             return;
         }
@@ -842,6 +844,13 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
             if (!$interface_has_method
                 && !$all_intersection_existent_method_ids
+                && !self::hasVisibleIntersectionMethod(
+                    $statements_analyzer,
+                    $codebase,
+                    $context,
+                    $method_id,
+                    [...$intersection_siblings, ...array_values($intersection_types)],
+                )
                 && $codebase->methodExists(
                     new MethodIdentifier($fq_class_name, '__call'),
                     $context->calling_method_id,
@@ -937,6 +946,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 $result,
                 $lhs_type_part,
                 $pseudo_method_static_type,
+                $is_intersection,
             );
 
             // the body of a `@method` or of the method of another member of the intersection is not known to return the
@@ -1287,10 +1297,13 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                     $result->target_may_have_effect = false;
                 }
 
+                $shape_declares_method = false;
+
                 if ($lhs_type_part instanceof TObjectWithProperties
                     && $stmt->name instanceof PhpParser\Node\Identifier
                     && isset($lhs_type_part->methods[strtolower($stmt->name->name)])
                 ) {
+                    $shape_declares_method = true;
                     $method_id = $lhs_type_part->methods[strtolower($stmt->name->name)];
                     $result->existent_method_ids[$method_id] = true;
                     $codebase->analyzer->addMixedMemberName(
@@ -1353,7 +1366,9 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 if ($stmt->isFirstClassCallable()) {
                     $result->return_type = Type::getClosure();
                 } else {
-                    if (!self::analyzeArgumentsOnce($statements_analyzer, $stmt, $context, $result)) {
+                    if ((!$is_intersection || $shape_declares_method)
+                        && !self::analyzeArgumentsOnce($statements_analyzer, $stmt, $context, $result)
+                    ) {
                         return;
                     }
 

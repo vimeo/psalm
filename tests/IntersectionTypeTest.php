@@ -1983,6 +1983,128 @@ final class IntersectionTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'closureParamInferredOnIntersectionWhereOtherMemberLacksMethod' => [
+                'code' => '<?php
+                    class Builder {
+                        /** @param Closure(int): mixed $callback */
+                        public function where(Closure $callback): void {}
+                    }
+
+                    interface Marker {}
+
+                    /** @param Builder&Marker $builder */
+                    function withIntersection(Builder $builder): void {
+                        $builder->where(function ($value): void {
+                            echo $value + 1;
+                        });
+                    }
+
+                    function withoutIntersection(Builder $builder): void {
+                        $builder->where(function ($value): void {
+                            echo $value + 1;
+                        });
+                    }',
+            ],
+            'closureParamInferredOnIntersectionWhereFirstMemberLacksMethod' => [
+                'code' => '<?php
+                    class Builder {
+                        /** @param Closure(int): mixed $callback */
+                        public function where(Closure $callback): void {}
+                    }
+
+                    interface Marker {}
+
+                    /** @param Marker&Builder $builder */
+                    function withIntersection(Marker $builder): void {
+                        $builder->where(function ($value): void {
+                            echo $value + 1;
+                        });
+                    }',
+            ],
+            'closureParamInferredOnIntersectionWithMixinMember' => [
+                'code' => '<?php
+                    class Builder {
+                        /** @param Closure(int): mixed $callback */
+                        public function where(Closure $callback): void {}
+                    }
+
+                    /** @mixin Builder */
+                    class Relation {
+                        /** @param array<array-key, mixed> $arguments */
+                        public function __call(string $name, array $arguments): mixed {
+                            return null;
+                        }
+                    }
+
+                    interface Marker {}
+
+                    /** @param Relation&Marker $relation */
+                    function relationFirst(Relation $relation): void {
+                        $relation->where(function ($value): void {
+                            echo $value + 1;
+                        });
+                    }
+
+                    /** @param Marker&Relation $relation */
+                    function markerFirst(Marker $relation): void {
+                        $relation->where(function ($value): void {
+                            echo $value + 1;
+                        });
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureParamInferredOnIntersectionWithMagicCallMember' => [
+                'code' => '<?php
+                    interface Handler {
+                        /** @param Closure(int): mixed $callback */
+                        public function run(Closure $callback): void;
+                    }
+
+                    /** @psalm-no-seal-methods */
+                    class Dynamic {
+                        /** @param array<array-key, mixed> $arguments */
+                        public function __call(string $name, array $arguments): mixed {
+                            return null;
+                        }
+                    }
+
+                    /** @param Handler&Dynamic $receiver */
+                    function handlerFirst(Handler $receiver): void {
+                        $receiver->run(function ($value): void {
+                            echo $value + 1;
+                        });
+                    }
+
+                    /** @param Dynamic&Handler $receiver */
+                    function dynamicFirst(Dynamic $receiver): void {
+                        $receiver->run(function ($value): void {
+                            echo $value + 1;
+                        });
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureParamInferredOnIntersectionWithPhantomClassMember' => [
+                'code' => '<?php
+                    class Builder {
+                        /** @param Closure(int): mixed $callback */
+                        public function where(Closure $callback): void {}
+                    }
+
+                    function withPhantom(Builder $builder): void {
+                        if (class_exists(NonExistentPhantom::class) && $builder instanceof NonExistentPhantom) {
+                            $builder->where(function ($value): void {
+                                echo $value + 1;
+                            });
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 
@@ -1993,6 +2115,19 @@ final class IntersectionTypeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'methodExistsIntersectionStillAnalyzesArguments' => [
+                'code' => '<?php
+                    class Base {}
+
+                    function f(Base $base): void {
+                        if (method_exists($base, \'run\')) {
+                            $base->run(function (): void {
+                                echo $missing;
+                            });
+                        }
+                    }',
+                'error_message' => 'UndefinedVariable',
+            ],
             'classStringOfATemplateInferredAsAUnionInAnIntersectionIsNotOfEveryMember' => [
                 'code' => '<?php
                     interface Foo {}
@@ -3081,6 +3216,19 @@ final class IntersectionTypeTest extends TestCase
                         return $x;
                     }',
                 'error_message' => 'InvalidReturnStatement',
+            ],
+            'undefinedMethodOnIntersectionStillAnalyzesArguments' => [
+                'code' => '<?php
+                    interface MarkerA {}
+                    interface MarkerB {}
+
+                    /** @param MarkerA&MarkerB $value */
+                    function f(MarkerA $value): void {
+                        $value->where(function (int $x): void {
+                            echo $missing;
+                        });
+                    }',
+                'error_message' => 'UndefinedVariable',
             ],
         ];
     }
