@@ -4294,7 +4294,7 @@ final class TaintTest extends TestCase
 
                 if ($expr instanceof ArrayDimFetch) {
                     $type = $source->getNodeTypeProvider()->getType($expr);
-                    foreach ($type?->parent_nodes ?? [] as $parent_node) {
+                    foreach ($type->parent_nodes ?? [] as $parent_node) {
                         $event->getCodebase()->addTaintPath(
                             $source,
                             $parent_node,
