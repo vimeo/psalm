@@ -2267,7 +2267,7 @@ final class InterfaceTest extends TestCase
                     }
 
                     interface Writable {
-                        public int|string $x { set; }
+                        public int $x { set; }
                     }
 
                     abstract class M implements Both {}

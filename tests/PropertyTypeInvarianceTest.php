@@ -222,6 +222,31 @@ final class PropertyTypeInvarianceTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'propertyAClassTakesFromItsFirstInterfaceMayMeetTheContractsOfTheOthers' => [
+                'code' => '<?php
+                    interface WritesIntOrString {
+                        public int|string $x { set; }
+                    }
+
+                    interface WritesInt {
+                        public int $x { set; }
+                    }
+
+                    interface ReadsInt {
+                        public int $y { get; }
+                    }
+
+                    interface ReadsIntOrString {
+                        public int|string $y { get; }
+                    }
+
+                    abstract class Writes implements WritesIntOrString, WritesInt {}
+
+                    abstract class Reads implements ReadsInt, ReadsIntOrString {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'importedTypeAliasIsTheTypeItStandsFor' => [
                 'code' => '<?php
                     /**
@@ -1103,6 +1128,36 @@ final class PropertyTypeInvarianceTest extends TestCase
                         abstract public array $v { get; }
                     }',
                 'error_message' => 'NonInvariantDocblockPropertyType',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'propertyAClassTakesFromItsFirstInterfaceMustMeetTheSetHookOfTheOthers' => [
+                'code' => '<?php
+                    interface WritesInt {
+                        public int $x { set; }
+                    }
+
+                    interface WritesIntOrString {
+                        public int|string $x { set; }
+                    }
+
+                    abstract class Writes implements WritesInt, WritesIntOrString {}',
+                'error_message' => 'Property Writes::$x has type int, not invariant with WritesIntOrString::$x of type int|string',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'propertyAClassTakesFromItsFirstInterfaceMustMeetTheGetHookOfTheOthers' => [
+                'code' => '<?php
+                    interface ReadsIntOrString {
+                        public int|string $y { get; }
+                    }
+
+                    interface ReadsInt {
+                        public int $y { get; }
+                    }
+
+                    abstract class Reads implements ReadsIntOrString, ReadsInt {}',
+                'error_message' => 'Property Reads::$y has type int|string, not invariant with ReadsInt::$y of type int',
                 'error_levels' => [],
                 'php_version' => '8.4',
             ],
