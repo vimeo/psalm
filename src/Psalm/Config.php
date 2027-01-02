@@ -41,6 +41,7 @@ use Psalm\Exception\ConfigNotFoundException;
 use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\CliUtils;
+use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\Composer;
 use Psalm\Internal\ErrorHandler;
 use Psalm\Internal\EventDispatcher;
@@ -601,6 +602,8 @@ final class Config
      */
     public array $forbidden_function_messages = [];
     /**
+     * By CodeUseGraph::constantMemberId()
+     *
      * @var array<string, bool>
      */
     public array $forbidden_constants = [];
@@ -2123,7 +2126,8 @@ final class Config
 
         if (isset($config_xml->forbiddenConstants) && isset($config_xml->forbiddenConstants->constant)) {
             foreach ($config_xml->forbiddenConstants->constant as $forbidden_constant) {
-                $config->forbidden_constants[ltrim((string) $forbidden_constant['name'], '\\')] = true;
+                $const_id = CodeUseGraph::constantMemberId((string) $forbidden_constant['name']);
+                $config->forbidden_constants[$const_id] = true;
             }
         }
 

@@ -3275,6 +3275,15 @@ final class IncludeTest extends TestCase
                 }',
             [],
         ];
+        yield 'before the file itself defines it if needed' => [
+            $declaration,
+            '<?php
+                echo \foo\VALUE;
+                if (!defined("Foo\\\\VALUE")) {
+                    define("Foo\\\\VALUE", 1);
+                }',
+            [],
+        ];
         yield 'by the value of a constant in a docblock type' => [
             $declaration,
             '<?php

@@ -111,7 +111,7 @@ final class ConstFetchAnalyzer
             $const_type = self::getConstType($statements_analyzer, $fallback_const_name, $context);
         }
 
-        if (isset($codebase->config->forbidden_constants[$const_name])) {
+        if (isset($codebase->config->forbidden_constants[CodeUseGraph::constantMemberId($const_name)])) {
             IssueBuffer::maybeAdd(
                 new ForbiddenCode(
                     'You have forbidden the use of ' . $const_name,
@@ -255,7 +255,9 @@ final class ConstFetchAnalyzer
 
             if (!isset($declared[$const_id])) {
                 // only one the file declares matters
-                if (!isset($declared[$global_const_id]) || self::isDeclaredInCode($codebase, $fq_name)) {
+                if (!isset($declared[$global_const_id])
+                    || self::isDeclaredInCode($codebase, self::getDeclaredName($codebase, $fq_name))
+                ) {
                     return;
                 }
 
@@ -534,10 +536,17 @@ final class ConstFetchAnalyzer
 
         // the storages are keyed by the lowercase path
         $file_path = strtolower($file_path);
+        $const_id = CodeUseGraph::constantMemberId($const_name);
 
         foreach (FileStorageProvider::getAll() as $other_file_path => $file_storage) {
-            if ($other_file_path !== $file_path && isset($file_storage->constants[$const_name])) {
-                return true;
+            if ($other_file_path === $file_path) {
+                continue;
+            }
+
+            foreach ($file_storage->constants as $other_const_name => $_) {
+                if (CodeUseGraph::constantMemberId($other_const_name) === $const_id) {
+                    return true;
+                }
             }
         }
 
@@ -649,8 +658,6 @@ final class ConstFetchAnalyzer
      */
     public static function isDeclaredInCode(Codebase $codebase, string $const_name): bool
     {
-        $const_name = self::getDeclaredName($codebase, $const_name);
-
         foreach (FileStorageProvider::getAll() as $file_path => $file_storage) {
             if (isset($file_storage->constants[$const_name]) && !$codebase->scanner->isStubFile($file_path)) {
                 return true;

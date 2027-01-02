@@ -8834,6 +8834,14 @@ final class TaintTest extends TestCase
                     }
                 }
                 Signer::sign((string) $_GET["d"]);',
+            'constantReadInADifferentlyCasedNamespace' => '
+                namespace App {
+                    const KEY = "0123456789abcdef";
+                }
+                namespace {
+                    hash_hmac("sha256", (string) $_GET["a"], \App\KEY); // TaintedHardcodedSecret
+                    hash_hmac("sha256", (string) $_GET["b"], \APP\KEY); // TaintedHardcodedSecret
+                }',
             // openssl reads the key of `file://` and a path from that file; public keys and certificates aren't secrets
             'privateKeyFilesAndPublicKeys' => '
                 const KEY_DIR = "/etc/ssl/private";
