@@ -164,7 +164,10 @@ final class ArrayFlipReturnTypeProvider implements FunctionReturnTypeProviderInt
         // strings become ints
         $flippable = ArrayAnalyzer::castArrayKeyType($flippable);
 
-        $key_type = ArrayAnalyzer::getReadKeyType($inferred->key);
+        $key_type = ArrayAnalyzer::getReadKeyType(
+            $inferred->key,
+            $statements_source->getCodebase()->config->report_unsafe_array_string_key_casting,
+        );
 
         // the flip of a non-empty input is itself non-empty only when every
         // value is flippable; otherwise entries may be skipped at runtime

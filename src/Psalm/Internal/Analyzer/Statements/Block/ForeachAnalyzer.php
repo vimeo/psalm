@@ -2229,7 +2229,10 @@ final class ForeachAnalyzer
 
                 $value_type = Type::combineUnionTypes($value_type, $iterator_atomic_type->type_params[1]);
 
-                $key_type_part = self::getKeyTypeOfAnArray($iterator_atomic_type->type_params[0]);
+                $key_type_part = self::getKeyTypeOfAnArray(
+                    $iterator_atomic_type->type_params[0],
+                    $codebase->config->report_unsafe_array_string_key_casting,
+                );
 
                 $key_type = Type::combineUnionTypes($key_type, $key_type_part);
 
@@ -2331,10 +2334,10 @@ final class ForeachAnalyzer
                 }
 
                 $value_type = Type::combineUnionTypes($value_type, $intersection_value_type);
-                // an iterable may be an array
+                // an iterable may be an array, which casts its keys, or a Traversable, which yields them as they are
                 $key_type = Type::combineUnionTypes(
                     $key_type,
-                    ArrayAnalyzer::getReadKeyType($intersection_key_type),
+                    ArrayAnalyzer::getReadKeyType(ArrayAnalyzer::getHeldKeyType($codebase, $intersection_key_type)),
                 );
 
                 ArrayFetchAnalyzer::taintArrayFetch(
@@ -2819,7 +2822,7 @@ final class ForeachAnalyzer
      *
      * @psalm-mutation-free
      */
-    private static function getKeyTypeOfAnArray(Union $key_type): Union
+    private static function getKeyTypeOfAnArray(Union $key_type, bool $cast_strings): Union
     {
         $atomic_types = [];
         $changed = false;
@@ -2833,7 +2836,10 @@ final class ForeachAnalyzer
             $atomic_types[] = $atomic_type;
         }
 
-        return ArrayAnalyzer::getReadKeyType($changed ? $key_type->setTypes($atomic_types) : $key_type);
+        return ArrayAnalyzer::getReadKeyType(
+            $changed ? $key_type->setTypes($atomic_types) : $key_type,
+            $cast_strings,
+        );
     }
 
     /**

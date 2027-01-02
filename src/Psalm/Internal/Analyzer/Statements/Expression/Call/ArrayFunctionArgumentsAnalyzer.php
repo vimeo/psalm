@@ -1786,7 +1786,10 @@ final class ArrayFunctionArgumentsAnalyzer
         }
 
         return [
-            ArrayAnalyzer::getReadKeyType(TypeCombiner::combine($element_types[0], $codebase)),
+            ArrayAnalyzer::getReadKeyType(
+                TypeCombiner::combine($element_types[0], $codebase),
+                $codebase->config->report_unsafe_array_string_key_casting,
+            ),
             TypeCombiner::combine($element_types[1], $codebase),
         ];
     }

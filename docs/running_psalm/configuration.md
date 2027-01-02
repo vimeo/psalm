@@ -471,6 +471,52 @@ When `true`, Psalm will complain when referencing an explicit string offset on a
 ```
 When `true`, Psalm will complain when referencing an explicit integer offset on an array e.g. `$arr[7]` without a user first asserting that it exists (either via an `isset` check or via an object-like array). Defaults to `false`.
 
+#### reportUnsafeArrayStringKeyCasting
+```xml
+<psalm
+  reportUnsafeArrayStringKeyCasting="[bool]"
+>
+```
+PHP casts a string key like `"12"` to an int, so the keys of an `array<string, T>` may be ints. When `true`, Psalm reads such a key as `int|non-decimal-int-string`, like PHPStan's `reportUnsafeArrayStringKeyCasting: detect`. Defaults to `false`.
+
+```php
+<?php
+declare(strict_types=1);
+
+/** @param array<string, int> $scores */
+function printNames(array $scores): void {
+    foreach ($scores as $name => $_score) {
+        echo strtoupper($name); // PossiblyInvalidArgument: $name is int|non-decimal-int-string
+    }
+}
+```
+
+An int offset may then be read, and a list is still no array with string keys. A template bound to the keys (`@return list<TKey>`) takes them as `string`:
+
+```php
+<?php
+/**
+ * @template TKey of array-key
+ * @param array<TKey, mixed> $a
+ * @return list<TKey>
+ */
+function keys(array $a): array { return array_keys($a); }
+
+/** @param array<string, int> $scores */
+function printNames(array $scores): void {}
+
+/**
+ * @param array<string, int> $scores
+ * @param list<int> $list
+ */
+function check(array $scores, array $list): void {
+    $fifth = $scores[5] ?? 0; // no issue
+    printNames($list); // InvalidArgument
+    $keys = array_keys($scores); // list<int|non-decimal-int-string>
+    $templated = keys($scores); // list<string>
+}
+```
+
 #### ensureStringOffsetsExist
 ```xml
 <psalm

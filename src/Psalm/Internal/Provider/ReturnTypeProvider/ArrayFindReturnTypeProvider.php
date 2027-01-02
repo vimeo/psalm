@@ -80,7 +80,12 @@ final class ArrayFindReturnTypeProvider implements FunctionReturnTypeProviderInt
                 $statements_source,
                 $event->getContext(),
                 $callback_arg,
-                $is_key ? ArrayAnalyzer::getReadKeyType($found_type) : $found_type,
+                $is_key
+                    ? ArrayAnalyzer::getReadKeyType(
+                        $found_type,
+                        $statements_source->getCodebase()->config->report_unsafe_array_string_key_casting,
+                    )
+                    : $found_type,
                 $is_key ? 1 : 0,
                 !$is_key,
             );

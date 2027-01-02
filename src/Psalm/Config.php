@@ -579,6 +579,11 @@ final class Config
 
     public bool $ensure_array_int_offsets_exist = false;
 
+    /**
+     * Whether a string key read from an array is an int or a non-decimal-int-string, as PHP casts a key like "12"
+     */
+    public bool $report_unsafe_array_string_key_casting = false;
+
     public bool $ensure_string_offsets_exist = false;
 
     public bool $strict_optional_callable_params = false;
@@ -1700,6 +1705,7 @@ final class Config
             'includePhpVersionsInErrorBaseline' => 'include_php_versions_in_error_baseline',
             'ensureArrayStringOffsetsExist' => 'ensure_array_string_offsets_exist',
             'ensureArrayIntOffsetsExist' => 'ensure_array_int_offsets_exist',
+            'reportUnsafeArrayStringKeyCasting' => 'report_unsafe_array_string_key_casting',
             'ensureStringOffsetsExist' => 'ensure_string_offsets_exist',
             'strictOptionalCallableParams' => 'strict_optional_callable_params',
             'ensureOverrideAttribute' => 'ensure_override_attribute',

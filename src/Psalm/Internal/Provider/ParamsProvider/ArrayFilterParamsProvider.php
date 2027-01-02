@@ -119,7 +119,10 @@ final class ArrayFilterParamsProvider implements FunctionParamsProviderInterface
             $key_type = $array_type->key;
         }
 
-        $key_type = ArrayAnalyzer::getReadKeyType($key_type);
+        $key_type = ArrayAnalyzer::getReadKeyType(
+            $key_type,
+            $statements_source->getCodebase()->config->report_unsafe_array_string_key_casting,
+        );
 
         $has_both = false;
         if ($mode_arg) {

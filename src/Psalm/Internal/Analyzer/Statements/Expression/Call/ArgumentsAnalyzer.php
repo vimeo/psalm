@@ -958,6 +958,15 @@ final class ArgumentsAnalyzer
             $context->calling_method_id ?: $context->calling_function_id,
         );
 
+        // the callback is given the keys as they are read, with reportUnsafeArrayStringKeyCasting
+        if ($codebase->config->report_unsafe_array_string_key_casting) {
+            $key_bounds = $replace_template_result->lower_bounds['ArrayKey' . $argument_offset][$method_id] ?? [];
+
+            foreach ($key_bounds as $bound) {
+                $bound->type = ArrayAnalyzer::getReadKeyType($bound->type, true);
+            }
+        }
+
         if ($replace_template_result->lower_bounds) {
             if (!$template_result) {
                 $template_result = new TemplateResult([], []);

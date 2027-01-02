@@ -502,15 +502,98 @@ final class ArrayAnalyzer
     }
 
     /**
-     * The type of a key read from an array: a string may be an int there, unless its type or an int beside it says so
+     * The type of a key read from an array: a string may be an int there, unless its type or an int beside it says so.
+     * With $cast_strings (reportUnsafeArrayStringKeyCasting), such a string is read as `int|non-decimal-int-string`.
      *
      * @psalm-pure
      */
-    public static function getReadKeyType(Union $key_type): Union
+    public static function getReadKeyType(Union $key_type, bool $cast_strings = false): Union
     {
+        if ($cast_strings) {
+            $cast_type = self::castReadStringKeys($key_type);
+
+            if ($cast_type !== null) {
+                return $cast_type;
+            }
+        }
+
         return !$key_type->from_array_key && self::mayHideIntKey($key_type)
             ? $key_type->setProperties(['from_array_key' => true])
             : $key_type;
+    }
+
+    /**
+     * With reportUnsafeArrayStringKeyCasting, the keys an array of the key type holds: the key type and what a key read
+     * from it is, as `int|non-decimal-int-string` for a string
+     *
+     * @psalm-capabilities read-props|write-this-props
+     */
+    public static function getHeldKeyType(Codebase $codebase, Union $key_type): Union
+    {
+        if (!$codebase->config->report_unsafe_array_string_key_casting) {
+            return $key_type;
+        }
+
+        $cast_type = self::castReadStringKeys($key_type);
+
+        return $cast_type === null ? $key_type : Type::combineUnionTypes($key_type, $cast_type);
+    }
+
+    /**
+     * The key type with each string that may be a decimal int string split into `int` and the strings PHP keeps, or
+     * null if it has none. A template keeps its link to the type it stands for, and a refined string, which has no
+     * variant without decimal int strings, stays as it is beside the `int`.
+     *
+     * @psalm-pure
+     */
+    private static function castReadStringKeys(Union $key_type): ?Union
+    {
+        $cast_type = self::castArrayKeyType($key_type);
+        $atomic_types = [];
+        // e.g. the keys of an array<'5', T>, which it holds as 5
+        $changed = $cast_type !== $key_type;
+
+        foreach ($cast_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TTemplateParam) {
+                if (self::mayHideIntKey($atomic_type->as)) {
+                    $atomic_types['int'] ??= new TInt($atomic_type->from_docblock);
+                    $changed = true;
+                }
+            } elseif ($atomic_type instanceof TString
+                && !$atomic_type instanceof TLiteralString
+                && !$atomic_type instanceof TNonDecimalIntString
+                && !$atomic_type instanceof TClassString
+                && !$atomic_type instanceof TTraitString
+                && !$atomic_type instanceof TCallableString
+            ) {
+                $atomic_types['int'] ??= new TInt($atomic_type->from_docblock);
+
+                if ($atomic_type::class === TString::class) {
+                    $atomic_type = new TNonDecimalIntString($atomic_type->from_docblock);
+                }
+
+                $changed = true;
+            }
+
+            $atomic_types[$atomic_type->getKey()] ??= $atomic_type;
+        }
+
+        if (!$changed) {
+            return null;
+        }
+
+        // an int contains every literal int
+        if (isset($atomic_types['int'])) {
+            foreach ($atomic_types as $key => $atomic_type) {
+                if ($atomic_type instanceof TInt && $key !== 'int') {
+                    unset($atomic_types[$key]);
+                }
+            }
+        }
+
+        return $atomic_types === []
+            ? null
+            : $key_type->setTypes($atomic_types)->setProperties(['from_array_key' => false]);
     }
 
     /**
