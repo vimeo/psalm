@@ -103,7 +103,65 @@ final class GlobalStateAnalyzer
 
         if ($stmt instanceof Expr\CallLike && $stmt->getAttribute(self::ATTRIBUTE) === true) {
             self::mark($statements_analyzer, $stmt, $context);
+
+            return;
         }
+
+        // an array holds the objects of its items, and the items taken by reference
+        if ($stmt instanceof Expr\Array_) {
+            foreach ($stmt->items as $item) {
+                $item_type = $statements_analyzer->node_data->getType($item->value);
+
+                if ($item_type !== null
+                    && $item_type->from_global_state
+                    && ($item->byRef || !$item_type->holdsNoObject())
+                ) {
+                    self::mark($statements_analyzer, $stmt, $context);
+
+                    return;
+                }
+            }
+        }
+    }
+
+    /**
+     * Whether a shallow copy of the value may still share an object with it: one that the properties of its objects
+     * hold. A class that isn't final may be extended with properties that hold one.
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function copyMayShareObjects(Codebase $codebase, Union $type): bool
+    {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if ((new Union([$atomic_type]))->holdsNoObject()) {
+                continue;
+            }
+
+            if (!$atomic_type instanceof TNamedObject
+                || $atomic_type->extra_types !== []
+                || !$codebase->classlike_storage_provider->has($atomic_type->value)
+            ) {
+                return true;
+            }
+
+            $class_storage = $codebase->classlike_storage_provider->get($atomic_type->value);
+
+            if (!$class_storage->final) {
+                return true;
+            }
+
+            foreach ($class_storage->appearing_property_ids as $property_id) {
+                $property_storage = $codebase->properties->getStorage($property_id);
+
+                if (!$property_storage->is_static
+                    && ($property_storage->type === null || !$property_storage->type->holdsNoObject())
+                ) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**

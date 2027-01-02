@@ -6244,6 +6244,34 @@ final class CapabilitiesTest extends TestCase
                         return $copy;
                     }',
             ],
+            'theCloneOfAGlobalObjectWhosePropertiesHoldNoObjectMayBeGivenToACalleeWritingProperties' => [
+                'code' => '<?php
+                    final class Item {
+                        public int $n = 0;
+                        public ?string $name = null;
+                        public static ?Item $item = null;
+
+                        /** @psalm-capabilities write-props */
+                        public function copyTo(Item $other): void {
+                            $other->n = 1;
+                        }
+                    }
+
+                    /** @psalm-capabilities write-props */
+                    function named(Item $i): void {
+                        $i->n = 1;
+                    }
+
+                    /** @psalm-capabilities read-props|write-props|read-globals */
+                    function passClone(Item $other): void {
+                        $i = Item::$item;
+                        if ($i !== null) {
+                            named(clone $i);
+                            named(...[clone $i]);
+                            (clone $i)->copyTo($other);
+                        }
+                    }',
+            ],
             'aBuiltinMethodMayWriteAnyPropertyOfItsReceiver' => [
                 'code' => '<?php
                     function appendTo(DOMElement $node, DOMElement $other, DOMText $child): void {
@@ -10494,6 +10522,101 @@ final class CapabilitiesTest extends TestCase
                         resetAll(Box::$boxes);
                     }',
                 'error_message' => 'passing a value reached from global state to function resetall, which may mutate it, requires write-globals',
+            ],
+            'objectReadFromGlobalStateCannotBeUnpackedFromAnArrayIntoAFunctionWritingProperties' => [
+                'code' => '<?php
+                    final class Item {
+                        public int $n = 0;
+                        public static ?Item $item = null;
+                    }
+
+                    /** @psalm-capabilities write-props */
+                    function named(?Item $i): void {
+                        if ($i !== null) {
+                            $i->n = 1;
+                        }
+                    }
+
+                    /** @psalm-capabilities read-props|write-props|read-globals */
+                    function spreadArray(): void {
+                        named(...[Item::$item]);
+                    }',
+                'error_message' => 'passing a value reached from global state to function named, which may mutate it, requires write-globals',
+            ],
+            'objectReadFromGlobalStateCannotBeGivenInAnArrayToCallUserFuncArrayOfAFunctionWritingProperties' => [
+                'code' => '<?php
+                    final class Item {
+                        public int $n = 0;
+                        public static ?Item $item = null;
+                    }
+
+                    /** @psalm-capabilities write-props */
+                    function named(?Item $i): void {
+                        if ($i !== null) {
+                            $i->n = 1;
+                        }
+                    }
+
+                    /** @psalm-capabilities read-props|write-props|read-globals */
+                    function userFuncArray(): void {
+                        call_user_func_array("named", [Item::$item]);
+                    }',
+                'error_message' => 'passing a value reached from global state to function named, which may mutate it, requires write-globals',
+            ],
+            'theCloneOfAGlobalObjectHoldingAnObjectCannotBeGivenToAFunctionWritingProperties' => [
+                'code' => '<?php
+                    final class Item {
+                        public int $n = 0;
+                        public static ?Item $item = null;
+                    }
+
+                    /** @psalm-capabilities write-props */
+                    function named(?Item $i): void {
+                        if ($i !== null) {
+                            $i->n = 1;
+                        }
+                    }
+
+                    final class Box {
+                        public ?Item $item = null;
+                        public static ?Box $box = null;
+                    }
+
+                    /** @psalm-capabilities read-props|write-props */
+                    function box(Box $b): void {
+                        named($b->item);
+                    }
+
+                    /** @psalm-capabilities read-props|write-props|read-globals */
+                    function passClone(): void {
+                        $b = Box::$box;
+                        if ($b !== null) {
+                            box(clone $b);
+                        }
+                    }',
+                'error_message' => 'passing a value reached from global state to function box, which may mutate it, requires write-globals',
+            ],
+            'theCloneOfAGlobalObjectOfAClassThatIsNotFinalCannotBeGivenToAFunctionWritingProperties' => [
+                'code' => '<?php
+                    /** @psalm-suppress ClassMustBeFinal */
+                    class Item {
+                        public int $n = 0;
+                        public static ?Item $item = null;
+                    }
+
+                    /** @psalm-capabilities write-props */
+                    function named(Item $i): void {
+                        $i->n = 1;
+                    }
+
+                    /** @psalm-capabilities read-props|write-props|read-globals */
+                    function passClone(): void {
+                        $i = Item::$item;
+                        if ($i !== null) {
+                            named(clone $i);
+                        }
+                    }',
+                'error_message' => 'passing a value reached from global state to function named, which may mutate it, requires write-globals',
             ],
             'callablesReadFromGlobalStateCannotBePassedToAFunctionWritingProperties' => [
                 'code' => '<?php

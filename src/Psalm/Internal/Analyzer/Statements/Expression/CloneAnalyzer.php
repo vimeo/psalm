@@ -442,6 +442,9 @@ final class CloneAnalyzer
             $clone_type = $clone_type->setProperties([
                 'reference_free' => true,
                 'allow_mutations' => true,
+                // the copy is global state only through the objects it shares with the original
+                'from_global_state' => $clone_type->from_global_state
+                    && GlobalStateAnalyzer::copyMayShareObjects($statements_analyzer->codebase, $clone_type),
             ]);
         }
 
