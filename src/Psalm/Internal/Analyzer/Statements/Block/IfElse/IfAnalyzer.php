@@ -542,8 +542,7 @@ final class IfAnalyzer
                     && str_contains($var_id, $changed_var_id)
                     && self::isOffsetOfMixed($branch_context, $var_id)
                 ) {
-                    $if_scope->kept_offsets_of_mixed[$var_id][spl_object_id($branch_context)]
-                        = $branch_context->vars_in_scope[$var_id];
+                    $if_scope->kept_offsets_of_mixed[$var_id][spl_object_id($branch_context)] = true;
                 }
             }
         }

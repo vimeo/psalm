@@ -469,11 +469,11 @@ final class IfElseAnalyzer
 
         // past the if, an offset of a mixed value a branch reaching the end kept is only known where every branch
         // reaching the end has it set, by keeping it or by assigning it
-        foreach ($if_scope->kept_offsets_of_mixed as $var_id => $kept_types) {
+        foreach ($if_scope->kept_offsets_of_mixed as $var_id => $kept_by) {
             $kept_by_an_end = false;
 
             foreach ($if_scope->end_contexts as $end_context) {
-                $kept_by_an_end = $kept_by_an_end || isset($kept_types[spl_object_id($end_context)]);
+                $kept_by_an_end = $kept_by_an_end || isset($kept_by[spl_object_id($end_context)]);
             }
 
             if (!$kept_by_an_end) {
@@ -483,8 +483,13 @@ final class IfElseAnalyzer
             foreach ($if_scope->end_contexts as $end_context) {
                 $end_type = $end_context->vars_in_scope[$var_id] ?? null;
 
-                // an offset asserted not to be set is null
-                if ($end_type === null || $end_type->possibly_undefined || $end_type->isNullable()) {
+                // an offset asserted not to be set is null, unless the branch assigned it
+                if ($end_type === null
+                    || $end_type->possibly_undefined
+                    || ($end_type->isNullable()
+                        && ($end_context->assigned_var_ids[$var_id] ?? null)
+                            === ($pre_if_assigned_var_ids[$var_id] ?? null))
+                ) {
                     $context->removePossibleReference($var_id);
                     break;
                 }

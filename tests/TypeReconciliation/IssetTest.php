@@ -4383,6 +4383,23 @@ final class IssetTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedArrayAssignment'],
             ],
+            'nestedOffsetWithVariableKeysAssignedANullableValueWhereItIsNotSetIsReadAfterTheIf' => [
+                'code' => '<?php
+                    function findArray(string $k): ?array { return $k === "" ? null : [$k]; }
+
+                    /** @param array<array-key, mixed>|null $a */
+                    function takesNullableArray(?array $a): void { echo $a === null ? 0 : count($a); }
+
+                    function foo(array $d, string $a, string $b): void {
+                        if (!isset($d[$a][$b]) || !is_array($d[$a][$b])) {
+                            $d[$a][$b] = findArray($b);
+                        }
+
+                        takesNullableArray($d[$a][$b]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAssignment'],
+            ],
             'nestedOffsetWithVariableKeysAssignedInBothBranchesIsReadAfterTheIf' => [
                 'code' => '<?php
                     /** @param array<array-key, mixed> $a */
