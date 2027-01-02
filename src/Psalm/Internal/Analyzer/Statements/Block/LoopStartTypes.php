@@ -43,7 +43,11 @@ final class LoopStartTypes
      */
     private array $types = [];
 
-    /** @var array<string, DataFlowNode> */
+    /**
+     * Those of the variable predicted: its assignments are what links it to the variables it copies
+     *
+     * @var array<string, DataFlowNode>
+     */
     private array $nodes = [];
 
     /**
@@ -57,6 +61,7 @@ final class LoopStartTypes
         private readonly array $writes,
         private readonly array $tested,
         private readonly array $limits,
+        private readonly string $predicted,
     ) {
     }
 
@@ -75,7 +80,7 @@ final class LoopStartTypes
         array $limits,
         string $name,
     ): ?Union {
-        $self = new self($statements_analyzer, $context, $writes, $tested, $limits);
+        $self = new self($statements_analyzer, $context, $writes, $tested, $limits, $name);
 
         return $self->getTypeOfVar($name)?->addParentNodes($self->nodes);
     }
@@ -100,7 +105,9 @@ final class LoopStartTypes
             $type = Type::getNever();
         }
 
-        $this->nodes += $type->parent_nodes;
+        if ($name === $this->predicted) {
+            $this->nodes += $type->parent_nodes;
+        }
 
         $has_written_items = array_any(
             $writes,
@@ -132,7 +139,11 @@ final class LoopStartTypes
                     '$' . $name,
                     new CodeLocation($this->statements_analyzer, $written_to),
                 );
-                $this->nodes[$node->id] = $node;
+
+                if ($name === $this->predicted) {
+                    $this->nodes[$node->id] = $node;
+                }
+
                 $taint_flow_graph = $this->statements_analyzer->taint_flow_graph;
                 $start = self::getLiteralStart($value);
 

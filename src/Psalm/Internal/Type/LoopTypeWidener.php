@@ -29,6 +29,7 @@ use function array_intersect_key;
 use function array_keys;
 use function array_map;
 use function array_reverse;
+use function array_values;
 use function count;
 use function in_array;
 use function max;
@@ -527,13 +528,22 @@ final class LoopTypeWidener
                         default => Type::getListAtomic($value),
                     };
                 } elseif ($has_deeper_levels || (!$is_settled && $atomic->hasDisjointMembers())) {
-                    // another iteration may add what this one did not: the shapes are no longer disjoint
-                    $atomic = TKeyedArray::make(
+                    $widened_atomic = TKeyedArray::make(
                         $properties,
                         $atomic->class_strings,
                         $fallback_params,
                         $atomic->is_list,
                     );
+                    // another iteration may add what this one did not when the loop has not settled: the shapes are
+                    // no longer disjoint
+                    $atomic = $is_settled
+                        ? self::keepShapesApart(
+                            $atomic,
+                            $widened_atomic,
+                            static fn(Union $shape): Union
+                                => self::widenPushedLists($shape, $pushed_levels, $level, $is_settled),
+                        )
+                        : $widened_atomic;
                 }
             } elseif ($atomic instanceof TArray && $has_deeper_levels) {
                 $atomic = $atomic->setTypeParams([
@@ -932,6 +942,43 @@ final class LoopTypeWidener
     }
 
     /**
+     * @param Closure[_](Union): Union $widen given each of the shapes $array keeps apart
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function keepShapesApart(
+        TKeyedArray $array,
+        TKeyedArray|TArray $widened_array,
+        Closure $widen,
+    ): TKeyedArray|TArray {
+        if ($widened_array === $array || !$widened_array instanceof TKeyedArray || !$array->hasDisjointMembers()) {
+            return $widened_array;
+        }
+
+        $shapes = [];
+        $may_be_empty = false;
+
+        foreach ($array->getDisjointMembers() as $member) {
+            if ($member instanceof TArray) {
+                $may_be_empty = true;
+
+                continue;
+            }
+
+            $shape = $widen(new Union([$member]))->getSingleAtomic();
+
+            if (!$shape instanceof TKeyedArray) {
+                return $widened_array;
+            }
+
+            $shapes[$shape->getId()] = $shape;
+        }
+
+        return $may_be_empty
+            ? $widened_array->setDisjointShapesBesideEmpty(array_values($shapes))
+            : $widened_array->setDisjointShapes(array_values($shapes));
+    }
+
+    /**
      * @param Closure[_](Union, Union): Union $widen given what an array value started the pass with, and what it ended
      *                                               with
      * @psalm-capabilities read-props|write-this-props|write-refs
@@ -965,7 +1012,11 @@ final class LoopTypeWidener
                     }
                 }
 
-                $widened_atomic = $atomic->withItems($properties, $fallback_params);
+                $widened_atomic = self::keepShapesApart(
+                    $atomic,
+                    $atomic->withItems($properties, $fallback_params),
+                    static fn(Union $shape): Union => self::widenArrayValues($start_type, $shape, $widen),
+                );
 
                 if ($widened_atomic !== $atomic) {
                     $atomic = $widened_atomic;

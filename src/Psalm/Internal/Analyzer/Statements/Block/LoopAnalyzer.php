@@ -49,7 +49,6 @@ use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TFloat;
-use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralInt;
@@ -92,6 +91,7 @@ use function str_contains;
 use function str_starts_with;
 use function strcspn;
 use function substr;
+use function substr_count;
 
 use const ARRAY_FILTER_USE_BOTH;
 use const ARRAY_FILTER_USE_KEY;
@@ -3418,18 +3418,15 @@ final class LoopAnalyzer
     /**
      * @psalm-pure
      */
-    private static function isOfClassOfObjects(TGenericObject $object, Union $type): bool
+    private static function mayHoldObjectOfItsClass(TNamedObject $object): bool
     {
-        return array_any(
-            $type->getAtomicTypes(),
-            static fn(Atomic $atomic): bool => $atomic instanceof TGenericObject && $atomic->value === $object->value,
-        );
+        return substr_count($object->getId(), $object->value) > 1;
     }
 
     /**
      * Whether a type holds an object, whatever the numbers of its type variables: each pass makes new ones
      *
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * @psalm-pure
      */
     private static function isOneOfObjects(TNamedObject $object, Union $type): bool
     {
@@ -3474,7 +3471,7 @@ final class LoopAnalyzer
                 && !$atomic instanceof TArray
                 && !($atomic instanceof TNamedObject && self::isOneOfObjects($atomic, $start_type))
                 // an iteration may wrap an object once more (`$a = new Box($a)`)
-                && !($atomic instanceof TGenericObject && self::isOfClassOfObjects($atomic, $start_type))
+                && !($atomic instanceof TNamedObject && self::mayHoldObjectOfItsClass($atomic))
                 && !array_any(
                     $start_type->getAtomicTypes(),
                     static fn(Atomic $start): bool => $atomic instanceof TInt

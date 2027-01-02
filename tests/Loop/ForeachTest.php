@@ -2164,6 +2164,50 @@ final class ForeachTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'genericObjectsMovingThroughManyVariablesReachTheFirst' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return T
+                     */
+                    function same(mixed $value): mixed {
+                        return $value;
+                    }
+
+                    /**
+                     * @param Box<int> $a
+                     * @param Box<float> $b
+                     * @param Box<bool> $c
+                     * @param Box<null> $d
+                     * @param Box<array> $e
+                     * @param Box<string> $f
+                     * @param list<int> $list
+                     */
+                    function f(Box $a, Box $b, Box $c, Box $d, Box $e, Box $f, array $list): void {
+                        foreach ($list as $_) {
+                            if (is_string($a->value)) {
+                                echo "reached";
+                            }
+                            $a = same($b);
+                            $b = same($c);
+                            $c = same($d);
+                            $d = same($e);
+                            $e = $f;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'closureMovingThroughVariablesReachesTheFirst' => [
                 'code' => <<<'PHP'
                     <?php
@@ -2211,6 +2255,46 @@ final class ForeachTest extends TestCase
                         $row = getRow();
                         foreach ($list as $_) {
                             $row["u"] = 1;
+                        }
+                        return $row["t"] === "b" ? $row["b"] : (string) $row["a"];
+                    }
+                    PHP,
+            ],
+            'listPushedToInOneOfSeveralShapesKeepsThemApart' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array{t: "a", a: int, n: int, l: list<int>}|array{t: "b", b: string, n: int, l: list<int>} */
+                    function getRow(): array {
+                        return ["t" => "a", "a" => 1, "n" => 0, "l" => []];
+                    }
+
+                    /** @param list<int> $list */
+                    function f(array $list): string {
+                        $row = getRow();
+                        foreach ($list as $i) {
+                            $row["l"][] = $i;
+                        }
+                        return $row["t"] === "b" ? $row["b"] : (string) $row["a"];
+                    }
+                    PHP,
+            ],
+            'counterInOneOfSeveralShapesKeepsThemApart' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array{t: "a", a: int, n: int, l: list<int>}|array{t: "b", b: string, n: int, l: list<int>} */
+                    function getRow(): array {
+                        return ["t" => "a", "a" => 1, "n" => 0, "l" => []];
+                    }
+
+                    /** @param list<int> $list */
+                    function f(array $list): string {
+                        $row = getRow();
+                        $row["n"] = 0;
+                        foreach ($list as $_) {
+                            $row["n"]++;
+                            if ($row["n"] > 100) {
+                                break;
+                            }
                         }
                         return $row["t"] === "b" ? $row["b"] : (string) $row["a"];
                     }
