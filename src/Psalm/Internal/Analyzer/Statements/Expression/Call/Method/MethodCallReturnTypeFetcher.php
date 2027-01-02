@@ -44,6 +44,7 @@ use Psalm\Storage\MethodStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TClosure;
+use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNamedObject;
@@ -399,7 +400,8 @@ final class MethodCallReturnTypeFetcher
             $template_result,
             $method_template_types,
             $codebase->methods->getAppearingMethodId($method_id)->fq_class_name ?? $method_id->fq_class_name,
-            $static_type,
+            // `static` is the enum, whichever case the callable is called on
+            $static_type instanceof TEnumCase ? $static_type->value : $static_type,
             $parent_class,
             $final_receiver,
             true,
