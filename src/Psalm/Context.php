@@ -1683,6 +1683,32 @@ final class Context
     }
 
     /**
+     * Whether the variable, a reference into another scope, is bound to a global: by `global`, or as a reference to a
+     * variable that is, whatever it was assigned since
+     *
+     * @psalm-mutation-free
+     */
+    public function isReferenceToGlobal(string $var_id): bool
+    {
+        if (!($this->references_to_external_scope[$var_id] ?? false)) {
+            return false;
+        }
+
+        $seen = [];
+
+        while (!isset($seen[$var_id])) {
+            if (isset($this->bound_globals[$var_id]) || ($this->vars_in_scope[$var_id]->from_global_state ?? false)) {
+                return true;
+            }
+
+            $seen[$var_id] = true;
+            $var_id = $this->references_in_scope[$var_id] ?? $var_id;
+        }
+
+        return false;
+    }
+
+    /**
      * The variable goes out of scope or is bound to something else: the references to it are still bound to each other,
      * and to the variable it was a reference to.
      *
