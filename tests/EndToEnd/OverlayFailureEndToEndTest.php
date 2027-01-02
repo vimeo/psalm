@@ -397,6 +397,16 @@ final class OverlayFailureEndToEndTest extends OverlayCommandEndToEndTestCase
         yield 'failure' => [255, ['--overlay=src/UseFn.php=missing.php']];
     }
 
+    public function testAMissingPluginFileIsAConfigFailure(): void
+    {
+        $this->useRecordedProject();
+
+        $this->assertSame(
+            ['config', 'Cannot find plugin file missing.php'],
+            $this->failure(['--overlay=src/A.php=src/A.php', '--plugin=missing.php']),
+        );
+    }
+
     public function testAMissingBaselineIsAConfigFailure(): void
     {
         $this->useRecordedProject();
