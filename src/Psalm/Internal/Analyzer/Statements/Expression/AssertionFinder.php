@@ -2343,7 +2343,14 @@ final class AssertionFinder
                 $source->getNodeTypeProvider()->getType($arg_value),
                 $source->getCodebase(),
                 $arg_var_id,
+                $this_class_name,
+                $is_hidden,
             );
+
+            // the docblock is right for the code that sees the property
+            if ($is_hidden) {
+                return null;
+            }
 
             if (null !== $failedMessage) {
                 IssueBuffer::maybeAdd(
@@ -7353,14 +7360,20 @@ final class AssertionFinder
     }
 
     /**
-     * @psalm-capabilities read-props
+     * @param ?string $calling_class the class of the code the assertion is applied in, null outside any class
+     * @param-out bool $is_hidden whether the assertion can't be applied only because the property is declared but
+     *     not visible from $calling_class, which reads it through a __get() that may return anything
+     * @psalm-capabilities read-props|write-refs
      */
     public static function isPropertyImmutableOnArgument(
         string                       $property,
         ?Union                       $type,
         Codebase                     $codebase,
         string                       $arg_var_id,
+        ?string                      $calling_class,
+        ?bool                        &$is_hidden = null,
     ): ?string {
+        $is_hidden = false;
         $name = ltrim($arg_var_id, '$');
 
         if (null === $type) {
@@ -7391,9 +7404,19 @@ final class AssertionFinder
 
             $property_definition = $class_definition->properties[$property] ?? null;
 
-            if (!$property_definition instanceof PropertyStorage) {
+            // a property the caller can't see is read through __get(), as PHP does
+            $read_through_getter = $property_definition instanceof PropertyStorage
+                && !self::isPropertyVisibleFrom(
+                    $codebase,
+                    $class_definition->name,
+                    $property,
+                    $property_definition,
+                    $calling_class,
+                );
+
+            if (!$property_definition instanceof PropertyStorage || $read_through_getter) {
                 $magic_type = $class_definition->pseudo_property_get_types['$' . $property] ?? null;
-                if ($magic_type === null) {
+                if ($magic_type === null && !$read_through_getter) {
                     return sprintf(
                         'Property %s is not defined on variable %s so the assertion cannot be applied',
                         $property,
@@ -7426,6 +7449,8 @@ final class AssertionFinder
                     }
 
                     if (!$codebase->methods->getStorage($magic_getter_id)->isMutationFree()) {
+                        $is_hidden = $read_through_getter;
+
                         return "{$part_class->name}::__get needs more than read-props,"
                             . " so the assertion cannot be applied";
                     }
@@ -7434,6 +7459,13 @@ final class AssertionFinder
                     if ($part === $type) {
                         break;
                     }
+                }
+
+                if (!$has_magic_getter && $read_through_getter) {
+                    $is_hidden = true;
+
+                    return "Property {$class_definition->name}::\${$property} is not visible here and"
+                        . " {$class_definition->name} has no __get(), so the assertion cannot be applied";
                 }
 
                 if (!$has_magic_getter
@@ -7446,5 +7478,33 @@ final class AssertionFinder
         }
 
         return null;
+    }
+
+    /**
+     * Whether the code of $calling_class reads the property itself rather than through __get()
+     *
+     * @psalm-mutation-free
+     */
+    private static function isPropertyVisibleFrom(
+        Codebase $codebase,
+        string $class_name,
+        string $property_name,
+        PropertyStorage $property,
+        ?string $calling_class,
+    ): bool {
+        if ($property->visibility === ClassLikeAnalyzer::VISIBILITY_PUBLIC) {
+            return true;
+        }
+
+        if ($calling_class === null) {
+            return false;
+        }
+
+        if (strtolower($calling_class) === strtolower($class_name)) {
+            return true;
+        }
+
+        return $property->visibility === ClassLikeAnalyzer::VISIBILITY_PROTECTED
+            && ClassLikeAnalyzer::isProtectedPropertyVisible($codebase, $class_name, $property_name, $calling_class);
     }
 }
