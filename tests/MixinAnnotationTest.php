@@ -5866,6 +5866,281 @@ final class MixinAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'instanceCallAndPropertyFetchWithTemplateParamsOutsideTheMixinBoundKeepTheOrderOfTheMixins' => [
+                'code' => '<?php
+                    interface Tagged {}
+
+                    class Reader
+                    {
+                        public int $count = 0;
+
+                        public function read(int $id): int
+                        {
+                            return $id;
+                        }
+                    }
+
+                    final class A extends Reader implements Tagged {}
+
+                    final class B extends Reader implements Tagged {}
+
+                    final class Other
+                    {
+                        public string $count = "";
+
+                        public function read(string $id): string
+                        {
+                            return $id;
+                        }
+                    }
+
+                    /**
+                     * @template T of Reader
+                     * @mixin T
+                     * @mixin Other
+                     */
+                    final class Host
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+
+                        public function __get(string $name): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    /** @param Host<A|B> $host */
+                    function fromUnion(Host $host): int
+                    {
+                        return $host->read(42) + $host->count;
+                    }
+
+                    /** @param Host<Tagged&Reader> $host */
+                    function fromIntersection(Host $host): int
+                    {
+                        return $host->read(42) + $host->count;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callsThroughATemplateMixinBoundedByAnotherTemplateKeepTheOrderOfTheMixins' => [
+                'code' => '<?php
+                    interface Tagged
+                    {
+                        public static function tag(int $id): int;
+                    }
+
+                    class Reader
+                    {
+                        public static function read(int $id): int
+                        {
+                            return $id;
+                        }
+
+                        public function load(int $id): int
+                        {
+                            return $id;
+                        }
+                    }
+
+                    final class A extends Reader implements Tagged
+                    {
+                        public static function tag(int $id): int
+                        {
+                            return $id;
+                        }
+                    }
+
+                    final class B extends Reader implements Tagged
+                    {
+                        public static function tag(int $id): int
+                        {
+                            return $id;
+                        }
+                    }
+
+                    final class Other
+                    {
+                        public static function read(string $id): string
+                        {
+                            return $id;
+                        }
+
+                        public static function tag(string $id): string
+                        {
+                            return $id;
+                        }
+
+                        public function load(string $id): string
+                        {
+                            return $id;
+                        }
+                    }
+
+                    abstract class Magic
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    /**
+                     * @template U of Reader
+                     * @template T of U
+                     * @mixin T
+                     * @mixin Other
+                     */
+                    final class Host extends Magic {}
+
+                    /**
+                     * @template U of Reader
+                     * @template T of U&Tagged
+                     * @mixin T
+                     * @mixin Other
+                     */
+                    final class TaggedHost extends Magic {}
+
+                    /** @param class-string<Host<A|B, A|B>> $class */
+                    function fromStatic(string $class): int
+                    {
+                        return $class::read(42);
+                    }
+
+                    /** @param Host<A|B, A|B> $host */
+                    function fromInstance(Host $host): int
+                    {
+                        return $host->load(42) + $host->read(42);
+                    }
+
+                    /** @param class-string<TaggedHost<A|B, A|B>> $class */
+                    function fromStaticOfAnIntersection(string $class): int
+                    {
+                        return $class::read(42) + $class::tag(42);
+                    }
+
+                    /** @param TaggedHost<A|B, A|B> $host */
+                    function fromInstanceOfAnIntersection(TaggedHost $host): int
+                    {
+                        return $host->load(42) + $host->tag(42);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callOnThisOfAHostWithATemplateMixinKeepsTheOrderOfTheMixins' => [
+                'code' => '<?php
+                    class Reader
+                    {
+                        public function read(int $id): int
+                        {
+                            return $id;
+                        }
+                    }
+
+                    final class Other
+                    {
+                        public function read(string $id): string
+                        {
+                            return $id;
+                        }
+                    }
+
+                    /**
+                     * @template T of Reader
+                     * @mixin T
+                     * @mixin Other
+                     */
+                    final class Host
+                    {
+                        public function readFirst(): int
+                        {
+                            return $this->read(42);
+                        }
+
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'mixinBoundNamingAnotherTemplateIsBoundForTheReceiver' => [
+                'code' => '<?php
+                    /** @template V */
+                    abstract class Coll
+                    {
+                        /** @return V */
+                        abstract public function first(): mixed;
+                    }
+
+                    /** @extends Coll<int> */
+                    final class IntColl extends Coll
+                    {
+                        public function first(): int
+                        {
+                            return 1;
+                        }
+                    }
+
+                    /** @extends Coll<int> */
+                    final class IntColl2 extends Coll
+                    {
+                        public function first(): int
+                        {
+                            return 2;
+                        }
+                    }
+
+                    /**
+                     * @template V
+                     * @template T of Coll<V>
+                     * @mixin T
+                     */
+                    final class Host
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    /** @var Host<int, IntColl|IntColl2> $host */
+                    $host = new Host();
+                    $from_instance = $host->first();
+
+                    /** @var class-string<Host<int, IntColl|IntColl2>> $class */
+                    $class = Host::class;
+                    $from_static = $class::first();',
+                'assertions' => [
+                    '$from_instance===' => 'int',
+                    '$from_static===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'staticCallThroughAGenericMixinReachesTheMethodTheStaticLookupFound' => [
                 'code' => '<?php
                     class Base {}
