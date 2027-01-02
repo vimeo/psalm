@@ -1192,7 +1192,7 @@ final class Populator
         // a storage populated again still holds the `@method`s, method ids and template bindings it inherited the
         // last time
         self::removeInheritedPseudoMethods($storage);
-        self::removeInheritedMethodIds($storage);
+        $this->removeInheritedMethodIds($storage);
         $storage->template_extended_params = null;
         MethodSignatureInheritor::reset($storage);
         self::removePseudoMethodsShadowedByStub($storage);
@@ -2114,7 +2114,7 @@ final class Populator
     /**
      * A stub may since have declared the method in a nearer ancestor than the one it was inherited from
      */
-    private static function removeInheritedMethodIds(ClassLikeStorage $storage): void
+    private function removeInheritedMethodIds(ClassLikeStorage $storage): void
     {
         foreach ($storage->inherited_method_sources as $method_name => $_) {
             if (!isset($storage->methods[$method_name])) {
@@ -2127,6 +2127,37 @@ final class Populator
         }
 
         $storage->inherited_method_sources = [];
+
+        // the polyfill of a native interface may not declare a method that reflection or a stub found in the interface
+        foreach ($storage->declaring_method_ids as $method_name => $method_id) {
+            if ($method_id->fq_class_name === $storage->name
+                || !$this->classlike_storage_provider->has($method_id->fq_class_name)
+            ) {
+                continue;
+            }
+
+            $declaring_storage = $this->classlike_storage_provider->get($method_id->fq_class_name);
+
+            if (!isset($declaring_storage->methods[$method_id->method_name])
+                && !isset($declaring_storage->pseudo_methods[$method_id->method_name])
+                && !isset($declaring_storage->pseudo_static_methods[$method_id->method_name])
+            ) {
+                unset(
+                    $storage->declaring_method_ids[$method_name],
+                    $storage->appearing_method_ids[$method_name],
+                    $storage->inheritable_method_ids[$method_name],
+                );
+            }
+        }
+
+        // as scanned: an empty entry for each method the class declares
+        foreach ($storage->overridden_method_ids as $method_name => $_) {
+            if (isset($storage->methods[$method_name])) {
+                $storage->overridden_method_ids[$method_name] = [];
+            } else {
+                unset($storage->overridden_method_ids[$method_name]);
+            }
+        }
     }
 
     private static function removeInheritedPseudoMethods(ClassLikeStorage $storage): void

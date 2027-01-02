@@ -1,0 +1,8 @@
+{
+    "packages": [
+        {
+            "name": "symfony/http-client-contracts",
+            "version": "v3.0.0"
+        }
+    ]
+}
