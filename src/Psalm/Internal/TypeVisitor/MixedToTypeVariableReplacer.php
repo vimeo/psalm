@@ -66,11 +66,11 @@ final class MixedToTypeVariableReplacer extends MutableTypeVisitor
     /**
      * Whether $type is what replace() makes of an unknown part
      *
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     public static function isUnknown(Union $type): bool
     {
-        return $type->isSingle() && $type->getSingleAtomic() instanceof TTypeVariable
+        return $type->isSingleAtomic() && $type->getSingleAtomic() instanceof TTypeVariable
             && $type->getSingleAtomic()->name === self::NAME;
     }
 }
