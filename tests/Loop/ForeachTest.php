@@ -2095,6 +2095,127 @@ final class ForeachTest extends TestCase
                     }
                     PHP,
             ],
+            'enumCaseMovingThroughVariablesReachesTheFirst' => [
+                'code' => <<<'PHP'
+                    <?php
+                    enum Tok {
+                        case None;
+                        case Word;
+                        case Op;
+                        case Str;
+                    }
+
+                    /** @param list<string> $list */
+                    function f(array $list): void {
+                        $before_last = Tok::None;
+                        $last = Tok::Word;
+                        foreach ($list as $s) {
+                            if ($before_last === Tok::Str) {
+                                echo "reached";
+                            }
+                            if ($last !== Tok::Op) {
+                                $before_last = $last;
+                            }
+                            $last = $s === "" ? Tok::Str : Tok::Op;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'genericObjectMovingThroughVariablesReachesTheFirst' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return T
+                     */
+                    function same(mixed $value): mixed {
+                        return $value;
+                    }
+
+                    /**
+                     * @param Box<int> $a
+                     * @param Box<float> $b
+                     * @param Box<bool> $c
+                     * @param Box<string> $d
+                     * @param list<int> $list
+                     */
+                    function f(Box $a, Box $b, Box $c, Box $d, array $list): void {
+                        foreach ($list as $_) {
+                            if (is_string($a->value)) {
+                                echo "reached";
+                            }
+                            $a = same($b);
+                            $b = same($c);
+                            $c = $d;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureMovingThroughVariablesReachesTheFirst' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return T
+                     */
+                    function same(mixed $value): mixed {
+                        return $value;
+                    }
+
+                    /**
+                     * @param Closure(): int $a
+                     * @param Closure(): float $b
+                     * @param Closure(): bool $c
+                     * @param Closure(): string $d
+                     * @param list<int> $list
+                     */
+                    function f(Closure $a, Closure $b, Closure $c, Closure $d, array $list): void {
+                        foreach ($list as $_) {
+                            if (is_string($a())) {
+                                echo "reached";
+                            }
+                            $a = same($b);
+                            $b = same($c);
+                            $c = $d;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'keyWrittenToOneOfSeveralShapesKeepsThemApart' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array{t: "a", a: int}|array{t: "b", b: string} */
+                    function getRow(): array {
+                        return ["t" => "a", "a" => 1];
+                    }
+
+                    /** @param list<int> $list */
+                    function f(array $list): string {
+                        $row = getRow();
+                        foreach ($list as $_) {
+                            $row["u"] = 1;
+                        }
+                        return $row["t"] === "b" ? $row["b"] : (string) $row["a"];
+                    }
+                    PHP,
+            ],
             'foreachLinkedListBuiltByNestingIsWidened' => [
                 'code' => '<?php
                     /** @param list<string> $names */

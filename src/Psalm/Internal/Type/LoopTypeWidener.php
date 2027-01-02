@@ -325,18 +325,18 @@ final class LoopTypeWidener
     }
 
     /**
-     * Whether the arrays of the type hold shapes kept apart, at any level
+     * Whether the type is made of shapes kept apart, at any level
      *
      * @psalm-capabilities read-props|write-this-props
      */
-    public static function hasDisjointItems(Union $type): bool
+    public static function hasDisjointShapes(Union $type): bool
     {
         return array_any(
+            $type->getAtomicTypes(),
+            static fn(Atomic $atomic): bool => $atomic instanceof TKeyedArray && $atomic->hasDisjointMembers(),
+        ) || array_any(
             $type instanceof RecursiveUnion ? [] : self::getArrayValues($type),
-            static fn(Union $value): bool => array_any(
-                $value->getAtomicTypes(),
-                static fn(Atomic $atomic): bool => $atomic instanceof TKeyedArray && $atomic->hasDisjointMembers(),
-            ) || self::hasDisjointItems($value),
+            self::hasDisjointShapes(...),
         );
     }
 
@@ -377,15 +377,17 @@ final class LoopTypeWidener
      * What a loop that only adds to a variable leaves in it: any number of what one iteration adds
      *
      * @param array<int, true> $pushed_levels the levels at which it is pushed to, 1 for the variable itself
+     * @param bool $is_settled whether another iteration leaves nothing else in the shapes kept apart
      */
     public static function getTypeAddedTo(
         Union $start_type,
         Union $end_type,
         array $pushed_levels,
+        bool $is_settled,
         TypeVariableTracker $type_variable_tracker,
     ): Union {
         if ($end_type->hasArray()) {
-            return self::widenPushedLists($end_type, $pushed_levels, 1, $start_type);
+            return self::widenPushedLists($end_type, $pushed_levels, 1, $is_settled, $start_type);
         }
 
         $start_int = $start_type->isSingleAtomic() ? $start_type->getSingleAtomic() : null;
@@ -468,6 +470,7 @@ final class LoopTypeWidener
         Union $type,
         array $pushed_levels,
         int $level,
+        bool $is_settled,
         ?Union $start_type = null,
     ): Union {
         $types = [];
@@ -480,12 +483,18 @@ final class LoopTypeWidener
 
                 if ($has_deeper_levels) {
                     $properties = array_map(
-                        static fn(Union $value): Union => self::widenPushedLists($value, $pushed_levels, $level + 1),
+                        static fn(Union $value): Union
+                            => self::widenPushedLists($value, $pushed_levels, $level + 1, $is_settled),
                         $properties,
                     );
 
                     if ($fallback_params !== null) {
-                        $fallback_params[1] = self::widenPushedLists($fallback_params[1], $pushed_levels, $level + 1);
+                        $fallback_params[1] = self::widenPushedLists(
+                            $fallback_params[1],
+                            $pushed_levels,
+                            $level + 1,
+                            $is_settled,
+                        );
                     }
                 }
 
@@ -517,7 +526,7 @@ final class LoopTypeWidener
                         $atomic->isNonEmpty() => Type::getNonEmptyListAtomic($value),
                         default => Type::getListAtomic($value),
                     };
-                } elseif ($has_deeper_levels || $atomic->hasDisjointMembers()) {
+                } elseif ($has_deeper_levels || (!$is_settled && $atomic->hasDisjointMembers())) {
                     // another iteration may add what this one did not: the shapes are no longer disjoint
                     $atomic = TKeyedArray::make(
                         $properties,
@@ -529,7 +538,7 @@ final class LoopTypeWidener
             } elseif ($atomic instanceof TArray && $has_deeper_levels) {
                 $atomic = $atomic->setTypeParams([
                     $atomic->type_params[0],
-                    self::widenPushedLists($atomic->type_params[1], $pushed_levels, $level + 1),
+                    self::widenPushedLists($atomic->type_params[1], $pushed_levels, $level + 1, $is_settled),
                 ]);
             }
 

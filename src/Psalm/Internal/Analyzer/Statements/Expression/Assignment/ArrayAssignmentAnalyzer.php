@@ -3336,9 +3336,7 @@ final class ArrayAssignmentAnalyzer
 
             $extended_var_id = $root_var_id . implode('', $var_id_additions);
 
-            $existing_offsets[spl_object_id($child_stmt)] = isset($context->vars_in_scope[$extended_var_id])
-                && !$context->vars_in_scope[$extended_var_id]->possibly_undefined
-                && !$context->vars_in_scope[$extended_var_id]->possibly_undefined_from_try;
+            $existing_offsets[spl_object_id($child_stmt)] = self::isSurelyDefined($context, $extended_var_id);
 
             if ($parent_var_id && !$previous_dim_is_append && isset($context->vars_in_scope[$parent_var_id])) {
                 $array_type = $context->vars_in_scope[$parent_var_id];
@@ -3364,14 +3362,8 @@ final class ArrayAssignmentAnalyzer
 
             // an item that is an object (an ArrayAccess) is written through its offsetSet(), which reads the array
             // holding it
-            if ($i > 0 && $array_type->hasObjectType() && $statements_analyzer->data_flow_graph) {
-                foreach ($root_type->parent_nodes as $parent_node) {
-                    $statements_analyzer->data_flow_graph->addPath(
-                        $parent_node,
-                        DataFlowNode::getForVariableUse(),
-                        'use-inside-call',
-                    );
-                }
+            if ($i > 0 && $array_type->hasObjectType()) {
+                self::useInCall($statements_analyzer, $root_type);
             }
 
             // Fetching for a write can add the key to shapes that lack it.
@@ -3468,10 +3460,7 @@ final class ArrayAssignmentAnalyzer
             && ($child_stmt_var_type = $statements_analyzer->node_data->getType($child_stmt->var))
             && !$child_stmt_var_type->hasObjectType()
         ) {
-            if (isset($context->vars_in_scope[$extended_var_id])
-                && !$context->vars_in_scope[$extended_var_id]->possibly_undefined
-                && !$context->vars_in_scope[$extended_var_id]->possibly_undefined_from_try
-            ) {
+            if (self::isSurelyDefined($context, $extended_var_id)) {
                 $offset_already_existed = true;
             }
 
@@ -3497,6 +3486,27 @@ final class ArrayAssignmentAnalyzer
             $var_id_additions,
             $write_below,
         );
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private static function isSurelyDefined(Context $context, string $var_id): bool
+    {
+        return isset($context->vars_in_scope[$var_id])
+            && !$context->vars_in_scope[$var_id]->possibly_undefined
+            && !$context->vars_in_scope[$var_id]->possibly_undefined_from_try;
+    }
+
+    private static function useInCall(StatementsAnalyzer $statements_analyzer, Union $type): void
+    {
+        foreach ($type->parent_nodes as $parent_node) {
+            $statements_analyzer->data_flow_graph?->addPath(
+                $parent_node,
+                DataFlowNode::getForVariableUse(),
+                'use-inside-call',
+            );
+        }
     }
 
     /**

@@ -88,7 +88,8 @@ final class LoopStartTypes
 
         $this->types[$name] = Type::getNever();
         $type = $this->context->vars_in_scope['$' . $name] ?? null;
-        $writes = $this->writes[$name] ?? [];
+        // assigning `$this` is an error that leaves it unchanged
+        $writes = $name === 'this' ? [] : $this->writes[$name] ?? [];
 
         if ($type === null) {
             if ($writes === []) {

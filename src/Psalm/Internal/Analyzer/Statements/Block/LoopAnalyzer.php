@@ -49,6 +49,7 @@ use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TFloat;
+use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralInt;
@@ -83,6 +84,7 @@ use function is_string;
 use function max;
 use function preg_match;
 use function preg_match_all;
+use function preg_replace;
 use function reset;
 use function sort;
 use function spl_object_id;
@@ -323,6 +325,9 @@ final class LoopAnalyzer
             $is_read = static fn(string $var_id): bool => $carried_vars === null
                 || !self::isLoopVar($var_id)
                 || isset($carried_vars->read[self::getRootVarId($var_id)]);
+            $may_write_to_several_shapes = static fn(string $var_id, Union $type): bool => $carried_vars !== null
+                && isset($carried_vars->pushed_levels[self::getRootVarId($var_id)])
+                && LoopTypeWidener::hasDisjointShapes($type);
             $not_carried_var_ids = $always_assigned_before_loop_body_vars;
 
             foreach ($assignment_mapper->getAssignedVarIds() as $var_id => $_) {
@@ -590,9 +595,7 @@ final class LoopAnalyzer
                                     || !isset($carried_vars->written_items[self::getRootVarId($var_id)])
                                     || !self::hasNewUnknownKeys($type, $pass_start_types[$var_id] ?? null))
                                 // the item written to may be any of the shapes the iterations left
-                                && ($carried_vars === null
-                                    || !isset($carried_vars->written_items[self::getRootVarId($var_id)])
-                                    || !LoopTypeWidener::hasDisjointItems($type))
+                                && !$may_write_to_several_shapes($var_id, $type)
                             ) {
                                 continue;
                             }
@@ -610,7 +613,7 @@ final class LoopAnalyzer
                             ) {
                                 $has_changes = true;
 
-                                if ($is_read($var_id)) {
+                                if ($is_read($var_id) || $may_write_to_several_shapes($var_id, $type)) {
                                     $changed_start_types[$var_id] = [$next_type, $pass_start_types[$var_id] ?? null];
                                 }
                             }
@@ -971,6 +974,7 @@ final class LoopAnalyzer
                             $type_before ?? $type,
                             $type,
                             $pushed_levels,
+                            $settled,
                             $type_variable_tracker,
                         );
                     }
@@ -3395,10 +3399,9 @@ final class LoopAnalyzer
     }
 
     /**
-     * Whether a type holds more than another one, other than an object of the same class: each pass makes new type
-     * variables for its type arguments
+     * Whether a type holds more than another one
      *
-     * @psalm-pure
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function hasNewValues(Union $type, Union $start_type): bool
     {
@@ -3407,7 +3410,7 @@ final class LoopAnalyzer
         return array_any(
             $type->getAtomicTypes(),
             static fn(Atomic $atomic, string $key): bool => $atomic instanceof TNamedObject
-                ? !self::isOfAClassOf($atomic, $start_type)
+                ? !self::isOneOfObjects($atomic, $start_type)
                 : !isset($start_types[$key]) || $start_types[$key]->getId() !== $atomic->getId(),
         );
     }
@@ -3415,11 +3418,28 @@ final class LoopAnalyzer
     /**
      * @psalm-pure
      */
-    private static function isOfAClassOf(TNamedObject $object, Union $type): bool
+    private static function isOfClassOfObjects(TGenericObject $object, Union $type): bool
     {
         return array_any(
             $type->getAtomicTypes(),
-            static fn(Atomic $atomic): bool => $atomic instanceof TNamedObject && $atomic->value === $object->value,
+            static fn(Atomic $atomic): bool => $atomic instanceof TGenericObject && $atomic->value === $object->value,
+        );
+    }
+
+    /**
+     * Whether a type holds an object, whatever the numbers of its type variables: each pass makes new ones
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function isOneOfObjects(TNamedObject $object, Union $type): bool
+    {
+        $id = preg_replace('/`_\d+/', '`_', $object->getId());
+
+        return array_any(
+            $type->getAtomicTypes(),
+            static fn(Atomic $atomic): bool => $atomic instanceof TNamedObject
+                && $atomic->value === $object->value
+                && preg_replace('/`_\d+/', '`_', $atomic->getId()) === $id,
         );
     }
 
@@ -3452,7 +3472,9 @@ final class LoopAnalyzer
             if (!isset($start_type->getAtomicTypes()[$key])
                 && !$atomic instanceof TKeyedArray
                 && !$atomic instanceof TArray
-                && !($atomic instanceof TNamedObject && self::isOfAClassOf($atomic, $start_type))
+                && !($atomic instanceof TNamedObject && self::isOneOfObjects($atomic, $start_type))
+                // an iteration may wrap an object once more (`$a = new Box($a)`)
+                && !($atomic instanceof TGenericObject && self::isOfClassOfObjects($atomic, $start_type))
                 && !array_any(
                     $start_type->getAtomicTypes(),
                     static fn(Atomic $start): bool => $atomic instanceof TInt
