@@ -2203,34 +2203,30 @@ final class ProjectAnalyzer
         }
 
         $this->analyzeInFileOfClassLike(
-            $appearing_fq_class_name,
+            $method_file_path ?? $this->codebase->scanner->getClassLikeFilePath(strtolower($appearing_fq_class_name)),
             $root_file_path,
             $root_file_name,
             static function (FileAnalyzer $file_analyzer) use ($appearing_method_id, $this_context): void {
                 $file_analyzer->getMethodMutations($appearing_method_id, $this_context, true);
             },
             $calling_file_analyzer,
-            $method_file_path,
         );
     }
 
     /**
-     * Runs $analyze on an analyzer of the file declaring $fq_class_name (or of $file_path), with the checkers of that
-     * file, as part of the analysis of $root_file_path
+     * Runs $analyze on an analyzer of the file of a class-like, with the checkers of that file, as part of the analysis
+     * of $root_file_path
      *
      * @param callable(FileAnalyzer): void $analyze
      */
     public function analyzeInFileOfClassLike(
-        string $fq_class_name,
+        string $file_path,
         string $root_file_path,
         string $root_file_name,
         callable $analyze,
         ?FileAnalyzer $calling_file_analyzer = null,
-        ?string $file_path = null,
     ): void {
-        $file_analyzer = $file_path === null
-            ? $this->getFileAnalyzerForClassLike($fq_class_name)
-            : new FileAnalyzer($this, $file_path, $this->config->shortenFileName($file_path));
+        $file_analyzer = new FileAnalyzer($this, $file_path, $this->config->shortenFileName($file_path));
         $file_analyzer->setRootFilePath($root_file_path, $root_file_name);
 
         // the files being analysed when the method is called: what the method's file includes of them is not

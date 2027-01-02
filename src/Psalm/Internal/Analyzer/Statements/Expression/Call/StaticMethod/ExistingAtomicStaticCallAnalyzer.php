@@ -245,7 +245,6 @@ final class ExistingAtomicStaticCallAnalyzer
                 $context,
                 $context->self,
                 $method_id,
-                $class_storage,
                 $declaring_method_storage,
                 $code_location,
             );
@@ -484,15 +483,11 @@ final class ExistingAtomicStaticCallAnalyzer
         Context $context,
         string $self,
         MethodIdentifier $method_id,
-        ClassLikeStorage $class_storage,
         ?MethodStorage $method_storage,
         CodeLocation $code_location,
     ): void {
         // a static method has no `$this` to initialise
-        if ($method_storage?->is_static
-            || (!$class_storage->user_defined
-                && !ClassAnalyzer::keepsTheRealMethod($class_storage, $method_id->method_name))
-        ) {
+        if ($method_storage?->is_static) {
             return;
         }
 
@@ -503,6 +498,15 @@ final class ExistingAtomicStaticCallAnalyzer
         if ($appearing_method_id === null
             || !$codebase->classExtends($self, $appearing_method_id->fq_class_name)
             || isset($context->initialized_methods[(string) $appearing_method_id])
+        ) {
+            return;
+        }
+
+        // the body is in the class the method appears in, which a stubbed class may inherit it from
+        $appearing_class_storage = $codebase->classlike_storage_provider->get($appearing_method_id->fq_class_name);
+
+        if (!$appearing_class_storage->user_defined
+            && !ClassAnalyzer::keepsTheRealMethod($appearing_class_storage, $appearing_method_id->method_name)
         ) {
             return;
         }

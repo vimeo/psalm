@@ -4107,6 +4107,121 @@ final class StubTest extends DeferredAnalyzerTestCase
         );
     }
 
+    public function testInheritedConstructorOfAStubbedTraitInitializesTheProperties(): void
+    {
+        $this->analyzeChildOfStubbedVendorCode(
+            '<?php
+                namespace Vendor;
+
+                class P {
+                    protected string $p;
+                }
+
+                trait HasP {
+                    public function __construct() {
+                        $this->p = "";
+                    }
+
+                    public function label(): string {
+                        return "";
+                    }
+                }
+
+                class V extends P {
+                    use HasP;
+                }',
+            '<?php
+                namespace Vendor;
+
+                trait HasP {
+                    /** @return non-empty-string */
+                    public function label(): string {}
+                }',
+            '<?php
+                namespace App;
+
+                final class Child extends \Vendor\V {}',
+        );
+    }
+
+    public function testParentConstructorOfAStubbedTraitInitializesTheProperties(): void
+    {
+        $this->analyzeChildOfStubbedVendorCode(
+            '<?php
+                namespace Vendor;
+
+                class P {
+                    protected string $p;
+                }
+
+                trait HasP {
+                    public function __construct() {
+                        $this->p = "";
+                    }
+
+                    public function label(): string {
+                        return "";
+                    }
+                }
+
+                class V extends P {
+                    use HasP;
+                }',
+            '<?php
+                namespace Vendor;
+
+                trait HasP {
+                    /** @return non-empty-string */
+                    public function label(): string {}
+                }',
+            '<?php
+                namespace App;
+
+                final class Child extends \Vendor\V {
+                    public function __construct() {
+                        parent::__construct();
+                    }
+                }',
+        );
+    }
+
+    public function testParentConstructorInheritedByAStubbedClassInitializesTheProperties(): void
+    {
+        $this->analyzeChildOfStubbedVendorCode(
+            '<?php
+                namespace Vendor;
+
+                class Grand {
+                    protected string $g;
+
+                    public function __construct() {
+                        $this->g = "";
+                    }
+                }
+
+                class Mid extends Grand {
+                    public function name(): string {
+                        return "";
+                    }
+                }',
+            '<?php
+                namespace Vendor;
+
+                class Mid extends Grand {
+                    /** @return non-empty-string */
+                    public function name(): string {}
+                }',
+            '<?php
+                namespace App;
+
+                final class Child extends \Vendor\Mid {
+                    public function __construct() {
+                        parent::__construct();
+                    }
+                }',
+        );
+    }
+
     public function testConstructorOfStubbedAncestorCalledByItsName(): void
     {
         $this->analyzeChildOfClassStubbedWithoutConstructor(
@@ -4440,6 +4555,34 @@ final class StubTest extends DeferredAnalyzerTestCase
                     public string $foo;
                 }',
         );
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    private function analyzeChildOfStubbedVendorCode(string $vendor_code, string $stub_code, string $code): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                </psalm>',
+            ),
+        );
+
+        $this->addStubFile((string) getcwd() . DIRECTORY_SEPARATOR . 'vendor.phpstub', $stub_code);
+
+        // stubs only override class-likes declared outside the project directories
+        $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . 'vendor' . DIRECTORY_SEPARATOR . 'Vendor.php', $vendor_code);
+
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
+
+        $this->addFile($file_path, $code);
 
         $this->analyzeFile($file_path, new Context());
     }
