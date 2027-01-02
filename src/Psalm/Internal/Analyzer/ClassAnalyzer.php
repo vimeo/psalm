@@ -1683,10 +1683,15 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             );
         }
 
-        // a property that only has a get hook and stores no value can't be written, so it may be narrowed
-        $is_get_only = $guide_property_storage->hook_get !== null
-            && $guide_property_storage->hook_set === null
-            && ($guide_property_storage->is_abstract || $guide_property_storage->is_virtual);
+        // a property that only has a get hook and stores no value can't be written, so it may be narrowed, and one
+        // that only has a set hook can't be read, so it may be widened
+        $stores_no_value = $guide_property_storage->is_abstract || $guide_property_storage->is_virtual;
+        $is_get_only = $stores_no_value
+            && $guide_property_storage->hook_get !== null
+            && $guide_property_storage->hook_set === null;
+        $is_set_only = $stores_no_value
+            && $guide_property_storage->hook_set !== null
+            && $guide_property_storage->hook_get === null;
 
         // a native type the running PHP declares for a property of a builtin class is not known when
         // the analysed PHP version is older
@@ -1704,6 +1709,12 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                             $codebase,
                             $property_storage->signature_type,
                             $guide_property_storage->signature_type,
+                        ))
+                    && !($is_set_only
+                        && UnionTypeComparator::isContainedBy(
+                            $codebase,
+                            $guide_property_storage->signature_type,
+                            $property_storage->signature_type,
                         ))))
             && $property_storage->location
         ) {
@@ -1819,6 +1830,18 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             )) {
             // if the original property is readonly or get-only, it cannot be written
             // therefore invariance is not a problem, if the parent type contains the child type
+        } elseif ($is_set_only
+            && UnionTypeComparator::isContainedBy(
+                $codebase,
+                $guide_property_type,
+                $property_type,
+                false,
+                false,
+                null,
+                false,
+                false,
+            )) {
+            // a set-only one cannot be read, so the child type may contain the parent type
         } elseif (!$property_type->equals($guide_property_type, false)
             // callables differing only in the names of their templates are the same
             && !CallableTemplates::areAlphaEquivalent($codebase, $property_type, $guide_property_type)

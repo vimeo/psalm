@@ -104,6 +104,69 @@ final class PropertyTypeInvarianceTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'setOnlyAbstractPropertyOfAParentClassMayBeWidened' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    abstract class SetOnly {
+                        abstract public Dog $pet { set; }
+                    }
+
+                    abstract class SetOnlyWide extends SetOnly {
+                        abstract public Animal $pet { set; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'docblockTypeOfASetOnlyAbstractPropertyOfAParentClassMayBeWidened' => [
+                'code' => '<?php
+                    abstract class DocblockA {
+                        /** @var list<int> */
+                        abstract public array $items { set; }
+                    }
+
+                    abstract class DocblockB extends DocblockA {
+                        /** @var array<int> */
+                        abstract public array $items { set; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'virtualSetOnlyPropertyOfAParentClassMayBeWidened' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    class V {
+                        public Dog $pet { set { echo "parent"; } }
+                    }
+
+                    final class W extends V {
+                        public Animal $pet { set { echo "child"; } }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'backedPropertyMayWidenASetOnlyAbstractPropertyOfAParentClass' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    abstract class SetOnly {
+                        abstract public ?Dog $pet { set; }
+                    }
+
+                    final class Backed extends SetOnly {
+                        public ?Animal $pet = null;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'importedTypeAliasIsTheTypeItStandsFor' => [
                 'code' => '<?php
                     /**
@@ -811,6 +874,38 @@ final class PropertyTypeInvarianceTest extends TestCase
 
                     abstract class B extends A {
                         abstract public Dog $pet { get; set; }
+                    }',
+                'error_message' => 'NonInvariantPropertyType',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'setOnlyAbstractPropertyOfAParentClassCannotBeNarrowed' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    abstract class A {
+                        abstract public Animal $pet { set; }
+                    }
+
+                    abstract class B extends A {
+                        abstract public Dog $pet { set; }
+                    }',
+                'error_message' => 'NonInvariantPropertyType',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'backedPropertyWithOnlyASetHookOfAParentClassIsInvariant' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    class V {
+                        public ?Dog $pet = null { set { $this->pet = $value; } }
+                    }
+
+                    final class W extends V {
+                        public ?Animal $pet = null;
                     }',
                 'error_message' => 'NonInvariantPropertyType',
                 'error_levels' => [],
