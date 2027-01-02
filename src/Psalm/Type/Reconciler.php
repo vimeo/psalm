@@ -3305,6 +3305,19 @@ class Reconciler
                                             $name,
                                             $statements_analyzer,
                                         );
+
+                                        // a shape only narrows the type of the property, which may not be readonly
+                                        if ($reading_part instanceof TObjectWithProperties) {
+                                            $class_property_type = Type::combineUnionTypes(
+                                                $class_property_type,
+                                                $reading_part->properties[$name],
+                                                $codebase,
+                                            );
+                                            $part_keeps_value = false;
+
+                                            continue;
+                                        }
+
                                         $name_type = AtomicPropertyFetchAnalyzer::getEnumPropertyType(
                                             $codebase,
                                             $codebase->classlike_storage_provider->get($reading_part->value),
@@ -3783,25 +3796,56 @@ class Reconciler
     }
 
     /**
-     * The part of an intersection a read of the property goes to: the first one, unless another one declares it
+     * The part of an intersection a read of the property goes to, as InstancePropertyFetchAnalyzer picks it: the first
+     * one if it is a class declaring the property itself, else a shape that has it, else the part declaring it, else a
+     * part with a `@property` of that name
      */
     private static function getPartReadingProperty(
         Codebase $codebase,
         TNamedObject $object,
         string $property_name,
         ?StatementsAnalyzer $statements_analyzer,
-    ): TNamedObject {
-        if ($object->extra_types === [] || $codebase->propertyExists($object->value . '::$' . $property_name, true)) {
+    ): TNamedObject|TObjectWithProperties {
+        if ($object->extra_types === []) {
             return $object;
         }
 
-        return PropertyAccessAnalyzer::findPartDeclaringProperty(
-            $codebase,
-            $object->getIntersectionTypes(),
-            $property_name,
-            $statements_analyzer?->getFQCLN(),
-            false,
-        ) ?? $object;
+        $is_class = $codebase->classExists($object->value);
+
+        if ($is_class
+            && $codebase->propertyExists($object->value . '::$' . $property_name, true)
+            && !PropertyAccessAnalyzer::isInheritedFromInterface($codebase, $object->value, $property_name)
+        ) {
+            return $object;
+        }
+
+        $intersection_types = $object->getIntersectionTypes();
+        $parts = $is_class ? $intersection_types : [$object, ...$intersection_types];
+
+        $reading_part = AtomicPropertyFetchAnalyzer::findShapeWithProperty($intersection_types, $property_name)
+            ?? PropertyAccessAnalyzer::findPartDeclaringProperty(
+                $codebase,
+                $parts,
+                $property_name,
+                $statements_analyzer?->getFQCLN(),
+                false,
+            );
+
+        if ($reading_part !== null) {
+            return $reading_part;
+        }
+
+        foreach ($parts as $part) {
+            if ($part instanceof TNamedObject
+                && $codebase->classlike_storage_provider->has($part->value)
+                && isset($codebase->classlike_storage_provider->get($part->value)
+                    ->pseudo_property_get_types['$' . $property_name])
+            ) {
+                return $part;
+            }
+        }
+
+        return $object;
     }
 
     private static function getPropertyType(
