@@ -726,7 +726,7 @@ final class TypeChecker extends TypeVisitor
                 IssueBuffer::maybeAdd(
                     new InvalidTemplateParam(
                         'The ' . strtolower($variance->name) . ' argument of ' . $atomic->getId()
-                            . ' conflicts with template param ' . ($expected_template_name ?? $i)
+                            . ' conflicts with template param ' . $expected_template_name
                             . ' of ' . $class_storage->name . ', which is ' . strtolower($declared_variance->name),
                         $this->code_location,
                     ),

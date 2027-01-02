@@ -5730,7 +5730,7 @@ class Reconciler
                 $removed_by_alternatives = ($removed_by_alternatives ?? $removed) & $removed;
             }
 
-            $removed_taints |= $has_pattern ? $removed_by_alternatives ?? 0 : 0;
+            $removed_taints |= $has_pattern ? $removed_by_alternatives : 0;
         }
 
         return $removed_taints;

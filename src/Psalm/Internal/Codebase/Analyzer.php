@@ -87,6 +87,8 @@ use const PHP_EOL;
 use const PHP_INT_MAX;
 
 /**
+ * Called in the analysis phase of Psalm's execution
+ *
  * @psalm-type  TaggedCodeType = array<int, array{0: int, 1: non-empty-string}>
  *
  * @psalm-type  FileMapType = array{
@@ -121,11 +123,6 @@ use const PHP_INT_MAX;
  *      issue_handlers: array{type: string, index: int, count: int}[],
  *      perf?: WorkerPerf,
  * }
- */
-
-/**
- * Called in the analysis phase of Psalm's execution
- *
  * @internal
  * @psalm-import-type CapabilitySet from Capabilities
  * @psalm-import-type WorkerPerf from Perf\Collector
