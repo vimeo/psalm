@@ -26,6 +26,7 @@ use function preg_replace;
 use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
+use function strcspn;
 use function strlen;
 use function strpos;
 use function strrpos;
@@ -201,7 +202,7 @@ final class DataFlowNode implements Stringable
      */
     public static function getForPropertyFetch(string $property_id): self
     {
-        return self::make($property_id, $property_id, null);
+        return self::make(self::getPropertyId($property_id), $property_id, null);
     }
 
     /**
@@ -212,7 +213,22 @@ final class DataFlowNode implements Stringable
      */
     public static function getForInheritedProperty(string $property_id): self
     {
-        return self::make($property_id . ' inherited', $property_id, null);
+        return self::make(self::getPropertyId($property_id) . ' inherited', $property_id, null);
+    }
+
+    /**
+     * The id with the class name in lowercase: class names are case-insensitive, property names are not. A store that
+     * is not a property (see DatabaseTaints) has a space or a `[` before any `::$` and keeps its id.
+     *
+     * @psalm-pure
+     */
+    private static function getPropertyId(string $property_id): string
+    {
+        $separator = strpos($property_id, '::$');
+
+        return $separator === false || strcspn($property_id, ' [') < $separator
+            ? $property_id
+            : strtolower(substr($property_id, 0, $separator)) . substr($property_id, $separator);
     }
 
     /**
