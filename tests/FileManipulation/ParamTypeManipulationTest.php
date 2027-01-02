@@ -502,8 +502,6 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                 'output' => '<?php
                     final class A {
                         /**
-                         * @param mixed[]|string $values
-                         *
                          * @psalm-param array<int|non-empty-string, mixed>|string $values
                          */
                         public function change(array|string $values): void {}
