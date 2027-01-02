@@ -201,6 +201,79 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         return false;
     }
 
+    private function descendantConstructorLeavesPropertyUnset(string $property_name): bool
+    {
+        $codebase = $this->getCodebase();
+        $self_lc = strtolower($this->fq_class_name);
+
+        foreach ($codebase->classlikes->getDescendants($this->fq_class_name) as $descendant) {
+            $constructor_id = $descendant->declaring_method_ids['__construct'] ?? null;
+
+            if ($constructor_id === null || $descendant->is_trait || $descendant->is_interface) {
+                continue;
+            }
+
+            $declaring_lc = strtolower($constructor_id->fq_class_name);
+
+            if ($declaring_lc === $self_lc || isset($this->storage->parent_classes[$declaring_lc])) {
+                continue;
+            }
+
+            $constructor = $codebase->methods->getStorage($constructor_id);
+            $stmts = $this->getConstructorNode($constructor)->stmts ?? [];
+            $is_parent_call = self::isParentConstructorCall(...);
+            $calls_parent_unconditionally = array_any($stmts, $is_parent_call);
+            $calls_parent = array_any(
+                (new NodeFinder())->findInstanceOf($stmts, PhpParser\Node\Expr\StaticCall::class),
+                $is_parent_call,
+            );
+
+            if (!$calls_parent_unconditionally
+                && ($calls_parent || ($constructor->this_property_mutations[$property_name] ?? false) !== true)
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function getConstructorNode(MethodStorage $constructor): ?PhpParser\Node\Stmt\ClassMethod
+    {
+        $location = $constructor->location ?? $constructor->stmt_location;
+
+        if ($location === null) {
+            return null;
+        }
+
+        foreach ((new NodeFinder())->findInstanceOf(
+            $this->getCodebase()->getStatementsForFile($location->file_path),
+            PhpParser\Node\Stmt\ClassMethod::class,
+        ) as $method) {
+            if ($method->name->getStartFilePos() === $location->raw_file_start
+                || $method->getStartFilePos() === $location->raw_file_start
+            ) {
+                return $method;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function isParentConstructorCall(PhpParser\Node $node): bool
+    {
+        $call = $node instanceof PhpParser\Node\Stmt\Expression ? $node->expr : $node;
+
+        return $call instanceof PhpParser\Node\Expr\StaticCall
+            && $call->class instanceof PhpParser\Node\Name
+            && strtolower($call->class->toString()) === 'parent'
+            && $call->name instanceof PhpParser\Node\Identifier
+            && strtolower($call->name->name) === '__construct';
+    }
+
     /**
      * Whether a descendant declares the property again, itself, through a trait or through an interface
      *
@@ -3334,7 +3407,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             // without a type, the property starts as null; with one, reading it before it is set throws
             $starts_as_null = !$property_storage->has_default
                 && !$property_storage->is_virtual
-                && ($property_storage->is_static || !isset($this->properties_set_by_constructor[$property_name]));
+                && ($property_storage->is_static
+                    || !isset($this->properties_set_by_constructor[$property_name])
+                    || $this->descendantConstructorLeavesPropertyUnset($property_name));
 
             if ($starts_as_null && !$suggested_type->isNullable()) {
                 $suggested_type = $suggested_type->getBuilder()->addType(new TNull())->freeze();
