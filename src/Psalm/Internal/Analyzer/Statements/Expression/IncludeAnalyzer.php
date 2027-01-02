@@ -176,8 +176,11 @@ final class IncludeAnalyzer
             return;
         }
 
-        // it ran before in this scope, where the variables it set still are
-        if ($is_include_once && isset($context->included_files[$path_to_file])) {
+        $include_id = $statements_analyzer->getFilePath() . ':' . (int) $stmt->getAttribute('startFilePos');
+
+        // it ran before in this scope, where the variables it set still are. An argument is analysed for each target
+        // of its call: the same include is not a second one.
+        if ($is_include_once && ($context->included_files[$path_to_file] ?? $include_id) !== $include_id) {
             $statements_analyzer->node_data->setType($stmt, Type::getTrue());
 
             return;
@@ -200,7 +203,7 @@ final class IncludeAnalyzer
         }
 
         $file_analyzer->addRequiredFilePath($path_to_file, $cli_only);
-        $context->included_files[$path_to_file] = true;
+        $context->included_files[$path_to_file] = $include_id;
 
         self::analyzeIncludedCode($statements_analyzer, $stmt, $path_to_file, $context, $cli_only);
     }

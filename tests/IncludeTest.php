@@ -153,7 +153,7 @@ final class IncludeTest extends TestCase
      * @param list<string> $analyzed_files the file, then those it includes, as often as they are analyzed
      */
     #[DataProvider('providerFilesIncludingEachOther')]
-    public function testFileThatOnlyDeclaresIsIncludedOnce(string $code, string $values, array $analyzed_files): void
+    public function testFilesIncludingEachOtherAreAnalyzedOnce(string $code, string $values, array $analyzed_files): void
     {
         $hook = new class implements BeforeFileAnalysisInterface {
             /** @var list<string> */
@@ -235,14 +235,22 @@ final class IncludeTest extends TestCase
     {
         $dir = (string) getcwd() . DIRECTORY_SEPARATOR;
         $this->addFile($dir . 'values.php', '<?php $x = 5; return "values";');
+        $this->addFile($dir . 'guarded.php', '<?php if (rand(0, 1)) { return; } require_once "values.php";');
+        $this->addFile($dir . 'unguarded.php', '<?php require_once "values.php"; return 1;');
+        $this->addFile($dir . 'classes.php', '<?php
+            class A { public static function f(string $s): void {} public function g(string $s): void {} }
+            class B { public static function f(string $s): void {} public function g(string $s): void {} }
+        ');
         $this->addFile($dir . 'main.php', '<?php
-            function run(bool $b): void {
+            require_once "classes.php";
+            /** @param A|B $o */
+            function run(bool $b, $o): void {
                 ' . $code . '
                 /** @psalm-trace $x */;
             }
         ');
 
-        $this->assertSame(['main.php: Trace@4'], $this->analyzeFilesInOrder(['main.php']));
+        $this->assertSame(['main.php: Trace@6'], $this->analyzeFilesInOrder(['main.php']));
         $this->assertSame(
             '$x: ' . $expected_type,
             IssueBuffer::getIssuesDataForFile($dir . 'main.php')[0]->message,
@@ -274,6 +282,19 @@ final class IncludeTest extends TestCase
             '5',
         ];
         yield 'afterClosure' => ['(function (): void { ' . $require . ' })(); ' . $require, '5'];
+        yield 'afterAFileThatMayReturnBefore' => [
+            'require_once "guarded.php"; $x = require_once "values.php";',
+            "'values'",
+        ];
+        yield 'afterAFileThatReturnsAfter' => [
+            'require_once "unguarded.php"; $x = require_once "values.php";',
+            'true',
+        ];
+        yield 'inAnArgumentOfSeveralStaticMethods' => [
+            '($b ? A::class : B::class)::f(require_once "values.php");',
+            '5',
+        ];
+        yield 'inAnArgumentOfSeveralMethods' => ['$o->g(require_once "values.php");', '5'];
         yield 'afterArrowFunction' => ['(fn() => require_once "values.php")(); ' . $require, '5'];
     }
 

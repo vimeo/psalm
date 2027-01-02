@@ -424,7 +424,7 @@ final class Context
      * still there, while a branch, a loop or a try may forget them
      *
      * @internal
-     * @var array<string, true>
+     * @var array<string, string> file => where the include is
      */
     public array $included_files = [];
 
