@@ -55,6 +55,7 @@ use Psalm\Type\Atomic\TDependentGetType;
 use Psalm\Type\Atomic\TEmptyScalar;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
+use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIterable;
@@ -470,6 +471,11 @@ final class SimpleAssertionReconciler extends Reconciler
 
         if ($assertion_type instanceof TNamedObject
             && $assertion_type->value === 'Traversable'
+            && (!$assertion_type instanceof TGenericObject
+                || array_all(
+                    array_slice($assertion_type->type_params, 0, 2),
+                    static fn(Union $type_param): bool => $type_param->isMixed(),
+                ))
         ) {
             return self::reconcileTraversable(
                 $assertion,

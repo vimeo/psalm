@@ -3269,7 +3269,6 @@ final class AssertionReconciler extends Reconciler
             || !$parent instanceof TGenericObject
             || strtolower($child->value) === strtolower($parent->value)
             || $child->extra_types
-            || $parent->extra_types
             || $child->hasUnknownArgument()
             || $parent->hasUnknownArgument()
             // the bounds of a type variable are narrowed where its values are known
@@ -3293,8 +3292,9 @@ final class AssertionReconciler extends Reconciler
         foreach ($passed_params as $offset => $passed_param) {
             $parent_param = $parent->type_params[$offset] ?? null;
 
+            // the parent type leaves this one out, like the purity of `Traversable<K, V>`
             if ($parent_param === null) {
-                return null;
+                continue;
             }
 
             $child_offset = $child_offsets[$offset] ?? null;
@@ -3313,7 +3313,7 @@ final class AssertionReconciler extends Reconciler
                 return null;
             }
 
-            $narrowed_param = Type::intersectUnionTypes($type_params[$child_offset], $parent_param, $codebase);
+            $narrowed_param = self::filterTypeWithAnother($codebase, $type_params[$child_offset], $parent_param);
 
             if ($narrowed_param === null || $narrowed_param->isNever()) {
                 return null;
@@ -3323,6 +3323,13 @@ final class AssertionReconciler extends Reconciler
         }
 
         $narrowed = $child->setTypeParams($type_params);
+
+        // what the parent is intersected with holds for the child too
+        foreach ($parent->extra_types as $extra_type) {
+            if (!AtomicTypeComparator::isContainedBy($codebase, $narrowed, $extra_type)) {
+                $narrowed = $narrowed->addIntersectionType($extra_type);
+            }
+        }
 
         return AtomicTypeComparator::isContainedBy($codebase, $narrowed, $parent) ? $narrowed : null;
     }
