@@ -129,6 +129,39 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['UnusedVariable'],
                 'safe_types' => true,
             ],
+            'keepTheInitializationOfACounterThatAForHeaderIncrements' => [
+                'input' => '<?php
+                    function countDown(): void {
+                        $steps = 0;
+                        for ($i = 3; $i > 0; $i--, $steps++) {
+                            echo $i;
+                        }
+                    }
+
+                    function countDownBy(): void {
+                        $steps = 0;
+                        for ($i = 3; $i > 0; $i--, $steps += 1) {
+                            echo $i;
+                        }
+                    }',
+                'output' => '<?php
+                    function countDown(): void {
+                        $steps = 0;
+                        for ($i = 3; $i > 0; $i--, $steps++) {
+                            echo $i;
+                        }
+                    }
+
+                    function countDownBy(): void {
+                        $steps = 0;
+                        for ($i = 3; $i > 0; $i--, $steps += 1) {
+                            echo $i;
+                        }
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
             'removeTheAssignmentsThatOnlyRemovedCodeReads' => [
                 'input' => '<?php
                     function f(string $date): string {
