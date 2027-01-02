@@ -7,6 +7,7 @@ namespace Psalm\Internal\Analyzer;
 use Closure;
 use Psalm\Context;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\Incremental\ReadRecorder;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\IssueBuffer;
 use Psalm\Type\TypeNode;
@@ -319,6 +320,7 @@ final class IncludedBodies
     private static function hasIncluder(FileStorageProvider $file_storage_provider, string $file_path): bool
     {
         $file_path_lc = strtolower($file_path);
+        ReadRecorder::includers($file_path);
 
         return array_any(
             $file_storage_provider->get($file_path)->required_by_file_paths,

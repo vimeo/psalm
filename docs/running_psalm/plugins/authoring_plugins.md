@@ -331,6 +331,13 @@ Do not declare:
 
 Psalm refuses an [overlay](../overlays.md) of a declared file (`unsupported`). Other overlay answers list the plugin in `plugins_with_unknown_reads`, unless it returned `only()`. So if `only()` misses a file, an answer can be wrong without a hint.
 
+With [`--diff`](../command_line_usage.md#running-psalm-faster) Psalm gives again the result of a file as long as nothing that its analysis read changed. It does so only if every plugin returns `only()`. Psalm doesn't see what a plugin keeps from one file for the next:
+
+```php
+self::$is_model[$class] ??= $codebase->classExtends($class, Model::class); // wrong: only the first file reads $class
+$is_model = $codebase->classExtends($class, Model::class);                 // right: each file reads $class
+```
+
 Psalm calls `getFileReads()` on every start, before `__invoke()`. `psalm-mcp` also calls it before each answer, and loads the project again if a declared file changed. The language server does not. Restart it after such a change.
 
 Only plugins enabled with `<pluginClass>` (or enabled automatically because the project requires their library) can declare the files they read. They require `psalm/psalm-plugin-api` `^0.5.9`.

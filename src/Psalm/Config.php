@@ -48,6 +48,7 @@ use Psalm\Internal\Fork\IgbinarySerializer;
 use Psalm\Internal\Fork\ThreadCount;
 use Psalm\Internal\GzipSerializer;
 use Psalm\Internal\IncludeCollector;
+use Psalm\Internal\Incremental\ReadRecorder;
 use Psalm\Internal\Lz4Serializer;
 use Psalm\Internal\Perf;
 use Psalm\Internal\PhpVisitor\Reflector\ExpressionResolver;
@@ -104,6 +105,7 @@ use function array_map;
 use function array_merge;
 use function array_pad;
 use function array_pop;
+use function array_push;
 use function array_shift;
 use function array_values;
 use function assert;
@@ -184,7 +186,6 @@ use function usleep;
 use function version_compare;
 
 use const DIRECTORY_SEPARATOR;
-use const GLOB_NOSORT;
 use const JSON_ERROR_NONE;
 use const LIBXML_ERR_ERROR;
 use const LIBXML_ERR_FATAL;
@@ -3168,6 +3169,8 @@ final class Config
             return false;
         }
 
+        ReadRecorder::includers($file_path);
+
         foreach ($file_storage->required_by_file_paths as $dependent_file_path) {
             if (self::canReportIssuesOfFile($project_analyzer, $dependent_file_path)
                 && !$this->mustBeIgnored($dependent_file_path)
@@ -3806,6 +3809,38 @@ final class Config
         return str_starts_with($path, 'phar:\\\\') ? 'phar://' . substr($path, 7) : $path;
     }
 
+    /**
+     * @return list<string>
+     * @internal
+     */
+    public function getPhpStormMetaFiles(): array
+    {
+        if (!$this->use_phpstorm_meta_path) {
+            return [];
+        }
+
+        $phpstorm_meta_path = $this->base_dir . DIRECTORY_SEPARATOR . '.phpstorm.meta.php';
+
+        if (is_file($phpstorm_meta_path)) {
+            return [$phpstorm_meta_path];
+        }
+
+        if (!is_dir($phpstorm_meta_path)) {
+            return [];
+        }
+
+        $phpstorm_meta_path = (string) realpath($phpstorm_meta_path);
+        $phpstorm_meta_files = [];
+
+        foreach (glob($phpstorm_meta_path . '/*.meta.php') ?: [] as $glob) {
+            if (is_file($glob) && realpath(dirname($glob)) === $phpstorm_meta_path) {
+                $phpstorm_meta_files[] = $glob;
+            }
+        }
+
+        return $phpstorm_meta_files;
+    }
+
     public function visitStubFiles(Codebase $codebase, ?Progress $progress = null): void
     {
         if ($progress === null) {
@@ -3935,22 +3970,7 @@ final class Config
 
         $stub_files = array_merge($this->internal_stubs, $this->stub_files);
 
-        if ($this->use_phpstorm_meta_path) {
-            $phpstorm_meta_path = $this->base_dir . DIRECTORY_SEPARATOR . '.phpstorm.meta.php';
-
-            if (is_file($phpstorm_meta_path)) {
-                $stub_files[] = $phpstorm_meta_path;
-            } elseif (is_dir($phpstorm_meta_path)) {
-                $phpstorm_meta_path = (string) realpath($phpstorm_meta_path);
-                $phpstorm_meta_files = glob($phpstorm_meta_path . '/*.meta.php', GLOB_NOSORT);
-
-                foreach ($phpstorm_meta_files ?: [] as $glob) {
-                    if (is_file($glob) && realpath(dirname($glob)) === $phpstorm_meta_path) {
-                        $stub_files[] = $glob;
-                    }
-                }
-            }
-        }
+        array_push($stub_files, ...$this->getPhpStormMetaFiles());
 
         self::scanParentsOfStubs($codebase, self::getClassLikesOfStubs($codebase, $this->stub_files));
 
@@ -5321,6 +5341,8 @@ final class Config
      */
     public function getDeclaredExtensionsOf(string $file_path): ?array
     {
+        ReadRecorder::composerPackage($file_path);
+
         if ($this->declared_extensions === null) {
             return null;
         }
@@ -5336,6 +5358,8 @@ final class Config
      */
     public function getLowestComposerPhpVersionIdOf(string $file_path): ?int
     {
+        ReadRecorder::composerPackage($file_path);
+
         return $this->getComposerPackageOf($file_path)['lowest_php_version_id']
             ?? $this->lowest_composer_php_version_id;
     }

@@ -9,6 +9,7 @@ use LogicException;
 use Psalm\CodeLocation;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
+use Psalm\Internal\Incremental\ReadRecorder;
 use Psalm\Issue\DuplicateClass;
 use Psalm\IssueBuffer;
 use Psalm\Storage\ClassLikeStorage;
@@ -50,6 +51,7 @@ final class ClassLikeStorageProvider
      * Storing this statically is much faster (at least in PHP 7.2.1)
      *
      * Only this class may write it: the lookups done for each call read it without calling get().
+     * They must record the read in ReadRecorder::$classlikes, or `--diff` reuses results that the class changed.
      *
      * @var array<string, ClassLikeStorage>
      */
@@ -98,23 +100,33 @@ final class ClassLikeStorageProvider
 
     /**
      * @psalm-mutation-free
+     * @psalm-suppress ImpureStaticProperty Used only for caching, and to record the read (see ReadRecorder::note())
      * @throws InvalidArgumentException when class does not exist
      */
     public function get(string $fq_classlike_name): ClassLikeStorage
     {
-        /** @psalm-suppress ImpureStaticProperty Used only for caching */
-        return self::$storage[strtolower($fq_classlike_name)]
+        $fq_classlike_name_lc = strtolower($fq_classlike_name);
+
+        if (ReadRecorder::$enabled) {
+            ReadRecorder::$classlikes[$fq_classlike_name_lc] = true;
+        }
+
+        return self::$storage[$fq_classlike_name_lc]
             ?? throw new InvalidArgumentException('Could not get class storage for ' . $fq_classlike_name);
     }
 
     /**
      * @psalm-mutation-free
+     * @psalm-suppress ImpureStaticProperty Used only for caching, and to record the read (see ReadRecorder::note())
      */
     public function has(string $fq_classlike_name): bool
     {
         $fq_classlike_name_lc = strtolower($fq_classlike_name);
 
-        /** @psalm-suppress ImpureStaticProperty Used only for caching */
+        if (ReadRecorder::$enabled) {
+            ReadRecorder::$classlikes[$fq_classlike_name_lc] = true;
+        }
+
         return isset(self::$storage[$fq_classlike_name_lc]);
     }
 
@@ -170,6 +182,8 @@ final class ClassLikeStorageProvider
      */
     public static function getAll(): array
     {
+        ReadRecorder::allClassLikes();
+
         return self::$storage;
     }
 
@@ -182,6 +196,8 @@ final class ClassLikeStorageProvider
      */
     public static function getAllWithMethod(string $method_name_lc): array
     {
+        ReadRecorder::allClassLikes();
+
         if (self::$storages_by_method === null) {
             self::$storages_by_method = [];
 

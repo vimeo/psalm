@@ -24,6 +24,7 @@ use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\Codebase\ConstantTypeResolver;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\Incremental\ReadRecorder;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scanner\ExtensionStubSymbols;
@@ -473,6 +474,8 @@ final class ConstFetchAnalyzer
         $memoized = self::$initialized_members[$storage] ?? null;
 
         if ($memoized !== null) {
+            ReadRecorder::contents($location->file_path);
+
             return $memoized;
         }
 
@@ -919,8 +922,15 @@ final class ConstFetchAnalyzer
             return null;
         }
 
-        $const_names = $codebase->global_constant_names ??= self::getGlobalConstNames($codebase);
-        $const_name = self::getDeclaredName($codebase, $type->imported_constant ?? $type->value);
+        $const_names = self::getGlobalConstNames($codebase);
+        $const_name = $type->imported_constant ?? $type->value;
+        ReadRecorder::constantName($const_name);
+
+        if ($type->text !== null) {
+            ReadRecorder::constantName($type->text);
+        }
+
+        $const_name = self::getDeclaredName($codebase, $const_name);
 
         if (!isset($const_names[$const_name])) {
             // an unqualified name of a namespace falls back to the global constant, as in PHP
@@ -969,7 +979,8 @@ final class ConstFetchAnalyzer
             return $const_name;
         }
 
-        $const_names = $codebase->global_constant_names ??= self::getGlobalConstNames($codebase);
+        ReadRecorder::constantName($const_name);
+        $const_names = self::getGlobalConstNames($codebase);
 
         return $const_names[$const_name]
             ?? $const_names[CodeUseGraph::constantMemberId($const_name)]
@@ -979,8 +990,15 @@ final class ConstFetchAnalyzer
     /**
      * @return array<string, string>
      */
-    private static function getGlobalConstNames(Codebase $codebase): array
+    public static function getGlobalConstNames(Codebase $codebase): array
     {
+        if ($codebase->global_constant_names !== null) {
+            return $codebase->global_constant_names;
+        }
+
+        // the callers record the names they look for
+        $is_recording = ReadRecorder::$enabled;
+        ReadRecorder::$enabled = false;
         $const_names = [];
         $names_by_id = [];
         $declarations = [$codebase->getAllStubbedConstants(), $codebase->config->getPredefinedConstants()];
@@ -1000,7 +1018,9 @@ final class ConstFetchAnalyzer
             }
         }
 
-        return $const_names + $names_by_id;
+        ReadRecorder::$enabled = $is_recording;
+
+        return $codebase->global_constant_names = $const_names + $names_by_id;
     }
 
     /**
@@ -1010,6 +1030,11 @@ final class ConstFetchAnalyzer
      */
     public static function getGlobalConstTypesByWildcard(Codebase $codebase, string $pattern): array
     {
+        if (ReadRecorder::$enabled) {
+            // the next file has to read the classes these constants name too
+            return self::findGlobalConstTypesByWildcard($codebase, $pattern);
+        }
+
         return $codebase->global_constant_types_by_wildcard[$pattern]
             ??= self::findGlobalConstTypesByWildcard($codebase, $pattern);
     }

@@ -7,6 +7,7 @@ namespace Psalm\Internal\Provider;
 use InvalidArgumentException;
 use Psalm\Internal\Analyzer\Statements\Expression\IncludeAnalyzer;
 use Psalm\Internal\Codebase\Functions;
+use Psalm\Internal\Incremental\ReadRecorder;
 use Psalm\Storage\FileStorage;
 
 use function array_intersect_key;
@@ -45,7 +46,11 @@ final class FileStorageProvider
      */
     public function get(string $file_path): FileStorage
     {
-        return self::$storage[strtolower($file_path)]
+        $file_path_lc = strtolower($file_path);
+
+        ReadRecorder::fileStorage($file_path_lc);
+
+        return self::$storage[$file_path_lc]
             ?? throw new InvalidArgumentException('Could not get file storage for ' . $file_path);
     }
 
@@ -57,7 +62,11 @@ final class FileStorageProvider
      */
     public function find(string $file_path): ?FileStorage
     {
-        return self::$storage[strtolower($file_path)] ?? null;
+        $file_path_lc = strtolower($file_path);
+
+        ReadRecorder::fileStorage($file_path_lc);
+
+        return self::$storage[$file_path_lc] ?? null;
     }
 
     /**
@@ -75,6 +84,8 @@ final class FileStorageProvider
     {
         $original_file_path = $file_path;
         $file_path = strtolower($file_path);
+
+        ReadRecorder::fileStorage($file_path);
 
         if (isset(self::$storage[$file_path])) {
             return true;
@@ -126,6 +137,8 @@ final class FileStorageProvider
      */
     public static function getAll(): array
     {
+        ReadRecorder::allFiles();
+
         return self::$storage;
     }
 

@@ -5353,6 +5353,21 @@ final class StubTest extends DeferredAnalyzerTestCase
         );
     }
 
+    public function testProjectClassPopulatedAgainOverridesEachPropertyOnce(): void
+    {
+        $this->analyzeWithInterfaceAndTraitStub(
+            '<?php
+                class Runner implements StubRunner {
+                    public int $runs = 0;
+                    public function run(string $command): void {}
+                }
+                final class LocalRunner extends Runner {}',
+        );
+
+        $storage = $this->project_analyzer->getCodebase()->classlike_storage_provider->get('LocalRunner');
+        self::assertSame(['Runner::$runs'], array_values($storage->overridden_property_ids['runs']));
+    }
+
     private function analyzeWithInterfaceAndTraitStub(string $code): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(

@@ -13,6 +13,7 @@ use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Codebase\Analyzer;
 use Psalm\Internal\Crash\CrashContext;
 use Psalm\Internal\Deadline;
+use Psalm\Internal\Incremental\ResultCache;
 use Psalm\IssueBuffer;
 use Throwable;
 
@@ -21,7 +22,8 @@ use function count;
 
 /**
  * @internal
- * @implements Task<array{int, array<string, list<IssueData>>}, void, void>
+ * @psalm-import-type FileResult from ResultCache
+ * @implements Task<array{int, array<string, list<IssueData>>, string, ?FileResult}, void, void>
  */
 final class AnalyzerTask implements Task
 {
@@ -40,23 +42,31 @@ final class AnalyzerTask implements Task
     }
 
     /**
-     * @return array{int, array<string, list<IssueData>>} the number of issues of the file, and, when the run has a
-     *         deadline, the issues of every file found since the last task: a worker killed at the deadline sends no
-     *         final result
+     * @return array{int, array<string, list<IssueData>>, string, ?FileResult} the number of issues of the file, and,
+     *         when the run has a deadline, the issues of every file found since the last task: a worker killed at the
+     *         deadline sends no final result. Then the path of the file and, with `--diff`, its result.
      */
     #[Override]
     public function run(Channel $channel, Cancellation $cancellation): array
     {
         $pa = ProjectAnalyzer::getInstance();
+        $result_cache = $pa->getCodebase()->analyzer->result_cache;
+        $result = null;
 
         try {
-            $issue_count = Analyzer::analysisWorker($pa->getConfig(), $pa->progress, $this->file);
+            if ($result_cache !== null) {
+                $result = $result_cache->analyzeFile($pa->progress, $this->file);
+                $issue_count = $result['severity'];
+            } else {
+                $issue_count = Analyzer::analysisWorker($pa->getConfig(), $pa->progress, $this->file);
+            }
         } catch (Throwable $e) {
             throw CrashContext::forParent($e);
         }
 
-        if (Deadline::getRemainingSeconds() === null) {
-            return [$issue_count, []];
+        // the result of the file has its issues
+        if ($result !== null || Deadline::getRemainingSeconds() === null) {
+            return [$issue_count, [], $this->file, $result];
         }
 
         // the analysis of a file also finds issues of others, as those of a trait it uses
@@ -70,6 +80,6 @@ final class AnalyzerTask implements Task
             }
         }
 
-        return [$issue_count, $new_issues];
+        return [$issue_count, $new_issues, $this->file, null];
     }
 }

@@ -12,6 +12,8 @@ use Psalm\Aliases;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Incremental\ReadRecorder;
+use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Type;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
@@ -145,7 +147,7 @@ final class TraitAnalyzer extends ClassLikeAnalyzer
      */
     public function isUsedByAClassRelatedTo(Codebase $codebase, string $fq_class_name): bool
     {
-        foreach (self::getUsers($codebase, $this->getFQCLN()) as $user) {
+        foreach (self::getUsers($this->getFQCLN()) as $user) {
             if (self::areRelatedClasses($codebase, $user, $fq_class_name)) {
                 return true;
             }
@@ -165,7 +167,7 @@ final class TraitAnalyzer extends ClassLikeAnalyzer
         $class_lc = strtolower($fq_class_name);
         $users = [];
 
-        foreach (self::getUsers($codebase, $this->getFQCLN()) as $user_lc => $user) {
+        foreach (self::getUsers($this->getFQCLN()) as $user_lc => $user) {
             $user_storage = $codebase->classlike_storage_provider->get($user_lc);
 
             if ($user_lc !== $class_lc
@@ -212,12 +214,15 @@ final class TraitAnalyzer extends ClassLikeAnalyzer
      * @return array<lowercase-string, string> the classes using the trait, by their lowercase names
      * @psalm-capabilities read-props|read-globals|write-globals
      */
-    private static function getUsers(Codebase $codebase, string $trait): array
+    public static function getUsers(string $trait): array
     {
+        ReadRecorder::traitUsers($trait);
+
         if (self::$users_of_traits === null) {
             $users_of_traits = [];
 
-            foreach ($codebase->classlike_storage_provider::getAll() as $storage) {
+            // not getAll(): the next files read the result, and only what traitUsers() records
+            foreach (ClassLikeStorageProvider::$storage as $storage) {
                 if ($storage->is_trait) {
                     continue;
                 }
@@ -233,12 +238,10 @@ final class TraitAnalyzer extends ClassLikeAnalyzer
                     $seen[$trait_lc] = true;
                     $users_of_traits[$trait_lc][strtolower($storage->name)] = $storage->name;
 
-                    if ($codebase->classlike_storage_provider->has($trait_lc)) {
-                        array_push(
-                            $queue,
-                            ...array_keys($codebase->classlike_storage_provider->get($trait_lc)->used_traits),
-                        );
-                    }
+                    array_push(
+                        $queue,
+                        ...array_keys(ClassLikeStorageProvider::$storage[$trait_lc]->used_traits ?? []),
+                    );
                 }
             }
 

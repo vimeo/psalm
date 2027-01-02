@@ -36,6 +36,7 @@ use Psalm\Internal\Fork\Pool;
 use Psalm\Internal\Fork\ShutdownAnalyzerTask;
 use Psalm\Internal\Fork\Snapshot;
 use Psalm\Internal\Fork\TaskCrashedException;
+use Psalm\Internal\Incremental\ResultCache;
 use Psalm\Internal\LanguageServer\Progress as LanguageServerProgress;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
@@ -258,6 +259,11 @@ final class Analyzer
     public array $used_traits = [];
 
     public bool $analyzed_data_consolidated = false;
+
+    /**
+     * The results of the files that don't have to be analysed again, with `--diff`
+     */
+    public ?ResultCache $result_cache = null;
 
     /**
      * Whether the analysis leaves out project files, which may hold the other classes using a trait
@@ -515,8 +521,20 @@ final class Analyzer
         $codebase = $project_analyzer->getCodebase();
 
         $task_done_closure = $this->progress->taskDone(...);
+        $files_to_analyze = $this->files_to_analyze;
 
-        if ($pool_size > 1 && count($this->files_to_analyze) > $pool_size) {
+        if ($this->result_cache !== null) {
+            $files_to_analyze = $this->result_cache->start($files_to_analyze);
+            $this->progress->write(
+                count($files_to_analyze) . ' of ' . count($this->files_to_analyze) . ' files to analyze' . PHP_EOL,
+            );
+
+            foreach ($this->result_cache->getReusedFiles() as $severity) {
+                $task_done_closure($severity);
+            }
+        }
+
+        if ($pool_size > 1 && count($files_to_analyze) > $pool_size) {
             // Run analysis one file at a time, splitting the set of
             // files up among a given number of child processes.
             $pool = new Pool(
@@ -527,19 +545,23 @@ final class Analyzer
 
             $this->progress->debug('Forking analysis' . "\n");
 
-            Perf\Collector::poolStart('analysis', count($this->files_to_analyze));
+            Perf\Collector::poolStart('analysis', count($files_to_analyze));
             // a plugin may have added files since ProjectAnalyzer counted them
             Preloader::preload($this->progress);
             await($pool->runAll(new InitAnalyzerTask));
             Perf\Collector::poolStep('init_us');
-            $remaining = count($this->files_to_analyze);
+            $remaining = count($files_to_analyze);
             $merged = 0;
             try {
                 $analyzed = $pool->run(
-                    $this->files_to_analyze,
+                    $files_to_analyze,
                     AnalyzerTask::class,
                     function (array $result) use ($task_done_closure, $pool, &$remaining, &$merged): void {
-                        [$issues, $new_issues] = $result;
+                        [$issues, $new_issues, $file_path, $file_result] = $result;
+
+                        if ($file_result !== null) {
+                            $this->result_cache?->add($file_path, $file_result);
+                        }
 
                         // they come again with the final result of the worker, unless it was killed at the deadline
                         IssueBuffer::addIssues($new_issues);
@@ -570,8 +592,8 @@ final class Analyzer
                     },
                 );
 
-                if ($analyzed < count($this->files_to_analyze)) {
-                    Deadline::stop(Phase::ANALYSIS, $analyzed, count($this->files_to_analyze));
+                if ($analyzed < count($files_to_analyze)) {
+                    Deadline::stop(Phase::ANALYSIS, $analyzed, count($files_to_analyze));
                 }
             } catch (TaskCrashedException $e) {
                 $this->throwUnlessFileChanged($codebase, $e);
@@ -583,9 +605,9 @@ final class Analyzer
         } else {
             $analyzed = 0;
 
-            foreach ($this->files_to_analyze as $file_path => $_) {
+            foreach ($files_to_analyze as $file_path => $_) {
                 if (Deadline::passed()) {
-                    Deadline::stop(Phase::ANALYSIS, $analyzed, count($this->files_to_analyze));
+                    Deadline::stop(Phase::ANALYSIS, $analyzed, count($files_to_analyze));
 
                     break;
                 }
@@ -593,7 +615,13 @@ final class Analyzer
                 $analyzed++;
 
                 try {
-                    $task_done_closure(self::analysisWorker($this->config, $this->progress, $file_path));
+                    if ($this->result_cache !== null) {
+                        $file_result = $this->result_cache->analyzeFile($this->progress, $file_path);
+                        $this->result_cache->add($file_path, $file_result);
+                        $task_done_closure($file_result['severity']);
+                    } else {
+                        $task_done_closure(self::analysisWorker($this->config, $this->progress, $file_path));
+                    }
                 } catch (CodeException $e) {
                     // an issue that throwExceptionOnError raises is a result, not a crash
                     throw $e;
@@ -602,6 +630,9 @@ final class Analyzer
                 }
             }
         }
+
+        // the files that weren't analysed before the deadline have no result to give
+        $this->result_cache?->finish($this);
     }
 
     /**
@@ -1738,6 +1769,26 @@ final class Analyzer
     public function getAnalyzedMethods(): array
     {
         return $this->analyzed_methods;
+    }
+
+    /**
+     * Forgets all that the analysis of a file adds
+     *
+     * @psalm-external-mutation-free
+     */
+    public function clearResults(): void
+    {
+        $this->mixed_counts = [];
+        $this->mixed_member_names = [];
+        $this->analyzed_methods = [];
+        $this->removed_analyzed_methods = [];
+        $this->inherited_analyzed_methods = [];
+        $this->file_maps = [];
+        $this->inherited_file_maps = [];
+        $this->possible_method_param_types = [];
+        $this->mutable_classes = [];
+        $this->used_traits = [];
+        $this->param_type_inference_targets = [];
     }
 
     /**

@@ -19,6 +19,7 @@ use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\Incremental\ReadRecorder;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Issue\MissingFile;
@@ -485,7 +486,7 @@ final class IncludeAnalyzer
 
             if ($found_file === null
                 && $file_analyzer !== null
-                && !file_exists($config->base_dir . DIRECTORY_SEPARATOR . $path_to_file)
+                && !self::pathExists($config->base_dir . DIRECTORY_SEPARATOR . $path_to_file)
             ) {
                 // a web server runs the entry script in its own directory
                 $found_file = self::resolveIncludePath($path_to_file, IncludedBodies::ask(
@@ -579,6 +580,13 @@ final class IncludeAnalyzer
         return null;
     }
 
+    private static function pathExists(string $path): bool
+    {
+        ReadRecorder::path($path);
+
+        return file_exists($path);
+    }
+
     /**
      * What an include path depends on besides the contents of the file: the value of a constant or of a global of this
      * process, null unless it is a string, or the file a relative path names, null if there is none
@@ -653,7 +661,7 @@ final class IncludeAnalyzer
         ) {
             $file = $current_directory . DIRECTORY_SEPARATOR . $file_name;
 
-            if (file_exists($file)) {
+            if (self::pathExists($file)) {
                 return $file;
             }
 
@@ -676,7 +684,7 @@ final class IncludeAnalyzer
 
             $file = $prefix . $ds . $file_name;
 
-            if (file_exists($file)) {
+            if (self::pathExists($file)) {
                 return $file;
             }
         }

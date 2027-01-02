@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider;
 
 use FilesystemIterator;
+use Psalm\Internal\Incremental\ReadRecorder;
 use RecursiveCallbackFilterIterator;
 use RecursiveDirectoryIterator;
 use RecursiveIterator;
@@ -50,6 +51,8 @@ class FileProvider
      */
     public function getContents(string $file_path, bool $go_to_source = false): string
     {
+        ReadRecorder::contents($file_path);
+
         if (!$go_to_source) {
             if (isset($this->temp_files[$file_path])) {
                 return $this->temp_files[$file_path]['content'];
@@ -242,11 +245,23 @@ class FileProvider
 
     public function fileExists(string $file_path): bool
     {
+        ReadRecorder::path($file_path);
+
         return file_exists($file_path);
+    }
+
+    /**
+     * @return 'd'|'f'|'' '' if nothing is there
+     */
+    public function getKind(string $file_path): string
+    {
+        return $this->isDirectory($file_path) ? 'd' : ($this->fileExists($file_path) ? 'f' : '');
     }
 
     public function isDirectory(string $file_path): bool
     {
+        ReadRecorder::path($file_path);
+
         return is_dir($file_path);
     }
 

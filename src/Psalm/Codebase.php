@@ -25,19 +25,13 @@ use Psalm\Exception\UnanalyzedFileException;
 use Psalm\Exception\UnpopulatedClasslikeException;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
-use Psalm\Internal\Analyzer\IncludedBodies;
-use Psalm\Internal\Analyzer\IncluderReads;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\ForeachAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Expression\Call\CalledOverridesResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\NativeClassTaintAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Expression\Call\ParamPropertyMutationResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Expression\ObjectHandOffAnalyzer;
-use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\Codebase\Analyzer;
@@ -61,6 +55,7 @@ use Psalm\Internal\Codebase\TaintedCall;
 use Psalm\Internal\Codebase\TypeTemplateLowerBounds;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Deadline;
+use Psalm\Internal\Incremental\ReadRecorder;
 use Psalm\Internal\LanguageServer\PHPMarkdownContent;
 use Psalm\Internal\LanguageServer\PositionConverter;
 use Psalm\Internal\LanguageServer\Reference;
@@ -73,6 +68,7 @@ use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Provider\ProjectCacheProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\Provider\StatementsProvider;
+use Psalm\Internal\RuntimeCaches;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\PatternCharacters;
@@ -1021,6 +1017,18 @@ final class Codebase
     }
 
     /**
+     * The bits of each taint, by name: those of the custom ones depend on the order the scan found them in
+     *
+     * @internal
+     * @return array<string, int>
+     * @psalm-mutation-free
+     */
+    public function getTaintIds(): array
+    {
+        return $this->taint_map;
+    }
+
+    /**
      * The taints of user input, those of `input`: the built-in kinds (TaintKind::ALL_INPUT), and the custom taints
      * psalm.xml adds to it. The built-in sources of user input give them, and the types that can't hold user input
      * remove them (see Union::getTaintsToRemove()).
@@ -1157,13 +1165,7 @@ final class Codebase
 
         $this->file_reference_provider->loadReferenceCache(false);
 
-        FunctionLikeAnalyzer::clearCache();
-        GlobalAnalyzer::clearCache();
-        ObjectHandOffAnalyzer::clearCache();
-        ParamPropertyMutationResolver::clearCache();
-        CalledOverridesResolver::clearCache();
-        IncludedBodies::clearCache();
-        IncluderReads::clearCache();
+        RuntimeCaches::clearAnalysisMemos();
         TraitAnalyzer::clearCache();
         $project_analyzer->clearStatementsForMutations();
 
@@ -1839,6 +1841,7 @@ final class Codebase
      */
     public function getClosureStorage(string $file_path, string $closure_id): FunctionStorage
     {
+        ReadRecorder::closures($file_path);
         $file_storage = $this->file_storage_provider->get($file_path);
 
         // closures can be returned here
@@ -1874,6 +1877,8 @@ final class Codebase
      */
     public function isDeprecatedGlobalConstant(string $const_id): bool
     {
+        ReadRecorder::globalConstant($const_id);
+
         return isset(self::$deprecated_stubbed_constants[$const_id]);
     }
 
@@ -1894,6 +1899,8 @@ final class Codebase
      */
     public function getAllDeprecatedGlobalConstants(): array
     {
+        ReadRecorder::allGlobalConstants();
+
         return self::$deprecated_stubbed_constants;
     }
 
@@ -1902,6 +1909,8 @@ final class Codebase
      */
     public function getStubbedConstantType(string $const_id): ?Union
     {
+        ReadRecorder::globalConstant($const_id);
+
         return self::$stubbed_constants[$const_id] ?? null;
     }
 
@@ -1920,6 +1929,8 @@ final class Codebase
      */
     public function getAllStubbedConstants(): array
     {
+        ReadRecorder::allGlobalConstants();
+
         return self::$stubbed_constants;
     }
 
@@ -1938,6 +1949,8 @@ final class Codebase
      */
     public function getUnresolvedGlobalConstant(string $const_id): ?UnresolvedConstantComponent
     {
+        ReadRecorder::globalConstant($const_id);
+
         return self::$unresolved_stubbed_constants[$const_id] ?? null;
     }
 
@@ -1956,6 +1969,8 @@ final class Codebase
      */
     public function getAllUnresolvedGlobalConstants(): array
     {
+        ReadRecorder::allGlobalConstants();
+
         return self::$unresolved_stubbed_constants;
     }
 

@@ -487,6 +487,44 @@ final class TraitTest extends TestCase
     }
 
     /**
+     * The analysis of the second class removes what it found in the loop, and adds it again
+     */
+    public function testMixedAssignmentInALoopOfATraitUsedByTwoClassesIsReported(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                trait T {
+                    /**
+                     * @param array<string, mixed> $config
+                     * @return mixed
+                     */
+                    public function read(array $config, string $key) {
+                        $return = $config;
+                        foreach (explode(".", $key) as $k) {
+                            if (!is_array($return) || !isset($return[$k])) { return null; }
+                            $return = $return[$k];
+                        }
+                        return $return;
+                    }
+                }
+                final class A { use T; }
+                final class B { use T; }',
+        );
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            ['MixedAssignment:11'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    /**
      * @param list<string> $expected_issues line and type of each issue
      */
     #[DataProvider('providerTraitsThatUseEachOther')]

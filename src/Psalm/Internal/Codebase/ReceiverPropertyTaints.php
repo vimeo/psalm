@@ -29,6 +29,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnal
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\Incremental\ReadRecorder;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
@@ -1999,6 +2000,8 @@ final class ReceiverPropertyTaints
     public static function getSubclasses(Codebase $codebase, ClassLikeStorage $class_storage): array
     {
         $subclasses = [];
+        ReadRecorder::descendants($class_storage->name);
+
         foreach ($class_storage->dependent_classlikes as $dependent_classlike => $_) {
             if ($codebase->classlike_storage_provider->has($dependent_classlike)) {
                 $subclasses[] = $codebase->classlike_storage_provider->get($dependent_classlike);

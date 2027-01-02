@@ -878,9 +878,24 @@ final class IssueBuffer
         $filtered_issues = [];
 
         foreach (self::$issues_data[$file_path] as $issue) {
-            if ($issue->type !== $issue_type || $issue->from !== $file_offset) {
+            // the analysis of another file, whose class uses the same trait, found its own
+            if ($issue->type !== $issue_type
+                || $issue->from !== $file_offset
+                || $issue->analyzed_file !== self::$analyzed_file
+            ) {
                 $filtered_issues[] = $issue;
+
+                continue;
             }
+
+            // the next analysis of the same code, for another class, may add it again
+            unset(self::$emitted[hash('xxh3', self::getEmittedKey(
+                $issue->type,
+                $issue->file_name,
+                $issue->line_from,
+                $issue->column_from,
+                $issue->dupe_key ?? $issue->message,
+            ))]);
         }
 
         if ($filtered_issues === []) {
@@ -1987,6 +2002,20 @@ final class IssueBuffer
         self::$emitted = [];
 
         return $current_data;
+    }
+
+    /**
+     * Forgets all that the analysis of a file adds
+     *
+     * @internal
+     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
+     */
+    public static function clearResults(): void
+    {
+        self::clear();
+        self::$added_fixable_issue_counts = [];
+        self::$unused_suppressions = [];
+        self::$used_suppressions = [];
     }
 
     /**

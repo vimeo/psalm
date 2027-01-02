@@ -27,8 +27,8 @@ Run Psalm on the PHP version CI uses: a Psalm installed in a tool directory (`to
   error, `255`: something was not checked, `1`: an option or the config is wrong. `--test fixtures/A.php` leaves
   out the other fixtures, and the issues that need the whole project (unused code, `ClassMustBeFinal`,
   `UnusedPsalmSuppress`): finish with a run without paths.
-- Every run checks all files: `--diff` has no effect. Threads: always one on Windows and without the `pcntl` and
-  `posix` extensions.
+- Every run checks all files. `--diff` only analyses again those that a change since the last run with `--diff`
+  reaches, for the same issues. Threads: always one on Windows and without the `pcntl` and `posix` extensions.
 - `--init --error-level=N` creates `psalm.xml` with that level; without a level Psalm analyses the project to pick
   one. The plugins `composer.json` requires can change the new config: the output says which did. `--force`
   replaces an existing config, and what was configured in it is lost.

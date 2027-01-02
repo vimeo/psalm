@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider;
 
 use Override;
+use Psalm\Internal\Incremental\ReadRecorder;
 
 use function hash;
 use function str_starts_with;
@@ -36,19 +37,21 @@ final class FakeFileProvider extends FileProvider
     #[Override]
     public function fileExists(string $file_path): bool
     {
-        return isset($this->fake_files[$file_path]) || parent::fileExists($file_path);
+        return parent::fileExists($file_path) || isset($this->fake_files[$file_path]);
     }
 
     #[Override]
     public function isDirectory(string $file_path): bool
     {
-        return isset($this->fake_directories[$file_path]) || parent::isDirectory($file_path);
+        return parent::isDirectory($file_path) || isset($this->fake_directories[$file_path]);
     }
 
     /** @psalm-external-mutation-free */
     #[Override]
     public function getContents(string $file_path, bool $go_to_source = false): string
     {
+        ReadRecorder::contents($file_path);
+
         if (!$go_to_source) {
             if (isset($this->temp_files[$file_path])) {
                 return $this->temp_files[$file_path]['content'];

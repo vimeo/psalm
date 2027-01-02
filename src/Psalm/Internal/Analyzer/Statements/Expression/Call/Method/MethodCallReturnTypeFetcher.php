@@ -29,6 +29,7 @@ use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\Incremental\ReadRecorder;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
@@ -1362,6 +1363,8 @@ final class MethodCallReturnTypeFetcher
 
         $codebase = $statements_analyzer->codebase;
         $class_storage = $codebase->classlike_storage_provider->get($method_id->fq_class_name);
+
+        ReadRecorder::descendants($method_id->fq_class_name);
 
         if ($class_storage->dependent_classlikes === []) {
             return null;

@@ -1,6 +1,6 @@
 # Caching
 
-Psalm stores what it parsed and scanned in the *cache directory*. The next run does not parse and scan a file again if the file did not change. Every run still analyses all files.
+Psalm stores what it parsed and scanned in the *cache directory*. The next run does not parse and scan a file again if the file did not change. Every run still analyses all files, except [with `--diff`](command_line_usage.md).
 
 [`cacheDirectory`](configuration.md#cachedirectory) sets the directory. The default is usually `~/.cache/psalm`, which all projects share:
 
@@ -11,6 +11,7 @@ Psalm stores what it parsed and scanned in the *cache directory*. The next run d
         file_cache/<key>/         # the declarations of each file
         classlike_cache/<key>/    # the classes, interfaces, traits and enums
         file_reference/<key>/     # the references and issues of the last run
+        file_results/<key>/       # with --diff, the result of each file
         opcache/                  # the compiled code of Psalm (not on Windows)
         ...                       # other files of Psalm and of plugins
     0123456789abcdef-s/           # the same project, for the language server
@@ -20,7 +21,7 @@ Psalm stores what it parsed and scanned in the *cache directory*. The next run d
 
 A change of a PHP file replaces the entries of that file. Other changes start a new, empty `<key>` directory:
 
-| Change | `php-parser` | `file_cache`, `classlike_cache` | `file_reference` |
+| Change | `php-parser` | `file_cache`, `classlike_cache`, `file_results` | `file_reference` |
 |---|---|---|---|
 | `composer.lock` | kept | new | new |
 | the code of a plugin | kept | new | kept |

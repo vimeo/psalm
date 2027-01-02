@@ -32,6 +32,7 @@ use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\Codebase\ShellCommandTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\Incremental\ReadRecorder;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
@@ -3940,6 +3941,7 @@ final class ArgumentAnalyzer
         $class_storage = $codebase->classlike_storage_provider->get($method_id->fq_class_name);
         $declaring_method_id = (string) $codebase->methods->getDeclaringMethodId($method_id);
         $overrides = [];
+        ReadRecorder::descendants($method_id->fq_class_name);
 
         foreach ($class_storage->dependent_classlikes as $dependent_classlike_lc => $_) {
             $dependent_method_id = new MethodIdentifier($dependent_classlike_lc, $method_id->method_name);
@@ -4128,6 +4130,8 @@ final class ArgumentAnalyzer
         $class_storage = $statements_analyzer->codebase->classlike_storage_provider->get(
             $method_id->fq_class_name,
         );
+
+        ReadRecorder::descendants($method_id->fq_class_name);
 
         if ($class_storage->dependent_classlikes === []) {
             return [];

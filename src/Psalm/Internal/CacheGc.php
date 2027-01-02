@@ -63,7 +63,9 @@ final class CacheGc
     /** The file in the directory of all projects whose modification time is the last complete sweep */
     private const SWEEP_STAMP = 'psalm-gc';
     /** The caches of a project, each with directories named after a key (see Cache) */
-    private const CACHES = ['php-parser', 'library-stubs', 'file_cache', 'classlike_cache', 'file_reference'];
+    private const CACHES = [
+        'php-parser', 'library-stubs', 'file_cache', 'classlike_cache', 'file_reference', 'file_results',
+    ];
 
     /**
      * Locks a directory, as long as the returned handle is open, and records its use if it is opened for writing

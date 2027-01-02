@@ -8,6 +8,7 @@ use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\Incremental\ReadRecorder;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Type;
 use Psalm\Type\Union;
@@ -135,6 +136,8 @@ final class MagicCallTaints
 
         $class_names = [];
         $class_storage = $codebase->classlike_storage_provider->get($fq_class_name);
+
+        ReadRecorder::descendants($fq_class_name);
 
         foreach ([strtolower($fq_class_name) => true] + $class_storage->dependent_classlikes as $name_lc => $_) {
             $appearing_method_id = $codebase->methods->getAppearingMethodId(
