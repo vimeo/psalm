@@ -799,7 +799,12 @@ final class NamedFunctionCallHandler
         if ($name_type !== null && $name_type->allStringLiterals()) {
             foreach ($name_type->getAtomicTypes() as $atomic) {
                 $name_parts = $atomic instanceof TLiteralString ? explode('::', $atomic->value, 2) : [];
-                $fq_class_name = count($name_parts) === 2 ? self::getNamedClass($name_parts[0], $context) : null;
+
+                if (!isset($name_parts[1])) {
+                    continue;
+                }
+
+                $fq_class_name = self::getNamedClass($name_parts[0], $context);
 
                 if ($fq_class_name !== null) {
                     $class_lc = strtolower($codebase->classlikes->getUnAliasedName($fq_class_name));
@@ -828,7 +833,7 @@ final class NamedFunctionCallHandler
                 $prefix .= $literal;
             } elseif ($offset === 0
                 && $part_type !== null
-                && $part_type->isSingle()
+                && $part_type->isSingleAtomic()
                 && ($class = $part_type->getSingleAtomic()) instanceof TClassString
                 && $class->as_type !== null
             ) {

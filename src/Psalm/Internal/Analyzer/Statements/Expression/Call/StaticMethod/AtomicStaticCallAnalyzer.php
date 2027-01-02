@@ -298,7 +298,7 @@ final class AtomicStaticCallAnalyzer
         // the enum a call through an interface such as `class-string<BackedEnum>` is made on may have any case
         if ($stmt->name instanceof PhpParser\Node\Identifier
             && in_array($stmt->name->toLowerString(), ['cases', 'from', 'tryfrom'], true)
-            && !($codebase->classlikes->getStorageFor($fq_class_name)?->is_enum ?? true)
+            && !($codebase->classlikes->getStorageFor($fq_class_name)->is_enum ?? true)
         ) {
             ClassConstAnalyzer::addFetchOfAnyConstant($statements_analyzer, $context, $fq_class_name, null);
         }

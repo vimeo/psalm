@@ -811,8 +811,8 @@ final class NewAnalyzer extends CallAnalyzer
     }
 
     /**
-     * What the constructor leaves in the context: the globals and the properties of its arguments it writes, then
-     * what it asserts
+     * What the constructor leaves in the context: the globals and the properties of its arguments it writes, the
+     * constant a reflection of one reads, then what it asserts
      */
     private static function applyConstructorEffects(
         StatementsAnalyzer $statements_analyzer,
@@ -833,6 +833,8 @@ final class NewAnalyzer extends CallAnalyzer
             $method_storage,
             $stmt->getArgs(),
         );
+
+        self::addReflectedConstant($statements_analyzer, $context, $stmt->getArgs(), $declaring_method_id);
 
         if (!$method_storage->assertions || !$stmt->class instanceof PhpParser\Node\Name) {
             return;
@@ -1021,8 +1023,6 @@ final class NewAnalyzer extends CallAnalyzer
                     );
                 }
 
-                self::addReflectedConstant($statements_analyzer, $context, $stmt->getArgs(), $declaring_method_id);
-
                 $caller_identifier = $statements_analyzer->getFullyQualifiedFunctionMethodOrNamespaceName() ?? '';
                 if (strtolower($declaring_method_id->fq_class_name) !== strtolower($context->self ?? '')
                     && !NamespaceAnalyzer::isWithinAny($caller_identifier, $method_storage->internal)
@@ -1157,11 +1157,11 @@ final class NewAnalyzer extends CallAnalyzer
                 continue;
             }
 
-            if ($const_name !== null && $atomic instanceof TLiteralClassString) {
+            if ($const_name !== null && $name_arg !== null && $atomic instanceof TLiteralClassString) {
                 $codebase->addReferenceToClassConstant(
                     strtolower($codebase->classlikes->getUnAliasedName($fq_class_name)),
                     $const_name,
-                    new CodeLocation($statements_analyzer, $name_arg ?? $class_arg),
+                    new CodeLocation($statements_analyzer, $name_arg),
                     $context,
                 );
             } else {
