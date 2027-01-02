@@ -25,12 +25,14 @@ use Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ThrowAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Analyzer\UnanalyzedCodeReferences;
 use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\ReceiverPropertyTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\PhpVisitor\ReadVariablesVisitor;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\NonStaticSelfCall;
@@ -399,6 +401,15 @@ final class StaticCallAnalyzer extends CallAnalyzer
 
         if (!$statements_analyzer->data_flow_graph) {
             return;
+        }
+
+        // The names read by compact() and variable variables may not occur as Variable nodes.
+        if ($args !== [] && $statements_analyzer->variable_use_graph !== null) {
+            UnanalyzedCodeReferences::addVariables(
+                $statements_analyzer->variable_use_graph,
+                ReadVariablesVisitor::collect($args),
+                $context,
+            );
         }
 
         // not evaluated, but written: the variables its arguments name are used by it
