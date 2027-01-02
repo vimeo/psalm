@@ -26,6 +26,7 @@ use Psalm\Exception\UnpopulatedClasslikeException;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\IncludedBodies;
+use Psalm\Internal\Analyzer\IncluderReads;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\ForeachAnalyzer;
@@ -140,7 +141,6 @@ use function str_ends_with;
 use function str_replace;
 use function str_starts_with;
 use function strlen;
-use function strpos;
 use function strtolower;
 use function substr;
 use function uasort;
@@ -1161,6 +1161,7 @@ final class Codebase
         ObjectHandOffAnalyzer::clearCache();
         ParamPropertyMutationResolver::clearCache();
         IncludedBodies::clearCache();
+        IncluderReads::clearCache();
         TraitAnalyzer::clearCache();
         $project_analyzer->clearStatementsForMutations();
 
@@ -2138,7 +2139,7 @@ final class Codebase
             $declaring_method_id = $this->methods->getDeclaringMethodId($method_id);
 
             if (!$declaring_method_id) {
-                throw new UnexpectedValueException('Declaring method for ' . $method_id . ' cannot be found');
+                throw new UnexpectedValueException('Declaring method for ' . (string) $method_id . ' cannot be found');
             }
 
             return $this->methods->getStorage($declaring_method_id);
@@ -2407,7 +2408,7 @@ final class Codebase
     {
         $function_id = substr($symbol, 0, -2);
 
-        if (strpos($symbol, '::')) {
+        if (str_contains($symbol, '::')) {
             return $this->getMethodStorageForSymbol($function_id);
         }
 
@@ -2486,7 +2487,7 @@ final class Codebase
         }
 
         //Method or Procedural Function
-        if (strpos($reference->symbol, '()')) {
+        if (str_contains($reference->symbol, '()')) {
             $storage = $this->getFunctionStorageForSymbol($reference->file_path, $reference->symbol);
 
             if ($storage === null) {
@@ -2582,7 +2583,7 @@ final class Codebase
             ?? ConstFetchAnalyzer::getGlobalConstType($this, $reference->symbol);
 
         if ($type !== null) {
-            return new PHPMarkdownContent('const ' . $reference->symbol . ' ' . $type, $reference->symbol);
+            return new PHPMarkdownContent('const ' . $reference->symbol . ' ' . (string) $type, $reference->symbol);
         }
 
         return new PHPMarkdownContent($reference->symbol);
@@ -2610,7 +2611,7 @@ final class Codebase
         }
 
         try {
-            if (strpos($reference->symbol, '()')) {
+            if (str_contains($reference->symbol, '()')) {
                 return $this->getFunctionStorageForSymbol($reference->file_path, $reference->symbol)?->location;
             }
 
@@ -2784,7 +2785,7 @@ final class Codebase
         $parameters = [];
 
         foreach ($params as $i => $param) {
-            $parameter_label = ($param->type ?: 'mixed') . ' $' . $param->name;
+            $parameter_label = (string) ($param->type ?: 'mixed') . ' $' . $param->name;
             $parameters[] = new ParameterInformation(
                 [
                     strlen($signature_label),
@@ -3185,13 +3186,13 @@ final class Codebase
                 && !$fq_suggestion
                 && $aliases->namespace
                 && $insertion_text === '\\' . $fq_class_name
-                && $aliases->namespace_first_stmt_start
+                && $aliases->namespace_first_stmt_start !== null
             ) {
                 $file_contents = $this->getFileContents($file_path);
 
                 $class_name = (string) preg_replace('/^.*\\\/', '', $fq_class_name, 1);
 
-                if ($aliases->uses_end) {
+                if ($aliases->uses_end !== null) {
                     $position = PositionConverter::fromOffset($aliases->uses_end, $file_contents);
                     $extra_edits[] = new TextEdit(
                         new Range(

@@ -161,6 +161,7 @@ abstract class CallAnalyzer
         FunctionLikeAnalyzer $source,
         string $method_name,
         Context $context,
+        bool $only_reads = false,
     ): void {
         if (!$context->collect_initializations
             || $context->self === null
@@ -260,12 +261,21 @@ abstract class CallAnalyzer
 
             // a call from trait code is followed into private and final methods only: following every public chain
             // of a trait (Eloquent's attribute methods) multiplies the analysis time
-            if ($class_analyzer instanceof ClassLikeAnalyzer
-                && !$method_storage->is_static
-                && (($context->collect_nonprivate_initializations && !$in_trait_of_self)
-                    || $visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE
-                    || $is_final)
-            ) {
+            $collects_initializations = ($context->collect_nonprivate_initializations && !$in_trait_of_self)
+                || $visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE
+                || $is_final;
+
+            if (!$collects_initializations || $only_reads) {
+                if ($context->reads_of_unset_properties?->mayGetNewOnesFrom($declaring_method_id, $context) !== true) {
+                    return;
+                }
+
+                // what the method sets doesn't count, as a child class may override it, but what it reads does
+                $context = clone $context;
+                $context->collect_nonprivate_initializations = true;
+            }
+
+            if ($class_analyzer instanceof ClassLikeAnalyzer && !$method_storage->is_static) {
                 $local_vars_in_scope = [];
 
                 foreach ($context->vars_in_scope as $var_id => $type) {
@@ -950,7 +960,9 @@ abstract class CallAnalyzer
                 // the inherited parameter types refer to the templates of the documenting method, bound by the call
                 // (by the arguments and by the defaults of the params not passed); the method keeps its own storage
                 // otherwise (its taint sinks, named arguments)
-                if ($documenting_method_storage->template_types) {
+                if ($documenting_method_storage->template_types !== null
+                    && $documenting_method_storage->template_types !== []
+                ) {
                     $template_result->template_types += $template_result->bindReceiverTemplatesInBounds(
                         $documenting_method_storage->template_types,
                         $codebase,
@@ -1306,7 +1318,8 @@ abstract class CallAnalyzer
         if ($declaring_class_storage) {
             if ($calling_class_storage
                 && $declaring_class_storage !== $calling_class_storage
-                && $calling_class_storage->template_extended_params
+                && $calling_class_storage->template_extended_params !== null
+                && $calling_class_storage->template_extended_params !== []
             ) {
                 $extended_params = $calling_class_storage->template_extended_params[$declaring_class_storage->name]
                     ?? [];
@@ -1362,7 +1375,9 @@ abstract class CallAnalyzer
 
                     $template_types[$template_name][$declaring_class_storage->name] = $output_type;
                 }
-            } elseif ($declaring_class_storage->template_types) {
+            } elseif ($declaring_class_storage->template_types !== null
+                && $declaring_class_storage->template_types !== []
+            ) {
                 foreach ($declaring_class_storage->template_types as $template_name => $type_map) {
                     foreach ($type_map as $key => $type) {
                         $template_types[$template_name][$key]

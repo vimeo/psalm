@@ -35,6 +35,23 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['UnusedVariable'],
                 'safe_types' => true,
             ],
+            'dontRemoveVariableReadByTheIncludingFile' => [
+                'input' => '<?php // common.php
+                    $title = "Home";
+                    $unused = 1;',
+                'output' => '<?php // common.php
+                    $title = "Home";
+                    ',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+                'allow_backwards_incompatible_changes' => true,
+                'other_files' => [
+                    'page.php' => '<?php
+                        require __DIR__ . "/somefile.php";
+                        echo $title;',
+                ],
+            ],
             'dontRemoveAnAssignmentWhoseValueIsStoredInAnUnusedArray' => [
                 'input' => '<?php
                     $array = [
@@ -1213,6 +1230,59 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                     function foo(int $i) : int {
                         $i++;
                         return $i;
+                    }',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'removeIncrementOfAnUnusedCounter' => [
+                'input' => '<?php
+                    function countTrue(array $xs): int
+                    {
+                        $n = 0;
+                        foreach ($xs as $x) {
+                            if ($x) {
+                                $n++;
+                            }
+                        }
+
+                        return count($xs);
+                    }',
+                'output' => '<?php
+                    function countTrue(array $xs): int
+                    {
+                        foreach ($xs as $x) {
+                            if ($x) {
+                            }
+                        }
+
+                        return count($xs);
+                    }',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'removeIncrementsAndDecrementsOfUnusedVariables' => [
+                'input' => '<?php
+                    function run(array $xs): int
+                    {
+                        $n = 0;
+                        ++$n;
+                        $m = 5;
+                        --$m;
+                        $k = 5;
+                        $k--;
+                        $i = 0;
+                        if ($xs) $i++;
+
+                        return count($xs);
+                    }',
+                'output' => '<?php
+                    function run(array $xs): int
+                    {
+                        if ($xs) {}
+
+                        return count($xs);
                     }',
                 'php_version' => '7.1',
                 'issues_to_fix' => ['UnusedVariable'],

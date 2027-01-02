@@ -419,6 +419,50 @@ final class StatementsAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * Where the top-level code of an included file ends, the code including it goes on with the variables it leaves
+     */
+    public function markVariablesLeftToIncludersUsed(Context $context): void
+    {
+        if ($this->variable_use_graph === null
+            || !($this->source instanceof FileAnalyzer || $this->source instanceof NamespaceAnalyzer)
+        ) {
+            return;
+        }
+
+        $nodes = [];
+
+        foreach ($context->vars_in_scope as $var_id => $type) {
+            foreach ($type->parent_nodes as $node) {
+                // the values the including code assigned are checked at the end of that code
+                if ($node->code_location?->file_path === $this->file_path) {
+                    $nodes[$var_id][] = $node;
+                }
+            }
+        }
+
+        // assigned in some branches only
+        foreach ($this->unused_var_locations as [$var_id, $location]) {
+            if (!isset($context->vars_in_scope[$var_id]) && isset($context->vars_possibly_in_scope[$var_id])) {
+                $nodes[$var_id][] = DataFlowNode::getForAssignment($var_id, $location);
+            }
+        }
+
+        foreach ($nodes as $var_id => $var_nodes) {
+            foreach ($var_nodes as $node) {
+                if ($this->variable_use_graph->isVariableUsed($node)) {
+                    continue;
+                }
+
+                if (!IncluderReads::mayRead($this->codebase, $this->file_path, $var_id)) {
+                    break;
+                }
+
+                $this->variable_use_graph->addPath($node, DataFlowNode::getForVariableUse(), 'variable-use');
+            }
+        }
+    }
+
+    /**
      * @psalm-mutation-free
      */
     public function getDataFlowGraphWithSuppressed(): TaintFlowGraph|CombinedFlowGraph|VariableUseGraph|null
@@ -621,6 +665,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 && $codebase->find_unused_variables
                 && $context->check_variables
             ) {
+                if (!$context->has_returned) {
+                    $this->markVariablesLeftToIncludersUsed($context);
+                }
+
                 $this->checkUnreferencedVars($stmts, $context);
             }
 

@@ -1925,6 +1925,98 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingReturnType'],
                 'safe_types' => false,
             ],
+            'addMissingReturnTypeInDocblockOnlyWithAnUnreachableReturnWithoutValue' => [
+                'input' => '<?php
+                    function check(int $n)
+                    {
+                        if ($n > 1) {
+                            throw new Exception("no");
+                            return;
+                        }
+
+                        return "ok";
+                    }',
+                'output' => '<?php
+                    /**
+                     * @return string
+                     *
+                     * @psalm-return \'ok\'
+                     */
+                    function check(int $n)
+                    {
+                        if ($n > 1) {
+                            throw new Exception("no");
+                            return;
+                        }
+
+                        return "ok";
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => false,
+            ],
+            'dontAddMissingNeverReturnTypeWithAnUnreachableReturnOfAValue' => [
+                'input' => '<?php
+                    function foo()
+                    {
+                        throw new Exception();
+                        return 1;
+                    }',
+                'output' => '<?php
+                    function foo()
+                    {
+                        throw new Exception();
+                        return 1;
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => false,
+            ],
+            'addMissingVoidReturnTypeWithAReturnWithoutValue' => [
+                'input' => '<?php
+                    function foo(int $n)
+                    {
+                        echo $n;
+                        return;
+                    }',
+                'output' => '<?php
+                    function foo(int $n): void
+                    {
+                        echo $n;
+                        return;
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => false,
+            ],
+            'addMissingReturnTypeOfAGeneratorWithAReturnWithoutValue' => [
+                'input' => '<?php
+                    /** @return never */
+                    function stop() { exit; }
+
+                    function foo()
+                    {
+                        yield 1;
+                        stop();
+                        return;
+                    }',
+                'output' => '<?php
+                    /** @return never */
+                    function stop() { exit; }
+
+                    /**
+                     * @psalm-return Generator<int, 1, mixed, never>
+                     */
+                    function foo(): Generator
+                    {
+                        yield 1;
+                        stop();
+                        return;
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => false,
+            ],
             'addMissingVoidReturnTypeToOldArray71' => [
                 'input' => '<?php
                     function foo(array $a = array()) {}
