@@ -170,6 +170,31 @@ final class ExperimentalTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'experimentalCodeUsedInTheDeclarationOfAnExperimentalPropertyOfATrait' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @experimental */
+                    final class Client {}
+
+                    trait HasClient {
+                        /** @experimental */
+                        public ?Client $client = null;
+
+                        /**
+                         * @experimental
+                         * @var Client|null
+                         */
+                        public $documented = null;
+                    }
+
+                    final class Service {
+                        use HasClient;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'experimentalCodeUsedInAnAnonymousClassCreatedInExperimentalCode' => [
                 'code' => <<<'PHP'
                     <?php

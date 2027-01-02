@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Analyzer;
 
 use Psalm\CodeLocation;
+use Psalm\Codebase;
 use Psalm\Issue\ExperimentalClass;
 use Psalm\IssueBuffer;
 use Psalm\StatementsSource;
@@ -54,7 +55,7 @@ final class ExperimentalCodeUse
             if ($class_storage->experimental
                 || ($declaring_class !== null
                     && MethodComparator::usesTrait($codebase, $class_storage, $declaring_class))
-                || self::isInExperimentalMember($class_storage, $location)
+                || self::isInExperimentalMember($codebase, $class_storage, $location)
             ) {
                 return false;
             }
@@ -89,13 +90,29 @@ final class ExperimentalCodeUse
     }
 
     /**
-     * Whether the location is in the declaration of a property or a constant of the class marked experimental
+     * Whether the location is in the declaration of a property or a constant of the class marked experimental: a
+     * property a trait declares keeps its storage on the trait
      *
      * @psalm-mutation-free
      */
-    private static function isInExperimentalMember(ClassLikeStorage $class_storage, CodeLocation $location): bool
-    {
-        foreach ([$class_storage->properties, $class_storage->constants] as $members) {
+    private static function isInExperimentalMember(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        CodeLocation $location,
+    ): bool {
+        $properties = [];
+
+        foreach ($class_storage->declaring_property_ids as $name => $declaring_class) {
+            $property = $codebase->classlike_storage_provider->has($declaring_class)
+                ? $codebase->classlike_storage_provider->get($declaring_class)->properties[$name] ?? null
+                : null;
+
+            if ($property !== null) {
+                $properties[] = $property;
+            }
+        }
+
+        foreach ([$properties, $class_storage->constants] as $members) {
             foreach ($members as $member) {
                 $member_location = $member->stmt_location;
 
