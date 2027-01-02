@@ -283,19 +283,20 @@ final class TypeVariableTracker
      * type
      *
      * @param array<string, array{int, int}> $from
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public function resolvesToOtherTypesSince(array $from): bool
     {
         foreach ($from as $name => [$lower_from]) {
             $lower_bounds = $this->bounds[$name]->lower_bounds ?? [];
 
-            if (count($lower_bounds) <= $lower_from) {
+            if ($lower_bounds === [] || count($lower_bounds) <= $lower_from) {
                 continue;
             }
 
             if ($lower_from === 0
                 || TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds(
-                    array_slice($lower_bounds, 0, $lower_from),
+                    [$lower_bounds[0], ...array_slice($lower_bounds, 1, $lower_from - 1)],
                     $this->codebase,
                 )->getId() !== TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds(
                     $lower_bounds,
