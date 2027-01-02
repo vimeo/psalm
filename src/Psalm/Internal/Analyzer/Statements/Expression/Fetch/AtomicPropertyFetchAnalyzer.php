@@ -2203,6 +2203,34 @@ final class AtomicPropertyFetchAnalyzer
             $var_id,
             $missing_in_isset,
         );
+
+        if (PropertyAccessAnalyzer::allowsUndeclaredProperty($codebase, $property_id)) {
+            $has_valid_fetch_type = true;
+
+            if (!$context->inside_isset && !$context->collect_initializations) {
+                if (UnsetAnalyzer::writesFetchedProperty($context, $stmt, null)
+                    && !isset($class_storage->declaring_method_ids['__unset'])
+                ) {
+                    InstancePropertyAssignmentAnalyzer::checkDynamicPropertyWrite(
+                        $statements_analyzer,
+                        $stmt,
+                        $property_id,
+                        $class_storage,
+                        $context,
+                    );
+                }
+
+                self::signalFetchMutation(
+                    $statements_analyzer,
+                    $stmt,
+                    $context,
+                    $stmt_var_id,
+                    null,
+                    $class_storage,
+                    false,
+                );
+            }
+        }
     }
 
     /**

@@ -1916,6 +1916,205 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingParamType'],
                 'safe_types' => true,
             ],
+            'variadicParamTypeFromAllArguments' => [
+                'input' => '<?php
+                    final class Logger
+                    {
+                        public function log(...$parts): string
+                        {
+                            return json_encode($parts);
+                        }
+                    }
+
+                    echo (new Logger())->log([\'total\'], \'a\');',
+                'output' => '<?php
+                    final class Logger
+                    {
+                        /**
+                         * @param string|string[] ...$parts
+                         *
+                         * @psalm-param \'a\'|list{\'total\'} ...$parts
+                         */
+                        public function log(array|string ...$parts): string
+                        {
+                            return json_encode($parts);
+                        }
+                    }
+
+                    echo (new Logger())->log([\'total\'], \'a\');',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => true,
+            ],
+            'variadicParamTypeFromLiteralArguments' => [
+                'input' => '<?php
+                    final class Logger
+                    {
+                        public function log(...$parts): string
+                        {
+                            return json_encode($parts);
+                        }
+                    }
+
+                    echo (new Logger())->log(\'a\', \'b\');',
+                'output' => '<?php
+                    final class Logger
+                    {
+                        /**
+                         * @psalm-param \'a\'|\'b\' ...$parts
+                         */
+                        public function log(string ...$parts): string
+                        {
+                            return json_encode($parts);
+                        }
+                    }
+
+                    echo (new Logger())->log(\'a\', \'b\');',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => true,
+            ],
+            'variadicParamTypeFromNamedArgumentAfterAPositionalOne' => [
+                'input' => '<?php
+                    final class Logger
+                    {
+                        public function log(...$parts): string
+                        {
+                            return json_encode($parts);
+                        }
+                    }
+
+                    echo (new Logger())->log(\'a\', parts: 5);',
+                'output' => '<?php
+                    final class Logger
+                    {
+                        /**
+                         * @psalm-param \'a\'|5 ...$parts
+                         */
+                        public function log(string|int ...$parts): string
+                        {
+                            return json_encode($parts);
+                        }
+                    }
+
+                    echo (new Logger())->log(\'a\', parts: 5);',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => true,
+            ],
+            'variadicParamTypeFromUnpackedArgumentAfterAPositionalOne' => [
+                'input' => '<?php
+                    final class Logger
+                    {
+                        public function log(...$parts): string
+                        {
+                            return json_encode($parts);
+                        }
+                    }
+
+                    echo (new Logger())->log(\'a\', ...[5, \'b\']);',
+                'output' => '<?php
+                    final class Logger
+                    {
+                        /**
+                         * @psalm-param \'a\'|\'b\'|5 ...$parts
+                         */
+                        public function log(string|int ...$parts): string
+                        {
+                            return json_encode($parts);
+                        }
+                    }
+
+                    echo (new Logger())->log(\'a\', ...[5, \'b\']);',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => true,
+            ],
+            'variadicParamTypeFromArgumentsOfSeveralCalls' => [
+                'input' => '<?php
+                    final class Logger
+                    {
+                        public function log(...$parts): string
+                        {
+                            return json_encode($parts);
+                        }
+                    }
+
+                    $l = new Logger();
+                    echo $l->log(\'a\');
+                    echo $l->log(5, 6.5);',
+                'output' => '<?php
+                    final class Logger
+                    {
+                        /**
+                         * @psalm-param \'a\'|5|float ...$parts
+                         */
+                        public function log(string|int|float ...$parts): string
+                        {
+                            return json_encode($parts);
+                        }
+                    }
+
+                    $l = new Logger();
+                    echo $l->log(\'a\');
+                    echo $l->log(5, 6.5);',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => true,
+            ],
+            'noVariadicParamTypeWhenALaterArgumentIsMixed' => [
+                'input' => '<?php
+                    final class Logger
+                    {
+                        public function log(...$parts): string
+                        {
+                            return json_encode($parts);
+                        }
+                    }
+
+                    function f(mixed $m): void { (new Logger())->log(\'a\', $m); }',
+                'output' => '<?php
+                    final class Logger
+                    {
+                        public function log(...$parts): string
+                        {
+                            return json_encode($parts);
+                        }
+                    }
+
+                    function f(mixed $m): void { (new Logger())->log(\'a\', $m); }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => true,
+            ],
+            'variadicParamTypeAfterATypedParam' => [
+                'input' => '<?php
+                    final class Logger
+                    {
+                        public function log(string $level, ...$parts): string
+                        {
+                            return $level . json_encode($parts);
+                        }
+                    }
+
+                    echo (new Logger())->log(\'info\', \'a\', 5);',
+                'output' => '<?php
+                    final class Logger
+                    {
+                        /**
+                         * @psalm-param \'a\'|5 ...$parts
+                         */
+                        public function log(string $level, string|int ...$parts): string
+                        {
+                            return $level . json_encode($parts);
+                        }
+                    }
+
+                    echo (new Logger())->log(\'info\', \'a\', 5);',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => true,
+            ],
             'addMissingParamTypeAfterTheAttributes' => [
                 'input' => '<?php
                     class C {

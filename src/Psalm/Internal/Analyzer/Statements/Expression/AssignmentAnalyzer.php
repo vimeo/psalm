@@ -1654,7 +1654,7 @@ final class AssignmentAnalyzer
         } else {
             IssueBuffer::maybeAdd(
                 new UnnecessaryVarAnnotation(
-                    'The @var ' . $var_comment_type . ' annotation for ' . $var_id . ' is unnecessary',
+                    'The @var ' . (string) $var_comment_type . ' annotation for ' . $var_id . ' is unnecessary',
                     $type_location,
                 ),
                 $statements_analyzer->getSuppressedIssues(),

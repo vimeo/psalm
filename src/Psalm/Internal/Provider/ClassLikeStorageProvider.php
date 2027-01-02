@@ -6,6 +6,7 @@ namespace Psalm\Internal\Provider;
 
 use InvalidArgumentException;
 use LogicException;
+use Psalm\CodeLocation;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Issue\DuplicateClass;
@@ -58,6 +59,13 @@ final class ClassLikeStorageProvider
      * @var array<string, ClassLikeStorage>
      */
     private static array $new_storage = [];
+
+    /**
+     * The name and location of the declarations dropped for another one, by lowercase name then hash of the location
+     *
+     * @var array<string, array<string, array{string, CodeLocation}>>
+     */
+    private array $duplicates = [];
 
     /**
      * The class-likes having each method, declared or inherited, or null until getAllWithMethod() needs them
@@ -190,10 +198,7 @@ final class ClassLikeStorageProvider
                 } elseif ($duplicate_location === null && $location !== null && $storage->user_defined) {
                     // the native class, which reflection gives without a location, is kept as in ClassLikeNodeScanner
                     if ($analyzer->isOwnCodeFile($location->file_path)) {
-                        IssueBuffer::maybeAdd(
-                            new DuplicateClass('Class ' . $storage->name . ' has already been defined', $location),
-                        );
-
+                        $this->addDuplicate($storage->name, $location);
                         $duplicate_storage->has_visitor_issues = true;
                     }
 
@@ -223,18 +228,12 @@ final class ClassLikeStorageProvider
                         $new_is_kept = $duplicate_location->file_path !== $earlier_location?->file_path
                             && strcmp($location->file_path, $duplicate_location->file_path) < 0;
                     }
-                    [$kept, $kept_location, $dropped_location] = $new_is_kept
-                        ? [$storage, $location, $duplicate_location]
-                        : [$duplicate_storage, $duplicate_location, $location];
+                    [$kept, $dropped, $dropped_location] = $new_is_kept
+                        ? [$storage, $duplicate_storage, $duplicate_location]
+                        : [$duplicate_storage, $storage, $location];
 
                     if ($is_own_code && $duplicate_is_own_code) {
-                        IssueBuffer::maybeAdd(
-                            new DuplicateClass(
-                                'Class ' . $kept->name . ' has already been defined in ' . $kept_location->file_path,
-                                $dropped_location,
-                            ),
-                        );
-
+                        $this->addDuplicate($dropped->name, $dropped_location);
                         $kept->has_visitor_issues = true;
                     }
 
@@ -251,6 +250,65 @@ final class ClassLikeStorageProvider
 
             self::$new_storage[$k] = $storage;
             self::$storage[$k] = $storage;
+        }
+    }
+
+    /**
+     * Records a declaration dropped for another one, which a later merge can still replace: reportDuplicates() names
+     * the one kept in the end.
+     *
+     * @psalm-external-mutation-free
+     */
+    public function addDuplicate(string $fq_classlike_name, CodeLocation $location): void
+    {
+        $this->duplicates[strtolower($fq_classlike_name)][$location->getHash()] = [$fq_classlike_name, $location];
+    }
+
+    /**
+     * @param array<string, array<string, array{string, CodeLocation}>> $duplicates
+     * @psalm-external-mutation-free
+     */
+    public function addDuplicates(array $duplicates): void
+    {
+        foreach ($duplicates as $fq_classlike_name_lc => $declarations) {
+            $this->duplicates[$fq_classlike_name_lc] = ($this->duplicates[$fq_classlike_name_lc] ?? []) + $declarations;
+        }
+    }
+
+    /**
+     * @return array<string, array<string, array{string, CodeLocation}>>
+     * @psalm-mutation-free
+     */
+    public function getDuplicates(): array
+    {
+        return $this->duplicates;
+    }
+
+    /**
+     * Reports the declarations dropped since the last call, once every scanning process is merged
+     */
+    public function reportDuplicates(): void
+    {
+        $duplicates = $this->duplicates;
+        $this->duplicates = [];
+
+        foreach ($duplicates as $fq_classlike_name_lc => $declarations) {
+            $kept_location = (self::$storage[$fq_classlike_name_lc] ?? null)?->location;
+
+            foreach ($declarations as $hash => [$fq_classlike_name, $location]) {
+                // a process dropped the declaration that was kept before the processes started
+                if ($hash === $kept_location?->getHash()) {
+                    continue;
+                }
+
+                IssueBuffer::maybeAdd(
+                    new DuplicateClass(
+                        'Class ' . $fq_classlike_name . ' has already been defined'
+                        . ($kept_location ? ' in ' . $kept_location->file_path : ''),
+                        $location,
+                    ),
+                );
+            }
         }
     }
 

@@ -1362,7 +1362,7 @@ final class ArrayFetchAnalyzer
                             new PossiblyNullArrayAssignment(
                                 'Cannot access array value on possibly null variable ' .
                                     self::describeArrayVar($statements_analyzer, $extended_var_id, $stmt) .
-                                    ' of type ' . $array_type,
+                                    ' of type ' . (string) $array_type,
                                 new CodeLocation($statements_analyzer, $stmt),
                             ),
                             $statements_analyzer->getSuppressedIssues(),
@@ -1383,7 +1383,7 @@ final class ArrayFetchAnalyzer
                             new PossiblyNullArrayAccess(
                                 'Cannot access array value on possibly null variable ' .
                                     self::describeArrayVar($statements_analyzer, $extended_var_id, $stmt) .
-                                    ' of type ' . $array_type,
+                                    ' of type ' . (string) $array_type,
                                 new CodeLocation($statements_analyzer, $stmt),
                             ),
                             $statements_analyzer->getSuppressedIssues(),
@@ -3417,7 +3417,8 @@ final class ArrayFetchAnalyzer
         }
         IssueBuffer::maybeAdd(
             new LiteralKeyUnshapedArray(
-                'Literal offset ' . implode('|', $literal_offsets) . ' was used on unshaped array '.$array_type,
+                'Literal offset ' . implode('|', $literal_offsets) . ' was used on unshaped array '
+                    . (string) $array_type,
                 new CodeLocation($statements_analyzer, $stmt),
             ),
             $statements_analyzer->getSuppressedIssues(),
