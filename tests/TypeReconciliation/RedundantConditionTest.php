@@ -6505,6 +6505,163 @@ final class RedundantConditionTest extends TestCase
                 'ignored_issues' => ['UnusedFunctionCall'],
                 'php_version' => '8.1',
             ],
+            'propertyOfAHeldObjectThatAMethodOfItCalledByACalledMethodWrites' => [
+                'code' => '<?php
+                    final class Machine {
+                        public int $coins = 0;
+
+                        public function finish(): void {
+                            $this->coins = 0;
+                        }
+                    }
+
+                    final class Shop {
+                        public function __construct(private Machine $machine) {}
+
+                        private function close(): void {
+                            $this->machine->finish();
+                        }
+
+                        public function sell(): string {
+                            $this->machine->coins = 2;
+                            $this->close();
+
+                            return $this->machine->coins === 0 ? "empty" : "not empty";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'propertyOfAHeldObjectThatAPrivateMethodOfItWritesThroughTwoCalledMethods' => [
+                'code' => '<?php
+                    final class Machine {
+                        public int $coins = 0;
+
+                        public function finish(): void {
+                            $this->reallyFinish();
+                        }
+
+                        private function reallyFinish(): void {
+                            $this->coins = 0;
+                        }
+                    }
+
+                    final class Shop {
+                        public function __construct(private Machine $machine) {}
+
+                        private function close(): void {
+                            $this->machine->finish();
+                        }
+
+                        private function closeAll(): void {
+                            $this->close();
+                        }
+
+                        public function sell(): string {
+                            $this->machine->coins = 2;
+                            $this->closeAll();
+
+                            return $this->machine->coins === 0 ? "empty" : "not empty";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'propertyOfANullableHeldObjectThatANullsafeCallOfACalledMethodWrites' => [
+                'code' => '<?php
+                    final class Machine {
+                        public int $coins = 0;
+
+                        public function finish(): void {
+                            $this->coins = 0;
+                        }
+                    }
+
+                    final class Shop {
+                        public function __construct(private ?Machine $machine) {}
+
+                        private function close(): void {
+                            $this->machine?->finish();
+                        }
+
+                        public function sell(): string {
+                            if ($this->machine === null) {
+                                return "";
+                            }
+
+                            $this->machine->coins = 2;
+                            $this->close();
+
+                            return $this->machine->coins === 0 ? "empty" : "not empty";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'itemOfAPropertyOfAHeldObjectThatAMethodOfItCalledByAMethodOfAnArgumentAppends' => [
+                'code' => '<?php
+                    final class Inner {
+                        /** @var list<int> */
+                        public array $items = [];
+
+                        public function push(): void {
+                            $this->items[] = 1;
+                        }
+                    }
+
+                    final class Outer {
+                        public function __construct(public Inner $inner) {}
+
+                        public function pushIndirect(): void {
+                            $this->inner->push();
+                        }
+                    }
+
+                    function f(Outer $o): void {
+                        if ($o->inner->items === []) {
+                            $o->pushIndirect();
+
+                            if ($o->inner->items === []) {
+                                echo "still empty";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'propertyDeepInALinkedListAHeldObjectWritesRecursivelyIsForgotten' => [
+                'code' => '<?php
+                    final class Node {
+                        public int $value = 0;
+                        public ?Node $next = null;
+
+                        public function bump(): void {
+                            $this->value++;
+                            $this->next?->bump();
+                        }
+                    }
+
+                    final class Chain {
+                        public function __construct(public Node $head) {}
+
+                        public function bumpAll(): void {
+                            $this->head->bump();
+                        }
+                    }
+
+                    function f(Chain $c): void {
+                        $c->head->value = 5;
+                        $c->bumpAll();
+                        if ($c->head->value === 5) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'propertyOfAParameterThatACallbackOfTheCalledFunctionWrites' => [
                 'code' => '<?php
                     final class Counter {
@@ -9417,6 +9574,67 @@ final class RedundantConditionTest extends TestCase
                         }
                     }',
                 'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:28:33 - $o->inner->b has already been asserted',
+            ],
+            'propertyOfAHeldObjectThatAMethodOfItCalledByACalledMethodOnlyReadsKeepsItsType' => [
+                'code' => '<?php
+                    final class Machine {
+                        public int $coins = 0;
+
+                        public function getCoins(): int {
+                            return $this->coins;
+                        }
+                    }
+
+                    final class Shop {
+                        public function __construct(private Machine $machine) {}
+
+                        private function peek(): int {
+                            return $this->machine->getCoins();
+                        }
+
+                        public function sell(): string {
+                            $this->machine->coins = 2;
+                            $this->peek();
+
+                            return $this->machine->coins === 0 ? "empty" : "not empty";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:21:36 - 0 cannot be identical to 2',
+                'error_levels' => ['UnusedMethodCall'],
+                'php_version' => '8.0',
+            ],
+            'otherPropertyOfAHeldObjectThatAMethodOfItCalledByACalledMethodWritesIsKept' => [
+                'code' => '<?php
+                    final class Inner {
+                        public int $a = 1;
+                        public int $b = 1;
+
+                        public function resetA(): void {
+                            $this->a = 0;
+                        }
+                    }
+
+                    final class Outer {
+                        public function __construct(public Inner $inner) {}
+
+                        public function resetIndirect(): bool {
+                            $this->inner->resetA();
+                            return true;
+                        }
+                    }
+
+                    function f(Outer $o): void {
+                        if ($o->inner->b) {
+                            $o->resetIndirect();
+
+                            if ($o->inner->b) {
+                                echo "if";
+                            }
+                        }
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:24:33 - $o->inner->b has already been asserted',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'propertyOfAnArgumentThatAFunctionDoesNotWrite' => [
                 'code' => '<?php

@@ -685,10 +685,19 @@ final class ExpressionScanner
                 $storage->param_calls[] = [$receiver->name, $callee_ids[0], null, null];
             }
         } else {
-            $callee_ids = self::getReceiverCalleeIds($codebase, $node, $aliases, $storage) ?: $callee_ids;
+            $receiver_callee_ids = self::getReceiverCalleeIds($codebase, $node, $aliases, $storage);
+            $callee_ids = $receiver_callee_ids ?: $callee_ids;
 
             if ($callee_ids === []) {
                 return;
+            }
+
+            // a method of the object a property of `$this` holds may write the properties of that object
+            if ($receiver_callee_ids !== []
+                && $receiver instanceof PhpParser\Node\Expr\PropertyFetch
+                && $receiver->name instanceof PhpParser\Node\Identifier
+            ) {
+                $storage->param_calls[] = ['this', $receiver_callee_ids[0], null, [$receiver->name->name, false]];
             }
 
             // `parent::method()`, or any other instance method called by the name of its class, runs on `$this`
