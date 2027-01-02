@@ -3131,6 +3131,28 @@ final class ClassLikeStringTest extends TestCase
                         }
                     }',
             ],
+            'classStringOfAMissingClassAndStaticOfAFinalClassMayFitTheReturn' => [
+                'code' => '<?php
+                    final class Mailer {
+                        /** @return class-string<Missing&static> */
+                        public function getName(): string {
+                            return static::class;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedDocblockClass'],
+            ],
+            'missingClassAndStaticOfAFinalClassMayFitTheReturn' => [
+                'code' => '<?php
+                    final class Mailer {
+                        /** @return Missing&static */
+                        public function self(): object {
+                            return $this;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedDocblockClass'],
+            ],
             'getCalledClassIsStaticClass' => [
                 'code' => '<?php
                     /**
@@ -3999,26 +4021,17 @@ final class ClassLikeStringTest extends TestCase
                     (new Foo)->object(new Foo);',
                 'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:39 - Argument 1 of Foo::object expects Foo&static, but parent type Foo provided',
             ],
-            'classStringOfAMissingClassAndStaticOfAFinalClassIsCheckedAgainstTheReturn' => [
+            'missingClassAndStaticOfAFinalClassIsCheckedAgainstTheReturnForTheKnownPart' => [
                 'code' => '<?php
-                    final class Mailer {
-                        /** @return class-string<Missing&static> */
-                        public function getName(): string {
-                            return static::class;
-                        }
-                    }',
-                'error_message' => "InvalidReturnStatement - src" . DIRECTORY_SEPARATOR . "somefile.php:5:36 - The inferred type 'class-string<Mailer&static>' does not match the declared return type 'class-string<Missing&Mailer>' for Mailer::getName",
-                'error_levels' => ['UndefinedDocblockClass'],
-            ],
-            'missingClassAndStaticOfAFinalClassIsCheckedAgainstTheReturn' => [
-                'code' => '<?php
+                    final class Other {}
+
                     final class Mailer {
                         /** @return Missing&static */
-                        public function self(): object {
-                            return $this;
+                        public function other(): object {
+                            return new Other();
                         }
                     }',
-                'error_message' => "InvalidReturnStatement - src" . DIRECTORY_SEPARATOR . "somefile.php:5:36 - The inferred type 'Mailer' does not match the declared return type 'Missing&Mailer' for Mailer::self",
+                'error_message' => "InvalidReturnStatement - src" . DIRECTORY_SEPARATOR . "somefile.php:7:36",
                 'error_levels' => ['UndefinedDocblockClass'],
             ],
             'literalNameOfATraitNeverPassesClassExists' => [
