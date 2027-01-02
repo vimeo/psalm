@@ -38,6 +38,7 @@ use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\IterationPurity;
+use Psalm\Internal\Type\PurityWildcard;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
@@ -918,7 +919,12 @@ final class ReturnTypeAnalyzer
                         $source->getFilePath(),
                         $suppressed_issues,
                     )
-                    && self::isMoreSpecificThanDeclared($codebase, $inferred_return_type, $declared_return_type)
+                    && self::isMoreSpecificThanDeclared(
+                        $codebase,
+                        $inferred_return_type,
+                        $declared_return_type,
+                        self::getTemplateDefinersInScope($function, $function_like_storage),
+                    )
                 ) {
                     $write_return_type($inferred_return_type, $compatible_method_ids !== []);
                 }
@@ -1458,20 +1464,72 @@ final class ReturnTypeAnalyzer
 
     /**
      * Whether the inferred return type is narrower than the declared one, which it is contained by
+     *
+     * @param array<string, true>|null $template_definers_in_scope see getTemplateDefinersInScope()
      */
     private static function isMoreSpecificThanDeclared(
         Codebase $codebase,
         Union $inferred_return_type,
         Union $declared_return_type,
+        ?array $template_definers_in_scope = null,
     ): bool {
+        // a docblock can't name a generated template, or one of another function-like, only its bound
+        $resolved_return_type = $inferred_return_type;
+        (new TypeVariableResolver($codebase, construction_site_only: false))->traverse($resolved_return_type);
+        $unnamable_bounds = TemplateInferredTypeReplacer::getUnnamableTemplateBounds(
+            $resolved_return_type,
+            $codebase,
+            $template_definers_in_scope,
+        );
+
+        // the declared type keeps what the template relates the value to, which its bound loses; the `_` purity of
+        // a parameter is only what the declared type is expanded with
+        foreach ($declared_return_type->getTemplateTypes() as $declared_template) {
+            if (isset($unnamable_bounds[$declared_template->param_name][$declared_template->defining_class])
+                && !PurityWildcard::isTemplateName($declared_template->param_name)
+            ) {
+                return false;
+            }
+        }
+
         return !UnionTypeComparator::isContainedBy(
             $codebase,
             $declared_return_type,
-            // a docblock can't name a generated template, only its bound
-            TemplateInferredTypeReplacer::replaceGeneratedTemplates($inferred_return_type, $codebase),
+            TemplateInferredTypeReplacer::replaceGeneratedTemplates(
+                $inferred_return_type,
+                $codebase,
+                $template_definers_in_scope,
+            ),
             false,
             false,
         );
+    }
+
+    /**
+     * The definers of the templates a docblock of $function can name: its own and those of the class-like declaring
+     * it. Null for a closure, which also names those of the function-likes it is in.
+     *
+     * @return array<string, true>|null
+     * @psalm-mutation-free
+     */
+    private static function getTemplateDefinersInScope(
+        FunctionLike $function,
+        ?FunctionLikeStorage $function_like_storage,
+    ): ?array {
+        if ($function instanceof Closure || $function instanceof ArrowFunction || $function_like_storage === null) {
+            return null;
+        }
+
+        if ($function_like_storage instanceof MethodStorage && $function_like_storage->defining_fqcln !== null) {
+            return [
+                $function_like_storage->defining_fqcln => true,
+                'fn-' . strtolower(
+                    $function_like_storage->defining_fqcln . '::' . (string) $function_like_storage->cased_name,
+                ) => true,
+            ];
+        }
+
+        return ['fn-' . strtolower((string) $function_like_storage->cased_name) => true];
     }
 
     /**
@@ -1544,7 +1602,11 @@ final class ReturnTypeAnalyzer
         }
 
         $codebase = $project_analyzer->getCodebase();
-        $inferred_return_type = TemplateInferredTypeReplacer::getWritableType($inferred_return_type, $codebase);
+        $inferred_return_type = TemplateInferredTypeReplacer::getWritableType(
+            $inferred_return_type,
+            $codebase,
+            self::getTemplateDefinersInScope($function, $function_like_storage),
+        );
 
         if ($inferred_return_type === null) {
             return true;

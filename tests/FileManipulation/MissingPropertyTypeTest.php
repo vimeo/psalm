@@ -53,6 +53,42 @@ final class MissingPropertyTypeTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingPropertyType'],
                 'safe_types' => true,
             ],
+            'addTheBoundOfATemplateOfTheConstructorThePropertyGetsItsValueFrom' => [
+                'input' => '<?php
+                    abstract class Model {}
+
+                    final class Info {
+                        private $class;
+
+                        /**
+                         * @template T of Model
+                         * @param class-string<T> $class
+                         */
+                        public function __construct(string $class) {
+                            $this->class = $class;
+                        }
+                    }',
+                'output' => '<?php
+                    abstract class Model {}
+
+                    final class Info {
+                        /**
+                         * @var class-string<Model>
+                         */
+                        private $class;
+
+                        /**
+                         * @template T of Model
+                         * @param class-string<T> $class
+                         */
+                        public function __construct(string $class) {
+                            $this->class = $class;
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => false,
+            ],
             'addTheTypesOfPropertiesOnTheSameLine' => [
                 'input' => '<?php
                     class A {
