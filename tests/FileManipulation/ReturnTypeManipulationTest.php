@@ -2474,6 +2474,104 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['LessSpecificReturnType'],
                 'safe_types' => false,
             ],
+            'keepReturnTypeThatADocblockOfAPropertyContradictsByDefault' => [
+                'input' => '<?php
+                    final class Name {
+                        /** @var string */
+                        private $country = "";
+
+                        public function getCountry(): ?string {
+                            return $this->country;
+                        }
+
+                        /** @return string|null */
+                        public function getRegion() {
+                            return $this->country;
+                        }
+                    }',
+                'output' => '<?php
+                    final class Name {
+                        /** @var string */
+                        private $country = "";
+
+                        public function getCountry(): ?string {
+                            return $this->country;
+                        }
+
+                        /** @return string|null */
+                        public function getRegion() {
+                            return $this->country;
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => null,
+            ],
+            'keepReturnTypeThatADocblockOfAPropertyContradictsWithSafeTypes' => [
+                'input' => '<?php
+                    final class Name {
+                        /** @var string */
+                        private $country = "";
+
+                        public function getCountry(): ?string {
+                            return $this->country;
+                        }
+
+                        /** @return string|null */
+                        public function getRegion() {
+                            return $this->country;
+                        }
+                    }',
+                'output' => '<?php
+                    final class Name {
+                        /** @var string */
+                        private $country = "";
+
+                        public function getCountry(): ?string {
+                            return $this->country;
+                        }
+
+                        /** @return string|null */
+                        public function getRegion() {
+                            return $this->country;
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => true,
+            ],
+            'narrowReturnTypeThatADocblockOfAPropertyContradictsWithoutSafeTypes' => [
+                'input' => '<?php
+                    final class Name {
+                        /** @var string */
+                        private $country = "";
+
+                        public function getCountry(): ?string {
+                            return $this->country;
+                        }
+
+                        /** @return string|null */
+                        public function getRegion() {
+                            return $this->country;
+                        }
+                    }',
+                'output' => '<?php
+                    final class Name {
+                        /** @var string */
+                        private $country = "";
+
+                        public function getCountry(): string {
+                            return $this->country;
+                        }
+
+                        public function getRegion(): string {
+                            return $this->country;
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => false,
+            ],
             'fixLessSpecificReturnType' => [
                 'input' => '<?php
                     class A {}

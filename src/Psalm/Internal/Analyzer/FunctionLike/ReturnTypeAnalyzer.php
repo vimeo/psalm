@@ -918,6 +918,9 @@ final class ReturnTypeAnalyzer
                         $source->getFilePath(),
                         $suppressed_issues,
                     )
+                    // a docblock that contradicts the declared type is not more likely to be right than it
+                    && ((!$inferred_return_type->from_docblock && !$inferred_return_type->kind_from_docblock)
+                        || $project_analyzer->replace_loose_comparisons_of_docblock_types)
                     && self::isMoreSpecificThanDeclared($codebase, $inferred_return_type, $declared_return_type)
                 ) {
                     $write_return_type($inferred_return_type, $compatible_method_ids !== []);

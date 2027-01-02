@@ -400,6 +400,20 @@ function foo() : string {
 }
 ```
 
+A declared type stays when only a docblock gives the narrower one, unless `--safe-types=false` is used:
+
+```php
+<?php
+final class Name {
+  /** @var string */
+  private $country = "";
+
+  public function getCountry() : ?string { // kept
+    return $this->country;
+  }
+}
+```
+
 ### PossiblyUndefinedVariable
 
 Running `vendor/bin/psalter --issues=PossiblyUndefinedVariable` on
