@@ -1717,6 +1717,316 @@ final class TypeTest extends TestCase
                         }
                     }',
             ],
+            'identicalNullableNonEmptyListAndListOfNonEmptyString' => [
+                'code' => '<?php
+                    /**
+                     * @param ?non-empty-list<string> $a
+                     * @param ?list<non-empty-string> $b
+                     */
+                    function foo(?array $a, ?array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = non-empty-list<non-empty-string>|null */
+                            /** @psalm-check-type-exact $b = non-empty-list<non-empty-string>|null */
+                        }
+                    }',
+            ],
+            'identicalNullableListsWithoutACommonValue' => [
+                'code' => '<?php
+                    /**
+                     * @param ?list<int> $a
+                     * @param ?list<string> $b
+                     * @param ?non-empty-list<int> $c
+                     */
+                    function foo(?array $a, ?array $b, ?array $c): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = array<never, never>|null */
+                        }
+                        if ($c === $b) {
+                            /** @psalm-check-type-exact $c = null */
+                        }
+                    }',
+            ],
+            'identicalNullableListsOfIntAndFloat' => [
+                'code' => '<?php
+                    /**
+                     * @param ?list<int> $a
+                     * @param ?list<float> $b
+                     */
+                    function foo(?array $a, ?array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = array<never, never>|null */
+                        }
+                    }',
+            ],
+            'identicalListsOfShapesThatCannotBeIntersected' => [
+                'code' => '<?php
+                    /**
+                     * @param list<array{x: int|string}> $a
+                     * @param ?list<array{x: int|bool}> $b
+                     */
+                    function nestedShapes(array $a, ?array $b): int {
+                        if ($a === $b && $a !== []) {
+                            return 1;
+                        }
+                        return 0;
+                    }',
+            ],
+            'identicalListsOfIntersectionsOfTheSameClass' => [
+                'code' => '<?php
+                    interface I1 {}
+                    interface I2 {}
+                    class A {}
+
+                    /**
+                     * @param list<A&I1> $a
+                     * @param ?list<A&I2> $b
+                     */
+                    function intersections(array $a, ?array $b): void {
+                        if ($a === $b && $a !== []) {}
+                    }',
+            ],
+            'identicalListsOfWhichOnlySomeValueTypesCanBeIntersected' => [
+                'code' => '<?php
+                    /**
+                     * @param list<array{x: int|string}|int> $a
+                     * @param ?list<array{x: int|bool}|int> $b
+                     */
+                    function partialOverlap(array $a, ?array $b): void {
+                        if ($a === $b && $a !== []) {
+                            if (is_array($a[0])) {}
+                        }
+                    }
+
+                    /**
+                     * @param list<(Closure(int): void)|null> $a
+                     * @param ?list<(Closure(string): void)|null> $b
+                     */
+                    function closuresOrNull(array $a, ?array $b): void {
+                        if ($a === $b && $a !== []) {
+                            if ($a[0] !== null) {}
+                        }
+                    }
+
+                    /**
+                     * @param ?list<list<array{x: int|string}|int>> $a
+                     * @param list<list<array{x: int|bool}|int>> $b
+                     */
+                    function nestedPartialOverlap(?array $a, array $b): void {
+                        if ($b === $a && $b !== [] && $b[0] !== []) {
+                            if (is_array($b[0][0])) {}
+                        }
+                    }',
+            ],
+            'identicalListsOfArraysOfWhichOnlySomeValueTypesCanBeIntersected' => [
+                'code' => '<?php
+                    /**
+                     * @param list<array<string, array{x: int|string}|int>> $a
+                     * @param ?list<array<string, array{x: int|bool}|int>> $b
+                     */
+                    function listOfArrays(array $a, ?array $b): void {
+                        if ($a === $b && $a !== []) {
+                            foreach ($a[0] as $v) {
+                                if (is_array($v)) {}
+                            }
+                        }
+                    }
+
+                    /**
+                     * @param list<iterable<string, array{x: int|string}|int>> $a
+                     * @param ?list<iterable<string, array{x: int|bool}|int>> $b
+                     */
+                    function listOfIterables(array $a, ?array $b): void {
+                        if ($a === $b && $a !== []) {
+                            foreach ($a[0] as $v) {
+                                if (is_array($v)) {}
+                            }
+                        }
+                    }
+
+                    /**
+                     * @param list<array<string, array{x: int|string}|int>> $a
+                     * @param ?list<iterable<string, array{x: int|bool}|int>> $b
+                     */
+                    function arraysAndIterables(array $a, ?array $b): void {
+                        if ($a === $b && $a !== []) {
+                            foreach ($a[0] as $v) {
+                                if (is_array($v)) {}
+                            }
+                        }
+                    }
+
+                    /**
+                     * @param list<list<array{x: int|string}|int>> $a
+                     * @param ?list<array<int, array{x: int|bool}|int>> $b
+                     */
+                    function listsAndArrays(array $a, ?array $b): void {
+                        if ($a === $b && $a !== []) {
+                            foreach ($a[0] as $v) {
+                                if (is_array($v)) {}
+                            }
+                        }
+                    }
+
+                    /**
+                     * @param list<array<string, (Closure(int): void)|null>> $a
+                     * @param ?list<array<string, (Closure(string): void)|null>> $b
+                     */
+                    function arraysOfClosures(array $a, ?array $b): void {
+                        if ($a === $b && $a !== []) {
+                            foreach ($a[0] as $v) {
+                                if ($v !== null) {}
+                            }
+                        }
+                    }
+
+                    /**
+                     * @param list<array<string, array<string, array{x: int|string}|int>>> $a
+                     * @param ?list<array<string, array<string, array{x: int|bool}|int>>> $b
+                     */
+                    function arraysOfArrays(array $a, ?array $b): void {
+                        if ($a === $b && $a !== []) {
+                            foreach ($a[0] as $values) {
+                                foreach ($values as $v) {
+                                    if (is_array($v)) {}
+                                }
+                            }
+                        }
+                    }',
+            ],
+            'identicalListsOfArraysOfSeveralValueTypes' => [
+                'code' => '<?php
+                    /**
+                     * @param list<array<string, int|string>> $a
+                     * @param ?list<array<string, int|null>> $b
+                     */
+                    function foo(array $a, ?array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = list<array<string, int>> */
+                        }
+                    }',
+            ],
+            'identicalNullableListsOfSeveralValueTypes' => [
+                'code' => '<?php
+                    final class B {}
+
+                    /**
+                     * @param ?list<int|string|B> $a
+                     * @param ?list<int|float|B|null> $b
+                     */
+                    function foo(?array $a, ?array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = list<B|int>|null */
+                        }
+                    }',
+            ],
+            'identicalListsOfOverlappingArrays' => [
+                'code' => '<?php
+                    /**
+                     * @param list<array<array-key, int>> $a
+                     * @param ?list<array<int, int|string>> $b
+                     */
+                    function nestedArrays(array $a, ?array $b): int {
+                        if ($a === $b && $a !== []) {
+                            return 1;
+                        }
+                        return 0;
+                    }',
+            ],
+            'identicalListsOfAShapeAndAnOverlappingArray' => [
+                'code' => '<?php
+                    /**
+                     * @param list<array{a: int|string}> $a
+                     * @param ?list<array<string, string|bool>> $b
+                     */
+                    function shapeVsArray(array $a, ?array $b): int {
+                        if ($a === $b && $a !== []) {
+                            return 1;
+                        }
+                        return 0;
+                    }',
+            ],
+            'identicalListsOfATemplateIndexedAccessAndStrings' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, int|string>
+                     * @template K of key-of<T>
+                     * @param T $t
+                     * @param K $k
+                     * @param list<T[K]> $a
+                     * @param ?list<string> $b
+                     */
+                    function indexedAccess(array $t, string $k, array $a, ?array $b): void {
+                        if ($a === $b && $a !== []) {
+                        }
+                    }',
+            ],
+            'identicalListsOfClosuresOfDifferentParams' => [
+                'code' => '<?php
+                    /**
+                     * @param list<Closure(int):void> $a
+                     * @param ?list<Closure(string):void> $b
+                     */
+                    function closures(array $a, ?array $b): int {
+                        if ($a === $b && $a !== []) {
+                            return 1;
+                        }
+                        return 0;
+                    }',
+            ],
+            'identicalListsOfClassStringsOfTwoInterfaces' => [
+                'code' => '<?php
+                    interface I1 {}
+                    interface I2 {}
+
+                    /**
+                     * @param list<class-string<I1>> $a
+                     * @param ?list<class-string<I2>> $b
+                     */
+                    function classStrings(array $a, ?array $b): int {
+                        if ($a === $b && $a !== []) {
+                            return 1;
+                        }
+                        return 0;
+                    }',
+            ],
+            'identicalListsOfGenericObjectsOfDifferentParams' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {}
+
+                    /**
+                     * @param list<Box<int>> $a
+                     * @param ?list<Box<string>> $b
+                     */
+                    function genericObjects(array $a, ?array $b): int {
+                        if ($a === $b && $a !== []) {
+                            return 1;
+                        }
+                        return 0;
+                    }',
+            ],
+            'identicalListsOfOverlappingStringsAndInts' => [
+                'code' => '<?php
+                    /**
+                     * @param list<numeric-string> $a
+                     * @param ?list<lowercase-string> $b
+                     * @param list<callable-string> $c
+                     * @param list<int<0, 5>> $d
+                     * @param ?list<int<3, 9>> $e
+                     */
+                    function scalars(array $a, ?array $b, array $c, array $d, ?array $e): int {
+                        if ($a === $b && $a !== []) {
+                            return 1;
+                        }
+                        if ($c === $b && $c !== []) {
+                            return 2;
+                        }
+                        if ($d === $e && $d !== []) {
+                            return 3;
+                        }
+                        return 0;
+                    }',
+            ],
             'identicalShapesWithOptionalKey' => [
                 'code' => '<?php
                     /**
