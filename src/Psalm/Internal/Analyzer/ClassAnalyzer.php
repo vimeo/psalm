@@ -2301,7 +2301,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         $uninitialized_properties = [];
         $uninitialized_property_names = [];
         $uninitialized_typed_properties = [];
-        $uninitialized_private_properties = false;
+        $uninitialized_private_properties = [];
         $has_untyped_property = false;
 
         $constructor_class_storage = isset($storage->declaring_method_ids['__construct'])
@@ -2388,7 +2388,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             // analysis needn't be invalidated when the property changes
 
             if ($property->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE) {
-                $uninitialized_private_properties = true;
+                $uninitialized_private_properties['$this->' . $property_name] = true;
             }
 
             $uninitialized_properties[$property_class_name . '::$' . $property_name] = $property;
@@ -2486,7 +2486,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         if ($constructor_analyzer) {
             $method_context = clone $class_context;
             $method_context->collect_initializations = true;
-            $method_context->collect_nonprivate_initializations = !$uninitialized_private_properties;
+            $method_context->collect_nonprivate_initializations
+                = count($uninitialized_properties) > count($uninitialized_private_properties);
+            $method_context->uninitialized_private_properties = $uninitialized_private_properties;
             $method_context->self = $fq_class_name;
 
             // the initialisation pass has to see `$this` exactly as the normal
@@ -2598,7 +2600,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     && (!$end_type->initialized || $property_storage !== $constructor_class_property_storage)
                 ) {
                     if ($property_storage->type) {
-                        $expected_visibility = $uninitialized_private_properties
+                        $expected_visibility = $property_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE
                             ? 'private or final '
                             : '';
 

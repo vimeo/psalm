@@ -458,6 +458,14 @@ final class Context
     public bool $collect_nonprivate_initializations = false;
 
     /**
+     * The `$this->` ids of the private properties that only private and final methods initialize
+     *
+     * @internal
+     * @var array<string, true>
+     */
+    public array $uninitialized_private_properties = [];
+
+    /**
      * @internal
      */
     public ?ConstructorExits $constructor_exits = null;
@@ -482,7 +490,8 @@ final class Context
     public ?UnionReceiverAssertions $union_receiver_assertions = null;
 
     /**
-     * Stored to prevent re-analysing methods when checking for initialised properties
+     * Stored to prevent re-analysing methods when checking for initialised properties (true if a child class may
+     * override the method)
      *
      * @var array<string, bool>
      */

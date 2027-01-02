@@ -505,7 +505,7 @@ final class ExistingAtomicStaticCallAnalyzer
             return;
         }
 
-        $context->initialized_methods[(string) $appearing_method_id] = true;
+        $context->initialized_methods[(string) $appearing_method_id] = false;
 
         $old_include_location = $context->include_location;
         $vars_in_scope = $context->vars_in_scope;
