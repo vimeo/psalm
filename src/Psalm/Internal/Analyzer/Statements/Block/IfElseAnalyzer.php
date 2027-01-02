@@ -562,7 +562,7 @@ final class IfElseAnalyzer
 
         $else_context->vars_in_scope = array_intersect_key($else_context->vars_in_scope, $changed_var_ids);
 
-        return $else_context->getRedefinedVars($context->vars_in_scope, true);
+        return $else_context->getRedefinedVars($context->vars_in_scope, true, $context->references_in_scope);
     }
 
     /**

@@ -2688,6 +2688,99 @@ final class UnusedVariableTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedArrayAccess', 'ReferenceReusedFromConfusingScope'],
             ],
+            'writeToAReferenceTheBranchesBindToAnotherScopeIsUsed' => [
+                'code' => '<?php
+                    final class File {
+                        private int $errors = 0;
+                        private int $warnings = 0;
+                        /** @var array<string, int> */
+                        private array $counts = ["a" => 0, "b" => 0];
+
+                        public function ifElse(bool $error): void {
+                            if ($error) {
+                                $count = &$this->errors;
+                            } else {
+                                $count = &$this->warnings;
+                            }
+
+                            $count += 1;
+                        }
+
+                        public function sameProperty(bool $error): void {
+                            if ($error) {
+                                $count = &$this->errors;
+                            } else {
+                                $count = &$this->errors;
+                            }
+
+                            $count++;
+                        }
+
+                        public function ifWithoutElse(bool $error): void {
+                            $count = &$this->warnings;
+                            if ($error) {
+                                $count = &$this->errors;
+                            }
+
+                            $count += 1;
+                        }
+
+                        public function inSwitch(int $kind): void {
+                            switch ($kind) {
+                                case 1:
+                                    $count = &$this->errors;
+                                    break;
+                                default:
+                                    $count = &$this->warnings;
+                            }
+
+                            $count += 1;
+                        }
+
+                        public function inALoop(array $kinds): void {
+                            $count = &$this->warnings;
+                            foreach ($kinds as $kind) {
+                                if ($kind === 1) {
+                                    $count = &$this->errors;
+                                }
+                            }
+
+                            $count += 1;
+                        }
+
+                        public function itemOfAProperty(bool $a): void {
+                            if ($a) {
+                                $count = &$this->counts["a"];
+                            } else {
+                                $count = &$this->counts["b"];
+                            }
+
+                            $count += 1;
+                        }
+
+                        public function summary(): string {
+                            return "$this->errors errors, $this->warnings warnings";
+                        }
+                    }
+
+                    /** @param array<string, int> $counts */
+                    function itemOfAByRefParam(array &$counts, bool $a): void {
+                        if ($a) {
+                            $count = &$counts["a"];
+                        } else {
+                            $count = &$counts["b"];
+                        }
+
+                        $count = 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [
+                    'MixedAssignment',
+                    'PossiblyInvalidPropertyAssignmentValue',
+                    'ReferenceReusedFromConfusingScope',
+                    'UnsupportedPropertyReferenceUsage',
+                ],
+            ],
             'arrayCreatedByAReferenceToAnItemUnderAVariableKeyIsUsed' => [
                 'code' => '<?php
                     function bound(string $p): array {
@@ -4768,6 +4861,53 @@ final class UnusedVariableTest extends TestCase
                         return $c();
                     }',
                 'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25',
+            ],
+            'bindingThatEveryBranchReplacesIsUnused' => [
+                'code' => '<?php
+                    final class File {
+                        private int $errors = 0;
+                        private int $warnings = 0;
+                        private int $notices = 0;
+
+                        public function add(bool $error): void {
+                            $count = &$this->notices;
+                            if ($error) {
+                                $count = &$this->errors;
+                            } else {
+                                $count = &$this->warnings;
+                            }
+
+                            $count += 1;
+                        }
+
+                        public function summary(): string {
+                            return "$this->errors $this->warnings $this->notices";
+                        }
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29',
+                'error_levels' => ['UnsupportedPropertyReferenceUsage'],
+            ],
+            'writeAfterUnsettingAReferenceTheBranchesBindToAnotherScopeIsUnused' => [
+                'code' => '<?php
+                    final class File {
+                        private int $errors = 0;
+                        private int $warnings = 0;
+
+                        public function add(bool $error): string {
+                            if ($error) {
+                                $count = &$this->errors;
+                            } else {
+                                $count = &$this->warnings;
+                            }
+
+                            unset($count);
+                            $count = 1;
+
+                            return "$this->errors $this->warnings";
+                        }
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:29',
+                'error_levels' => ['UnsupportedPropertyReferenceUsage'],
             ],
             'assignmentToAnotherVariableAfterAClosureCapturesOneByReferenceIsUnused' => [
                 'code' => '<?php

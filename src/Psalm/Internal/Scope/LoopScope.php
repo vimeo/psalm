@@ -319,7 +319,11 @@ final class LoopScope
             }
         }
 
-        foreach ($context->getRedefinedVars($this->loop_parent_context->vars_in_scope) as $var_id => $type) {
+        foreach ($context->getRedefinedVars(
+            $this->loop_parent_context->vars_in_scope,
+            false,
+            $this->loop_parent_context->references_in_scope,
+        ) as $var_id => $type) {
             $this->possibly_redefined_loop_parent_vars[$var_id] = Type::combineUnionTypes(
                 $type,
                 $this->possibly_redefined_loop_parent_vars[$var_id] ?? null,
@@ -442,7 +446,11 @@ final class LoopScope
         $this->addParentRemoveVarsAtJump($context);
         $this->vars_at_continues = self::addVarsAtJump($this->vars_at_continues, $context->vars_in_scope);
 
-        foreach ($context->getRedefinedVars($this->loop_parent_context->vars_in_scope) as $var_id => $type) {
+        foreach ($context->getRedefinedVars(
+            $this->loop_parent_context->vars_in_scope,
+            false,
+            $this->loop_parent_context->references_in_scope,
+        ) as $var_id => $type) {
             $this->possibly_redefined_loop_vars[$var_id] = Type::combineUnionTypes(
                 $type,
                 $this->possibly_redefined_loop_vars[$var_id] ?? null,

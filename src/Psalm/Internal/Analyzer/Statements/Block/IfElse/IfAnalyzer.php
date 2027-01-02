@@ -658,7 +658,11 @@ final class IfAnalyzer
         $if_scope->addBranchReachingTheEnd($if_context);
 
         $branch_writes = new BranchWrites($branch_nodes, $statements_analyzer);
-        $redefined_vars = $if_context->getRedefinedVars($outer_context->vars_in_scope);
+        $redefined_vars = $if_context->getRedefinedVars(
+            $outer_context->vars_in_scope,
+            false,
+            $outer_context->references_in_scope,
+        );
 
         foreach ($redefined_vars as $var_id => $type) {
             if ($type->equals($outer_context->vars_in_scope[$var_id], true, false)) {

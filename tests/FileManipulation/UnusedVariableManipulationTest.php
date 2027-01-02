@@ -608,6 +608,67 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['UnusedVariable'],
                 'safe_types' => true,
             ],
+            'keepTheReferencesTheBranchesBindToAnotherScope' => [
+                'input' => '<?php
+                    final class File {
+                        private int $errors = 0;
+                        private int $warnings = 0;
+
+                        public function add(bool $error): void {
+                            if ($error) {
+                                $count = &$this->errors;
+                            } else {
+                                $count = &$this->warnings;
+                            }
+
+                            $count += 1;
+                        }
+
+                        public function addWithoutElse(bool $error): void {
+                            $count = &$this->warnings;
+                            if ($error) {
+                                $count = &$this->errors;
+                            }
+
+                            $count++;
+                        }
+
+                        public function summary(): string {
+                            return "$this->errors errors, $this->warnings warnings";
+                        }
+                    }',
+                'output' => '<?php
+                    final class File {
+                        private int $errors = 0;
+                        private int $warnings = 0;
+
+                        public function add(bool $error): void {
+                            if ($error) {
+                                $count = &$this->errors;
+                            } else {
+                                $count = &$this->warnings;
+                            }
+
+                            $count += 1;
+                        }
+
+                        public function addWithoutElse(bool $error): void {
+                            $count = &$this->warnings;
+                            if ($error) {
+                                $count = &$this->errors;
+                            }
+
+                            $count++;
+                        }
+
+                        public function summary(): string {
+                            return "$this->errors errors, $this->warnings warnings";
+                        }
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
             'keepTheCallThatMayStopTheExecution' => [
                 'input' => '<?php
                     final class Fails {
