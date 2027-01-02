@@ -1,6 +1,6 @@
 # InvalidParent
 
-Emitted when a function return type is `parent`, but there's no parent class
+Emitted when a function return type or param type uses `parent`, but there's no parent class
 ```php
 <?php
 

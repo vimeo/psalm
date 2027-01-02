@@ -25,7 +25,7 @@ final class IndexedAccessOffsetExpander extends MutableTypeVisitor
         private readonly Codebase $codebase,
         private readonly ?string $self_class,
         private readonly string|TNamedObject|TTemplateParam|null $static_class_type,
-        private readonly ?string $parent_class,
+        private readonly string|false|null $parent_class,
         private readonly bool $final,
     ) {
     }

@@ -45,6 +45,7 @@ use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\Internal\TypeVisitor\ConditionTypeCollector;
+use Psalm\Internal\TypeVisitor\MissingParentReplacer;
 use Psalm\Internal\TypeVisitor\TypeChecker;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\ImplicitToStringCast;
@@ -1170,24 +1171,21 @@ final class ReturnTypeAnalyzer
             $parent_class = $classlike_storage->parent_class;
         }
 
+        if ($parent_class === null
+            && MissingParentReplacer::replace($storage->return_type) !== $storage->return_type
+        ) {
+            IssueBuffer::maybeAdd(
+                new InvalidParent(
+                    'Cannot use parent as a return type when class has no parent',
+                    $storage->return_type_location,
+                ),
+                $storage->suppressed_issues,
+            );
+
+            return;
+        }
+
         if (!$storage->signature_return_type || $storage->signature_return_type === $storage->return_type) {
-            foreach ($storage->return_type->getAtomicTypes() as $type) {
-                if ($type instanceof TNamedObject
-                    && 'parent' === $type->value
-                    && null === $parent_class
-                ) {
-                    IssueBuffer::maybeAdd(
-                        new InvalidParent(
-                            'Cannot use parent as a return type when class has no parent',
-                            $storage->return_type_location,
-                        ),
-                        $storage->suppressed_issues,
-                    );
-
-                    return;
-                }
-            }
-
             $fleshed_out_return_type = TypeExpander::expandUnion(
                 $codebase,
                 $storage->return_type,

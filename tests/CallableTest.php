@@ -8282,6 +8282,103 @@ final class CallableTest extends TestCase
                         });
                     }',
             ],
+            'closureParamWithParentOfATraitUsedByAClassWithoutParentIsMixed' => [
+                'code' => '<?php
+                    trait Checks {
+                        /** @param callable(parent): void $callback */
+                        public function withParent(callable $callback): void {}
+
+                        /** @param callable(class-string<parent>): void $callback */
+                        public function withName(callable $callback): void {}
+                    }
+
+                    final class NoParent {
+                        use Checks;
+                    }
+
+                    $value = null;
+                    $class = null;
+                    $item = new NoParent();
+                    $item->withParent(function ($checked) use (&$value): void {
+                        $value = $checked::VALUE;
+                        $checked->anything();
+                    });
+                    $item->withName(function ($name): void {
+                        /** @psalm-check-type-exact $name = class-string */
+                        echo $name;
+                    });',
+                'assertions' => [],
+                'ignored_issues' => [
+                    'InvalidParent',
+                    'MixedAssignment',
+                    'MixedMethodCall',
+                ],
+            ],
+            'paramOfTheParentOfAClassWithoutParentIsMixedInTheBody' => [
+                'code' => '<?php
+                    final class NoParent {
+                        /**
+                         * @param parent $item
+                         * @param list<parent> $items
+                         */
+                        public function f($item, array $items): void {
+                            /** @psalm-check-type-exact $item = mixed */
+                            /** @psalm-check-type-exact $items = list<mixed> */
+                            $item->anything();
+                            echo count($items);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidParent', 'MixedMethodCall'],
+            ],
+            'callOfAMethodReturningTheParentOfAClassWithoutParentIsMixed' => [
+                'code' => '<?php
+                    interface HasNoParent {
+                        /** @return parent */
+                        public function get();
+
+                        /** @return list<parent> */
+                        public static function many();
+
+                        /** @return array{name: class-string<parent>, item: ?parent} */
+                        public function shape();
+
+                        /** @return parent::class */
+                        public function name();
+                    }
+
+                    final class ForwardsStaticCalls {
+                        private static function hidden(): void {}
+
+                        /**
+                         * @param array<mixed> $args
+                         * @return parent
+                         */
+                        public static function __callStatic(string $name, array $args) {
+                            throw new Exception($name);
+                        }
+                    }
+
+                    /** @var HasNoParent $item */
+                    $one = $item->get();
+                    $many = $item::many();
+                    $closure = $item->get(...);
+                    $static_closure = $item::many(...);
+                    $shape = $item->shape();
+                    $name = $item->name();
+                    $forwarded = ForwardsStaticCalls::hidden();',
+                'assertions' => [
+                    '$one' => 'mixed',
+                    '$many' => 'list<mixed>',
+                    '$shape' => 'array{item: mixed|null, name: class-string}',
+                    '$name' => 'class-string',
+                    '$forwarded' => 'mixed',
+                    '$closure' => 'Closure[impure]():mixed',
+                    '$static_closure' => 'Closure[impure]():list<mixed>',
+                ],
+                'ignored_issues' => ['InvalidParent', 'MixedAssignment'],
+                'php_version' => '8.1',
+            ],
             'closureParamWithSelfOfATraitMethodOutsideOfAClass' => [
                 'code' => '<?php
                     trait Checks {

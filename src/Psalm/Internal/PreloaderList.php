@@ -1266,6 +1266,7 @@ final class PreloaderList {
         \Psalm\Internal\TypeVisitor\KeyOfListReleaser::class,
         \Psalm\Internal\TypeVisitor\LiteralStringHasher::class,
         \Psalm\Internal\TypeVisitor\LiteralValueGeneralizer::class,
+        \Psalm\Internal\TypeVisitor\MissingParentReplacer::class,
         \Psalm\Internal\TypeVisitor\MissingTypeArgumentsChecker::class,
         \Psalm\Internal\TypeVisitor\MixedToTypeVariableReplacer::class,
         \Psalm\Internal\TypeVisitor\OverriddenTemplateReplacer::class,

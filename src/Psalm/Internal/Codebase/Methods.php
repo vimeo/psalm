@@ -1434,11 +1434,12 @@ final class Methods
     }
 
     /**
-     * The class `parent` names in the signature of a method: in a trait, the parent of the class using it
+     * The class `parent` names in the signature of a method: in a trait, the parent of the class using it. False when
+     * the class, or the class using the trait, has no parent, null in a trait whose using class is not known.
      *
      * @psalm-mutation-free
      */
-    public function getParentClassInSignature(MethodIdentifier $method_id): ?string
+    public function getParentClassInSignature(MethodIdentifier $method_id): string|false|null
     {
         $declaring_method_id = $this->getDeclaringMethodId($method_id) ?? $method_id;
         $class_storage = $this->classlike_storage_provider->get(
@@ -1453,7 +1454,7 @@ final class Methods
             }
         }
 
-        return $class_storage->parent_class;
+        return $class_storage->parent_class ?? ($class_storage->is_trait ? null : false);
     }
 
     /**

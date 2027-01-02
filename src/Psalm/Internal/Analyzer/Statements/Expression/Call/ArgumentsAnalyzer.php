@@ -62,6 +62,7 @@ use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\ClasslikeReplacer;
 use Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor;
+use Psalm\Internal\TypeVisitor\MissingParentReplacer;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\InvalidNamedArgument;
@@ -2702,7 +2703,9 @@ final class ArgumentsAnalyzer
                 (new ClasslikeReplacer('self', $declaring_class))->traverse($type);
             }
 
-            if ($parent_class !== null) {
+            if ($parent_class === false) {
+                $type = MissingParentReplacer::replace($type);
+            } elseif ($parent_class !== null) {
                 (new ClasslikeReplacer('parent', $parent_class))->traverse($type);
             }
 

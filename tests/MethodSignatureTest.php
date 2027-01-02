@@ -4882,6 +4882,34 @@ final class MethodSignatureTest extends TestCase
                 ',
                 'error_message' => 'InvalidParent',
             ],
+            'returnsListOfParentWithNoParent' => [
+                'code' => '<?php
+                    interface Foo {
+                        /** @return list<parent> */
+                        public function f(): array;
+                    }',
+                'error_message' => 'InvalidParent - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:37',
+            ],
+            'paramParentWithNoParent' => [
+                'code' => '<?php
+                    interface Foo {
+                        /** @param parent $foo */
+                        public function f($foo): void;
+                    }',
+                'error_message' => 'InvalidParent - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:36',
+            ],
+            'closureParamParentOfATraitUsedByAClassWithNoParent' => [
+                'code' => '<?php
+                    trait Checks {
+                        /** @param callable(parent): void $callback */
+                        public function withParent(callable $callback): void {}
+                    }
+
+                    final class NoParent {
+                        use Checks;
+                    }',
+                'error_message' => 'InvalidParent - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:36',
+            ],
             'returnsParentWithNoParentAndInvalidParentSuppressed' => [
                 'code' => '<?php
                     class Foo {
