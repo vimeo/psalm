@@ -659,6 +659,8 @@ final class Methods
         if (isset($original_class_storage->pseudo_methods[$original_method_name])
             && $this->pseudoMethodWinsOverMethod($method_id, false)
         ) {
+            $self_class = $original_class_storage->name;
+
             return $original_class_storage->pseudo_methods[$original_method_name]->return_type;
         }
 

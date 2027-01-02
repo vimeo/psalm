@@ -4268,6 +4268,35 @@ final class MagicMethodAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'selfInMethodTagOfTraitThroughParentIsTheClassUsingIt' => [
+                'code' => '<?php
+                    /** @method self me() */
+                    trait Both {
+                        /** @param array<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed {
+                            return null;
+                        }
+
+                        /** @param array<mixed> $args */
+                        public function __call(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    class Item {
+                        use Both;
+                    }
+
+                    final class Child extends Item {
+                        public function run(): void {
+                            $me = parent::me();
+                            /** @psalm-check-type-exact $me = Item */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'selfInMethodTagOfTraitOfAMixin' => [
                 'code' => '<?php
                     /**
