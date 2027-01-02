@@ -6,13 +6,6 @@ namespace Psalm\Internal\Incremental;
 
 use Psalm\Codebase;
 use Psalm\Config;
-use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
-use Psalm\Internal\Analyzer\IncludedBodies;
-use Psalm\Internal\Analyzer\InheritedMethodTaints;
-use Psalm\Internal\Analyzer\NamespaceAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Expression\Call\ParamPropertyMutationResolver;
-use Psalm\Internal\Analyzer\Statements\Expression\ObjectHandOffAnalyzer;
-use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Cache;
 use Psalm\Internal\CacheMode;
 use Psalm\Internal\Codebase\Analyzer;
@@ -21,7 +14,7 @@ use Psalm\Internal\Fork\Pool;
 use Psalm\Internal\Fork\ShutdownAnalyzerTask;
 use Psalm\Internal\Provider\FileStorageCacheProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
-use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\RuntimeCaches;
 use Psalm\IssueBuffer;
 use Psalm\Progress\Progress;
 
@@ -202,7 +195,7 @@ final class ResultCache
      */
     public function analyzeFile(Progress $progress, string $file_path): array
     {
-        self::forgetMemos();
+        RuntimeCaches::clearAnalysisMemos();
         $this->clearData();
         ReadRecorder::start();
 
@@ -362,21 +355,6 @@ final class ResultCache
         $codebase->file_reference_provider->setMethodParamUses([]);
         $this->config->clearIssueHandlerSuppressions();
         IssueBuffer::clearResults();
-    }
-
-    /**
-     * Forgets what the analysis of the other files memoized, and that ReadRecorder wouldn't know this one reads
-     */
-    private static function forgetMemos(): void
-    {
-        FunctionLikeAnalyzer::clearCache();
-        IncludedBodies::clearCache();
-        InheritedMethodTaints::clearCache();
-        NamespaceAnalyzer::clearCache();
-        ParamPropertyMutationResolver::clearCache();
-        ObjectHandOffAnalyzer::clearCache();
-        GlobalAnalyzer::clearCache();
-        TypeExpander::clearCache();
     }
 
     /**

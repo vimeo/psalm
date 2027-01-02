@@ -25,19 +25,13 @@ use Psalm\Exception\UnanalyzedFileException;
 use Psalm\Exception\UnpopulatedClasslikeException;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
-use Psalm\Internal\Analyzer\IncludedBodies;
-use Psalm\Internal\Analyzer\IncluderReads;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\ForeachAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Expression\Call\CalledOverridesResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\NativeClassTaintAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Expression\Call\ParamPropertyMutationResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Expression\ObjectHandOffAnalyzer;
-use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\Codebase\Analyzer;
@@ -74,6 +68,7 @@ use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Provider\ProjectCacheProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\Provider\StatementsProvider;
+use Psalm\Internal\RuntimeCaches;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\PatternCharacters;
@@ -1170,13 +1165,7 @@ final class Codebase
 
         $this->file_reference_provider->loadReferenceCache(false);
 
-        FunctionLikeAnalyzer::clearCache();
-        GlobalAnalyzer::clearCache();
-        ObjectHandOffAnalyzer::clearCache();
-        ParamPropertyMutationResolver::clearCache();
-        CalledOverridesResolver::clearCache();
-        IncludedBodies::clearCache();
-        IncluderReads::clearCache();
+        RuntimeCaches::clearAnalysisMemos();
         TraitAnalyzer::clearCache();
         $project_analyzer->clearStatementsForMutations();
 

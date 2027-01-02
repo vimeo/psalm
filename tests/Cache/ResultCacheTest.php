@@ -352,6 +352,34 @@ final class ResultCacheTest extends TestCase
             ['A.php', 'B.php'],
         ];
 
+        // the files calling the method share what is found of its overrides
+        yield 'bodyOfAnOverrideThatAnInheritedMethodCalls' => [
+            [
+                'A.php' => '<?php class A { public ?int $p = null; final public function run(): void { $this->step(); } protected function step(): void {} }',
+                'B.php' => '<?php class B extends A { protected function step(): void {} }',
+                'C.php' => '<?php class C extends B {}',
+                'D.php' => '<?php function d(C $c): int { $c->p = 1; $c->run(); return $c->p; }',
+                'E.php' => '<?php function e(C $c): int { $c->p = 1; $c->run(); return $c->p; }',
+                'F.php' => $unrelated,
+            ],
+            ['B.php' => '<?php class B extends A { protected function step(): void { $this->p = null; } }'],
+            ['A.php', 'B.php', 'C.php', 'D.php', 'E.php'],
+        ];
+
+        // the files including A.php share what is found of the files reading its variables
+        yield 'variableOfAnIncludedFileThatAnotherIncluderReads' => [
+            [
+                'A.php' => '<?php $v = 1;',
+                'B.php' => '<?php require __DIR__ . "/A.php"; echo "b";',
+                'C.php' => '<?php require __DIR__ . "/A.php"; echo "c";',
+                'D.php' => '<?php require __DIR__ . "/A.php"; echo "d";',
+                'E.php' => $unrelated,
+            ],
+            ['D.php' => '<?php require __DIR__ . "/A.php"; echo $v;'],
+            ['A.php', 'B.php', 'C.php', 'D.php'],
+            [' findUnusedCode="true"', ' findUnusedCode="true"'],
+        ];
+
         yield 'propertyInitializedByAnotherMethod' => [
             [
                 'A.php' => '<?php abstract class A { protected function init(): void {} }',
