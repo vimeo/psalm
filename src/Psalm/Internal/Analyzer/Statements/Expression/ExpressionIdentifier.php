@@ -908,6 +908,36 @@ final class ExpressionIdentifier
     }
 
     /**
+     * The id of the receiver and the name of the method of the id of a method call (`$a->b()->get('k')` is a call of
+     * `get` on `$a->b()`), or null when the id is not one. A string in the arguments holds no parenthesis.
+     *
+     * @return array{string, string}|null
+     * @psalm-pure
+     */
+    public static function splitMethodCallId(string $id): ?array
+    {
+        if (!str_ends_with($id, ')')) {
+            return null;
+        }
+
+        $depth = 0;
+
+        for ($i = strlen($id) - 1; $i >= 0; --$i) {
+            if ($id[$i] === ')') {
+                ++$depth;
+            } elseif ($id[$i] === '(' && --$depth === 0) {
+                break;
+            }
+        }
+
+        if ($i <= 0 || preg_match('/^(.+)->(\w+)$/D', substr($id, 0, $i), $matches) !== 1) {
+            return null;
+        }
+
+        return [$matches[1], $matches[2]];
+    }
+
+    /**
      * The arguments of a method call whose result can be remembered, as getCallArgumentsId() writes them, or null when
      * one may hold an object, which can change while its variable keeps it
      *

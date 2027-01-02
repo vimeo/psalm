@@ -10,6 +10,7 @@ use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\DestructorAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
@@ -200,6 +201,10 @@ final class UnsetAnalyzer
         PhpParser\Node\Expr $var,
         Context $context,
     ): void {
+        if (InstancePropertyAssignmentAnalyzer::isPropertyOrItemOfOne($var)) {
+            $context->forgetResultsOfImmutableObjectsHoldingMutableOnes($statements_analyzer);
+        }
+
         $var_id = ExpressionIdentifier::getExtendedVarId(
             $var,
             $statements_analyzer->getFQCLN(),

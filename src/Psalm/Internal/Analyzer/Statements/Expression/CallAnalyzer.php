@@ -436,6 +436,10 @@ abstract class CallAnalyzer
             );
 
             if ($arg_var_id === null) {
+                if ($mutations !== []) {
+                    $context->forgetResultsOfImmutableObjectsHoldingMutableOnes($statements_analyzer);
+                }
+
                 continue;
             }
 
@@ -522,6 +526,8 @@ abstract class CallAnalyzer
                 );
             }
         }
+
+        $context->forgetResultsOfImmutableObjectsHoldingMutableOnes($statements_analyzer);
     }
 
     /**
@@ -761,6 +767,10 @@ abstract class CallAnalyzer
         string $var_id,
         array $mutations,
     ): void {
+        if ($mutations !== []) {
+            $context->forgetResultsOfImmutableObjectsHoldingMutableOnes($statements_analyzer);
+        }
+
         foreach ($mutations as $name => $writes_property) {
             $property_id = $var_id . '->' . $name;
 

@@ -177,6 +177,13 @@ final class StatementsAnalyzer extends SourceAnalyzer
      */
     public array $byref_uses = [];
 
+    /**
+     * Whether a property of an object of each type, by lowercase id, may hold a mutable object
+     *
+     * @var array<lowercase-string, bool>
+     */
+    public array $objects_holding_mutable_ones = [];
+
     /** Where the statement being analysed starts in the file */
     public int $statement_start = 0;
 

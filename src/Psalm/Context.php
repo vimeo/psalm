@@ -3169,6 +3169,35 @@ final class Context
     }
 
     /**
+     * Forgets the memoized results of the methods of immutable objects that may hold mutable ones, once a property of
+     * an object is written: the method may read that object
+     */
+    public function forgetResultsOfImmutableObjectsHoldingMutableOnes(StatementsAnalyzer $statements_analyzer): void
+    {
+        $results = [];
+
+        foreach ($this->vars_in_scope as $id => $_) {
+            $call = ExpressionIdentifier::splitMethodCallId($id);
+
+            if ($call === null) {
+                continue;
+            }
+
+            $receiver_type = $this->vars_in_scope[$call[0]] ?? null;
+
+            if ($receiver_type !== null
+                && MethodCallPurityAnalyzer::resultMayReadMutableObjects($statements_analyzer, $receiver_type, $call[1])
+            ) {
+                $results[$id] = true;
+            }
+        }
+
+        if ($results !== []) {
+            $this->forgetMemoizedResults(static fn(string $id): bool => isset($results[$id]));
+        }
+    }
+
+    /**
      * Forgets the results of the methods of the objects holding a property (`$a->b->c` is held by `$a` and `$a->b`)
      * that are memoized, which can depend on what the property holds, once it is written
      */

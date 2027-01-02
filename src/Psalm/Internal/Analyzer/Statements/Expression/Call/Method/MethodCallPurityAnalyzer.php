@@ -28,7 +28,9 @@ use Psalm\Internal\Analyzer\Statements\UnusedAssignmentRemover;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\AssertionsFromInheritanceResolver;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Type\ClosedInheritanceToUnion;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
@@ -45,11 +47,14 @@ use Psalm\Storage\PropertyStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
@@ -595,6 +600,7 @@ final class MethodCallPurityAnalyzer
         );
 
         self::memoize(
+            $statements_analyzer,
             $codebase,
             $stmt,
             $method_id,
@@ -604,6 +610,8 @@ final class MethodCallPurityAnalyzer
             $config,
             $result,
             $call_is_mutation_free,
+            $template_result,
+            $receiver_type,
         );
 
         if (!$context->inside_unset
@@ -907,6 +915,7 @@ final class MethodCallPurityAnalyzer
         );
 
         self::memoize(
+            $statements_analyzer,
             $codebase,
             $stmt,
             $method_id,
@@ -916,6 +925,8 @@ final class MethodCallPurityAnalyzer
             $config,
             $result,
             Capabilities::allowsAnyOf(Capabilities::MUTATION_FREE, $method_capabilities),
+            $template_result,
+            null,
         );
 
         self::forgetMemoizedCalls(
@@ -956,6 +967,7 @@ final class MethodCallPurityAnalyzer
      * Records whether the call returns what the same call returned before
      */
     private static function memoize(
+        StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
         PhpParser\Node\Expr\MethodCall $stmt,
         MethodIdentifier $method_id,
@@ -965,6 +977,8 @@ final class MethodCallPurityAnalyzer
         Config $config,
         AtomicMethodCallAnalysisResult $result,
         bool $call_is_mutation_free,
+        ?TemplateResult $template_result,
+        ?TGenericObject $receiver_type,
     ): void {
         if ($context->inside_unset) {
             return;
@@ -1031,12 +1045,289 @@ final class MethodCallPurityAnalyzer
 
             $result->can_memoize = true;
 
-            if (!$class_is_mutation_free) {
+            if (!$class_is_mutation_free
+                || (self::getGetterPropertyName($codebase, $class_storage->name, $method_id->method_name) === null
+                    && self::receiverMayHoldMutableObjects(
+                        $statements_analyzer,
+                        $class_storage,
+                        $receiver_type,
+                        $template_result,
+                    ))
+            ) {
                 $result->memoized_result_has_mutations = true;
             }
         } else {
             self::markUnmemoizable($stmt, $result);
         }
+    }
+
+    /**
+     * Whether the result of the method, of an object of an immutable class, may depend on what a mutable object it
+     * holds has: a write to that object may then change it. A direct getter returns the same value all the same.
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    public static function resultMayReadMutableObjects(
+        StatementsAnalyzer $statements_analyzer,
+        Union $object_type,
+        string $method_name,
+    ): bool {
+        $codebase = $statements_analyzer->getCodebase();
+
+        foreach ($object_type->getAtomicTypes() as $atomic) {
+            // a template is what its bound is
+            if ($atomic instanceof TTemplateParam) {
+                if (self::resultMayReadMutableObjects($statements_analyzer, $atomic->as, $method_name)) {
+                    return true;
+                }
+
+                continue;
+            }
+
+            if (!$atomic instanceof TNamedObject || !$codebase->classlike_storage_provider->has($atomic->value)) {
+                continue;
+            }
+
+            $class_storage = $codebase->classlike_storage_provider->get($atomic->value);
+
+            if ($class_storage->isMutationFree()
+                && self::getGetterPropertyName($codebase, $class_storage->name, strtolower($method_name)) === null
+                && self::objectMayHoldMutableObjects($statements_analyzer, $class_storage, $atomic)
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * mayHoldMutableObjects() for the receiver of a call: a generic class without a receiver type has its templates as
+     * the call infers them
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private static function receiverMayHoldMutableObjects(
+        StatementsAnalyzer $statements_analyzer,
+        ClassLikeStorage $class_storage,
+        ?TGenericObject $receiver_type,
+        ?TemplateResult $template_result,
+    ): bool {
+        if ($receiver_type === null && $class_storage->template_types !== null && $template_result !== null) {
+            $visited = [];
+
+            return self::mayHoldMutableObjects(
+                $statements_analyzer->getCodebase(),
+                $class_storage,
+                $template_result,
+                $visited,
+            );
+        }
+
+        return self::objectMayHoldMutableObjects(
+            $statements_analyzer,
+            $class_storage,
+            $receiver_type ?? new TNamedObject($class_storage->name),
+        );
+    }
+
+    /**
+     * mayHoldMutableObjects() for an object type, remembered while the statements are analysed
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private static function objectMayHoldMutableObjects(
+        StatementsAnalyzer $statements_analyzer,
+        ClassLikeStorage $class_storage,
+        TNamedObject $object_type,
+    ): bool {
+        $codebase = $statements_analyzer->getCodebase();
+        $visited = [];
+
+        return $statements_analyzer->objects_holding_mutable_ones[strtolower($object_type->getId())]
+            ??= self::mayHoldMutableObjects(
+                $codebase,
+                $class_storage,
+                self::getTemplateResult($codebase, $class_storage, $object_type),
+                $visited,
+            );
+    }
+
+    /**
+     * Whether a property of the object may hold a mutable object, whose state a method of an immutable class may read
+     * and return: a write to that object changes what the method returns. A template of the class is what the
+     * object type binds it to, else its bound
+     *
+     * @param array<string, true> $visited the instantiated types already walked: one holding a mutable object ends
+     *      the walk, so those met again hold none, or are still being walked
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private static function mayHoldMutableObjects(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        TemplateResult $template_result,
+        array &$visited,
+    ): bool {
+        if (self::propertiesMayHoldMutableObjects($codebase, $class_storage, $template_result, $visited)) {
+            return true;
+        }
+
+        if ($class_storage->final) {
+            return false;
+        }
+
+        // an object of an interface or of a class that is not final may be one of a class extending it
+        foreach ($codebase->classlikes->getDescendants($class_storage->name) as $descendant) {
+            if (self::isMutable($descendant)
+                || self::propertiesMayHoldMutableObjects(
+                    $codebase,
+                    $descendant,
+                    self::getTemplateResult($codebase, $descendant, new TNamedObject($descendant->name)),
+                    $visited,
+                )
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether an object of the class itself may be changed: a DateTimeImmutable is not, though its stub only marks its
+     * methods (those of a class extending it are checked as that class)
+     *
+     * @psalm-mutation-free
+     */
+    private static function isMutable(ClassLikeStorage $class_storage): bool
+    {
+        return !$class_storage->isMutationFree() && strtolower($class_storage->name) !== 'datetimeimmutable';
+    }
+
+    /**
+     * Whether a property the class declares or inherits may hold a mutable object
+     *
+     * @param array<string, true> $visited
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private static function propertiesMayHoldMutableObjects(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        TemplateResult $template_result,
+        array &$visited,
+    ): bool {
+        $property_ids = $class_storage->appearing_property_ids;
+
+        // the private properties of a parent don't appear in the class
+        foreach ($class_storage->parent_classes as $parent_class) {
+            if ($codebase->classlike_storage_provider->has($parent_class)) {
+                foreach ($codebase->classlike_storage_provider->get($parent_class)->properties as $name => $property) {
+                    if ($property->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE) {
+                        $property_ids[] = $parent_class . '::$' . $name;
+                    }
+                }
+            }
+        }
+
+        foreach ($property_ids as $property_id) {
+            $property_storage = $codebase->properties->getStorage($property_id);
+
+            if (!$property_storage->is_static
+                && ($property_storage->type === null
+                    || self::typeMayHoldMutableObjects(
+                        $codebase,
+                        TemplateInferredTypeReplacer::replace($property_storage->type, $template_result, $codebase),
+                        $visited,
+                    ))
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The templates of the class bound to the type arguments of the object type, and those of its ancestors to what it
+     * extends them with
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private static function getTemplateResult(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        TNamedObject $object_type,
+    ): TemplateResult {
+        $template_result = ClosedInheritanceToUnion::getTemplateResult($object_type, $codebase);
+
+        foreach ($class_storage->template_extended_params ?? [] as $ancestor => $extended_params) {
+            foreach ($extended_params as $template_name => $extended_type) {
+                $extended_type = TemplateInferredTypeReplacer::replace($extended_type, $template_result, $codebase);
+                $template_result->lower_bounds[$template_name][$ancestor] = [new TemplateBound($extended_type)];
+            }
+        }
+
+        return $template_result;
+    }
+
+    /**
+     * @param array<string, true> $visited
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private static function typeMayHoldMutableObjects(Codebase $codebase, Union $type, array &$visited): bool
+    {
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TNamedObject) {
+                $type_id = strtolower($atomic->getId());
+
+                if (isset($visited[$type_id])) {
+                    continue;
+                }
+
+                $visited[$type_id] = true;
+
+                if (!$codebase->classlike_storage_provider->has($atomic->value)) {
+                    return true;
+                }
+
+                $storage = $codebase->classlike_storage_provider->get($atomic->value);
+
+                if (!$storage->is_enum
+                    && (self::isMutable($storage)
+                        || self::mayHoldMutableObjects(
+                            $codebase,
+                            $storage,
+                            self::getTemplateResult($codebase, $storage, $atomic),
+                            $visited,
+                        ))
+                ) {
+                    return true;
+                }
+            } elseif ($atomic instanceof TTemplateParam) {
+                if (self::typeMayHoldMutableObjects($codebase, $atomic->as, $visited)) {
+                    return true;
+                }
+            } elseif ($atomic instanceof TArray) {
+                if (self::typeMayHoldMutableObjects($codebase, $atomic->type_params[1], $visited)) {
+                    return true;
+                }
+            } elseif ($atomic instanceof TKeyedArray) {
+                foreach ([...$atomic->properties, ...$atomic->fallback_params ?? []] as $item_type) {
+                    if (self::typeMayHoldMutableObjects($codebase, $item_type, $visited)) {
+                        return true;
+                    }
+                }
+            } elseif ($atomic instanceof TObject
+                || $atomic instanceof TIterable
+                || $atomic instanceof TMixed
+                || $atomic instanceof TCallable
+            ) {
+                // an iterable may be a Traversable object, and a callable may read the objects it holds
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -1878,11 +2169,11 @@ final class MethodCallPurityAnalyzer
         if ($property === null
             || $property->hook_get !== null
             || $property->hook_set !== null
-            // a subclass may redeclare the property with a hook
             || ($in_subclasses
                 && !$class_storage->final
                 && $property->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE
-                && $codebase->analysis_php_version_id >= 8_04_00)
+                && $codebase->analysis_php_version_id >= 8_04_00
+                && self::isRedeclaredWithAHook($codebase, $class_storage->name, $name))
         ) {
             return null;
         }
@@ -1891,7 +2182,25 @@ final class MethodCallPurityAnalyzer
     }
 
     /**
-     * The property a method returns, if it is a direct getter (see PropertyStorage::$getter_method)
+     * Whether a subclass redeclares the property with a hook
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isRedeclaredWithAHook(Codebase $codebase, string $fq_class_name, string $name): bool
+    {
+        foreach ($codebase->classlikes->getDescendants($fq_class_name) as $descendant) {
+            $property = $descendant->properties[$name] ?? null;
+
+            if ($property !== null && ($property->hook_get !== null || $property->hook_set !== null)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The property a method returns, if it is a direct getter (see MethodStorage::$getter_of_property)
      *
      * @param lowercase-string $method_name
      * @psalm-capabilities read-props
@@ -1918,16 +2227,10 @@ final class MethodCallPurityAnalyzer
             return null;
         }
 
-        $declaring_class = $codebase->classlike_storage_provider->get($declaring_method_id->fq_class_name);
+        $name = $codebase->methods->getStorage($declaring_method_id)->getter_of_property;
 
-        foreach ($declaring_class->properties as $name => $property) {
-            // the property read is that of the class of the object, which may redeclare it
-            if ($property->getter_method === $method_name) {
-                return self::getPlainProperty($codebase, $class_storage, $name) !== null ? $name : null;
-            }
-        }
-
-        return null;
+        // the property read is that of the class of the object, which may redeclare it
+        return $name !== null && self::getPlainProperty($codebase, $class_storage, $name) !== null ? $name : null;
     }
 
     /**
