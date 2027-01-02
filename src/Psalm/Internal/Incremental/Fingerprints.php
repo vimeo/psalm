@@ -86,7 +86,11 @@ final class Fingerprints
                     ? $codebase->classlike_storage_provider->get($name)
                     : null;
 
-                return $this->hasher->hash([$storage, $codebase->classlikes->getNameFacts(strtolower($name))]);
+                return $this->hasher->hash([
+                    $storage,
+                    $codebase->classlikes->getNameFacts(strtolower($name)),
+                    $codebase->classlike_storage_provider->isRedeclared($name),
+                ]);
 
             case self::CASING:
                 return $this->hasher->hash($codebase->classlikes->getCasingFacts($name));

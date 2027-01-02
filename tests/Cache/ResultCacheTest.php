@@ -380,6 +380,19 @@ final class ResultCacheTest extends TestCase
             [' findUnusedCode="true"', ' findUnusedCode="true"'],
         ];
 
+        // B.php no longer knows which flags it gives
+        yield 'flagsOfAClassDeclaredAgain' => [
+            [
+                'A.php' => '<?php final class Flags { public const HTML = JSON_HEX_TAG | JSON_HEX_AMP; }',
+                'B.php' => '<?php function b(): void { echo json_encode($_GET["b"], Flags::HTML); }',
+                'D.php' => '<?php',
+                'F.php' => $unrelated,
+            ],
+            ['D.php' => '<?php final class Flags { public const HTML = 0; }'],
+            ['A.php', 'B.php', 'D.php'],
+            ['runTaintAnalysis="true"', 'runTaintAnalysis="true"'],
+        ];
+
         // B.php and D.php create a Store, in the order of their paths
         yield 'orderOfTheCallsOfAConstructor' => [
             [
