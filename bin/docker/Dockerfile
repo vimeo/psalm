@@ -175,13 +175,7 @@ RUN set -eux; \
 # smoke test
 	php --version
 
-COPY bin/docker/docker-php-* /usr/local/bin/
-ADD https://raw.githubusercontent.com/php/php-src/refs/heads/PHP-8.4/.gdbinit /root/.gdbinit
-
-# This line invalidates cache when master branch changes
-ADD https://github.com/vimeo/psalm/commits/master.atom /dev/null
-ADD https://github.com/vimeo/psalm/commits/6.x.atom /dev/null
-
+# Above the lines that invalidate the cache on every commit, so that the extensions aren't compiled on every build
 RUN set -eux; \
 	git clone https://github.com/igbinary/igbinary.git --depth 1 -b 3.2.16 /tmp/igbinary; \
 	cd /tmp/igbinary; \
@@ -190,6 +184,22 @@ RUN set -eux; \
 	make -j "$(nproc)"; \
 	make install; \
 	rm -rf /tmp/igbinary
+
+RUN set -eux; \
+	git clone https://github.com/kjdev/php-ext-zstd.git --depth 1 --recurse-submodules --shallow-submodules -b 0.19.1 /tmp/zstd; \
+	cd /tmp/zstd; \
+	phpize; \
+	./configure; \
+	make -j "$(nproc)"; \
+	make install; \
+	rm -rf /tmp/zstd
+
+COPY bin/docker/docker-php-* /usr/local/bin/
+ADD https://raw.githubusercontent.com/php/php-src/refs/heads/PHP-8.4/.gdbinit /root/.gdbinit
+
+# This line invalidates cache when master branch changes
+ADD https://github.com/vimeo/psalm/commits/master.atom /dev/null
+ADD https://github.com/vimeo/psalm/commits/6.x.atom /dev/null
 
 RUN apt-get update && apt-get -y --no-install-recommends install ssh git unzip libjemalloc2 && apt-get clean && rm -rf /var/lib/apt/lists/*
 
