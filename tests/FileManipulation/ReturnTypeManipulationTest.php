@@ -740,7 +740,7 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'input' => '<?php
                     final class Form
                     {
-                        /** @var number */
+                        /** @var Missing */
                         private $id = 5;
 
                         /** @var The accepted types */
@@ -767,7 +767,7 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'output' => '<?php
                     final class Form
                     {
-                        /** @var number */
+                        /** @var Missing */
                         private $id = 5;
 
                         /** @var The accepted types */
@@ -826,7 +826,7 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'input' => '<?php
                     final class Form
                     {
-                        /** @var number */
+                        /** @var Missing */
                         private $id = 5;
 
                         /** @return string */
@@ -838,11 +838,11 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'output' => '<?php
                     final class Form
                     {
-                        /** @var number */
+                        /** @var Missing */
                         private $id = 5;
 
                         /**
-                         * @return number
+                         * @return Missing
                          */
                         public function getId()
                         {
@@ -2008,6 +2008,240 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'php_version' => '5.6',
                 'issues_to_fix' => ['LessSpecificReturnType'],
                 'safe_types' => false,
+            ],
+            'addMissingGetClassReturnTypeInNamespace' => [
+                'input' => '<?php
+                    namespace App\Mail;
+
+                    class Composer
+                    {
+                        public function getName()
+                        {
+                            return get_class($this);
+                        }
+                    }
+
+                    echo (new Composer())->getName();',
+                'output' => '<?php
+                    namespace App\Mail;
+
+                    class Composer
+                    {
+                        /**
+                         * @return class-string<static>
+                         */
+                        public function getName(): string
+                        {
+                            return get_class($this);
+                        }
+                    }
+
+                    echo (new Composer())->getName();',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingGetClassReturnTypeForForeignClass' => [
+                'input' => '<?php
+                    namespace External {
+                        class Foreign {}
+                    }
+
+                    namespace App\Mail {
+                        function foreignName(\External\Foreign $a) {
+                            return get_class($a);
+                        }
+                    }',
+                'output' => '<?php
+                    namespace External {
+                        class Foreign {}
+                    }
+
+                    namespace App\Mail {
+                        /**
+                         * @return class-string<\External\Foreign>
+                         */
+                        function foreignName(\External\Foreign $a): string {
+                            return get_class($a);
+                        }
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingGetClassReturnTypeForUnion' => [
+                'input' => '<?php
+                    namespace App\Mail;
+
+                    class Foo {}
+                    class Bar {}
+
+                    function unionName() {
+                        $a = rand(0, 1) ? new Foo() : new Bar();
+
+                        return get_class($a);
+                    }',
+                'output' => '<?php
+                    namespace App\Mail;
+
+                    class Foo {}
+                    class Bar {}
+
+                    /**
+                     * @return class-string<Bar|Foo>
+                     */
+                    function unionName(): string {
+                        $a = rand(0, 1) ? new Foo() : new Bar();
+
+                        return get_class($a);
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingGetClassReturnTypeForCallableObject' => [
+                'input' => '<?php
+                    namespace App\Mail;
+
+                    /**
+                     * @param callable-object $a
+                     */
+                    function callableName(object $a) {
+                        return get_class($a);
+                    }',
+                'output' => '<?php
+                    namespace App\Mail;
+
+                    /**
+                     * @param callable-object $a
+                     *
+                     * @return class-string<callable-object>
+                     */
+                    function callableName(object $a): string {
+                        return get_class($a);
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingGetClassReturnTypeInAnonymousClass' => [
+                'input' => '<?php
+                    namespace App\Mail;
+
+                    function create(): object {
+                        return new class {
+                            public function getName() {
+                                return get_class($this);
+                            }
+                        };
+                    }',
+                'output' => '<?php
+                    namespace App\Mail;
+
+                    function create(): object {
+                        return new class {
+                            /**
+                             * @return class-string<static>
+                             */
+                            public function getName(): string {
+                                return get_class($this);
+                            }
+                        };
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingGetClassReturnTypeInGenericClass' => [
+                'input' => '<?php
+                    namespace App\Mail;
+
+                    /** @template T */
+                    class Box
+                    {
+                        public function getName()
+                        {
+                            return get_class($this);
+                        }
+                    }',
+                'output' => '<?php
+                    namespace App\Mail;
+
+                    /** @template T */
+                    class Box
+                    {
+                        /**
+                         * @return class-string<static>
+                         *
+                         * @psalm-return class-string<static<T>>
+                         */
+                        public function getName(): string
+                        {
+                            return get_class($this);
+                        }
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingGetClassReturnTypeForGenericParameter' => [
+                'input' => '<?php
+                    namespace App\Mail;
+
+                    /** @template T */
+                    class Box {}
+
+                    /**
+                     * @param Box<int> $box
+                     */
+                    function boxName(Box $box) {
+                        return get_class($box);
+                    }',
+                'output' => '<?php
+                    namespace App\Mail;
+
+                    /** @template T */
+                    class Box {}
+
+                    /**
+                     * @param Box<int> $box
+                     *
+                     * @return class-string<Box>
+                     *
+                     * @psalm-return class-string<Box<int>>
+                     */
+                    function boxName(Box $box): string {
+                        return get_class($box);
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingGetClassReturnTypeForIntersection' => [
+                'input' => '<?php
+                    namespace App\Mail;
+
+                    interface A {}
+                    interface B {}
+
+                    function intersectionName(A&B $a) {
+                        return get_class($a);
+                    }',
+                'output' => '<?php
+                    namespace App\Mail;
+
+                    interface A {}
+                    interface B {}
+
+                    /**
+                     * @return class-string<A&B>
+                     */
+                    function intersectionName(A&B $a): string {
+                        return get_class($a);
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
             ],
             'fixInvalidReturnTypePreserveNotes' => [
                 'input' => '<?php

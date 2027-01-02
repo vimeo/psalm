@@ -101,3 +101,5 @@ function make(string $class): object { … } // a check `$service instanceof $cl
 - `/** @var Foo $x */` before an assignment overrides the inferred type without a check: only for a type a library
   guarantees but its signature doesn't say.
 - `@param-out T $ref` for by-reference parameters.
+- `@property` or `@psalm-seal-properties` on a class with `#[AllowDynamicProperties]` limits it to the listed properties.
+  Without them Psalm accepts any property name and reads it as `mixed`.

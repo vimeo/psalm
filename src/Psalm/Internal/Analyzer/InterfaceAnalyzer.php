@@ -12,9 +12,13 @@ use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\ClassConstAnalyzer;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Type\Comparator\TypeComparisonResult;
+use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\TypeVisitor\MissingTypeArgumentsChecker;
 use Psalm\Internal\TypeVisitor\TypeChecker;
 use Psalm\Issue\DeprecatedInterface;
+use Psalm\Issue\MismatchingDocblockPropertyType;
 use Psalm\Issue\ParseError;
 use Psalm\Issue\UndefinedInterface;
 use Psalm\IssueBuffer;
@@ -274,6 +278,7 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
                         $storage = $class_storage->properties[$prop->name->name] ?? null;
 
                         if ($storage?->type && $storage->type_location && !$storage->inherited_type) {
+                            $this->checkPropertyDocblockType($class_storage, $storage, $prop->name->name);
                             $this->checkPropertyType($class_storage, $storage, $storage->type, $storage->type_location);
 
                             if ($storage->signature_type
@@ -325,6 +330,72 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
         $this->analyzeMemberStatements($member_stmts, $interface_context, null);
 
         ClassConstAnalyzer::analyze($this->storage, $this->getCodebase());
+    }
+
+    /**
+     * Checks the docblock type of a property: its intersections and type arguments, and that it fits the native type
+     */
+    private function checkPropertyDocblockType(
+        ClassLikeStorage $class_storage,
+        PropertyStorage $property_storage,
+        string $property_name,
+    ): void {
+        $codebase = $this->getCodebase();
+        $type = $property_storage->type;
+        $location = $property_storage->type_location;
+        $suppressed_issues = $property_storage->suppressed_issues
+            + $class_storage->suppressed_issues
+            + $this->getSuppressedIssues();
+
+        if ($type === null || $location === null) {
+            return;
+        }
+
+        TypeChecker::checkDeferredIntersections($type, $this, $location, $suppressed_issues);
+
+        MissingTypeArgumentsChecker::check(
+            $codebase,
+            $type,
+            $class_storage->name . '::$' . $property_name,
+            $location,
+            $suppressed_issues,
+        );
+
+        $signature_type = $property_storage->signature_type;
+
+        if ($signature_type === null || $signature_type->getId() === $type->getId()) {
+            return;
+        }
+
+        $expanded_type = TypeExpander::expandUnion(
+            $codebase,
+            $type,
+            $class_storage->name,
+            $class_storage->name,
+            null,
+        );
+
+        $comparison_result = new TypeComparisonResult();
+
+        if (!UnionTypeComparator::isContainedBy(
+            $codebase,
+            $expanded_type,
+            $signature_type,
+            false,
+            false,
+            $comparison_result,
+        ) && !$comparison_result->type_coerced_from_mixed
+        ) {
+            IssueBuffer::maybeAdd(
+                new MismatchingDocblockPropertyType(
+                    'Property ' . $class_storage->name . '::$' . $property_name
+                        . ' has wrong type \'' . $expanded_type->getId()
+                        . '\', should be \'' . $signature_type->getId() . '\'',
+                    $location,
+                ),
+                $suppressed_issues,
+            );
+        }
     }
 
     /**

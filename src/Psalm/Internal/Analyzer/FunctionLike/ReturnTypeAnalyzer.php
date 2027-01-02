@@ -136,7 +136,7 @@ final class ReturnTypeAnalyzer
             null,
         );
 
-        foreach ($codebase->classlike_storage_provider->getAll() as $class_storage) {
+        foreach ($codebase->classlike_storage_provider->getAllWithMethod($method_name) as $class_storage) {
             // the override may come from a trait the class uses
             $declaring_method_id = $class_storage->declaring_method_ids[$method_name] ?? null;
             $override = $declaring_method_id !== null && strtolower((string) $declaring_method_id) !== $method_id
@@ -199,7 +199,7 @@ final class ReturnTypeAnalyzer
                 $defining_class_storage->name,
             );
 
-        foreach ($codebase->classlike_storage_provider->getAll() as $class_storage) {
+        foreach ($codebase->classlike_storage_provider->getAllWithMethod($method_name) as $class_storage) {
             $declaring_method_id = $class_storage->declaring_method_ids[$method_name] ?? null;
 
             if ($declaring_method_id === null) {

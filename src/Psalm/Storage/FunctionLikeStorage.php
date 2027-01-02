@@ -768,10 +768,11 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
         $symbol_text = 'function ' . $this->cased_name . '('   . implode(
             ',',
             array_map(
-                static fn(FunctionLikeParameter $param): string => ($param->type ?: 'mixed') . ' $' . $param->name,
+                static fn(FunctionLikeParameter $param): string =>
+                    (string) ($param->type ?: 'mixed') . ' $' . $param->name,
                 $this->params,
             ),
-        ) .  ') : ' . ($this->return_type ?: 'mixed');
+        ) .  ') : ' . (string) ($this->return_type ?: 'mixed');
 
         return $this->withVisibility($symbol_text);
     }

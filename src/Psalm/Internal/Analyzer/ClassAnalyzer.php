@@ -588,7 +588,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     }
 
                     if ($codebase->alter_code) {
-                        $property_id = strtolower($this->fq_class_name) . '::$' . $prop->name;
+                        $property_id = strtolower($this->fq_class_name) . '::$' . (string) $prop->name;
 
                         $property_storage = $codebase->properties->getStorage($property_id);
 
@@ -3803,7 +3803,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $project_analyzer = $source->getProjectAnalyzer();
 
             $project_analyzer->progress->debug(
-                'Skipping analysis of pre-analyzed method ' . $analyzed_method_id . "\n",
+                'Skipping analysis of pre-analyzed method ' . (string) $analyzed_method_id . "\n",
             );
 
             $existing_issues = $codebase->analyzer->getExistingIssuesForFile(
