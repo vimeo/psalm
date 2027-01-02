@@ -373,7 +373,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
             && !$existing_var_type->initialized
             && !$existing_var_type->isNullable()
         ) {
-            return Type::getNever();
+            return Type::getNever()->setProperties(['initialized' => false]);
         }
 
         // a property that is not set stays uninitialized
