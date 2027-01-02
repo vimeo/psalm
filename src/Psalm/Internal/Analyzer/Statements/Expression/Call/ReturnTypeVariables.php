@@ -444,7 +444,7 @@ final class ReturnTypeVariables
         $constraint = TemplateInferredTypeReplacer::replace($template->as, $template_result, $codebase);
 
         // `Models::make()` only takes what the template of `Models` does, though `make()` is declared for any type
-        $receiver_template = $is_given_nothing && $receiver_type?->isSingleAtomic()
+        $receiver_template = $receiver_type?->isSingleAtomic()
             ? $receiver_type->getSingleAtomic()
             : null;
 
