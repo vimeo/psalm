@@ -6459,6 +6459,43 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'objectOfAStaticCallGivenValuesWidensWithinTheBoundOfTheSubclass' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Coll {
+                        /** @param T $item */
+                        public function add(mixed $item): void {}
+
+                        /**
+                         * @template V
+                         * @param array<V> $items
+                         * @return static<V>
+                         */
+                        public static function make(array $items = []): static { throw new Exception(); }
+                    }
+
+                    interface User {}
+                    final class Admin implements User {}
+                    final class Guest implements User {}
+
+                    /**
+                     * @template TUser of User
+                     * @extends Coll<TUser>
+                     */
+                    final class Users extends Coll {}
+
+                    $users = Users::make([new Admin()]);
+                    $users->add(new Guest());
+
+                    $coll = Coll::make([new Admin()]);
+                    $coll->add(1);',
+                'assertions' => [
+                    '$users===' => 'Users<`_0:Admin|Guest>',
+                    '$coll===' => 'Coll<`_1:1|Admin>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'openObjectOfACallTakesTheTypeItIsReturnedOrPassedAs' => [
                 'code' => '<?php
                     /**
@@ -10275,6 +10312,67 @@ final class TypeVariableTest extends TestCase
                     final class Models extends SortedColl {}
 
                     Models::make()->add("a");',
+                'error_message' => 'IncompatibleTypeParameters',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'objectOfAStaticCallGivenValuesTakesNoValueOutsideTheBoundOfTheSubclass' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Coll {
+                        /** @param T $item */
+                        public function add(mixed $item): void {}
+
+                        /**
+                         * @template V
+                         * @param array<V> $items
+                         * @return static<V>
+                         */
+                        public static function make(array $items = []): static { throw new Exception(); }
+                    }
+
+                    interface User {}
+                    final class Post {}
+
+                    /**
+                     * @template TUser of User
+                     * @extends Coll<TUser>
+                     */
+                    final class Users extends Coll {}
+
+                    /** @param list<User> $users */
+                    function f(array $users): void {
+                        Users::make($users)->add(new Post());
+                    }',
+                'error_message' => 'IncompatibleTypeParameters',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'staticCallCannotGiveValuesOutsideTheBoundOfTheSubclass' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Coll {
+                        /** @param T $item */
+                        public function add(mixed $item): void {}
+
+                        /**
+                         * @template V
+                         * @param array<V> $items
+                         * @return static<V>
+                         */
+                        public static function make(array $items = []): static { throw new Exception(); }
+                    }
+
+                    interface User {}
+                    final class Post {}
+
+                    /**
+                     * @template TUser of User
+                     * @extends Coll<TUser>
+                     */
+                    final class Users extends Coll {}
+
+                    Users::make([new Post()]);',
                 'error_message' => 'IncompatibleTypeParameters',
                 'error_levels' => [],
                 'php_version' => '8.1',
