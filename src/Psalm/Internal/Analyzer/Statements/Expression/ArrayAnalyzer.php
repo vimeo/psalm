@@ -310,7 +310,10 @@ final class ArrayAnalyzer
         Codebase $codebase,
     ): void {
         foreach ($array_creation_info->written_item_key_types as $written_key_type) {
-            foreach ($written_key_type->getAtomicTypes() as $atomic_key_type) {
+            // a template is written as each type of its bound may be
+            $key_types = ArrayFetchAnalyzer::replaceTemplatesWithBounds($written_key_type)->getAtomicTypes();
+
+            foreach ($key_types as $atomic_key_type) {
                 if ($atomic_key_type instanceof TMixed
                     || $atomic_key_type instanceof TTypeVariable
                     || self::isArrayKey($atomic_key_type, $codebase)
@@ -327,7 +330,7 @@ final class ArrayAnalyzer
                 $location = new CodeLocation($statements_analyzer, $stmt);
 
                 IssueBuffer::maybeAdd(
-                    !ArrayFetchAnalyzer::canBeAnArrayKey($written_key_type->getAtomicTypes(), $codebase)
+                    !ArrayFetchAnalyzer::canBeAnArrayKey($key_types, $codebase)
                         ? new InvalidArrayOffset($message, $location)
                         : ($atomic_key_type instanceof TNull
                             ? new PossiblyNullArrayOffset($message, $location)

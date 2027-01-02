@@ -619,7 +619,11 @@ final class TypeTokenizer
 
                 // `Boolean` is the scalar if no class has the name, known once every file is scanned
                 $token_lc = strtolower($token);
-                $scalar = self::fixScalarTerms($token_lc);
+                $scalar = match ($token_lc) {
+                    'number' => 'int|float',
+                    'callback' => 'callable',
+                    default => self::fixScalarTerms($token_lc),
+                };
 
                 if ($scalar !== $token_lc && !isset($aliases->uses[$token_lc])) {
                     $type_tokens[$i][4] = $scalar;

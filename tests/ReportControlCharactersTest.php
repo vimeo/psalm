@@ -23,7 +23,6 @@ use Psalm\Report\TableReport;
 use Psalm\Report\TextReport;
 
 use function json_decode;
-use function preg_match;
 use function strlen;
 use function substr;
 
@@ -68,7 +67,7 @@ final class ReportControlCharactersTest extends TestCase
 
         $output = $create_report([$this->issue()], $options)->create();
 
-        self::assertSame(0, preg_match(self::FORBIDDEN, $output));
+        self::assertDoesNotMatchRegularExpression(self::FORBIDDEN, $output);
         self::assertStringContainsString(self::DANGEROUS_ESCAPED, $output);
     }
 
