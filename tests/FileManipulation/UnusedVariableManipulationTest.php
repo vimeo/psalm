@@ -73,6 +73,113 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['UnusedVariable'],
                 'safe_types' => true,
             ],
+            'keepTheAssignmentThatAKeptValueReads' => [
+                'input' => '<?php
+                    function year(string $date): string {
+                        $parts = explode("-", $date);
+                        $year = $parts[0];
+                        return "ok";
+                    }',
+                'output' => '<?php
+                    function year(string $date): string {
+                        $parts = explode("-", $date);
+                        $parts[0];
+                        return "ok";
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'keepTheAssignmentsThatAWriteOfAnItemReads' => [
+                'input' => '<?php
+                    /** @param array<int, float> $column */
+                    function apply(array $column, int $row): string {
+                        $sum = 0.0;
+                        for ($i = 0; $i < $row; ++$i) {
+                            $sum += $column[$i];
+                        }
+                        $column[$row] -= $sum;
+                        return "ok";
+                    }
+
+                    /** @param array<int, float> $column */
+                    function applyOnce(array $column, int $row): string {
+                        $sum = 0.0;
+                        $column[$row] = $column[$row] - $sum;
+                        return "ok";
+                    }',
+                'output' => '<?php
+                    /** @param array<int, float> $column */
+                    function apply(array $column, int $row): string {
+                        $sum = 0.0;
+                        for ($i = 0; $i < $row; ++$i) {
+                            $sum += $column[$i];
+                        }
+                        $column[$row] -= $sum;
+                        return "ok";
+                    }
+
+                    /** @param array<int, float> $column */
+                    function applyOnce(array $column, int $row): string {
+                        $sum = 0.0;
+                        $column[$row] = $column[$row] - $sum;
+                        return "ok";
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'keepTheInitializationOfACounterThatAForHeaderIncrements' => [
+                'input' => '<?php
+                    function countDown(): void {
+                        $steps = 0;
+                        for ($i = 3; $i > 0; $i--, $steps++) {
+                            echo $i;
+                        }
+                    }
+
+                    function countDownBy(): void {
+                        $steps = 0;
+                        for ($i = 3; $i > 0; $i--, $steps += 1) {
+                            echo $i;
+                        }
+                    }',
+                'output' => '<?php
+                    function countDown(): void {
+                        $steps = 0;
+                        for ($i = 3; $i > 0; $i--, $steps++) {
+                            echo $i;
+                        }
+                    }
+
+                    function countDownBy(): void {
+                        $steps = 0;
+                        for ($i = 3; $i > 0; $i--, $steps += 1) {
+                            echo $i;
+                        }
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'removeTheAssignmentsThatOnlyRemovedCodeReads' => [
+                'input' => '<?php
+                    function f(string $date): string {
+                        $parts = explode("-", $date);
+                        $copy = $parts;
+                        $x = 1;
+                        $x = 2;
+                        return $date . $x;
+                    }',
+                'output' => '<?php
+                    function f(string $date): string {
+                        $x = 2;
+                        return $date . $x;
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
             'removeUnusedVariablesStoredIntoAnArrayLiteral' => [
                 'input' => '<?php
                     class A {

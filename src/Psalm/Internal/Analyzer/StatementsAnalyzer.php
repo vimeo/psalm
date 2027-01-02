@@ -2057,6 +2057,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
             }
         }
 
+        $removed_assignments = [];
+
         foreach ($this->unused_var_locations as [$var_id, $original_location, $suppressed_issues]) {
             if (str_starts_with($var_id, '$_')) {
                 continue;
@@ -2104,12 +2106,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
                     && isset($project_analyzer->getIssuesToFix()['UnusedVariable'])
                     && !IssueBuffer::isSuppressed($issue, $suppressed_issues)
                 ) {
-                    UnusedAssignmentRemover::removeAssignment(
-                        $this->getCodebase(),
-                        $stmts,
-                        $original_location,
-                        fn(PhpParser\Node\Expr\Variable $var): bool => $this->isUsedWrite($var, $context),
-                    );
+                    $removed_assignments[] = [$var_id, $original_location];
                 }
 
                 IssueBuffer::maybeAdd(
@@ -2118,6 +2115,16 @@ final class StatementsAnalyzer extends SourceAnalyzer
                     $issue instanceof UnusedVariable,
                 );
             }
+        }
+
+        if ($removed_assignments !== []) {
+            UnusedAssignmentRemover::removeAssignments(
+                $codebase,
+                $stmts,
+                $removed_assignments,
+                fn(PhpParser\Node\Expr\Variable $var): bool => $this->isUsedWrite($var, $context),
+                $this->node_data,
+            );
         }
     }
 
