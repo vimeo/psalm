@@ -9,6 +9,7 @@ use Psalm\Codebase;
 use Psalm\Internal\Codebase\Methods;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
+use Psalm\Internal\Type\TemplateKeyOrValueOf;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
@@ -149,8 +150,9 @@ final class TypeLocalizer extends MutableTypeVisitor
     }
 
     /**
-     * What a type computed from a template, as `value-of<T>`, is for the argument the class extended gives it. It is
-     * null for any other type, and where the argument, or what else it is computed from, is a template too.
+     * What a type computed from a template, as `value-of<T>`, is for the argument the class extended gives it: for a
+     * template of the class, the same type of that template. It is null for any other type, and where the argument is a
+     * union or an intersection with a template.
      */
     private function localizeTemplateExpression(Atomic $atomic_type): ?Union
     {
@@ -174,7 +176,16 @@ final class TypeLocalizer extends MutableTypeVisitor
         $bounds = $template_result->lower_bounds[$param_name][$atomic_type->defining_class];
 
         if (array_any($bounds, static fn(TemplateBound $bound): bool => $bound->type->hasTemplate())) {
-            return null;
+            $template = count($bounds) === 1 && $bounds[0]->type->isSingleAtomic()
+                ? $bounds[0]->type->getSingleAtomic()
+                : null;
+
+            // a conditional is decided by what the template is given, whatever its name
+            return $template instanceof TTemplateParam
+                && $template->extra_types === []
+                && !$atomic_type instanceof TConditional
+                ? new Union([self::withTemplate($atomic_type, $template)])
+                : null;
         }
 
         if ($atomic_type instanceof TConditional) {
@@ -213,6 +224,39 @@ final class TypeLocalizer extends MutableTypeVisitor
         $type = TemplateInferredTypeReplacer::replace(new Union([$atomic_type]), $template_result, $this->codebase);
 
         return TypeExpander::expandUnion($this->codebase, $type, null, null, null);
+    }
+
+    /**
+     * The same type, computed from $template instead of the template it names
+     *
+     * @psalm-pure
+     */
+    private static function withTemplate(
+        TTemplateIndexedAccess|TTemplateKeyOf|TTemplateValueOf|TTemplatePropertiesOf $atomic_type,
+        TTemplateParam $template,
+    ): Atomic {
+        return match (true) {
+            $atomic_type instanceof TTemplateIndexedAccess => new TTemplateIndexedAccess(
+                $template->param_name,
+                $atomic_type->offset,
+                $template->defining_class,
+                $atomic_type->from_docblock,
+                new Union([$template]),
+            ),
+            $atomic_type instanceof TTemplatePropertiesOf => new TTemplatePropertiesOf(
+                $template->param_name,
+                $template->defining_class,
+                $template,
+                $atomic_type->visibility_filter,
+                $atomic_type->from_docblock,
+            ),
+            default => TemplateKeyOrValueOf::withTemplate(
+                $atomic_type,
+                $template->param_name,
+                $template->defining_class,
+                new Union([$template]),
+            ),
+        };
     }
 
     /**

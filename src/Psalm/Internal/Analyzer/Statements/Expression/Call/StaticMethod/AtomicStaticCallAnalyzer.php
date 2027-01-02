@@ -29,6 +29,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\NewAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\StaticCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\MixinLookup;
@@ -123,9 +124,7 @@ final class AtomicStaticCallAnalyzer
                     $statements_analyzer,
                     $fq_class_name,
                     new CodeLocation($statements_analyzer, $stmt->class),
-                    !$context->collect_initializations
-                        ? $context
-                        : null,
+                    $context,
                     $statements_analyzer->getSuppressedIssues(),
                     new ClassLikeNameOptions(
                         $stmt->class instanceof PhpParser\Node\Name
@@ -437,9 +436,7 @@ final class AtomicStaticCallAnalyzer
 
         $naive_method_exists = $codebase->methodExists(
             $method_id,
-            !$context->collect_initializations
-                ? $context->calling_method_id
-                : null,
+            $context->calling_method_id,
             $codebase->collect_locations
                 ? new CodeLocation($statements_analyzer, $stmt_name)
                 : null,
@@ -453,9 +450,7 @@ final class AtomicStaticCallAnalyzer
             // the call runs the method of the named class once that class declares it
             $codebase->methodExists(
                 new MethodIdentifier($fq_class_name, $method_name_lc),
-                !$context->collect_initializations
-                    ? $context->calling_method_id
-                    : null,
+                $context->calling_method_id,
                 null,
                 $statements_analyzer,
                 $statements_analyzer->getFilePath(),
@@ -808,7 +803,7 @@ final class AtomicStaticCallAnalyzer
                 } else {
                     if (IssueBuffer::acceptsOrRecords(
                         new UndefinedMethod(
-                            'Method ' . $method_id . ' does not exist',
+                            'Method ' . (string) $method_id . ' does not exist',
                             new CodeLocation($statements_analyzer, $stmt),
                             (string) $method_id,
                         ),
@@ -1785,7 +1780,7 @@ final class AtomicStaticCallAnalyzer
 
         IssueBuffer::maybeAdd(
             new UndefinedClass(
-                'Type ' . $lhs_type_part . ' cannot be called as a class',
+                'Type ' . (string) $lhs_type_part . ' cannot be called as a class',
                 new CodeLocation($statements_analyzer, $stmt),
                 (string) $lhs_type_part,
             ),
@@ -1988,6 +1983,7 @@ final class AtomicStaticCallAnalyzer
         }
 
         ReturnsThisAnalyzer::forwardReturnsThis($fake_method_call_expr, $stmt);
+        GlobalStateAnalyzer::forwardCall($fake_method_call_expr, $stmt);
 
         $fake_method_call_type = $statements_analyzer->node_data->getType($fake_method_call_expr);
 

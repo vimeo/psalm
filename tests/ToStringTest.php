@@ -333,6 +333,17 @@ final class ToStringTest extends TestCase
                         return null;
                     }',
             ],
+            'callToStringAfterMethodExistsCheck' => [
+                'code' => '<?php
+                    function plain(object $o): string {
+                        return method_exists($o, "__toString") ? $o->__toString() : "";
+                    }
+
+                    /** @param callable-object $o */
+                    function callableObjectCall(object $o): string {
+                        return method_exists($o, "__toString") ? $o->__toString() : "";
+                    }',
+            ],
             'callableObjectAfterMethodExistsCheckForToString' => [
                 'code' => '<?php
                     function cast(callable $callable): string {
