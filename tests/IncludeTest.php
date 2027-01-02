@@ -4774,6 +4774,39 @@ final class IncludeTest extends TestCase
         $this->assertSame(['inc.php: UnusedFunctionCall@2'], $this->analyzeIncluder());
     }
 
+    #[DataProvider('providerOnlyIncludesFileRequiredAgain')]
+    public function testVariablesOfAnOnlyIncludesFileRequiredAgain(string $require, string $plain, array $expected): void
+    {
+        $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . 'main.php', '<?php
+            function first(): int {
+                ' . $require . ' __DIR__ . "/plain.php";
+                return $x;
+            }
+
+            function second(): int {
+                ' . $require . ' __DIR__ . "/plain.php";
+                return $x;
+            }');
+        $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . 'plain.php', '<?php
+            ' . $plain . '
+            require __DIR__ . "/values.php";');
+        $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . 'values.php', '<?php
+            $x = 5;');
+
+        $this->assertSame($expected, $this->analyzeFilesInOrder(['main.php', 'plain.php', 'values.php']));
+    }
+
+    /**
+     * @return iterable<string, array{string, string, list<string>}>
+     * @psalm-pure
+     */
+    public static function providerOnlyIncludesFileRequiredAgain(): iterable
+    {
+        yield 'required twice' => ['require', '', []];
+        yield 'required twice, plain.php has a @var docblock' => ['require', '/** @var int $y */', []];
+        yield 'require_once' => ['require_once', '', []];
+    }
+
     public function testRequireOfAPathNamedByANamespacedConstantPsalmKnows(): void
     {
         define('Psalm\Tests\INCLUDED_DIRECTORY', (string) getcwd());

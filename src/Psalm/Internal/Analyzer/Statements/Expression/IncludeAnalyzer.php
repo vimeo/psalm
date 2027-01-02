@@ -180,7 +180,10 @@ final class IncludeAnalyzer
         $included_file_storage = $codebase->file_storage_provider->get($path_to_file);
 
         if ($is_included
-            && (!$included_file_storage->has_extra_statements
+            && ((!$included_file_storage->has_extra_statements
+                    // a file with includes may have set variables through them; only an empty
+                    // only_includes list means a second inclusion does nothing
+                    && $included_file_storage->only_includes === [])
                 // the variables the files it includes set are still in this scope
                 || ($included_file_storage->only_includes !== null
                     && $is_include_once
