@@ -195,6 +195,7 @@ final class TemplateInferredTypeReplacer
      * narrowed in between has the same template with another bound: the bounds of a template are combined.
      *
      * @param list<TTemplateParam> $templates
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     public static function replaceWithBounds(Union $type, array $templates, Codebase $codebase): Union
     {
