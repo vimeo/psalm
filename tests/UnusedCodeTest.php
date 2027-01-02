@@ -1993,6 +1993,238 @@ final class UnusedCodeTest extends TestCase
         );
     }
 
+    /**
+     * @param list<string> $expected_issues
+     */
+    #[DataProvider('providerUnusedMembersWithMissingDependencies')]
+    public function testUnusedMembersWithMissingDependencies(string $code, array $expected_issues): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile($file_path, $code);
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $types = array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type');
+        sort($types);
+
+        self::assertSame($expected_issues, $types);
+    }
+
+    /**
+     * @return array<string, array{string, list<string>}>
+     * @psalm-pure
+     */
+    public static function providerUnusedMembersWithMissingDependencies(): array
+    {
+        return [
+            'missingParent' => [
+                '<?php
+                    final class SettingRecord extends Vendor\Model {
+                        public bool $timestamps = false;
+                        protected string $table = "settings";
+
+                        public function configure(string $option): void {}
+                        protected function boot(): void {}
+                        private function unused(): void {}
+                    }
+
+                    new SettingRecord();',
+                ['MissingDependency', 'UnanalyzedCode', 'UndefinedClass', 'UnusedMethod'],
+            ],
+            'missingInterface' => [
+                '<?php
+                    final class Hook implements Missing\HookInterface {
+                        public function run(string $name): void {}
+                    }
+
+                    echo Hook::class;',
+                ['MissingDependency', 'UnanalyzedCode', 'UndefinedClass'],
+            ],
+            'missingNestedTrait' => [
+                '<?php
+                    trait Inner {
+                        use Missing\SomeTrait;
+                    }
+
+                    trait Outer {
+                        use Inner;
+                    }
+
+                    final class Widget {
+                        use Outer;
+
+                        private int $unused = 1;
+                        private int $constructorOnly = 2;
+
+                        public function __construct() {
+                            echo $this->constructorOnly;
+                        }
+
+                        public function hook(string $name): void {}
+                        private function helper(): void {}
+                    }
+
+                    new Widget();',
+                ['UndefinedTrait'],
+            ],
+            'discardedReturnWithMissingTrait' => [
+                '<?php
+                    final class Widget {
+                        use \Missing\SomeTrait;
+
+                        public function label(): int {
+                            echo "label";
+
+                            return 1;
+                        }
+                    }
+
+                    function callLabel(Widget $widget): void {
+                        $widget->label();
+                    }
+
+                    callLabel(new Widget());',
+                ['UndefinedTrait'],
+            ],
+            'missingGrandparent' => [
+                '<?php
+                    class Base extends Missing\Model {}
+
+                    final class Child extends Base {
+                        protected function boot(): void {}
+                    }
+
+                    new Child();',
+                ['MissingDependency', 'MissingDependency', 'UnanalyzedCode', 'UndefinedClass'],
+            ],
+            'parentUsesMissingTrait' => [
+                '<?php
+                    class Base {
+                        use Missing\SomeTrait;
+                    }
+
+                    final class Child extends Base {
+                        protected function hook(): void {}
+                        private function unused(): void {}
+                    }
+
+                    new Child();',
+                ['UndefinedTrait', 'UnusedMethod'],
+            ],
+            'membersUsedByHookForMissingTrait' => [
+                '<?php
+                    class Base {
+                        use \Missing\SomeTrait;
+                    }
+
+                    final class Kid extends Base {
+                        protected function hook(): void {
+                            $this->helper();
+                            echo $this->p;
+                        }
+
+                        private function helper(): void {}
+                        private int $p = 1;
+                    }
+
+                    new Kid();',
+                ['UndefinedTrait'],
+            ],
+            'inheritedMembersWithMissingInterface' => [
+                '<?php
+                    class Base {
+                        public function run(): void {}
+                        protected string $opt = "o";
+                    }
+
+                    final class Child extends Base implements \Missing\HookInterface {}
+
+                    echo Child::class;',
+                ['MissingDependency', 'UndefinedClass'],
+            ],
+            'discardedInheritedReturnWithMissingInterface' => [
+                '<?php
+                    class Base {
+                        public function label(): int {
+                            echo "label";
+
+                            return 1;
+                        }
+                    }
+
+                    final class Child extends Base implements \Missing\HookInterface {}
+
+                    (new Base())->label();
+                    echo Child::class;',
+                ['MissingDependency', 'UndefinedClass'],
+            ],
+            'discardedReturnOfInvokeWithMissingTrait' => [
+                '<?php
+                    final class Widget {
+                        use \Missing\SomeTrait;
+
+                        public function __invoke(): int {
+                            echo "label";
+
+                            return 1;
+                        }
+                    }
+
+                    (new Widget())->__invoke();',
+                ['UndefinedTrait'],
+            ],
+            'inheritedTraitMethodVisibilityWithMissingTrait' => [
+                '<?php
+                    trait Hooks {
+                        private function hidden(): void {}
+
+                        private function hook(): void {
+                            $this->helper();
+                        }
+                    }
+
+                    class Base {
+                        use Hooks { hook as protected; }
+
+                        private function helper(): void {}
+                        private int $unused = 1;
+                    }
+
+                    final class Child extends Base {
+                        use \Missing\SomeTrait;
+                    }
+
+                    echo Child::class;',
+                ['UndefinedTrait', 'UnusedMethod', 'UnusedProperty'],
+            ],
+            'unusedClassWithMissingParent' => [
+                '<?php
+                    final class Child extends \Missing\ParentClass {
+                        protected function hook(): void {}
+                        protected string $opt = "o";
+                    }',
+                ['UnanalyzedCode', 'UndefinedClass', 'UnusedClass'],
+            ],
+            'knownDependencies' => [
+                '<?php
+                    trait Hooks {}
+
+                    class Base {}
+
+                    final class Child extends Base {
+                        use Hooks;
+
+                        protected function unused(): void {}
+                    }
+
+                    new Child();',
+                ['PossiblyUnusedMethod'],
+            ],
+        ];
+    }
+
     public function testSeesUnusedClassReferencedByUnevaluatedCode(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;

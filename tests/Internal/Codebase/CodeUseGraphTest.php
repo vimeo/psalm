@@ -236,6 +236,26 @@ final class CodeUseGraphTest extends TestCase
         }
     }
 
+    public function testImplicitCallGivesWayToUseAndEscapeInEitherOrder(): void
+    {
+        $class_node = CodeUseGraph::classNode('widget');
+        $method_node = CodeUseGraph::functionLikeNode('widget::__invoke');
+
+        foreach ([CodeUseGraph::EDGE_USE, CodeUseGraph::EDGE_ESCAPE] as $use_type) {
+            foreach ([
+                [$use_type, CodeUseGraph::EDGE_IMPLICIT_CALL],
+                [CodeUseGraph::EDGE_IMPLICIT_CALL, $use_type],
+            ] as [$first_type, $second_type]) {
+                $graph = new CodeUseGraph();
+                $graph->addEdge($class_node, $method_node, $first_type);
+                $graph->addEdge($class_node, $method_node, $second_type);
+
+                self::assertSame([$class_node => true], $graph->getReferencingNodes($method_node, $use_type));
+                self::assertSame([], $graph->getReferencingNodes($method_node, CodeUseGraph::EDGE_IMPLICIT_CALL));
+            }
+        }
+    }
+
     public function testDynamicNameIsOnlyReachedFromItsCallers(): void
     {
         $graph = new CodeUseGraph();
