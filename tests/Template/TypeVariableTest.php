@@ -2672,6 +2672,47 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'callResultHoldingItselfGivenWithADeclaredTypeForTheSameTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var list<T> */
+                        private array $items = [];
+
+                        /** @param T ...$items */
+                        public function __construct(mixed ...$items) { $this->items = array_values($items); }
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return list<T> */
+                        public function all(): array { return $this->items; }
+                    }
+
+                    /**
+                     * @template V
+                     * @param V $item
+                     * @return Box<V>
+                     */
+                    function make(mixed $item): Box { return new Box($item); }
+
+                    /**
+                     * @template T
+                     * @param Box<T> $a
+                     * @param Box<T> $b
+                     */
+                    function pair(Box $a, Box $b): void { $a->all(); $b->all(); }
+
+                    /** @param Box<int|Box<int|Box<int>>> $other */
+                    function f(Box $other): void {
+                        $box = make(1);
+                        $box->add($box);
+                        pair($box, $other);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'boxStoredInAPairThatIsPassedToAPairParameterAfterTheAdd' => [
                 'code' => '<?php
                     /** @template T */
@@ -11383,6 +11424,47 @@ final class TypeVariableTest extends TestCase
                     . 'somefile.php:39:25 - Incompatible types found for T (must have only one of non-empty-string',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'callResultsHoldingEachOtherGivenForTheSameTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var list<T> */
+                        private array $items = [];
+
+                        /** @param T ...$items */
+                        public function __construct(mixed ...$items) { $this->items = array_values($items); }
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return list<T> */
+                        public function all(): array { return $this->items; }
+                    }
+
+                    /**
+                     * @template V
+                     * @param V $item
+                     * @return Box<V>
+                     */
+                    function make(mixed $item): Box { return new Box($item); }
+
+                    /**
+                     * @template T
+                     * @param Box<T> $a
+                     * @param Box<T> $b
+                     */
+                    function pair(Box $a, Box $b): void { $a->all(); $b->all(); }
+
+                    $a = make(1);
+                    $b = make(2);
+                    $a->add($b);
+                    $b->add($a);
+                    pair($a, $b);',
+                'error_message' => 'Incompatible types found for T (must have only one of'
+                    . ' 1|Box<2|Box<1|Box<mixed>>>, 2|Box<1|Box<2|Box<mixed',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'valueThatDoesNotFitADeclaredTypeGivenWithACallResult' => [
                 'code' => '<?php
