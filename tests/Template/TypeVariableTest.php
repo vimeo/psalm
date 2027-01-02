@@ -2672,6 +2672,42 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'boxesEachAddedToThemselvesArePassedAsOneTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var list<T> */
+                        private array $items = [];
+
+                        /** @param T ...$items */
+                        public function __construct(mixed ...$items) {
+                            $this->items = array_values($items);
+                        }
+
+                        /** @param T $item */
+                        public function add(mixed $item): void {
+                            $this->items[] = $item;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param Box<T> $a
+                     * @param Box<T> $b
+                     */
+                    function pair(Box $a, Box $b): void {}
+
+                    $a = new Box(1);
+                    $a->add($a);
+
+                    $b = new Box(1);
+                    $b->add($b);
+
+                    pair($a, $b);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'boxStoredInAPairThatIsPassedToAPairParameterAfterTheAdd' => [
                 'code' => '<?php
                     /** @template T */
@@ -10698,6 +10734,43 @@ final class TypeVariableTest extends TestCase
                     . 'somefile.php:48:35 - Type string should be a subtype of int',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'boxesEachAddedToThemselvesWithOtherValuesAreNotPassedAsOneTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var list<T> */
+                        private array $items = [];
+
+                        /** @param T ...$items */
+                        public function __construct(mixed ...$items) {
+                            $this->items = array_values($items);
+                        }
+
+                        /** @param T $item */
+                        public function add(mixed $item): void {
+                            $this->items[] = $item;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param Box<T> $a
+                     * @param Box<T> $b
+                     */
+                    function pair(Box $a, Box $b): void {}
+
+                    $a = new Box(1);
+                    $a->add($a);
+
+                    $b = new Box("s");
+                    $b->add($b);
+
+                    pair($a, $b);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:31:21 - Incompatible types found for T',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'callResultThatDoesNotFitADeclaredTypeMergedWithIt' => [
                 'code' => '<?php
