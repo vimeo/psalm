@@ -116,6 +116,7 @@ These issues have very low false-positive rates and indicate definite problems. 
  - [UnusedFunctionCall](issues/UnusedFunctionCall.md)
  - [UnusedIssueHandlerSuppression](issues/UnusedIssueHandlerSuppression.md)
  - [UnusedMethodCall](issues/UnusedMethodCall.md)
+ - [UnusedThrowsDocblock](issues/UnusedThrowsDocblock.md)
 ## Errors that only appear at level 1
 
 At the default level (2), these are reported as info. Set `errorLevel="1"` to treat them as errors.

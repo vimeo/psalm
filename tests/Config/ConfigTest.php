@@ -4722,19 +4722,27 @@ final class ConfigTest extends DeferredAnalyzerTestCase
                  * @throws Exc1
                  *  @psalm-mutation-free 
                  */
-                function throwsExc1(): void {}
+                function throwsExc1(): void {
+                    throw new Exc1();
+                }
 
                 class Exc2 extends Exception {}
                 /** @throws Exc2 */
-                function throwsExc2(): void {}
+                function throwsExc2(): void {
+                    throw new Exc2();
+                }
 
                 class Exc3 extends Exception {}
                 /** @throws Exc3 */
-                function throwsExc3(): void {}
+                function throwsExc3(): void {
+                    throw new Exc3();
+                }
 
                 class Exc4 extends Exception {}
                 /** @throws Exc4 */
-                function throwsExc4(): void {}
+                function throwsExc4(): void {
+                    throw new Exc4();
+                }
 
                 interface Exc5 {}
                 interface Exc6 extends Exc5 {}
@@ -4742,7 +4750,9 @@ final class ConfigTest extends DeferredAnalyzerTestCase
                  * @psalm-suppress InvalidThrow
                  * @throws Exc6
                  */
-                function throwsExc6() : void {}
+                function throwsExc6() : void {
+                    throw new class extends Exception implements Exc6 {};
+                }
 
                 throwsExc1();
                 throwsExc2();

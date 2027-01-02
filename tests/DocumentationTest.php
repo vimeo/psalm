@@ -371,6 +371,7 @@ final class DocumentationTest extends TestCase
                 case 'TraitMethodSignatureMismatch':
                 case 'UnanalyzedCode': // reported after the issue that stops the analysis: see AnalysisStopTest
                 case 'UncaughtThrowInGlobalScope':
+                case 'UnusedThrowsDocblock':
                 case 'AssertTypeMismatch': // only reported by --test, as the next two: see FixtureTestingEndToEndTest
                 case 'ErrorCommentMismatch':
                 case 'UncheckedTest':

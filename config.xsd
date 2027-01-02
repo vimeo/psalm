@@ -637,6 +637,7 @@
             <xs:element name="UnusedProperty" type="PropertyIssueHandlerType" minOccurs="0" />
             <xs:element name="UnusedPsalmSuppress" type="FunctionIssueHandlerType" minOccurs="0" />
             <xs:element name="UnusedReturnValue" type="IssueHandlerType" minOccurs="0" />
+            <xs:element name="UnusedThrowsDocblock" type="ClassIssueHandlerType" minOccurs="0" />
             <xs:element name="UnusedVariable" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="WeakCipher" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="WeakHash" type="IssueHandlerType" minOccurs="0" />

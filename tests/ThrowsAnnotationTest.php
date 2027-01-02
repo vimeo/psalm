@@ -63,6 +63,311 @@ final class ThrowsAnnotationTest extends TestCase
         $this->assertSame(0, IssueBuffer::getErrorCount());
     }
 
+    public function testThrowsThatTheBodyCannotThrow(): void
+    {
+        $this->assertSame(
+            [
+                'UnusedThrowsDocblock 2: RuntimeException is declared as thrown, but nothing in the body throws it',
+                'MissingThrowsDocblock 8: RuntimeException is thrown but not caught - please either catch or add a @throws annotation',
+                'UnusedThrowsDocblock 11: RuntimeException is declared as thrown, but nothing in the body throws it',
+                'UnusedThrowsDocblock 25: RuntimeException is declared as thrown, but nothing in the body throws it',
+                'UnusedThrowsDocblock 46: RuntimeException is declared as thrown, but nothing in the body throws it',
+                'UnusedThrowsDocblock 51: RuntimeException is declared as thrown, but nothing in the body throws it',
+                'UnusedThrowsDocblock 36: RuntimeException is declared as thrown, but nothing in the body throws it',
+            ],
+            $this->analyzeThrows('<?php
+                /** @throws RuntimeException */
+                function increment(int $a): int {
+                    return $a + 1;
+                }
+
+                function caller(): int {
+                    return increment(1);
+                }
+
+                /** @throws RuntimeException */
+                function catches(): int {
+                    try {
+                        return throwsIt(1);
+                    } catch (RuntimeException) {
+                        return 0;
+                    }
+                }
+
+                /** @throws RuntimeException */
+                function callsBuiltins(array $a): int {
+                    return count($a) + (new ArrayObject([]))->count() + strlen(implode(",", []));
+                }
+
+                /** @throws RuntimeException */
+                function createsAClosureItDoesNotCall(): void {
+                    $_f = function (): void {};
+                }
+
+                final class Counter {
+                    /** @throws RuntimeException */
+                    public function count(): int {
+                        return $this->current() + self::start();
+                    }
+
+                    /** @throws RuntimeException */
+                    private function current(): int {
+                        return 0;
+                    }
+
+                    private static function start(): int {
+                        return 1;
+                    }
+                }
+
+                /** @throws RuntimeException */
+                function createsAnObjectWithoutConstructor(): stdClass {
+                    return new stdClass();
+                }
+
+                /** @throws RuntimeException|LogicException */
+                function throwsOneOfTwo(int $a): int {
+                    if ($a === 0) {
+                        throw new LogicException();
+                    }
+                    return $a;
+                }
+
+                /** @throws RuntimeException */
+                function throwsIt(int $a): int {
+                    if ($a === 0) {
+                        throw new RuntimeException();
+                    }
+                    return $a;
+                }'),
+        );
+    }
+
+    public function testThrowsThatAreAContractOrThatTheBodyMayThrow(): void
+    {
+        $this->assertSame(
+            [
+                'MissingThrowsDocblock 14: Exception is thrown but not caught - please either catch or add a @throws annotation',
+            ],
+            $this->analyzeThrows('<?php
+                /** @throws RuntimeException */
+                function callsAThrower(): int {
+                    return throwsIt(1);
+                }
+
+                /** @throws Exception */
+                function throwsAChildClass(): void {
+                    throw new LogicException();
+                }
+
+                /** @throws LogicException */
+                function callsWhatMayThrowAParentClass(): void {
+                    throwsException();
+                }
+
+                /** @throws RuntimeException */
+                function callsACallable(callable $c): void {
+                    $c();
+                }
+
+                /** @throws RuntimeException */
+                function callsAMethodOfAMixed(mixed $m): void {
+                    /** @psalm-suppress MixedMethodCall */
+                    $m->go();
+                }
+
+                /** @throws RuntimeException */
+                function includes(): void {
+                    /** @psalm-suppress MissingFile */
+                    include "missing.php";
+                }
+
+                /** @psalm-suppress ClassMustBeFinal */
+                class Repository {
+                    /** @throws RuntimeException */
+                    public function find(): void {}
+                }
+
+                abstract class Base {
+                    /** @throws RuntimeException */
+                    abstract public function run(): void;
+                }
+
+                interface Runner {
+                    /** @throws RuntimeException */
+                    public function run(): void;
+                }
+
+                trait Finds {
+                    /** @throws RuntimeException */
+                    public function findOne(): void {}
+                }
+
+                /** @throws Exception */
+                function throwsException(): void {
+                    throw new Exception();
+                }
+
+                /** @throws RuntimeException */
+                function throwsIt(int $a): int {
+                    if ($a === 0) {
+                        throw new RuntimeException();
+                    }
+                    return $a;
+                }'),
+        );
+    }
+
+    public function testThrowsThatTheBodyMayThrowWithoutCollectingThem(): void
+    {
+        $this->assertSame(
+            [],
+            $this->analyzeThrows('<?php
+                /** @throws JsonException */
+                function decode(string $s): mixed {
+                    return json_decode($s, true, 512, JSON_THROW_ON_ERROR);
+                }
+
+                /** @throws Exception */
+                function token(): string {
+                    return bin2hex(random_bytes(16));
+                }
+
+                /** @throws Exception */
+                function parse(string $s): DateTimeImmutable {
+                    return new DateTimeImmutable($s);
+                }
+
+                /**
+                 * @param list<int> $ids
+                 * @return list<int>
+                 * @throws RuntimeException
+                 */
+                function loadAll(array $ids): array {
+                    return mapAll(fn(int $id): int => find($id), $ids);
+                }
+
+                /**
+                 * @param callable(int): int $f
+                 * @param list<int> $ids
+                 * @return list<int>
+                 */
+                function mapAll(callable $f, array $ids): array {
+                    $out = [];
+                    foreach ($ids as $id) {
+                        $out[] = $f($id);
+                    }
+                    return $out;
+                }
+
+                /** @throws RuntimeException */
+                function find(int $id): int {
+                    if ($id < 0) {
+                        throw new RuntimeException();
+                    }
+                    return $id;
+                }
+
+                /** @throws RuntimeException */
+                function import(): void {
+                    try {
+                        find(1);
+                    } catch (Throwable $e) {
+                        /** @psalm-suppress MissingThrowsDocblock */
+                        throw $e;
+                    }
+                }
+
+                /** @method void run() */
+                final class Proxy {
+                    /** @throws RuntimeException */
+                    public function __call(string $name, array $args): void {
+                        throw new RuntimeException();
+                    }
+                }
+
+                /** @throws RuntimeException */
+                function go(Proxy $p): void {
+                    $p->run();
+                }
+
+                final class Money {
+                    /** @throws RuntimeException */
+                    public function __toString(): string {
+                        throw new RuntimeException();
+                    }
+                }
+
+                /** @throws RuntimeException */
+                function label(Money $m): string {
+                    return (string) $m;
+                }
+
+                final class ProjectRunner {
+                    public function run(): void {}
+                }
+
+                /** @psalm-suppress MissingThrowsDocblock */
+                final class QuietRunner {
+                    public function run(): void {
+                        throw new RuntimeException();
+                    }
+                }
+
+                /** @throws RuntimeException */
+                function runEither(ProjectRunner|QuietRunner $r): void {
+                    $r->run();
+                }
+
+                /** @throws RuntimeException */
+                function runQuietThenProject(QuietRunner|ProjectRunner $r): void {
+                    $r->run();
+                }'),
+        );
+    }
+
+    public function testThrowsOfAnExceptionTheConfigIgnoresAreNotReported(): void
+    {
+        Config::getInstance()->ignored_exceptions_and_descendants['LogicException'] = true;
+
+        $this->assertSame(
+            [
+                'UnusedThrowsDocblock 8: RuntimeException is declared as thrown, but nothing in the body throws it',
+            ],
+            $this->analyzeThrows('<?php
+                function validate(int $x): void {
+                    if ($x < 0) {
+                        throw new InvalidArgumentException();
+                    }
+                }
+
+                /** @throws InvalidArgumentException|RuntimeException */
+                function api(int $x): void {
+                    validate($x);
+                }
+
+                /** @throws Exception */
+                function apiOfAParentClass(int $x): void {
+                    validate($x);
+                }'),
+        );
+    }
+
+    public function testThrowsThatTheBodyCannotThrowAreNotReportedWithoutCheckForThrowsDocblock(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @throws RuntimeException */
+                function increment(int $a): int {
+                    return $a + 1;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+        $this->assertSame(0, IssueBuffer::getErrorCount());
+    }
+
     public function testThrowNewUnknownClass(): void
     {
         $this->addFile(
@@ -284,6 +589,8 @@ final class ThrowsAnnotationTest extends TestCase
     {
         $this->assertSame(
             [
+                'UnusedThrowsDocblock 12: LogicException is declared as thrown, but nothing in the body throws it',
+                'UnusedThrowsDocblock 12: RangeException is declared as thrown, but nothing in the body throws it',
                 'MissingThrowsDocblock 24: LogicException is thrown but not caught - please either catch'
                     . ' or add a @throws annotation',
                 'MissingThrowsDocblock 24: RangeException is thrown but not caught - please either catch'
@@ -1112,7 +1419,10 @@ final class ThrowsAnnotationTest extends TestCase
                 /**
                  * @throws MyException<array<int, string>>|RuntimeException some description
                  */
-                function bar(): void {
+                function bar(bool $b): void {
+                    if ($b) {
+                        throw new RuntimeException();
+                    }
                     throw new MyException([1 => "a"]);
                 }
 
@@ -1125,7 +1435,7 @@ final class ThrowsAnnotationTest extends TestCase
 
                 function qux(): void {
                     try {
-                        bar();
+                        bar(true);
                     } catch (MyException|RuntimeException) {}
                 }',
         );
@@ -1189,7 +1499,11 @@ final class ThrowsAnnotationTest extends TestCase
             'somefile.php',
             '<?php
                 /** @throws Exception */
-                function documented(): void {}
+                function documented(): void {
+                    if (rand(0, 1)) {
+                        throw new Exception();
+                    }
+                }
 
                 function foo(): void {
                         foreach ([1, 2] as $value) {
@@ -1211,7 +1525,11 @@ final class ThrowsAnnotationTest extends TestCase
             'somefile.php',
             '<?php
                 /** @throws Exception */
-                function documented(): void {}
+                function documented(): void {
+                    if (rand(0, 1)) {
+                        throw new Exception();
+                    }
+                }
 
                 function foo(): void {
                         foreach ([1, 2] as $value) {
@@ -1233,7 +1551,11 @@ final class ThrowsAnnotationTest extends TestCase
             'somefile.php',
             '<?php
                 /** @throws Exception */
-                function documented(): void {}
+                function documented(): void {
+                    if (rand(0, 1)) {
+                        throw new Exception();
+                    }
+                }
 
                 function foo(): void {
                         for ($i = 0; $i < 3; $i++) {
@@ -1256,6 +1578,10 @@ final class ThrowsAnnotationTest extends TestCase
             '<?php
                 /** @throws Exception */
                 function documented(): bool {
+                    if (rand(0, 1)) {
+                        throw new Exception();
+                    }
+
                     return (bool) rand(0, 1);
                 }
 
@@ -1280,6 +1606,10 @@ final class ThrowsAnnotationTest extends TestCase
             '<?php
                 /** @throws Exception */
                 function documented(): bool {
+                    if (rand(0, 1)) {
+                        throw new Exception();
+                    }
+
                     return (bool) rand(0, 1);
                 }
 
@@ -1304,7 +1634,11 @@ final class ThrowsAnnotationTest extends TestCase
             'somefile.php',
             '<?php
                 /** @throws Exception */
-                function documented(): void {}
+                function documented(): void {
+                    if (rand(0, 1)) {
+                        throw new Exception();
+                    }
+                }
 
                 function foo(): void {
                         for ($i = 0; $i < 3; $i++) {
@@ -1326,7 +1660,11 @@ final class ThrowsAnnotationTest extends TestCase
             'somefile.php',
             '<?php
                 /** @throws Exception */
-                function documented(): void {}
+                function documented(): void {
+                    if (rand(0, 1)) {
+                        throw new Exception();
+                    }
+                }
 
                 function foo(): void {
                         while (rand(0, 1)) {
@@ -1348,7 +1686,11 @@ final class ThrowsAnnotationTest extends TestCase
             'somefile.php',
             '<?php
                 /** @throws Exception */
-                function documented(): void {}
+                function documented(): void {
+                    if (rand(0, 1)) {
+                        throw new Exception();
+                    }
+                }
 
                 function foo(): void {
                         while (rand(0, 1)) {
@@ -1368,7 +1710,11 @@ final class ThrowsAnnotationTest extends TestCase
             'somefile.php',
             '<?php
                 /** @throws Exception */
-                function documented(): void {}
+                function documented(): void {
+                    if (rand(0, 1)) {
+                        throw new Exception();
+                    }
+                }
 
                 function foo(): void {
                     foreach ([1, 2] as $value) {
@@ -2885,7 +3231,9 @@ final class ThrowsAnnotationTest extends TestCase
                      * @throws TestExceptionInterface
                      * @psalm-mutation-free
                      */
-                    private function methodTwo(): void {}
+                    private function methodTwo(): void {
+                        throw new TestException();
+                    }
                 }
             ',
         );
