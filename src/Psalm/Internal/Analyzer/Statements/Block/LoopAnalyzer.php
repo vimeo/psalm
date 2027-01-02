@@ -692,6 +692,7 @@ final class LoopAnalyzer
 
                 $analyzer->setMixedCountsForFile($statements_analyzer->getFilePath(), $original_mixed_counts);
                 $bounds_at_kept_pass_start = $type_variable_tracker->snapshotBounds();
+                $reuse_count = $type_variable_tracker->getReuseCount();
                 // like their issues, the edits of the passes before the last one are dropped
                 FileManipulationBuffer::restoreEdits($edits_before_loop);
                 IssueBuffer::startRecording();
@@ -930,6 +931,13 @@ final class LoopAnalyzer
                 ) {
                     ++$max_passes;
                     $data_flow_pass_added = true;
+                    $force_pass = true;
+                }
+
+                // what the pass gave the objects of the previous iterations is in the type of one it created: the next
+                // pass tells them apart
+                if ($type_variable_tracker->hasOutdatedReuseSince($reuse_count)) {
+                    $max_passes = max($max_passes, $i + 2);
                     $force_pass = true;
                 }
             }
