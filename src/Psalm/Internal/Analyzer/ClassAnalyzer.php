@@ -1277,18 +1277,44 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
             $interface_storage = $codebase->classlikes->getStorageFor($interface);
 
-            if (isset($interface_storage->properties[$property_name])
-                && self::checkImplementedProperty(
-                    $statements_source,
+            if (!isset($interface_storage->properties[$property_name])) {
+                continue;
+            }
+
+            $location = $redeclared ? $property_storage->location : $storage->location;
+
+            if (self::checkImplementedProperty(
+                $statements_source,
+                $storage,
+                $property_class_storage,
+                $property_storage,
+                $interface_storage,
+                $property_name,
+                $location,
+            )) {
+                return;
+            }
+
+            // the property of the parent class was checked against the interface, and this one against it
+            if ($location !== null
+                && !(isset($parent_storage->class_implements[$interface_lc])
+                    && isset($parent_storage->declaring_property_ids[$property_name]))
+            ) {
+                self::checkTypeOfOverriddenProperty(
+                    $codebase,
                     $storage,
-                    $property_class_storage,
                     $property_storage,
                     $interface_storage,
                     $property_name,
-                    $redeclared ? $property_storage->location : $storage->location,
-                )
-            ) {
-                return;
+                    $storage->name,
+                    $location,
+                    self::getSuppressedIssuesOfMember(
+                        $property_storage,
+                        $property_class_storage,
+                        $storage,
+                        $statements_source,
+                    ),
+                );
             }
         }
     }
@@ -1683,6 +1709,50 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             );
         }
 
+        if ($property_storage->location !== null) {
+            self::checkTypeOfOverriddenProperty(
+                $codebase,
+                $storage,
+                $property_storage,
+                $guide_class_storage,
+                $property_name,
+                $fq_class_name,
+                $property_storage->location,
+                $suppressed_issues,
+            );
+        }
+
+        return $access_issue_found;
+    }
+
+    /**
+     * Checks the type of a property against the one of the property of a parent class or of an interface it overrides
+     *
+     * @param array<array-key, string> $suppressed_issues
+     */
+    private static function checkTypeOfOverriddenProperty(
+        Codebase $codebase,
+        ClassLikeStorage $storage,
+        PropertyStorage $property_storage,
+        ClassLikeStorage $guide_class_storage,
+        string $property_name,
+        string $fq_class_name,
+        CodeLocation $location,
+        array $suppressed_issues,
+    ): void {
+        $guide_class_name = $guide_class_storage->name;
+        $guide_property_storage = $guide_class_storage->properties[$property_name];
+
+        // a property that only has a get hook and stores no value can't be written, so it may be narrowed, and one
+        // that only has a set hook can't be read, so it may be widened
+        $stores_no_value = $guide_property_storage->is_abstract || $guide_property_storage->is_virtual;
+        $is_get_only = $stores_no_value
+            && $guide_property_storage->hook_get !== null
+            && $guide_property_storage->hook_set === null;
+        $is_set_only = $stores_no_value
+            && $guide_property_storage->hook_set !== null
+            && $guide_property_storage->hook_get === null;
+
         // a native type the running PHP declares for a property of a builtin class is not known when
         // the analysed PHP version is older
         if ((($property_storage->signature_type
@@ -1693,8 +1763,22 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     && $guide_property_storage->signature_type
                     && !$property_storage->signature_type->equals(
                         $guide_property_storage->signature_type,
-                    )))
-            && $property_storage->location
+                    )
+                    // PHP doesn't take an int for a float here
+                    && !($is_get_only
+                        && UnionTypeComparator::isContainedBy(
+                            $codebase,
+                            $property_storage->signature_type,
+                            $guide_property_storage->signature_type,
+                            allow_float_int_equality: false,
+                        ))
+                    && !($is_set_only
+                        && UnionTypeComparator::isContainedBy(
+                            $codebase,
+                            $guide_property_storage->signature_type,
+                            $property_storage->signature_type,
+                            allow_float_int_equality: false,
+                        ))))
         ) {
             IssueBuffer::maybeAdd(
                 new NonInvariantPropertyType(
@@ -1710,7 +1794,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                             ? $guide_property_storage->signature_type->getId()
                             : '<empty>'
                         ),
-                    $property_storage->location,
+                    $location,
                 ),
                 $suppressed_issues,
             );
@@ -1719,10 +1803,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         // without a docblock type of its own, the property has the one it overrides
         if ($property_storage->type === null
             || $property_storage->inherited_type
-            || $property_storage->location === null
             || !$guide_class_storage->user_defined
         ) {
-            return $access_issue_found;
+            return;
         }
 
         $property_type = $property_storage->type;
@@ -1795,7 +1878,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         );
         $property_type = TypeExpander::expandUnion($codebase, $property_type, null, null, null);
 
-        if ($guide_property_storage->readonly
+        if (($guide_property_storage->readonly || $is_get_only)
             && UnionTypeComparator::isContainedBy(
                 $codebase,
                 $property_type,
@@ -1806,8 +1889,20 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 false,
                 false,
             )) {
-            // if the original property is readonly, it cannot be written
+            // if the original property is readonly or get-only, it cannot be written
             // therefore invariance is not a problem, if the parent type contains the child type
+        } elseif ($is_set_only
+            && UnionTypeComparator::isContainedBy(
+                $codebase,
+                $guide_property_type,
+                $property_type,
+                false,
+                false,
+                null,
+                false,
+                false,
+            )) {
+            // a set-only one cannot be read, so the child type may contain the parent type
         } elseif (!$property_type->equals($guide_property_type, false)
             // callables differing only in the names of their templates are the same
             && !CallableTemplates::areAlphaEquivalent($codebase, $property_type, $guide_property_type)
@@ -1819,13 +1914,11 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         . ", not invariant with " . $guide_class_name . '::$'
                         . $property_name . ' of type '
                         . $guide_property_type->getId(),
-                    $property_storage->location,
+                    $location,
                 ),
                 $suppressed_issues,
             );
         }
-
-        return $access_issue_found;
     }
 
     /**

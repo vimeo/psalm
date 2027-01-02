@@ -54,6 +54,199 @@ final class PropertyTypeInvarianceTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'getOnlyAbstractPropertyOfAParentClassMayBeNarrowed' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    abstract class A {
+                        abstract public Animal $pet { get; }
+                    }
+
+                    abstract class B extends A {
+                        abstract public Dog $pet { get; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'docblockTypeOfAGetOnlyAbstractPropertyOfAParentClassMayBeNarrowed' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    abstract class DocblockA {
+                        /** @var Animal */
+                        abstract public object $pet { get; }
+                    }
+
+                    abstract class DocblockB extends DocblockA {
+                        /** @var Dog */
+                        abstract public object $pet { get; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'virtualGetOnlyPropertyOfAParentClassMayBeNarrowed' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    class V {
+                        public Animal $pet { get => new Animal(); }
+                    }
+
+                    final class W extends V {
+                        public Dog $pet { get => new Dog(); }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'setOnlyAbstractPropertyOfAParentClassMayBeWidened' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    abstract class SetOnly {
+                        abstract public Dog $pet { set; }
+                    }
+
+                    abstract class SetOnlyWide extends SetOnly {
+                        abstract public Animal $pet { set; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'docblockTypeOfASetOnlyAbstractPropertyOfAParentClassMayBeWidened' => [
+                'code' => '<?php
+                    abstract class DocblockA {
+                        /** @var list<int> */
+                        abstract public array $items { set; }
+                    }
+
+                    abstract class DocblockB extends DocblockA {
+                        /** @var array<int> */
+                        abstract public array $items { set; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'virtualSetOnlyPropertyOfAParentClassMayBeWidened' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    class V {
+                        public Dog $pet { set { echo "parent"; } }
+                    }
+
+                    final class W extends V {
+                        public Animal $pet { set { echo "child"; } }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'backedPropertyMayWidenASetOnlyAbstractPropertyOfAParentClass' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    abstract class SetOnly {
+                        abstract public ?Dog $pet { set; }
+                    }
+
+                    final class Backed extends SetOnly {
+                        public ?Animal $pet = null;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'getOnlyPropertyOfAnInterfaceMayBeNarrowed' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    interface IAnimal {
+                        public Animal $v { get; }
+                    }
+
+                    abstract class AbstractDog implements IAnimal {
+                        abstract public Dog $v { get; }
+                    }
+
+                    final class ConcreteDog implements IAnimal {
+                        public Dog $v;
+
+                        public function __construct() {
+                            $this->v = new Dog();
+                        }
+                    }
+
+                    /** @template T */
+                    interface IBox {
+                        /** @var T */
+                        public mixed $v { get; }
+                    }
+
+                    /** @implements IBox<Animal> */
+                    abstract class DogBox implements IBox {
+                        abstract public Dog $v { get; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'setOnlyPropertyOfAnInterfaceMayBeWidened' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    interface IDog {
+                        public ?Dog $v { set; }
+                    }
+
+                    abstract class AbstractAnimal implements IDog {
+                        abstract public ?Animal $v { set; }
+                    }
+
+                    final class ConcreteAnimal implements IDog {
+                        public ?Animal $v = null;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'propertyAClassTakesFromItsFirstInterfaceMayMeetTheContractsOfTheOthers' => [
+                'code' => '<?php
+                    interface WritesIntOrString {
+                        public int|string $x { set; }
+                    }
+
+                    interface WritesInt {
+                        public int $x { set; }
+                    }
+
+                    interface ReadsInt {
+                        public int $y { get; }
+                    }
+
+                    interface ReadsIntOrString {
+                        public int|string $y { get; }
+                    }
+
+                    abstract class Writes implements WritesIntOrString, WritesInt {}
+
+                    abstract class Reads implements ReadsInt, ReadsIntOrString {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'importedTypeAliasIsTheTypeItStandsFor' => [
                 'code' => '<?php
                     /**
@@ -715,6 +908,256 @@ final class PropertyTypeInvarianceTest extends TestCase
                         protected string $message = "";
                     }',
                 'error_message' => 'NonInvariantPropertyType',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'backedPropertyWithOnlyAGetHookOfAParentClassIsInvariant' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    class V {
+                        public Animal $pet { get => $this->pet; }
+                    }
+
+                    final class W extends V {
+                        public Dog $pet { get => $this->pet; }
+                    }',
+                'error_message' => 'NonInvariantPropertyType',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'getOnlyAbstractPropertyOfAParentClassCannotBeWidened' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    abstract class A {
+                        abstract public Dog $pet { get; }
+                    }
+
+                    abstract class B extends A {
+                        abstract public Animal $pet { get; }
+                    }',
+                'error_message' => 'NonInvariantPropertyType',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'abstractPropertyWithASetHookOfAParentClassIsInvariant' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    abstract class A {
+                        abstract public Animal $pet { get; set; }
+                    }
+
+                    abstract class B extends A {
+                        abstract public Dog $pet { get; set; }
+                    }',
+                'error_message' => 'NonInvariantPropertyType',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'setOnlyAbstractPropertyOfAParentClassCannotBeNarrowed' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    abstract class A {
+                        abstract public Animal $pet { set; }
+                    }
+
+                    abstract class B extends A {
+                        abstract public Dog $pet { set; }
+                    }',
+                'error_message' => 'NonInvariantPropertyType',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'backedPropertyWithOnlyASetHookOfAParentClassIsInvariant' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    class V {
+                        public ?Dog $pet = null { set { $this->pet = $value; } }
+                    }
+
+                    final class W extends V {
+                        public ?Animal $pet = null;
+                    }',
+                'error_message' => 'NonInvariantPropertyType',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'getOnlyPropertyOfAnInterfaceCannotBeWidened' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    interface IDog {
+                        public Dog $v { get; }
+                    }
+
+                    abstract class AbstractAnimal implements IDog {
+                        abstract public Animal $v { get; }
+                    }',
+                'error_message' => 'NonInvariantPropertyType - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:48 - Property AbstractAnimal::$v has type Animal, not invariant with IDog::$v of type Dog',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'propertyOfAnInterfaceWithAGetAndASetHookIsInvariant' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    interface IAnimal {
+                        public Animal $v { get; set; }
+                    }
+
+                    abstract class AbstractDog implements IAnimal {
+                        abstract public Dog $v { get; set; }
+                    }',
+                'error_message' => 'Property AbstractDog::$v has type Dog, not invariant with IAnimal::$v of type Animal',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'setOnlyPropertyOfAnInterfaceCannotBeNarrowed' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    interface IAnimal {
+                        public Animal $v { set; }
+                    }
+
+                    abstract class AbstractDog implements IAnimal {
+                        abstract public Dog $v { set; }
+                    }',
+                'error_message' => 'Property AbstractDog::$v has type Dog, not invariant with IAnimal::$v of type Animal',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'getOnlyPropertyOfAnInterfaceCannotBeNarrowedFromFloatToInt' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    interface IFloat {
+                        public float $v { get; }
+                    }
+
+                    abstract class AbstractInt implements IFloat {
+                        abstract public int $v { get; }
+                    }',
+                'error_message' => 'NonInvariantPropertyType - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:45 - Property AbstractInt::$v has type int, not invariant with IFloat::$v of type float',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'getOnlyAbstractPropertyOfAParentClassCannotBeNarrowedFromFloatToInt' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    abstract class WithFloat {
+                        abstract public float $v { get; }
+                    }
+
+                    abstract class WithInt extends WithFloat {
+                        abstract public int $v { get; }
+                    }',
+                'error_message' => 'NonInvariantPropertyType - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:45 - Property WithInt::$v has type int, not invariant with WithFloat::$v of type float',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'plainPropertyCannotWidenAGetOnlyPropertyOfAnInterface' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    interface IDog {
+                        public Dog $v { get; }
+                    }
+
+                    final class ConcreteAnimal implements IDog {
+                        public Animal $v;
+
+                        public function __construct() {
+                            $this->v = new Animal();
+                        }
+                    }',
+                'error_message' => 'Property ConcreteAnimal::$v has type Animal, not invariant with IDog::$v of type Dog',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'inheritedPropertyCannotWidenAGetOnlyPropertyOfAnInterface' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    interface IDog {
+                        public Dog $v { get; }
+                    }
+
+                    class ParentAnimal {
+                        public Animal $v;
+
+                        public function __construct() {
+                            $this->v = new Animal();
+                        }
+                    }
+
+                    final class InheritsAnimal extends ParentAnimal implements IDog {}',
+                'error_message' => 'Property InheritsAnimal::$v has type Animal, not invariant with IDog::$v of type Dog',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'docblockTypeOfAGetOnlyPropertyOfAnInterfaceCannotBeWidened' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    interface IList {
+                        /** @var list<int> */
+                        public array $v { get; }
+                    }
+
+                    abstract class AbstractArray implements IList {
+                        /** @var array<int> */
+                        abstract public array $v { get; }
+                    }',
+                'error_message' => 'NonInvariantDocblockPropertyType',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'propertyAClassTakesFromItsFirstInterfaceMustMeetTheSetHookOfTheOthers' => [
+                'code' => '<?php
+                    interface WritesInt {
+                        public int $x { set; }
+                    }
+
+                    interface WritesIntOrString {
+                        public int|string $x { set; }
+                    }
+
+                    abstract class Writes implements WritesInt, WritesIntOrString {}',
+                'error_message' => 'Property Writes::$x has type int, not invariant with WritesIntOrString::$x of type int|string',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'propertyAClassTakesFromItsFirstInterfaceMustMeetTheGetHookOfTheOthers' => [
+                'code' => '<?php
+                    interface ReadsIntOrString {
+                        public int|string $y { get; }
+                    }
+
+                    interface ReadsInt {
+                        public int $y { get; }
+                    }
+
+                    abstract class Reads implements ReadsIntOrString, ReadsInt {}',
+                'error_message' => 'Property Reads::$y has type int|string, not invariant with ReadsInt::$y of type int',
                 'error_levels' => [],
                 'php_version' => '8.4',
             ],
