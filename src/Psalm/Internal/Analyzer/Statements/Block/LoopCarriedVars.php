@@ -684,8 +684,6 @@ final class LoopCarriedVars
     /**
      * Whether conditions may keep every iteration from writing to a variable, for what it holds before the loop
      * (`$a = 0; while ($b) { if ($a > 0) $a++; }`)
-     *
-     * @psalm-mutation-free
      */
     public function mayNeverWrite(string $name, Union $type): bool
     {
@@ -708,7 +706,6 @@ final class LoopCarriedVars
      * Whether a part of a condition that is to be true or false isn't, for a value of a variable
      *
      * @param int|array<never, never> $value
-     * @psalm-pure
      */
     private static function contradicts(Expr $condition, bool $expected, string $name, int|array $value): bool
     {
