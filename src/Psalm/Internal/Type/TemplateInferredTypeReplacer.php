@@ -14,6 +14,7 @@ use Psalm\Internal\TypeVisitor\ConditionalSubjectReplacer;
 use Psalm\Internal\TypeVisitor\ContainsConditionalVisitor;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
 use Psalm\Internal\TypeVisitor\DecidedConditionalReplacer;
+use Psalm\Internal\TypeVisitor\NarrowedTemplateWriter;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Internal\TypeVisitor\TypeLocalizer;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
@@ -202,14 +203,24 @@ final class TemplateInferredTypeReplacer
      * The type as a docblock can name it, or null if there is none to write: a mixed type, or one that promises more
      * than $type once its generated templates are replaced (`Closure(Closure[_]): int` doesn't accept the impure
      * closures `Closure(Closure[impure]): int` does)
+     *
+     * @param array<string, array<string, Union>> $declared_template_bounds the templates the docblock names, by name
+     *     and definer, with the bounds they are declared with (see NarrowedTemplateWriter)
      */
-    public static function getWritableType(Union $type, Codebase $codebase): ?Union
-    {
+    public static function getWritableType(
+        Union $type,
+        Codebase $codebase,
+        array $declared_template_bounds = [],
+    ): ?Union {
         // the bounds of a type variable may hold a generated template
         $resolved_type = $type;
         (new TypeVariableResolver($codebase, construction_site_only: false))->traverse($resolved_type);
 
         $writable_type = self::replaceGeneratedTemplates($resolved_type, $codebase);
+        // a docblock names a template with its declared bound
+        if ($declared_template_bounds !== []) {
+            (new NarrowedTemplateWriter($codebase, $declared_template_bounds))->traverse($writable_type);
+        }
 
         if ($writable_type === $resolved_type) {
             $writable_type = $type;

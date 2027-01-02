@@ -24,7 +24,7 @@ final class TTemplateParam extends Atomic
     use HasIntersectionTrait;
 
     /**
-     * @param array<string, TNamedObject|TTemplateParam|TIterable|TObjectWithProperties> $extra_types
+     * @param array<string, TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject> $extra_types
      * @param ?Union $super the lower bound of the template (`@template T super Cat`) as the class the type is expanded
      *     for sees it, or null where the type isn't expanded yet, or the template has none. It is no part of what the
      *     type is, as the template has one lower bound.

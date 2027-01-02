@@ -2474,6 +2474,132 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['LessSpecificReturnType'],
                 'safe_types' => false,
             ],
+            'writeATemplateNarrowedToAnObjectTypeAsItsIntersectionWithThatType' => [
+                'input' => '<?php
+                    /**
+                     * @template T
+                     *
+                     * @param T $reason
+                     */
+                    function exceptionFor($reason): Throwable {
+                        if ($reason instanceof Throwable) {
+                            return $reason;
+                        }
+
+                        return new Exception("a");
+                    }
+
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(private $value) {}
+
+                        public function exception(): Throwable {
+                            if ($this->value instanceof Throwable) {
+                                return $this->value;
+                            }
+
+                            return new Exception("a");
+                        }
+                    }',
+                'output' => '<?php
+                    /**
+                     * @template T
+                     *
+                     * @param T $reason
+                     *
+                     * @return Exception|Throwable
+                     *
+                     * @psalm-return Exception|T&Throwable
+                     */
+                    function exceptionFor($reason): Throwable {
+                        if ($reason instanceof Throwable) {
+                            return $reason;
+                        }
+
+                        return new Exception("a");
+                    }
+
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(private $value) {}
+
+                        /**
+                         * @return Exception|Throwable
+                         *
+                         * @psalm-return Exception|T&Throwable
+                         */
+                        public function exception(): Throwable {
+                            if ($this->value instanceof Throwable) {
+                                return $this->value;
+                            }
+
+                            return new Exception("a");
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => false,
+            ],
+            'writeNoTemplateNarrowedToAScalarType' => [
+                'input' => '<?php
+                    /**
+                     * @template T
+                     *
+                     * @param T $value
+                     */
+                    function intOr($value): int {
+                        if (is_int($value)) {
+                            return $value;
+                        }
+
+                        return 0;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @template T
+                     *
+                     * @param T $value
+                     */
+                    function intOr($value): int {
+                        if (is_int($value)) {
+                            return $value;
+                        }
+
+                        return 0;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => false,
+            ],
+            'writeATemplateThatIsNotNarrowed' => [
+                'input' => '<?php
+                    /**
+                     * @template T of object
+                     *
+                     * @param T $value
+                     */
+                    function same(object $value): object {
+                        return $value;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @template T of object
+                     *
+                     * @param T $value
+                     *
+                     * @return object
+                     *
+                     * @psalm-return T
+                     */
+                    function same(object $value): object {
+                        return $value;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => false,
+            ],
             'fixLessSpecificReturnType' => [
                 'input' => '<?php
                     class A {}
