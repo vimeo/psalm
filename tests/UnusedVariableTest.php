@@ -2781,6 +2781,43 @@ final class UnusedVariableTest extends TestCase
                     'UnsupportedPropertyReferenceUsage',
                 ],
             ],
+            'writeToAReferenceALoopMovesDownAnArrayIsUsed' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $path
+                     * @return array|string
+                     */
+                    function put(array $path) {
+                        $tree = [];
+                        $node = &$tree;
+                        foreach ($path as $key) {
+                            $node = &$node[$key];
+                        }
+                        $node = "leaf";
+
+                        return $tree;
+                    }
+
+                    /**
+                     * @param list<string> $path
+                     * @return array|string
+                     */
+                    function putWhereMissing(array $path) {
+                        $tree = [];
+                        $node = &$tree;
+                        foreach ($path as $key) {
+                            if (!isset($node[$key])) {
+                                $node[$key] = [];
+                            }
+                            $node = &$node[$key];
+                        }
+                        $node = "leaf";
+
+                        return $tree;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAssignment', 'MixedAssignment'],
+            ],
             'arrayCreatedByAReferenceToAnItemUnderAVariableKeyIsUsed' => [
                 'code' => '<?php
                     function bound(string $p): array {

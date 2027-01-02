@@ -669,6 +669,35 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['UnusedVariable'],
                 'safe_types' => true,
             ],
+            'keepAReferenceALoopMovesDownAnArray' => [
+                'input' => '<?php
+                    /** @param list<string> $path */
+                    function put(array $path): array {
+                        $tree = [];
+                        $node = &$tree;
+                        foreach ($path as $key) {
+                            $node = &$node[$key];
+                        }
+                        $node = "leaf";
+
+                        return $tree;
+                    }',
+                'output' => '<?php
+                    /** @param list<string> $path */
+                    function put(array $path): array {
+                        $tree = [];
+                        $node = &$tree;
+                        foreach ($path as $key) {
+                            $node = &$node[$key];
+                        }
+                        $node = "leaf";
+
+                        return $tree;
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
             'keepTheCallThatMayStopTheExecution' => [
                 'input' => '<?php
                     final class Fails {
