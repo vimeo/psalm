@@ -192,6 +192,7 @@ class FileAnalyzer extends SourceAnalyzer
 
         $this->context = $file_context ?? $this->context ?? new Context();
         $this->global_context = $global_context;
+        $files_included_before = $this->context->included_files;
 
         // the statements of a namespace are analysed before the declare statement that precedes it
         if (DeclareAnalyzer::declaresStrictTypes($codebase, $this->file_path)) {
@@ -260,6 +261,14 @@ class FileAnalyzer extends SourceAnalyzer
             }
         }
 
+        // the files included after a return in a branch may not be
+        if ($this->parent_file_paths
+            && $this->context->included_files !== $files_included_before
+            && self::mayReturnInABranch($stmts)
+        ) {
+            $this->context->included_files = $files_included_before;
+        }
+
         // check any leftover interfaces not already evaluated
         foreach ($this->interface_analyzers_to_analyze as $interface_analyzer) {
             $interface_analyzer->analyze($this->context);
@@ -284,6 +293,29 @@ class FileAnalyzer extends SourceAnalyzer
         $taint_flow_graph?->endAnalysis($outer_paths);
 
         $this->clearClassLikeAnalyzers();
+    }
+
+    /**
+     * @param array<PhpParser\Node\Stmt> $stmts
+     * @psalm-capabilities read-props
+     */
+    private static function mayReturnInABranch(array $stmts, bool $in_branch = false): bool
+    {
+        foreach ($stmts as $stmt) {
+            if ($stmt instanceof PhpParser\Node\Stmt\Return_) {
+                if ($in_branch) {
+                    return true;
+                }
+            } elseif ($stmt instanceof PhpParser\Node\Stmt\Namespace_) {
+                if (self::mayReturnInABranch($stmt->stmts)) {
+                    return true;
+                }
+            } elseif (self::mayReturnInABranch(StatementsAnalyzer::getNestedStatements($stmt), true)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function reportLegacySyntax(FileStorage $file_storage): void

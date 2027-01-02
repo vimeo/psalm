@@ -154,7 +154,7 @@ final class IncludeTest extends TestCase
      * @param list<string> $analyzed_files the file, then those it includes, as often as they are analyzed
      */
     #[DataProvider('providerFilesIncludingEachOther')]
-    public function testFileThatOnlyDeclaresIsIncludedOnce(string $code, string $values, array $analyzed_files): void
+    public function testFilesIncludingEachOtherAreAnalyzedOnce(string $code, string $values, array $analyzed_files): void
     {
         $hook = new class implements BeforeFileAnalysisInterface {
             /** @var list<string> */
@@ -208,8 +208,12 @@ final class IncludeTest extends TestCase
         yield 'includedFileWithOtherCode' => [
             '<?php use Foo\Bar;' . $includes . 'require_once "values.php";' . $function,
             '<?php $x = 5;',
-            ['a.php', 'b.php', 'c.php', 'd.php', 'values.php', 'values.php', 'values.php', 'values.php'],
+            ['a.php', 'b.php', 'c.php', 'd.php', 'values.php'],
         ];
+
+        yield 'otherCode' => ['<?php $x = 5;' . $includes . $function, '<?php', $files];
+        yield 'otherCodeInNamespace' => ['<?php namespace Foo; $x = 5;' . $includes . $function, '<?php', $files];
+        yield 'otherCodeAfterTheIncludes' => ['<?php' . $includes . $function . '$x = 5;', '<?php', $files];
 
         yield 'includesInFunctions' => [
             '<?php use Foo\Bar; function {name}(): void {' . $includes . '}',
@@ -222,6 +226,117 @@ final class IncludeTest extends TestCase
             '<?php',
             $files,
         ];
+    }
+
+    /**
+     * `require_once` runs the file unless it ran before, which only the code of the same scope and block is sure of
+     */
+    #[DataProvider('providerCodeRequiringAFileAgain')]
+    public function testFileRequiredAgain(string $code, string $expected_type): void
+    {
+        $dir = (string) getcwd() . DIRECTORY_SEPARATOR;
+        $this->addFile($dir . 'values.php', '<?php $x = 5; return "values";');
+        $this->addFile($dir . 'guarded.php', '<?php if (rand(0, 1)) { return; } require_once "values.php";');
+        $this->addFile($dir . 'unguarded.php', '<?php require_once "values.php"; return 1;');
+        $this->addFile($dir . 'classes.php', '<?php
+            class A { public static function f(string $s): void {} public function g(string $s): void {} }
+            class B { public static function f(string $s): void {} public function g(string $s): void {} }
+        ');
+        $this->addFile($dir . 'main.php', '<?php
+            require_once "classes.php";
+            /** @param A|B $o */
+            function run(bool $b, $o): void {
+                ' . $code . '
+                /** @psalm-trace $x */;
+            }
+        ');
+
+        $this->assertSame(['main.php: Trace@6'], $this->analyzeFilesInOrder(['main.php']));
+        $this->assertSame(
+            '$x: ' . $expected_type,
+            IssueBuffer::getIssuesDataForFile($dir . 'main.php')[0]->message,
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function providerCodeRequiringAFileAgain(): iterable
+    {
+        $require = 'require_once "values.php";';
+
+        yield 'keepsTheVariables' => [$require . ' $x = "changed"; ' . $require, "'changed'"];
+        yield 'returnsTrue' => [$require . ' $x = require_once "values.php";', 'true'];
+        yield 'withRequire' => [$require . ' $x = "changed"; require "values.php";', '5'];
+        yield 'afterRequire' => ['require "values.php"; $x = "changed"; ' . $require, "'changed'"];
+        yield 'afterIf' => ['if ($b) { ' . $require . ' } ' . $require, '5'];
+        yield 'afterElse' => ['if ($b) { echo 1; } else { ' . $require . ' } ' . $require, '5'];
+        yield 'afterAnd' => ['$b && require_once "values.php"; ' . $require, '5'];
+        yield 'afterOr' => ['$b || require_once "values.php"; ' . $require, '5'];
+        yield 'afterTernary' => ['$b ? require_once "values.php" : 1; ' . $require, '5'];
+        yield 'afterSwitch' => ['switch ($b) { case true: ' . $require . ' } ' . $require, '5'];
+        yield 'afterWhile' => ['while (rand(0, 1)) { ' . $require . ' } ' . $require, '5'];
+        yield 'afterForeach' => ['foreach ([1, 2] as $_) { ' . $require . ' } ' . $require, '5'];
+        yield 'afterTry' => [
+            'try { if ($b) { throw new Exception(); } ' . $require . ' } catch (Exception $_) {} ' . $require,
+            '5',
+        ];
+        yield 'afterClosure' => ['(function (): void { ' . $require . ' })(); ' . $require, '5'];
+        yield 'afterAFileThatMayReturnBefore' => [
+            'require_once "guarded.php"; $x = require_once "values.php";',
+            "'values'",
+        ];
+        yield 'afterAFileThatReturnsAfter' => [
+            'require_once "unguarded.php"; $x = require_once "values.php";',
+            'true',
+        ];
+        yield 'inAnArgumentOfSeveralStaticMethods' => [
+            '($b ? A::class : B::class)::f(require_once "values.php");',
+            '5',
+        ];
+        yield 'inAnArgumentOfSeveralMethods' => ['$o->g(require_once "values.php");', '5'];
+        yield 'afterArrowFunction' => ['(fn() => require_once "values.php")(); ' . $require, '5'];
+    }
+
+    /**
+     * The constructor and the method it calls have their own variables, which each sets with its own include
+     */
+    #[DataProvider('providerConstructorsCallingAMethodThatRequiresTheSameFile')]
+    public function testFileRequiredByAConstructorAndTheMethodItCalls(string $constructor_code): void
+    {
+        $dir = (string) getcwd() . DIRECTORY_SEPARATOR;
+        $this->addFile($dir . 'values.php', '<?php $x = 5; return "values";');
+        $this->addFile($dir . 'main.php', '<?php
+            final class A {
+                public string $p;
+
+                public function __construct(bool $b) {
+                    ' . $constructor_code . '
+                    $this->p = "a" . $x;
+                }
+
+                private function init(bool $b): void {
+                    if ($b) {
+                        return;
+                    }
+
+                    echo strlen(require_once "values.php") + $x;
+                }
+            }
+        ');
+
+        $this->assertSame([], $this->analyzeFilesInOrder(['main.php']));
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function providerConstructorsCallingAMethodThatRequiresTheSameFile(): iterable
+    {
+        yield 'callsBefore' => ['$this->init($b); require_once "values.php";'];
+        yield 'callsAfter' => ['require_once "values.php"; $this->init($b);'];
     }
 
     /**
