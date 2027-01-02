@@ -275,6 +275,8 @@ final class TypeExpander
         $expanding_properties = self::$expanding_properties;
         // what the comparison reading the union assumes isn't true of the types kept here
         $comparisons = UnionTypeComparator::setComparisons([[], [], 0]);
+        // nor what is combined around it
+        $combining_elements = TypeCombiner::setCombiningElements([]);
         self::$unfolding[$id] = $position;
         self::$read_again = PHP_INT_MAX;
         self::$expanding_aliases = [];
@@ -304,6 +306,7 @@ final class TypeExpander
             self::$expanding_aliases = $expanding_aliases;
             self::$expanding_properties = $expanding_properties;
             UnionTypeComparator::setComparisons($comparisons);
+            TypeCombiner::setCombiningElements($combining_elements);
             unset(self::$unfolding[$id]);
         }
 
