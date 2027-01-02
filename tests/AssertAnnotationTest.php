@@ -5835,6 +5835,37 @@ final class AssertAnnotationTest extends TestCase
                         echo count($a->getArray());
                     }',
             ],
+            'savedAssertionOfAnObjectMethodIsForgottenAfterAMutatingCall' => [
+                'code' => '<?php
+                    final class Item {
+                        private ?int $id = 1;
+
+                        /** @psalm-capabilities read-props */
+                        public function id(): ?int {
+                            return $this->id;
+                        }
+
+                        /** @psalm-assert-if-false !null $this->id() */
+                        public function isNew(): bool {
+                            return $this->id === null;
+                        }
+
+                        public function reset(): void {
+                            $this->id = null;
+                        }
+                    }
+
+                    function wasSaved(Item $item): bool {
+                        $isNew = $item->isNew();
+                        $item->reset();
+                        return !$isNew && $item->id() === null;
+                    }
+
+                    wasSaved(new Item());',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'assertIfTrueOnAMethodCallGivenAParameter' => [
                 'code' => '<?php
                     final class Translations {

@@ -3148,10 +3148,6 @@ final class Context
             }
         }
 
-        if ($vars_to_remove === []) {
-            return;
-        }
-
         foreach ($vars_to_remove as $var_id) {
             $this->forgetItemsOfVarsBoundTo($var_id);
             $this->releaseKeysBoundToList($var_id);
