@@ -15645,6 +15645,59 @@ final class TaintTest extends TestCase
                         echo $row->title;
                     }',
             ],
+            'arrayAssignedUnderAVariableNameIsNotAStringProperty' => [
+                'code' => '<?php
+                    final class Page {
+                        public array $filters = [];
+                        public string $heading = "Users";
+                    }
+
+                    function filter(Page $page, string $name): void {
+                        $page->$name = [$_GET["filter"]];
+                    }
+
+                    function show(Page $page): void {
+                        echo $page->heading;
+                    }',
+            ],
+            'arrayAssignedUnderAVariableNameIsNotAnInheritedStringProperty' => [
+                'code' => '<?php
+                    class Page {
+                        public array $filters = [];
+                        public string $heading = "Users";
+                    }
+
+                    final class UserPage extends Page {}
+
+                    function filter(Page $page, string $name): void {
+                        $page->$name = [$_GET["filter"]];
+                    }
+
+                    function show(UserPage $page): void {
+                        echo $page->heading;
+                    }',
+            ],
+            'arrayPassedByReferenceUnderAVariableNameIsNotAStringProperty' => [
+                'code' => '<?php
+                    final class Page {
+                        public array $filters = [];
+                        public string $heading = "Users";
+
+                        public function clean(string $name): void {
+                            $this->removeEmpty($this->$name);
+                        }
+
+                        private function removeEmpty(array &$items): void {
+                            $items = array_filter($items);
+                        }
+                    }
+
+                    function show(Page $page): void {
+                        $page->filters = [$_GET["filter"]];
+                        $page->clean("filters");
+                        echo $page->heading;
+                    }',
+            ],
             'untaintedPropertyAssignedAndFetchedUnderAVariableName' => [
                 'code' => '<?php
                     final class Row {
@@ -38029,6 +38082,100 @@ final class TaintTest extends TestCase
 
                     function show(Row $row): void {
                         echo implode("", $row->matches);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayAssignedUnderAVariableNameIsAnIterableProperty' => [
+                'code' => '<?php
+                    final class Page {
+                        public iterable|string $names = [];
+                    }
+
+                    function save(Page $page, string $name): void {
+                        $page->$name = [(string) $_GET["x"]];
+                    }
+
+                    function show(Page $page): void {
+                        echo implode("", (array) $page->names);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayAssignedUnderAVariableNameIsAPropertyWithoutADeclaredType' => [
+                'code' => '<?php
+                    final class Page {
+                        /** @var string */
+                        public $title = "";
+                    }
+
+                    function save(Page $page, string $name): void {
+                        $page->$name = [(string) $_GET["x"]];
+                    }
+
+                    function show(Page $page): void {
+                        echo $page->title;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayAssignedUnderAVariableNameIsAPropertyWhoseHookConvertsIt' => [
+                'code' => '<?php
+                    final class Page {
+                        public string $title = "" {
+                            set(string|array $value) {
+                                $this->title = is_array($value) ? implode("", $value) : $value;
+                            }
+                        }
+                    }
+
+                    function save(Page $page, string $name): void {
+                        $page->$name = [(string) $_GET["x"]];
+                    }
+
+                    function show(Page $page): void {
+                        echo $page->title;
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.4',
+            ],
+            'arrayAssignedUnderAVariableNameIsAPropertyWhoseHookInASubclassConvertsIt' => [
+                'code' => '<?php
+                    class Page {
+                        public string $title = "";
+                    }
+
+                    final class ListPage extends Page {
+                        public string $title = "" {
+                            set(string|array $value) {
+                                $this->title = is_array($value) ? implode("", $value) : $value;
+                            }
+                        }
+                    }
+
+                    function save(Page $page, string $name): void {
+                        $page->$name = [(string) $_GET["x"]];
+                    }
+
+                    function show(Page $page): void {
+                        echo $page->title;
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.4',
+            ],
+            'elementAssignedUnderAVariableNameIsThatOfAnObject' => [
+                'code' => '<?php
+                    final class Page {
+                        public ArrayObject $names;
+
+                        public function __construct() {
+                            $this->names = new ArrayObject();
+                        }
+                    }
+
+                    function save(Page $page, string $name): void {
+                        $page->$name["x"] = (string) $_GET["x"];
+                    }
+
+                    function show(Page $page): void {
+                        echo (string) $page->names["x"];
                     }',
                 'error_message' => 'TaintedHtml',
             ],

@@ -262,6 +262,7 @@ final class DynamicPropertyTaints
                     $write_node,
                     $context,
                     $location,
+                    $value_type->isArray(),
                 );
 
                 foreach (self::getPrivatePropertiesOfBody($statements_analyzer, $stmt, $context, $names) as $property) {
