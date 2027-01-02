@@ -506,7 +506,7 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
 
     /**
      * @return array<string, list<string>> the issue types last published for each file
-     * @psalm-pure
+     * @psalm-capabilities read-props
      */
     private static function publishedIssueTypes(string $output): array
     {

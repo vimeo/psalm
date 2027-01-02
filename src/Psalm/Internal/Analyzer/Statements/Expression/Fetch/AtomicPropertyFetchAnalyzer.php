@@ -116,6 +116,8 @@ final class AtomicPropertyFetchAnalyzer
                 $property_type = Type::getMixed(true)->setParentNodes($property_type->parent_nodes);
             }
 
+            self::signalFetchMutation($statements_analyzer, $stmt, $context, $stmt_var_id, $property_type, null, false);
+
             $statements_analyzer->node_data->setType($stmt, $property_type);
             return;
         }
@@ -142,6 +144,15 @@ final class AtomicPropertyFetchAnalyzer
         if ($lhs_type_part instanceof TObjectWithProperties && isset($lhs_type_part->properties[$prop_name])) {
             $has_valid_fetch_type = true;
             self::addShapePropertyType($statements_analyzer, $stmt, $lhs_type_part, $prop_name);
+            self::signalFetchMutation(
+                $statements_analyzer,
+                $stmt,
+                $context,
+                $stmt_var_id,
+                $statements_analyzer->node_data->getType($stmt),
+                null,
+                false,
+            );
 
             return;
         }
@@ -165,10 +176,21 @@ final class AtomicPropertyFetchAnalyzer
         ) {
             $has_valid_fetch_type = true;
 
-            $statements_analyzer->node_data->setType(
+            $property_type = self::getDynamicPropertyType($statements_analyzer, $stmt, $stmt_var_type, $prop_name);
+
+            self::signalFetchMutation(
+                $statements_analyzer,
                 $stmt,
-                self::getDynamicPropertyType($statements_analyzer, $stmt, $stmt_var_type, $prop_name),
+                $context,
+                $stmt_var_id,
+                $property_type,
+                $lhs_type_part instanceof TNamedObject
+                    ? $statements_analyzer->codebase->classlike_storage_provider->get($lhs_type_part->value)
+                    : null,
+                false,
             );
+
+            $statements_analyzer->node_data->setType($stmt, $property_type);
 
             return;
         }
@@ -1705,7 +1727,7 @@ final class AtomicPropertyFetchAnalyzer
         Context $context,
         ?string $stmt_var_id,
         ?Union $fetched_type,
-        ClassLikeStorage $class_storage,
+        ?ClassLikeStorage $class_storage,
         bool $unset_charged,
     ): void {
         if (self::isFreeToAccess($statements_analyzer, $stmt, $class_storage)) {
@@ -1739,16 +1761,17 @@ final class AtomicPropertyFetchAnalyzer
      * Whether accessing a property of the object needs no capability: the object is immutable, or the
      * caller created it, from a class whose contract keeps its changes to itself or with a constructor that
      * can't keep a reference to it (see NewAnalyzer), so nobody else can see or change its properties. This
-     * is the same waiver a method call on such an object gets, and writing its properties.
+     * is the same waiver a method call on such an object gets, and writing its properties. A value of no class
+     * (`object`, an object shape, `mixed`) is only free to access when the caller created it.
      *
      * @psalm-capabilities read-props
      */
     private static function isFreeToAccess(
         StatementsAnalyzer $statements_analyzer,
         PropertyFetch $stmt,
-        ClassLikeStorage $class_storage,
+        ?ClassLikeStorage $class_storage,
     ): bool {
-        return $class_storage->isMutationFree()
+        return ($class_storage !== null && $class_storage->isMutationFree())
             || (MethodCallPurityAnalyzer::receiverAllowsInternalMutations($statements_analyzer, $stmt->var)
                 && !MethodCallPurityAnalyzer::isFromGlobalState($statements_analyzer, $stmt->var));
     }

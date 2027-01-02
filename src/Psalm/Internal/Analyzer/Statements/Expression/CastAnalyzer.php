@@ -248,6 +248,13 @@ final class CastAnalyzer
                 $type = $type->setParentNodes($stmt_expr_type->parent_nodes ?? []);
             }
 
+            // a cast of what is no object makes a new stdClass, which nothing else holds
+            if ($stmt_expr_type !== null
+                && array_all(self::readTemplateBounds($stmt_expr_type->getAtomicTypes()), self::isNoObject(...))
+            ) {
+                $type = $type->setProperties(['reference_free' => true]);
+            }
+
             $statements_analyzer->node_data->setType($stmt, $type);
 
             return true;
@@ -506,6 +513,20 @@ final class CastAnalyzer
         }
 
         return null;
+    }
+
+    /**
+     * Whether no value of the type is an object
+     *
+     * @psalm-pure
+     */
+    private static function isNoObject(Atomic $atomic_type): bool
+    {
+        return $atomic_type instanceof TArray
+            || $atomic_type instanceof TKeyedArray
+            || $atomic_type instanceof TClassStringMap
+            || $atomic_type instanceof Scalar
+            || $atomic_type instanceof TNull;
     }
 
     /**
