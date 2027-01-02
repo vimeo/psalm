@@ -3784,15 +3784,28 @@ final class ClassLikes
     }
 
     /**
-     * Whether an interface of the class declares the property, which code may read through the interface
+     * Whether an interface of the class, or of a class inheriting the property from it, declares the property, which
+     * code may read through the interface
      *
      * @psalm-mutation-free
      */
     private function implementsInterfaceProperty(ClassLikeStorage $classlike_storage, string $property_name): bool
     {
-        foreach ($classlike_storage->class_implements as $interface) {
-            if (isset($this->getStorageFor($interface)->properties[$property_name])) {
-                return true;
+        $classes = [$classlike_storage];
+
+        foreach ($this->getDescendants($classlike_storage->name) as $descendant) {
+            if (strtolower($descendant->declaring_property_ids[$property_name] ?? '')
+                === strtolower($classlike_storage->name)
+            ) {
+                $classes[] = $descendant;
+            }
+        }
+
+        foreach ($classes as $class) {
+            foreach ($class->class_implements as $interface) {
+                if (isset($this->getStorageFor($interface)->properties[$property_name])) {
+                    return true;
+                }
             }
         }
 

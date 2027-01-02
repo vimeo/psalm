@@ -3461,6 +3461,29 @@ final class UnusedCodeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'inheritedPropertyImplementingAnInterfacePropertyOfTheChildIsUsed' => [
+                'code' => '<?php
+                    interface Shape
+                    {
+                        public int $sides { get; }
+                    }
+
+                    abstract class Base
+                    {
+                        public int $sides = 4;
+                    }
+
+                    final class Square extends Base implements Shape {}
+
+                    function describe(Shape $shape): string
+                    {
+                        return $shape->sides . " sides";
+                    }
+
+                    echo describe(new Square());',
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'protectedPropertyOverriddenDownstream' => [
                 'code' => '<?php
 
@@ -6056,6 +6079,33 @@ final class UnusedCodeTest extends TestCase
 
                     echo title(new Book());',
                 'error_message' => 'PossiblyUnusedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:39 - Cannot find any references to property Book::$isbn',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'propertyOfAParentRedeclaredByAChildImplementingAnInterfacePropertyIsUnused' => [
+                'code' => '<?php
+                    interface Shape
+                    {
+                        public int $sides { get; }
+                    }
+
+                    abstract class Base
+                    {
+                        public int $sides = 4;
+                    }
+
+                    final class Square extends Base implements Shape
+                    {
+                        public int $sides = 5;
+                    }
+
+                    function describe(Shape $shape): string
+                    {
+                        return $shape->sides . " sides";
+                    }
+
+                    echo describe(new Square());',
+                'error_message' => 'PossiblyUnusedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:36 - Cannot find any references to property Base::$sides',
                 'error_levels' => [],
                 'php_version' => '8.4',
             ],
