@@ -55,8 +55,8 @@ use function strtolower;
 final class PropertyAccessAnalyzer
 {
     /**
-     * The first of the types that is a class declaring the property, preferably not as a private property of another
-     * class than $self or as one of an interface it implements
+     * The first of the types that is a class declaring the property, preferably not as one $self can't access or as
+     * one of an interface it implements
      *
      * @param array<Atomic> $types
      */
@@ -65,6 +65,7 @@ final class PropertyAccessAnalyzer
         array $types,
         string $prop_name,
         ?string $self,
+        bool $is_write = false,
     ): ?TNamedObject {
         $fallback = null;
 
@@ -76,7 +77,7 @@ final class PropertyAccessAnalyzer
                 continue;
             }
 
-            if (!self::isPrivateToAnotherClass($codebase, $type->value, $prop_name, $self)
+            if (!self::isInaccessibleFrom($codebase, $type->value, $prop_name, $self, $is_write)
                 && !self::isInheritedFromInterface($codebase, $type->value, $prop_name)
             ) {
                 return $type;
@@ -137,8 +138,9 @@ final class PropertyAccessAnalyzer
 
     /**
      * The part of an intersection that declares the property: a class, or else an interface with a hook for the
-     * access, unless a part is a final class, which would have to declare the property. The hook wins over a private
-     * property, which a child of the class can redeclare, and over the property of an interface the class implements.
+     * access, unless a part is a final class, which would have to declare the property. The hook wins over a property
+     * $self can't access, which a child of the class implementing the interface makes public, and over the property of
+     * an interface the class implements.
      *
      * @param array<Atomic> $parts
      */
@@ -149,10 +151,10 @@ final class PropertyAccessAnalyzer
         ?string $self,
         bool $is_write,
     ): ?TNamedObject {
-        $declaring_class = self::findClassWithProperty($codebase, $parts, $prop_name, $self);
+        $declaring_class = self::findClassWithProperty($codebase, $parts, $prop_name, $self, $is_write);
 
         if ($declaring_class !== null
-            && !self::isPrivateToAnotherClass($codebase, $declaring_class->value, $prop_name, $self)
+            && !self::isInaccessibleFrom($codebase, $declaring_class->value, $prop_name, $self, $is_write)
             && !self::isInheritedFromInterface($codebase, $declaring_class->value, $prop_name)
         ) {
             return $declaring_class;
@@ -171,20 +173,41 @@ final class PropertyAccessAnalyzer
     }
 
     /**
+     * Whether the code of $self can't read, or write, the property the class declares, as
+     * ClassLikeAnalyzer::checkPropertyVisibility() decides without a visibility provider
+     *
      * @psalm-capabilities read-props
      */
-    private static function isPrivateToAnotherClass(
+    public static function isInaccessibleFrom(
         Codebase $codebase,
         string $fq_class_name,
         string $prop_name,
         ?string $self,
+        bool $is_write,
     ): bool {
-        $declaring_class = $codebase->classlike_storage_provider->get($fq_class_name)
-            ->declaring_property_ids[$prop_name];
+        $class_storage = $codebase->classlike_storage_provider->get($fq_class_name);
+        $declaring_class = $class_storage->declaring_property_ids[$prop_name] ?? null;
+        $appearing_property_id = $class_storage->appearing_property_ids[$prop_name] ?? null;
+        $appearing_class = $appearing_property_id !== null ? explode('::$', $appearing_property_id)[0] : null;
+        $property = $declaring_class !== null
+            ? $codebase->classlike_storage_provider->get($declaring_class)->properties[$prop_name] ?? null
+            : null;
 
-        return $declaring_class !== $self
-            && ($codebase->classlike_storage_provider->get($declaring_class)->properties[$prop_name] ?? null)
-                ?->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE;
+        if ($property === null || $appearing_class === null || $appearing_class === $self) {
+            return false;
+        }
+
+        $visibility = $is_write ? $property->set_visibility : $property->visibility;
+
+        return $visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE
+            || ($visibility === ClassLikeAnalyzer::VISIBILITY_PROTECTED
+                && ($self === null
+                    || !ClassLikeAnalyzer::isProtectedPropertyVisible(
+                        $codebase,
+                        $appearing_class,
+                        $prop_name,
+                        $self,
+                    )));
     }
 
     /**
