@@ -593,6 +593,7 @@ final class MethodCallPurityAnalyzer
             $statements_analyzer,
             $context,
             $args,
+            $method_storage->params,
             $method_capabilities,
             ImpureMethodCall::class,
             'method ' . $cased_method_id,

@@ -20,6 +20,7 @@ use function array_map;
 use function array_values;
 use function explode;
 use function getcwd;
+use function preg_match;
 use function sort;
 
 use const DIRECTORY_SEPARATOR;
@@ -6374,6 +6375,69 @@ final class CapabilitiesTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'intReadFromGlobalStateIsPassedByValueToAFunctionWritingProperties' => [
+                'code' => '<?php
+                    final class Box {
+                        public static int $count = 0;
+                    }
+
+                    /** @psalm-capabilities write-props */
+                    function takesInt(int $i): int {
+                        return $i;
+                    }
+
+                    /** @psalm-capabilities read-props|write-props|read-globals */
+                    function f(): int {
+                        return takesInt(Box::$count);
+                    }',
+            ],
+            'valuesWithoutObjectsReadFromGlobalStateArePassedByValueToCalleesWritingProperties' => [
+                'code' => '<?php
+                    final class Box {
+                        public static int $count = 0;
+                        public static ?string $name = null;
+                        /** @var list<int> */
+                        public static array $counts = [];
+
+                        public int $n = 0;
+
+                        /** @psalm-capabilities write-this-props|write-props */
+                        public function __construct(Box $other, int $n) {
+                            $other->n = $n;
+                        }
+
+                        /** @psalm-capabilities write-props */
+                        public function copyTo(Box $other, ?string $name): void {
+                            $other->n = (int) $name;
+                        }
+
+                        /** @psalm-capabilities write-props */
+                        public static function set(Box $box, int ...$counts): void {
+                            $box->n = count($counts);
+                        }
+                    }
+
+                    /** @psalm-capabilities write-props */
+                    function setFirst(Box $box, array $counts): void {
+                        $box->n = (int) ($counts[0] ?? 0);
+                    }
+
+                    /**
+                     * @psalm-capabilities read-props|write-props|read-globals
+                     * @param object&callable[write-props](int): void $c
+                     */
+                    function f(Box $box, object $c): Box {
+                        setFirst($box, Box::$counts);
+                        $box->copyTo(other: $box, name: Box::$name);
+                        Box::set($box, ...Box::$counts);
+                        $c(Box::$count);
+
+                        return new Box($box, Box::$count);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'theCloneOfAnObjectReachedFromGlobalStateIsFresh' => [
                 'code' => '<?php
                     final class Inner {
@@ -10944,6 +11008,158 @@ final class CapabilitiesTest extends TestCase
                         if ($b !== null) {
                             $c($b);
                         }
+                    }',
+                'error_message' => 'passing a value reached from global state to method callable-object::__invoke, which may mutate it, requires write-globals',
+            ],
+            'arrayOfObjectsReadFromGlobalStateCannotBePassedToAFunctionWritingProperties' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $n = 0;
+                        /** @var list<Box> */
+                        public static array $boxes = [];
+                    }
+
+                    /**
+                     * @psalm-capabilities write-props
+                     * @param list<Box> $boxes
+                     */
+                    function resetAll(array $boxes): void {
+                        foreach ($boxes as $box) {
+                            $box->n = 0;
+                        }
+                    }
+
+                    /**
+                     * @psalm-capabilities read-props|write-props|read-globals
+                     */
+                    function f(): void {
+                        resetAll(Box::$boxes);
+                    }',
+                'error_message' => 'passing a value reached from global state to function resetall, which may mutate it, requires write-globals',
+            ],
+            'callablesReadFromGlobalStateCannotBePassedToAFunctionWritingProperties' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $n = 0;
+                        /** @var list<callable> */
+                        public static array $callables = [];
+
+                        public function __invoke(): void {}
+                    }
+
+                    /**
+                     * @psalm-capabilities write-props
+                     * @param list<callable> $callables
+                     */
+                    function resetAll(array $callables): void {
+                        foreach ($callables as $callable) {
+                            if ($callable instanceof Box) {
+                                $callable->n = 0;
+                            }
+                        }
+                    }
+
+                    /**
+                     * @psalm-capabilities read-props|write-props|read-globals
+                     */
+                    function f(): void {
+                        resetAll(Box::$callables);
+                    }',
+                'error_message' => 'passing a value reached from global state to function resetall, which may mutate it, requires write-globals',
+            ],
+            'objectsOfAGenericClassReadFromGlobalStateCannotBePassedToAFunctionWritingProperties' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $n = 0;
+                        /** @var array<class-string, object> */
+                        public static array $objects = [];
+                    }
+
+                    /** @template T of object */
+                    final class Group {
+                        /** @psalm-pure */
+                        public function __construct() {}
+
+                        /**
+                         * @psalm-capabilities read-globals
+                         * @param class-string<T> $class
+                         * @return list<T>
+                         */
+                        public function get(string $class): array {
+                            $object = Box::$objects[$class] ?? null;
+                            return $object instanceof $class ? [$object] : [];
+                        }
+                    }
+
+                    /**
+                     * @psalm-capabilities write-props
+                     * @param list<Box> $boxes
+                     */
+                    function resetAll(array $boxes): void {
+                        foreach ($boxes as $box) {
+                            $box->n = 0;
+                        }
+                    }
+
+                    /** @psalm-capabilities read-props|write-props|read-globals */
+                    function f(): void {
+                        $group = new Group();
+                        resetAll($group->get(Box::class));
+                    }',
+                'error_message' => 'passing a value reached from global state to function resetall, which may mutate it, requires write-globals',
+            ],
+            'intReadFromGlobalStateCannotBePassedByReferenceToAFunctionWritingProperties' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $n = 0;
+                        public static int $count = 0;
+                    }
+
+                    /** @psalm-capabilities write-props */
+                    function setTo(Box $box, int &$count): void {
+                        $box->n = $count;
+                    }
+
+                    /**
+                     * @psalm-capabilities read-props|write-props|read-globals
+                     */
+                    function f(): void {
+                        setTo(new Box(), Box::$count);
+                    }',
+                'error_message' => 'passing a value reached from global state to function setto, which may mutate it, requires write-globals',
+            ],
+            'intsReadFromGlobalStateCannotBeUnpackedIntoReferencesOfAFunctionWritingProperties' => [
+                'code' => '<?php
+                    final class Box {
+                        /** @var list<int> */
+                        public static array $counts = [];
+                    }
+
+                    /** @psalm-capabilities write-props */
+                    function sum(int $first = 0, int &...$others): int {
+                        return $first + array_sum($others);
+                    }
+
+                    /**
+                     * @psalm-capabilities read-props|write-props|read-globals
+                     */
+                    function f(): int {
+                        return sum(...Box::$counts);
+                    }',
+                'error_message' => 'passing a value reached from global state to function sum, which may mutate it, requires write-globals',
+            ],
+            'intReadFromGlobalStateCannotBePassedToACallableWritingPropertiesWithUnknownParameters' => [
+                'code' => '<?php
+                    final class Box {
+                        public static int $count = 0;
+                    }
+
+                    /**
+                     * @psalm-capabilities read-props|write-props|read-globals
+                     * @param object&callable[write-props] $c
+                     */
+                    function f(object $c): void {
+                        $c(Box::$count);
                     }',
                 'error_message' => 'passing a value reached from global state to method callable-object::__invoke, which may mutate it, requires write-globals',
             ],
@@ -16772,6 +16988,179 @@ final class CapabilitiesTest extends TestCase
         self::assertSame([32, 34, 36, 38, 40, 42, 44, 49, 54, 59, 64, 69, 74, 83, 92], $lines);
     }
 
+    public function testItemsOfWhatIsReachedFromGlobalStateAreReportedWhereTheyMayBeWritten(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            final class Box {
+                public int $n = 0;
+                public Suit $suit = Suit::Hearts;
+                public static ?Box $shared = null;
+            }
+            final class Bumper {
+                /** @psalm-capabilities write-props */
+                public function __set(string $name, Box $box): void { $box->n = 1; }
+            }
+            /** @psalm-capabilities write-props */
+            function bump(Box $box): int { $box->n = 1; return 1; }
+            final class Registry {
+                /** @var non-empty-list<Box> */
+                public static array $list;
+                /** @var non-empty-list<non-empty-list<Box>> */
+                public static array $lists;
+                /** @var non-empty-list<int> */
+                public static array $ids = [1];
+                /** @var WeakMap<Box, int> */
+                public static WeakMap $keys;
+                /** @var non-empty-list<Suit> */
+                public static array $suits;
+            }
+            enum Suit { case Hearts; }
+            /** @psalm-capabilities write-props|write-refs */
+            function set(int &$id, Box $box): void { $id = 2; $box->n = 1; }
+            final class Counter {
+                private int $n = 0;
+                /** @psalm-capabilities read-props|write-this-props */
+                public function add(int $id): void { $this->n += $id; }
+                /** @psalm-capabilities read-props|write-this-props */
+                public function addSuit(Suit $suit): void { $this->n += $suit === Suit::Hearts ? 1 : 2; }
+            }
+            /**
+             * @return non-empty-list<Box>
+             * @psalm-capabilities read-globals
+             */
+            function shared(): array { return [Box::$shared ?? new Box()]; }
+            /**
+             * @return non-empty-list<non-empty-list<Box>>
+             * @psalm-capabilities read-globals
+             */
+            function sharedLists(): array { return [shared()]; }
+            /**
+             * @return non-empty-list<Box>
+             * @psalm-pure
+             */
+            function fresh(): array { return [new Box()]; }
+            /**
+             * @return non-empty-list<non-empty-list<Box>>
+             * @psalm-pure
+             */
+            function freshLists(): array { return [fresh()]; }
+
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function unpackCall(): void { array_map("bump", ...sharedLists()); }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function unpackProperty(): void { array_map("bump", ...Registry::$lists); }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function unpackVariable(): void { $lists = sharedLists(); array_map("bump", ...$lists); }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function unpackFresh(): void { array_map("bump", ...freshLists()); }
+            /**
+             * @psalm-capabilities read-props|write-props|read-globals
+             * @psalm-suppress UndefinedMagicPropertyAssignment
+             */
+            function setFromCall(Bumper $b): void { foreach (shared() as $b->box) {} }
+            /**
+             * @psalm-capabilities read-props|write-props|read-globals
+             * @psalm-suppress UndefinedMagicPropertyAssignment
+             */
+            function setFromProperty(Bumper $b): void { foreach (Registry::$list as $b->box) {} }
+            /**
+             * @psalm-capabilities read-props|write-props|read-globals
+             * @psalm-suppress UndefinedMagicPropertyAssignment
+             */
+            function setFromVariable(Bumper $b): void { $list = shared(); foreach ($list as $b->box) {} }
+            /**
+             * @psalm-capabilities read-props|write-props|read-globals
+             * @psalm-suppress UndefinedMagicPropertyAssignment
+             */
+            function setFromFresh(Bumper $b): void { foreach (fresh() as $b->box) {} }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function iterateCall(): void { foreach (shared() as $box) { $box->n = 1; } }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function iterateProperty(): void { foreach (Registry::$list as $box) { bump($box); } }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function iterateNested(): void { foreach (Registry::$lists as $list) { foreach ($list as $box) { bump($box); } } }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function iterateKeys(): void { foreach (Registry::$keys as $box => $_) { bump($box); } }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function iterateWithVar(): void { /** @var Box $box */ foreach (shared() as $box) { $box->n = 1; } }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function iterateListWithVar(): void { $list = shared(); /** @var list<Box> $list */ foreach ($list as $box) { $box->n = 1; } }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function iterateByRef(): void { $list = shared(); foreach ($list as &$box) { $box->n = 1; } }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function iterateClones(): void { foreach (shared() as $box) { $copy = clone $box; $copy->n = 1; } }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function iterateReplaced(): void { foreach (shared() as $box) { $box = new Box(); $box->n = 1; } }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function replaceItems(): void { $list = shared(); foreach ($list as &$box) { $box = new Box(); } }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function iterateFresh(): void { foreach (fresh() as $box) { $box->n = 1; } }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function iterateIds(Counter $c): void { foreach (Registry::$ids as $id) { $c->add($id); } }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function readSuit(Counter $c): void { $c->addSuit(Registry::$suits[0]); }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function readPropertyOfItem(Counter $c): void { foreach (Registry::$list as $box) { $c->add($box->n); } }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function readPropertyOfDestructured(Counter $c): void { [$box] = Registry::$list; $c->add($box->n); }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function readSuitOfItem(Counter $c): void { foreach (Registry::$list as $box) { $c->addSuit($box->suit); } }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function iterateSuits(Counter $c): void { foreach (Registry::$suits as $suit) { $c->addSuit($suit); } }
+            /** @psalm-capabilities read-globals|write-refs */
+            function iterateIdsByRef(): void { foreach (Registry::$ids as &$id) { $id = 2; } }
+            /** @psalm-capabilities read-globals|write-refs */
+            function iterateCopiedIdsByRef(): void { $ids = Registry::$ids; foreach ($ids as &$id) { $id = 2; } }
+            /** @psalm-capabilities read-props|write-props|read-globals|write-refs */
+            function writeIteratedByRef(Box $b): void { foreach (Registry::$ids as &$id) { set($id, $b); } }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function destructure(): void { [$box] = shared(); $box->n = 1; }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function destructureNested(): void { [[$box]] = Registry::$lists; $box->n = 1; }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function destructureItems(): void { foreach (Registry::$lists as [$box]) { $box->n = 1; } }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function destructureFresh(): void { [$box] = fresh(); $box->n = 1; }
+        ');
+
+        $this->analyzeFile($file_path, new Context());
+
+        $code = explode("\n", $this->file_provider->getContents($file_path));
+        $reported = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            self::assertStringContainsString('write-globals', $issue->message);
+            self::assertSame(1, preg_match('/function (\w+)/', $code[$issue->line_from - 1], $match));
+            $reported[$match[1]] = $issue->type;
+        }
+
+        self::assertSame(
+            [
+                'unpackCall' => 'ImpureFunctionCall',
+                'unpackProperty' => 'ImpureFunctionCall',
+                'unpackVariable' => 'ImpureFunctionCall',
+                'setFromCall' => 'ImpureMethodCall',
+                'setFromProperty' => 'ImpureMethodCall',
+                'setFromVariable' => 'ImpureMethodCall',
+                'iterateCall' => 'ImpurePropertyAssignment',
+                'iterateProperty' => 'ImpureFunctionCall',
+                'iterateNested' => 'ImpureFunctionCall',
+                'iterateKeys' => 'ImpureFunctionCall',
+                'iterateWithVar' => 'ImpurePropertyAssignment',
+                'iterateListWithVar' => 'ImpurePropertyAssignment',
+                'iterateByRef' => 'ImpurePropertyAssignment',
+                'iterateIdsByRef' => 'ImpureGlobalVariable',
+                'writeIteratedByRef' => 'ImpureFunctionCall',
+                'destructure' => 'ImpurePropertyAssignment',
+                'destructureNested' => 'ImpurePropertyAssignment',
+                'destructureItems' => 'ImpurePropertyAssignment',
+            ],
+            $reported,
+        );
+    }
+
     public function testComparisonWithAValueThatMayBeAStringCallsToString(): void
     {
         $this->testConfig->throw_exception = false;
@@ -17046,6 +17435,346 @@ final class CapabilitiesTest extends TestCase
                 }',
         );
 
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testWithoutRememberedPropertiesACallOfAMethodOfAnObjectForgetsPropertyRefinements(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('NullableReturnStatement - somefile.php:15:28');
+        Config::getInstance()->remember_property_assignments_after_call = false;
+        Config::getInstance()->setCustomErrorLevel('MixedMethodCall', Config::REPORT_SUPPRESS);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Child {}
+                final class Owner { public ?Child $child = null; }
+                function f(Owner $owner, object $db): Child {
+                    if ($owner->child === null || $db->error) {
+                        return new Child();
+                    }
+
+                    $db->query("SELECT 1");
+
+                    if ($db->error) {
+                        echo "error";
+                    }
+
+                    return $owner->child;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testWithoutRememberedPropertiesACallOfAnUnknownMethodNameForgetsPropertyRefinements(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('NullableReturnStatement - somefile.php:10:28');
+        Config::getInstance()->remember_property_assignments_after_call = false;
+        Config::getInstance()->setCustomErrorLevel('MixedMethodCall', Config::REPORT_SUPPRESS);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Child {}
+                final class Owner { public ?Child $child = null; }
+                class Service {}
+                function f(Owner $owner, Service $service, string $name): Child {
+                    if ($owner->child === null) {
+                        return new Child();
+                    }
+                    $service->$name();
+                    return $owner->child;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testACallOfAMethodOfAnObjectKeepsStaticPropertyRefinements(): void
+    {
+        Config::getInstance()->setCustomErrorLevel('MixedMethodCall', Config::REPORT_SUPPRESS);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Registry { public static ?string $name = null; }
+                function f(object $a): string {
+                    if (Registry::$name === null) {
+                        return "";
+                    }
+                    $a->run();
+                    return Registry::$name;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testWithoutRememberedPropertiesAnUnknownMethodNameOfAClassWithAContractForgetsWhatItMayWrite(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('NullableReturnStatement - somefile.php:14:28');
+        Config::getInstance()->remember_property_assignments_after_call = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Child {}
+                final class Owner { public ?Child $child = null; }
+                /** @psalm-capabilities write-props */
+                abstract class Writer {
+                    /** @psalm-capabilities write-props */
+                    abstract public function run(): void;
+                }
+                function f(Owner $o, Writer $w, string $m): Child {
+                    if ($o->child === null) {
+                        return new Child();
+                    }
+                    $w->$m();
+                    return $o->child;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testWithoutRememberedPropertiesAStaticCallOnAClassStringForgetsPropertyRefinements(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('NullableReturnStatement - somefile.php:10:28');
+        Config::getInstance()->remember_property_assignments_after_call = false;
+        Config::getInstance()->setCustomErrorLevel('MixedMethodCall', Config::REPORT_SUPPRESS);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Child {}
+                final class Owner { public ?Child $child = null; }
+                /** @param class-string $class */
+                function f(Owner $o, string $class): Child {
+                    if ($o->child === null) {
+                        return new Child();
+                    }
+                    $class::query();
+                    return $o->child;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testWithoutRememberedPropertiesAStaticCallOfAnUnknownMethodNameForgetsPropertyRefinements(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('NullableReturnStatement - somefile.php:10:28');
+        Config::getInstance()->remember_property_assignments_after_call = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Child {}
+                final class Owner { public ?Child $child = null; }
+                final class Service {}
+                function f(Owner $o, string $m): Child {
+                    if ($o->child === null) {
+                        return new Child();
+                    }
+                    Service::$m();
+                    return $o->child;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testWithoutRememberedPropertiesAStaticCallOfAnUnknownMethodOfAPureClassKeepsPropertyRefinements(): void
+    {
+        Config::getInstance()->remember_property_assignments_after_call = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Child {}
+                final class Owner { public ?Child $child = null; }
+                /** @psalm-pure */
+                final class Service {}
+                function f(Owner $o, string $m): Child {
+                    if ($o->child === null) {
+                        return new Child();
+                    }
+                    Service::$m();
+                    return $o->child;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testWithoutRememberedPropertiesACallOfAMethodOfASuppressedMissingClassForgetsPropertyRefinements(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('NullableReturnStatement - somefile.php:11:28');
+        Config::getInstance()->remember_property_assignments_after_call = false;
+        Config::getInstance()->setCustomErrorLevel('UndefinedDocblockClass', Config::REPORT_SUPPRESS);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Child {}
+                final class Owner { public ?Child $child = null; }
+                function f(Owner $owner, object $o): Child {
+                    /** @var Missing $service */
+                    $service = $o;
+                    if ($owner->child === null) {
+                        return new Child();
+                    }
+                    $service->run();
+                    return $owner->child;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testWithoutRememberedPropertiesAPureMethodOfATemplateKeepsPropertyRefinements(): void
+    {
+        Config::getInstance()->remember_property_assignments_after_call = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                interface Reader {
+                    /** @psalm-pure */
+                    public function ready(): bool;
+                }
+                final class Child {}
+                final class Owner { public ?Child $child = null; }
+                /**
+                 * @template T of Reader
+                 * @param T $reader
+                 */
+                function f(Owner $owner, Reader $reader): Child {
+                    if ($owner->child === null) {
+                        return new Child();
+                    }
+                    $reader->ready();
+                    return $owner->child;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testWithoutRememberedPropertiesAMethodMissingFromAFinalClassOfAUnionKeepsPropertyRefinements(): void
+    {
+        Config::getInstance()->remember_property_assignments_after_call = false;
+        Config::getInstance()->setCustomErrorLevel('PossiblyUndefinedMethod', Config::REPORT_SUPPRESS);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class WithReady {
+                    /** @psalm-pure */
+                    public function ready(): bool {
+                        return true;
+                    }
+                }
+                final class WithoutReady {}
+                final class Child {}
+                final class Owner { public ?Child $child = null; }
+                function f(Owner $owner, WithReady|WithoutReady $r): Child {
+                    if ($owner->child === null) {
+                        return new Child();
+                    }
+                    $r->ready();
+                    return $owner->child;
+                }',
+        );
+
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testWithoutRememberedPropertiesAForeachKeepsPropertyRefinements(): void
+    {
+        Config::getInstance()->remember_property_assignments_after_call = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Child {}
+                final class Owner { public ?Child $child = null; }
+                /** @param ArrayObject<int, int>|EmptyIterator $it */
+                function f(Owner $owner, ArrayObject|EmptyIterator $it): Child {
+                    if ($owner->child === null) {
+                        return new Child();
+                    }
+                    foreach ($it as $v) {
+                        echo $v;
+                    }
+                    return $owner->child;
+                }',
+        );
+
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testWithoutRememberedPropertiesTheArgumentsOfACallOfAMethodOfAnObjectSeePropertyRefinements(): void
+    {
+        Config::getInstance()->remember_property_assignments_after_call = false;
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Child {}
+                final class Owner { public ?Child $child = null; }
+                function name(Child $child): string {
+                    return "child";
+                }
+                function f(Owner $owner, object $o): void {
+                    /** @var Missing $service */
+                    $service = $o;
+                    if ($owner->child === null) {
+                        return;
+                    }
+                    $service->run(name($owner->child));
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertSame(
+            ['UndefinedDocblockClass', 'UndefinedDocblockClass'],
+            array_map(static fn(IssueData $issue): string => $issue->type, IssueBuffer::getIssuesDataForFile($file_path)),
+        );
+    }
+
+    public function testWithoutRememberedPropertiesACallableOfAMethodOfAnObjectKeepsPropertyRefinements(): void
+    {
+        Config::getInstance()->remember_property_assignments_after_call = false;
+        Config::getInstance()->setCustomErrorLevel('MixedMethodCall', Config::REPORT_SUPPRESS);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Child {}
+                final class Owner { public ?Child $child = null; }
+                function f(Owner $owner, object $service): Child {
+                    if ($owner->child === null) {
+                        return new Child();
+                    }
+                    $run = $service->run(...);
+                    return $owner->child;
+                }',
+        );
+
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
         $this->analyzeFile('somefile.php', new Context());
     }
 

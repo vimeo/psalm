@@ -26,6 +26,7 @@ use Psalm\Exception\UnpopulatedClasslikeException;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\IncludedBodies;
+use Psalm\Internal\Analyzer\IncluderReads;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\ForeachAnalyzer;
@@ -1161,6 +1162,7 @@ final class Codebase
         ObjectHandOffAnalyzer::clearCache();
         ParamPropertyMutationResolver::clearCache();
         IncludedBodies::clearCache();
+        IncluderReads::clearCache();
         TraitAnalyzer::clearCache();
         $project_analyzer->clearStatementsForMutations();
 
@@ -2138,7 +2140,7 @@ final class Codebase
             $declaring_method_id = $this->methods->getDeclaringMethodId($method_id);
 
             if (!$declaring_method_id) {
-                throw new UnexpectedValueException('Declaring method for ' . $method_id . ' cannot be found');
+                throw new UnexpectedValueException('Declaring method for ' . (string) $method_id . ' cannot be found');
             }
 
             return $this->methods->getStorage($declaring_method_id);
@@ -2582,7 +2584,7 @@ final class Codebase
             ?? ConstFetchAnalyzer::getGlobalConstType($this, $reference->symbol);
 
         if ($type !== null) {
-            return new PHPMarkdownContent('const ' . $reference->symbol . ' ' . $type, $reference->symbol);
+            return new PHPMarkdownContent('const ' . $reference->symbol . ' ' . (string) $type, $reference->symbol);
         }
 
         return new PHPMarkdownContent($reference->symbol);
@@ -2784,7 +2786,7 @@ final class Codebase
         $parameters = [];
 
         foreach ($params as $i => $param) {
-            $parameter_label = ($param->type ?: 'mixed') . ' $' . $param->name;
+            $parameter_label = (string) ($param->type ?: 'mixed') . ' $' . $param->name;
             $parameters[] = new ParameterInformation(
                 [
                     strlen($signature_label),
