@@ -1090,6 +1090,34 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
             ],
             'objectParamTypeWhenAnObjectShapeAndAClassArePassed80' => [
                 'input' => '<?php
+                    final class D {}
+
+                    class C {
+                        public function fooFoo($a): void {}
+                    }
+
+                    (new C)->fooFoo(new D());
+                    (new C)->fooFoo((object) ["a" => 1]);',
+                'output' => '<?php
+                    final class D {}
+
+                    class C {
+                        /**
+                         * @param D|object $a
+                         *
+                         * @psalm-param D|object{a:1}&stdClass $a
+                         */
+                        public function fooFoo(object $a): void {}
+                    }
+
+                    (new C)->fooFoo(new D());
+                    (new C)->fooFoo((object) ["a" => 1]);',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'stdClassParamTypeWhenAnObjectShapeAndAStdClassArePassed80' => [
+                'input' => '<?php
                     class C {
                         public function fooFoo($a): void {}
                     }
@@ -1098,12 +1126,7 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                     (new C)->fooFoo((object) ["a" => 1]);',
                 'output' => '<?php
                     class C {
-                        /**
-                         * @param object|stdClass $a
-                         *
-                         * @psalm-param object{a:1}&stdClass|stdClass $a
-                         */
-                        public function fooFoo(object $a): void {}
+                        public function fooFoo(stdClass $a): void {}
                     }
 
                     (new C)->fooFoo(new stdClass());
