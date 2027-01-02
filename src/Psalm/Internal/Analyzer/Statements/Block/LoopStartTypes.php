@@ -6,7 +6,6 @@ namespace Psalm\Internal\Analyzer\Statements\Block;
 
 use PhpParser\Node;
 use PhpParser\Node\Expr;
-use PhpParser\NodeFinder;
 use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -28,6 +27,7 @@ use Psalm\Type\Union;
 
 use function array_any;
 use function array_filter;
+use function array_map;
 use function array_shift;
 use function array_unshift;
 use function count;
@@ -112,7 +112,6 @@ final class LoopStartTypes
             return $this->types[$name];
         }
 
-        $this->types[$name] = Type::getNever();
         $type = $this->context->vars_in_scope['$' . $name] ?? null;
         // assigning `$this` is an error that leaves it unchanged
         $writes = $name === 'this' ? [] : $this->writes[$name] ?? [];
@@ -125,6 +124,8 @@ final class LoopStartTypes
             // the iteration assigns it before anything copies it
             $type = Type::getNever();
         }
+
+        $this->types[$name] = Type::getNever();
 
         if ($name === $this->predicted) {
             $this->nodes += $type->parent_nodes;
@@ -241,37 +242,31 @@ final class LoopStartTypes
             return null;
         }
 
+        if ($offset === null && $array instanceof TKeyedArray && $array->is_list) {
+            // the items the list has for sure stay as they are
+            return new Union([TKeyedArray::make(
+                array_map(
+                    static fn(Union $item): Union => $item->possibly_undefined
+                        ? Type::combineUnionTypes($item, $written)->setPossiblyUndefined(true)
+                        : $item,
+                    $array->properties,
+                ),
+                null,
+                [Type::getListKey(), Type::combineUnionTypes($array->fallback_params[1] ?? null, $written)],
+                true,
+            )]);
+        }
+
         if ($offset === null) {
             return Type::combineUnionTypes($type, new Union([Type::getNonEmptyListAtomic($written)]));
         }
 
-        $key = $this->mayBeAFewLiterals($offset) ? null : $this->getTypeOf($offset);
+        // any other key than a counter may be one of a few literals, which a pass finds
+        $key = $offset instanceof Expr\Variable ? $this->getTypeOf($offset) : null;
 
-        return $key !== null && ($key->isInt() || $key->isString()) && !$key->hasLiteralValue()
+        return $key?->isInt() === true && !$key->hasLiteralValue()
             ? Type::combineUnionTypes($type, new Union([new TNonEmptyArray([$key, $written])]))
             : null;
-    }
-
-    /**
-     * Whether a string is made of variables only, each of which may hold a few literals: a pass finds which keys it
-     * gives (`foreach (['a', 'b'] as $k) $array["x_$k"] = 1;`)
-     */
-    private function mayBeAFewLiterals(Expr $expr): bool
-    {
-        if ($expr instanceof Expr\Variable && is_string($expr->name)) {
-            return array_any(
-                $this->writes[$expr->name] ?? [],
-                static fn(array $write): bool => $write[1] !== null && self::isMadeOfVariables($write[1]),
-            );
-        }
-
-        return self::isMadeOfVariables($expr);
-    }
-
-    private static function isMadeOfVariables(Expr $expr): bool
-    {
-        return ($expr instanceof Expr\BinaryOp\Concat || $expr instanceof Node\Scalar\InterpolatedString)
-            && (new NodeFinder())->findFirstInstanceOf([$expr], Expr\CallLike::class) === null;
     }
 
     /**

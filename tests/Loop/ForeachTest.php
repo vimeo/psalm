@@ -2118,6 +2118,46 @@ final class ForeachTest extends TestCase
                     }
                     PHP,
             ],
+            'counterWithBitsSetOrClearedMayGoBothWays' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $masked = 7;
+                    foreach ([1, 2, 3] as $_) {
+                        $masked &= 7;
+                        $masked += rand(1, 3);
+                    }
+                    $set = 4;
+                    foreach ([1, 2, 3] as $_) {
+                        $set |= 4;
+                        $set -= rand(2, 3);
+                    }
+                    if ($masked < 8) {
+                        echo "back";
+                    }
+                    if ($set > 2) {
+                        echo "back";
+                    }
+                    PHP,
+            ],
+            'firstItemsOfAListPushedToStayKnown' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $operands = [0];
+                    $query = ["SELECT", 0];
+                    foreach ([1, 2, 3] as $v) {
+                        if (rand(0, 1)) {
+                            $operands[] = "x";
+                        } else {
+                            ++$operands[0];
+                        }
+                        $query[1] = strlen($query[0]);
+                        $query[] = $v;
+                    }
+                    PHP,
+                'assertions' => [
+                    '$query===' => "list{'SELECT', 6, 1|2|3, ...<1|2|3>}",
+                ],
+            ],
             'intsOfACallStayInItsRange' => [
                 'code' => <<<'PHP'
                     <?php
@@ -2143,7 +2183,7 @@ final class ForeachTest extends TestCase
             'keysMadeOfLiteralsAreKnownAfterAContinue' => [
                 'code' => <<<'PHP'
                     <?php
-                    $direct = $through = [];
+                    $direct = $through = $called = [];
                     foreach (["a", "b"] as $k) {
                         if (rand(0, 1)) {
                             continue;
@@ -2151,11 +2191,13 @@ final class ForeachTest extends TestCase
                         $direct["x_$k"] = 1;
                         $key = "x_" . $k;
                         $through[$key] = 1;
+                        $called["x_" . strtoupper($k)] = 1;
                     }
                     PHP,
                 'assertions' => [
                     '$direct===' => 'array{x_a?: 1, x_b?: 1}',
                     '$through===' => 'array{x_a?: 1, x_b?: 1}',
+                    '$called===' => 'array{x_A?: 1, x_B?: 1}',
                 ],
             ],
             'flagsAnotherOperationChangesTooAreNotLimitedToTheirBits' => [

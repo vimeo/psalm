@@ -35,15 +35,6 @@ use const ARRAY_FILTER_USE_KEY;
  */
 final class LoopCarriedVars
 {
-    private const BITWISE_OPERATIONS = [
-        'Expr_AssignOp_BitwiseAnd',
-        'Expr_AssignOp_BitwiseOr',
-        'Expr_AssignOp_BitwiseXor',
-        'Expr_BinaryOp_BitwiseAnd',
-        'Expr_BinaryOp_BitwiseOr',
-        'Expr_BinaryOp_BitwiseXor',
-    ];
-
     /**
      * Whether each variable is read otherwise than to add to it (`$a[] = 1`, `$a .= "b"`, `$a++`)
      *
@@ -193,8 +184,9 @@ final class LoopCarriedVars
                 $self->writes[$name] = $writes;
             }
 
-            // what is added to an int another iteration assigned (`$a -= 3; if ($b) { $a = 5; }`)
-            if (($self->read[$name] ?? null) === false && self::isCountedAndAssigned($writes)) {
+            // what an iteration adds to an int another operation may take back (`$a -= 3; if ($b) { $a = 5; }`,
+            // `$a &= 7; $a++`)
+            if (($self->read[$name] ?? null) === false && self::hasSeveralOperations($writes)) {
                 $self->read[$name] = true;
             }
         }
@@ -233,8 +225,9 @@ final class LoopCarriedVars
 
         foreach ($this->writes as $name => $writes) {
             foreach ($writes as [, $value]) {
-                if (($value instanceof Expr\AssignOp || $value instanceof Expr\BinaryOp)
-                    && in_array($value->getType(), self::BITWISE_OPERATIONS, true)
+                if ($value instanceof Expr\AssignOp\BitwiseAnd || $value instanceof Expr\BinaryOp\BitwiseAnd
+                    || $value instanceof Expr\AssignOp\BitwiseOr || $value instanceof Expr\BinaryOp\BitwiseOr
+                    || $value instanceof Expr\AssignOp\BitwiseXor || $value instanceof Expr\BinaryOp\BitwiseXor
                 ) {
                     $var_ids['$' . $name] = true;
                 }
@@ -245,8 +238,8 @@ final class LoopCarriedVars
     }
 
     /**
-     * The variables and properties whose ints only come from literals and calls (`$a = min($a, $b)`): they don't grow
-     * with each iteration
+     * The variables and properties no calculation is assigned to, nor a copy of another one (`$a = min($a, $b)`):
+     * their ints hardly grow with each iteration
      *
      * @return array<string, true>
      */
@@ -290,23 +283,27 @@ final class LoopCarriedVars
      * @param array<int, array{Expr, Expr|null}> $writes
      * @psalm-pure
      */
-    private static function isCountedAndAssigned(array $writes): bool
+    private static function hasSeveralOperations(array $writes): bool
     {
-        $is_counted = false;
-        $is_assigned = false;
+        $operations = [];
 
         foreach ($writes as [$target, $value]) {
-            if ($value instanceof Expr\PreInc || $value instanceof Expr\PreDec
-                || $value instanceof Expr\PostInc || $value instanceof Expr\PostDec
-                || ($value instanceof Expr\AssignOp && !$value instanceof Expr\AssignOp\Concat)
-            ) {
-                $is_counted = true;
-            } elseif ($target instanceof Expr\Variable && !$value instanceof Expr\AssignOp) {
-                $is_assigned = true;
+            if (!$value instanceof Expr\AssignOp\Concat) {
+                $operations[match (true) {
+                    $value instanceof Expr\AssignOp\BitwiseAnd => '&',
+                    $value instanceof Expr\AssignOp\BitwiseOr => '|',
+                    $value instanceof Expr\AssignOp,
+                    $value instanceof Expr\PreInc, $value instanceof Expr\PreDec,
+                    $value instanceof Expr\PostInc, $value instanceof Expr\PostDec => '+',
+                    $target instanceof Expr\Variable => '=',
+                    default => '',
+                }] = true;
             }
         }
 
-        return $is_counted && $is_assigned;
+        unset($operations['']);
+
+        return count($operations) > 1;
     }
 
     /**
