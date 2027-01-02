@@ -666,7 +666,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             }
         }
 
-        if ($storage->template_types) {
+        if ($storage->template_types !== null && $storage->template_types !== []) {
             foreach ($storage->template_types as $param_name => $_) {
                 $fq_classlike_name = Type::getFQCLNFromString(
                     $param_name,
