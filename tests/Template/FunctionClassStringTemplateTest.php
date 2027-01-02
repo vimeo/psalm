@@ -1674,6 +1674,27 @@ final class FunctionClassStringTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'identicalClassStringOfInterfaceKeepsTheTemplateOfTheOtherSide' => [
+                'code' => '<?php
+                    interface Foo {}
+                    interface I {}
+
+                    /**
+                     * @template T of Foo
+                     * @param class-string<T> $t
+                     * @param class-string<I> $i
+                     * @return class-string<T>
+                     */
+                    function g(string $t, string $i): string {
+                        if ($i === $t) {
+                            return $i;
+                        }
+                        return $t;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'identicalClassStringsOfTemplatesOfDifferentBoundsKeepTheMembersOfBoth' => [
                 'code' => '<?php
                     class Foo {

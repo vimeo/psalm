@@ -1803,6 +1803,113 @@ final class AssertAnnotationTest extends TestCase
                 'ignored_issues' => ['ClassMustBeFinal'],
                 'php_version' => '8.1',
             ],
+            'assertClassStringOfInterfaceNarrowsUnrelatedClass' => [
+                'code' => '<?php
+                    interface HasName {
+                        public static function name(): string;
+                    }
+
+                    class A {}
+
+                    /** @psalm-assert-if-true class-string<HasName> $c */
+                    function hasName(string $c): bool {
+                        return is_a($c, HasName::class, true);
+                    }
+
+                    /** @param class-string<A> $c */
+                    function asserted(string $c): string {
+                        if (hasName($c)) {
+                            $name = $c::name();
+                            /** @psalm-check-type-exact $c = class-string<HasName&A> */
+                            return $name;
+                        }
+                        return "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ClassMustBeFinal'],
+                'php_version' => '8.1',
+            ],
+            'assertClassStringOfInterfaceKeepsInterfaceInEveryOrder' => [
+                'code' => '<?php
+                    interface I {
+                        public static function i(): string;
+                    }
+                    interface HasName {
+                        public static function name(): string;
+                    }
+                    class A {}
+                    class Open {}
+
+                    /** @psalm-assert-if-true class-string<A> $c */
+                    function isA(string $c): bool {
+                        return is_a($c, A::class, true);
+                    }
+
+                    /** @psalm-assert-if-true class-string<HasName> $c */
+                    function hasName(string $c): bool {
+                        return is_a($c, HasName::class, true);
+                    }
+
+                    /** @psalm-assert-if-true class-string<I> $c */
+                    function isI(string $c): bool {
+                        return is_a($c, I::class, true);
+                    }
+
+                    /** @param class-string<I> $c */
+                    function g(string $c): void {
+                        if (isA($c)) {
+                            /** @psalm-check-type-exact $c = class-string<A&I> */
+                            $x = 1;
+                        }
+                        if (hasName($c)) {
+                            /** @psalm-check-type-exact $c = class-string<HasName&I> */
+                            $x = 1;
+                        }
+                    }
+
+                    /** @param class-string<Open> $c */
+                    function h(string $c): void {
+                        if (hasName($c) && isI($c)) {
+                            /** @psalm-check-type-exact $c = class-string<HasName&Open&I> */
+                            $x = 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ClassMustBeFinal', 'UnusedVariable'],
+                'php_version' => '8.1',
+            ],
+            'assertClassStringOfTemplateKeepsTheMatchingBound' => [
+                'code' => '<?php
+                    interface I {
+                        public static function name(): string;
+                    }
+                    final class A {}
+                    final class B implements I {
+                        public static function name(): string {
+                            return "";
+                        }
+                    }
+
+                    /** @psalm-assert-if-true class-string<I> $c */
+                    function isI(string $c): bool {
+                        return is_a($c, I::class, true);
+                    }
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $c
+                     * @return class-string<B>
+                     */
+                    function f(string $c): string {
+                        if (isI($c)) {
+                            return $c;
+                        }
+                        throw new \Exception();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ClassMustBeFinal'],
+                'php_version' => '8.1',
+            ],
             'assertObjectShapeOnObject' => [
                 'code' => '<?php
                     /** @psalm-assert object{a: int} $obj */
@@ -12150,6 +12257,47 @@ final class AssertAnnotationTest extends TestCase
                         }
                     }',
                 'error_message' => 'DocblockTypeContradiction',
+            ],
+            'assertClassStringOfUnrelatedClassIntersectionIsContradiction' => [
+                'code' => '<?php
+                    interface I {
+                        public static function i(): string;
+                    }
+                    class A {}
+                    class B {}
+
+                    /** @psalm-assert-if-true class-string<I&B> $c */
+                    function isIB(string $c): bool {
+                        return is_a($c, I::class, true) && is_a($c, B::class, true);
+                    }
+
+                    /** @param class-string<A> $c */
+                    function f(string $c): void {
+                        if (isIB($c)) {
+                            $c::i();
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'assertObjectOfUnrelatedClassIntersectionIsContradiction' => [
+                'code' => '<?php
+                    interface I {
+                        public function i(): void;
+                    }
+                    class A {}
+                    class B {}
+
+                    /** @psalm-assert-if-true I&B $o */
+                    function isIB(object $o): bool {
+                        return $o instanceof I && $o instanceof B;
+                    }
+
+                    function h(A $o): void {
+                        if (isIB($o)) {
+                            $o->i();
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
             ],
             'assertIfFalseOfAnArgumentWithoutIdDoesNotFailWhereTheAssignedCallIsTrue' => [
                 'code' => '<?php
