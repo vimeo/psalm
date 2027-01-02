@@ -195,8 +195,8 @@ jobs:
         env:
           COMPOSER_ROOT_VERSION: dev-master
 
-      - name: Code Style Analysis with PHPCS
-        run: vendor/bin/phpcs -d memory_limit=512M --parallel=4
+      - name: Code Style Analysis with ECS
+        run: vendor/bin/ecs check --blink
 
   tests:
     name: "Unit Tests - PHP ${{ matrix.php-version }} ${{ matrix.chunk }}/${{ matrix.count }}"
