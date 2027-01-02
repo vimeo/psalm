@@ -674,6 +674,7 @@ final class PreloaderList {
         \Psalm\Internal\Analyzer\Statements\Block\IfElse\ElseAnalyzer::class,
         \Psalm\Internal\Analyzer\Statements\Block\IfElse\ElseIfAnalyzer::class,
         \Psalm\Internal\Analyzer\Statements\Block\IfElse\IfAnalyzer::class,
+        \Psalm\Internal\Analyzer\Statements\Block\KeysWrittenByForeach::class,
         \Psalm\Internal\Analyzer\Statements\Block\LoopAnalyzer::class,
         \Psalm\Internal\Analyzer\Statements\Block\SwitchAnalyzer::class,
         \Psalm\Internal\Analyzer\Statements\Block\SwitchCaseAnalyzer::class,
