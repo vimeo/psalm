@@ -4897,6 +4897,23 @@ final class ArgumentsAnalyzer
                     by_ref: true,
                 );
 
+                if ($input_type !== null) {
+                    // a type may name templates of the enclosing function too: this call does not bind those
+                    ArgumentAnalyzer::addConstraintFallbacks(
+                        $codebase,
+                        $template_result,
+                        array_values(array_filter(
+                            $type->getTemplateTypes(),
+                            static fn(TTemplateParam $template): bool
+                                => isset(
+                                    $template_result->template_types[$template->param_name][$template->defining_class],
+                                ),
+                        )),
+                        $type,
+                        $input_type,
+                    );
+                }
+
                 $joined_template_result = TemplateLowerBoundInference::preview(
                     $codebase,
                     $template_result,

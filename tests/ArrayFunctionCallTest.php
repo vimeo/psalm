@@ -9550,6 +9550,20 @@ final class ArrayFunctionCallTest extends TestCase
                     '$emptyArray' => 'array<never, never>',
                 ],
             ],
+            'sortAMixedValueUsesTheTemplateBound' => [
+                'code' => '<?php
+                    /** @return mixed */
+                    function getMixed() {
+                        return rand(0, 1) ? 1 : "x";
+                    }
+
+                    $a = getMixed();
+                    sort($a);',
+                'assertions' => [
+                    '$a===' => 'list<mixed>',
+                ],
+                'ignored_issues' => ['MixedArgument', 'MixedAssignment'],
+            ],
             'usort' => [
                 'code' => '<?php
                     function baz (int $a, int $b): int { return $a <=> $b; }
