@@ -1147,6 +1147,90 @@ final class ThrowsAnnotationTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testCatchingTheClassOfAThrowableInterfaceAndClassIntersectionAsThrowsCoversIt(): void
+    {
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                interface HttpError extends Throwable {}
+                final class Boom extends RuntimeException implements HttpError {}
+
+                /** @throws HttpError&RuntimeException */
+                function boom(): void {
+                    throw new Boom();
+                }
+
+                /** @throws RuntimeException&HttpError */
+                function classFirst(): void {
+                    throw new Boom();
+                }
+
+                function caller(): void {
+                    try {
+                        boom();
+                        classFirst();
+                    } catch (RuntimeException $e) {
+                    }
+                }
+
+                /** @throws RuntimeException */
+                function declaringCaller(): void {
+                    boom();
+                    classFirst();
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+        $this->assertSame(0, IssueBuffer::getErrorCount());
+    }
+
+    public function testCatchingTheClassOfAThrownThrowableInterfaceAndClassIntersectionCoversIt(): void
+    {
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                interface HttpError extends Throwable {}
+
+                /** @param HttpError&RuntimeException $e */
+                function f(object $e): void {
+                    try {
+                        throw $e;
+                    } catch (RuntimeException $caught) {
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+        $this->assertSame(0, IssueBuffer::getErrorCount());
+    }
+
+    public function testThrownTemplateIntersectedWithAThrowableIsDeclaredAsTheThrowable(): void
+    {
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                interface Marker {}
+
+                /**
+                 * @template T of Marker
+                 * @param T&RuntimeException $e
+                 * @throws RuntimeException
+                 */
+                function f(object $e): void {
+                    throw $e;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+        $this->assertSame(0, IssueBuffer::getErrorCount());
+    }
+
     public function testInheritedIntersectionThrowsCoversTheGroupInTheCaller(): void
     {
         Config::getInstance()->check_for_throws_docblock = true;

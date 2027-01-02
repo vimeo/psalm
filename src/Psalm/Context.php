@@ -50,6 +50,7 @@ use Psalm\Type\Union;
 use ReflectionReference;
 use RuntimeException;
 
+use function array_all;
 use function array_any;
 use function array_diff_assoc;
 use function array_diff_key;
@@ -3678,18 +3679,27 @@ final class Context
     ): void {
         $hash = $codelocation->getHash();
         foreach ($function_storage->throws as $possibly_thrown_exception => $_) {
-            // a thrown value of `A&Throwable` is caught or declared as the Throwable it is, not as `A`
+            // a thrown value of `A&Throwable` is caught or declared as the Throwable it is, not as `A`, and one of
+            // `HttpError&RuntimeException` as the class, as a thrown value of that type is
             if ($codebase
                 && isset($function_storage->throw_intersections[$possibly_thrown_exception])
                 && !isset($function_storage->throws_alone[$possibly_thrown_exception])
-                && !self::isThrowable($codebase, $possibly_thrown_exception)
-                && array_any(
-                    $function_storage->throw_intersections[$possibly_thrown_exception],
-                    static fn(array $group): bool => array_any(
-                        $group,
-                        static fn(string $member): bool => self::isThrowable($codebase, $member),
-                    ),
-                )
+                && (self::isThrowable($codebase, $possibly_thrown_exception)
+                    ? !self::isThrowableClass($codebase, $possibly_thrown_exception)
+                        && array_all(
+                            $function_storage->throw_intersections[$possibly_thrown_exception],
+                            static fn(array $group): bool => array_any(
+                                $group,
+                                static fn(string $member): bool => self::isThrowableClass($codebase, $member),
+                            ),
+                        )
+                    : array_any(
+                        $function_storage->throw_intersections[$possibly_thrown_exception],
+                        static fn(array $group): bool => array_any(
+                            $group,
+                            static fn(string $member): bool => self::isThrowable($codebase, $member),
+                        ),
+                    ))
             ) {
                 continue;
             }
@@ -3701,9 +3711,10 @@ final class Context
     }
 
     /**
+     * @internal
      * @psalm-mutation-free
      */
-    private static function isThrowable(Codebase $codebase, string $fq_class_name): bool
+    public static function isThrowable(Codebase $codebase, string $fq_class_name): bool
     {
         $fq_class_name = $codebase->classlikes->getUnAliasedName($fq_class_name);
 
@@ -3711,6 +3722,18 @@ final class Context
             && (strtolower($fq_class_name) === 'throwable'
                 || $codebase->classExtendsOrImplements($fq_class_name, 'Throwable')
                 || $codebase->interfaceExtends($fq_class_name, 'Throwable'));
+    }
+
+    /**
+     * Whether it is a class that is a Throwable, not an interface
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public static function isThrowableClass(Codebase $codebase, string $fq_class_name): bool
+    {
+        return self::isThrowable($codebase, $fq_class_name)
+            && $codebase->classExists($codebase->classlikes->getUnAliasedName($fq_class_name));
     }
 
     /**

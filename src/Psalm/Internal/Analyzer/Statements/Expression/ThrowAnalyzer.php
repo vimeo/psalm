@@ -137,6 +137,13 @@ final class ThrowAnalyzer
                             $templates[] = [$throw_atomic_type->param_name, $throw_atomic_type->defining_class];
 
                             foreach ($throw_atomic_type->as->getAtomicTypes() as $bound_atomic_type) {
+                                // `T&RuntimeException` is thrown as what its bound is intersected with the rest
+                                if ($bound_atomic_type instanceof TNamedObject) {
+                                    foreach ($throw_atomic_type->extra_types as $extra_type) {
+                                        $bound_atomic_type = $bound_atomic_type->addIntersectionType($extra_type);
+                                    }
+                                }
+
                                 $throw_atomic_types[] = [$bound_atomic_type, $templates];
                             }
                         } elseif ($throw_atomic_type instanceof TNamedObject) {
@@ -163,25 +170,27 @@ final class ThrowAnalyzer
     }
 
     /**
-     * The class a value is caught and declared as: of an intersection (`Marker&RuntimeException`), its first type that
-     * is a Throwable, as for the `@throws` of a call (see Context::mergeFunctionExceptions())
+     * The class a value is caught and declared as: of an intersection (`Marker&RuntimeException`), its type that is a
+     * Throwable, the class rather than an interface, as for the `@throws` of a call (see
+     * Context::mergeFunctionExceptions())
      *
      * @psalm-mutation-free
      */
     private static function getThrownClass(Codebase $codebase, TNamedObject $type): string
     {
+        $throwable_names = [];
+
         foreach ([$type, ...$type->getIntersectionTypes()] as $part) {
-            if ($part instanceof TNamedObject
-                && $codebase->classlike_storage_provider->has($part->value)
-                && (strtolower($part->value) === 'throwable'
-                    || $codebase->classExtendsOrImplements($part->value, 'Throwable')
-                    || $codebase->interfaceExtends($part->value, 'Throwable'))
-            ) {
-                return $part->value;
+            if ($part instanceof TNamedObject && Context::isThrowable($codebase, $part->value)) {
+                if (Context::isThrowableClass($codebase, $part->value)) {
+                    return $part->value;
+                }
+
+                $throwable_names[] = $part->value;
             }
         }
 
-        return $type->value;
+        return $throwable_names[0] ?? $type->value;
     }
 
     /**
