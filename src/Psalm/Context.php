@@ -3733,7 +3733,9 @@ final class Context
     public static function isThrowableClass(Codebase $codebase, string $fq_class_name): bool
     {
         return self::isThrowable($codebase, $fq_class_name)
-            && $codebase->classExists($codebase->classlikes->getUnAliasedName($fq_class_name));
+            && !$codebase->classlike_storage_provider->get(
+                $codebase->classlikes->getUnAliasedName($fq_class_name),
+            )->is_interface;
     }
 
     /**
