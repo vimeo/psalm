@@ -2354,6 +2354,395 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingParamType'],
                 'safe_types' => false,
             ],
+            'paramTypeFromATemplateOfTheCallingFunctionIsItsBound' => [
+                'input' => '<?php
+                    final class Logger {
+                        public function log($value): void {
+                            echo json_encode($value);
+                        }
+                    }
+
+                    /**
+                     * @template T of string|int
+                     * @param T $value
+                     * @return T
+                     */
+                    function tap(string|int $value): string|int {
+                        (new Logger())->log($value);
+
+                        return $value;
+                    }',
+                'output' => '<?php
+                    final class Logger {
+                        public function log(string|int $value): void {
+                            echo json_encode($value);
+                        }
+                    }
+
+                    /**
+                     * @template T of string|int
+                     * @param T $value
+                     * @return T
+                     */
+                    function tap(string|int $value): string|int {
+                        (new Logger())->log($value);
+
+                        return $value;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'paramTypeFromATemplateOfTheCallingFunctionIsItsBoundWithSafeTypes' => [
+                'input' => '<?php
+                    final class Logger {
+                        public function log($value): void {
+                            echo json_encode($value);
+                        }
+                    }
+
+                    /**
+                     * @template T of string|int
+                     * @param T $value
+                     * @return T
+                     */
+                    function tap(string|int $value): string|int {
+                        (new Logger())->log($value);
+
+                        return $value;
+                    }',
+                'output' => '<?php
+                    final class Logger {
+                        /**
+                         * @param int|string $value
+                         */
+                        public function log($value): void {
+                            echo json_encode($value);
+                        }
+                    }
+
+                    /**
+                     * @template T of string|int
+                     * @param T $value
+                     * @return T
+                     */
+                    function tap(string|int $value): string|int {
+                        (new Logger())->log($value);
+
+                        return $value;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => true,
+            ],
+            'paramTypeFromATemplateOfASubclassIsItsBound' => [
+                'input' => '<?php
+                    class Base {
+                        public function keep($v): void {}
+
+                        public function keepList($l): void {}
+                    }
+
+                    /**
+                     * @template T of int
+                     */
+                    final class Child extends Base {
+                        /** @param T $t */
+                        public function put(int $t): void {
+                            $this->keep($t);
+                            $this->keepList([$t]);
+                        }
+                    }',
+                'output' => '<?php
+                    class Base {
+                        public function keep(int $v): void {}
+
+                        /**
+                         * @param int[] $l
+                         *
+                         * @psalm-param list{int} $l
+                         */
+                        public function keepList(array $l): void {}
+                    }
+
+                    /**
+                     * @template T of int
+                     */
+                    final class Child extends Base {
+                        /** @param T $t */
+                        public function put(int $t): void {
+                            $this->keep($t);
+                            $this->keepList([$t]);
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'paramTypeFromATemplateOfTheClassOfTheMethodStaysTheTemplate' => [
+                'input' => '<?php
+                    /**
+                     * @template T of object
+                     */
+                    final class Box {
+                        /** @param T $t */
+                        public function put(object $t): void {
+                            $this->set($t);
+                        }
+
+                        private function set($v): void {}
+                    }',
+                'output' => '<?php
+                    /**
+                     * @template T of object
+                     */
+                    final class Box {
+                        /** @param T $t */
+                        public function put(object $t): void {
+                            $this->set($t);
+                        }
+
+                        /**
+                         * @param object $v
+                         *
+                         * @psalm-param T $v
+                         */
+                        private function set($v): void {}
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'paramTypeFromAClassStringOfATemplateOfTheCallingFunctionIsTheClassStringOfItsBound' => [
+                'input' => '<?php
+                    final class Logger {
+                        public function log($value): void {
+                            echo json_encode($value);
+                        }
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param class-string<T> $class
+                     */
+                    function f(string $class): void {
+                        (new Logger())->log($class);
+                    }',
+                'output' => '<?php
+                    final class Logger {
+                        /**
+                         * @param class-string $value
+                         */
+                        public function log(string $value): void {
+                            echo json_encode($value);
+                        }
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param class-string<T> $class
+                     */
+                    function f(string $class): void {
+                        (new Logger())->log($class);
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'paramTypeFromAKeyOfATemplateOfTheCallingFunctionIsTheKeyOfItsBound' => [
+                'input' => '<?php
+                    final class Logger {
+                        public function log($value): void {
+                            echo json_encode($value);
+                        }
+                    }
+
+                    /**
+                     * @template T of array<string, int>
+                     * @param key-of<T> $key
+                     */
+                    function f(string $key): void {
+                        (new Logger())->log($key);
+                    }',
+                'output' => '<?php
+                    final class Logger {
+                        public function log(string $value): void {
+                            echo json_encode($value);
+                        }
+                    }
+
+                    /**
+                     * @template T of array<string, int>
+                     * @param key-of<T> $key
+                     */
+                    function f(string $key): void {
+                        (new Logger())->log($key);
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'paramTypeFromAnUnboundedTemplateOfTheCallingFunctionIsNotWritten' => [
+                'input' => '<?php
+                    final class Logger {
+                        public function log($value): void {
+                            echo json_encode($value);
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     */
+                    function f($value): void {
+                        (new Logger())->log($value);
+                    }',
+                'output' => '<?php
+                    final class Logger {
+                        public function log($value): void {
+                            echo json_encode($value);
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     */
+                    function f($value): void {
+                        (new Logger())->log($value);
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'paramTypeFromAnInvariantTypeOfATemplateOfTheCallingFunctionIsNotWritten' => [
+                'input' => '<?php
+                    final class Logger {
+                        public function log($value): void {
+                            echo json_encode($value);
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /**
+                     * @template T of string
+                     * @param Box<T> $box
+                     */
+                    function f(Box $box): void {
+                        (new Logger())->log($box);
+                    }',
+                'output' => '<?php
+                    final class Logger {
+                        public function log($value): void {
+                            echo json_encode($value);
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /**
+                     * @template T of string
+                     * @param Box<T> $box
+                     */
+                    function f(Box $box): void {
+                        (new Logger())->log($box);
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'paramTypeFromATemplateOfTheCallingMethodNextToOneOfTheClassOfTheMethodKeepsTheTemplateOfTheClass' => [
+                'input' => '<?php
+                    /**
+                     * @template T of string
+                     */
+                    final class Pair {
+                        /** @param T $first */
+                        public function __construct(private string $first) {}
+
+                        /**
+                         * @template U of int
+                         * @param U $second
+                         */
+                        public function with(int $second): void {
+                            $this->take([$this->first, $second]);
+                        }
+
+                        private function take($pair): void {}
+                    }',
+                'output' => '<?php
+                    /**
+                     * @template T of string
+                     */
+                    final class Pair {
+                        /** @param T $first */
+                        public function __construct(private string $first) {}
+
+                        /**
+                         * @template U of int
+                         * @param U $second
+                         */
+                        public function with(int $second): void {
+                            $this->take([$this->first, $second]);
+                        }
+
+                        /**
+                         * @param (int|string)[] $pair
+                         *
+                         * @psalm-param list{T, int} $pair
+                         */
+                        private function take(array $pair): void {}
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'paramTypeFromATemplateOfTheMethodInARecursiveCallStaysTheTemplate' => [
+                'input' => '<?php
+                    final class Counter {
+                        /**
+                         * @template U of int
+                         * @param U $count
+                         */
+                        public function add(int $count, $previous = null): void {
+                            if ($previous === null) {
+                                $this->add($count, $count);
+                            }
+                        }
+                    }',
+                'output' => '<?php
+                    final class Counter {
+                        /**
+                         * @template U of int
+                         *
+                         * @param U $count
+                         * @param int|null $previous
+                         *
+                         * @psalm-param U|null $previous
+                         */
+                        public function add(int $count, $previous = null): void {
+                            if ($previous === null) {
+                                $this->add($count, $count);
+                            }
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
             'StaticParamForbidden' => [
                 'input' => '<?php
                     class A {
