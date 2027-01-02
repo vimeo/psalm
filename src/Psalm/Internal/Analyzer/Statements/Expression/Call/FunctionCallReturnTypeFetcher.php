@@ -1475,7 +1475,11 @@ final class FunctionCallReturnTypeFetcher
             [$callable_storage, $target_id] = $target;
         }
 
-        if ($target !== null && $callable_storage instanceof MethodStorage) {
+        // a builtin function named as a callable, `strtoupper(...)` or 'system', is called as PHP code calls it: its
+        // parameters are sinks, and it returns what its `@psalm-flow` and its escapes give (see TaintedCall)
+        $is_wired = $target !== null && !$callable_storage instanceof MethodStorage && $callable_storage->builtin;
+
+        if ($target !== null && !$is_wired) {
             $callable_specialization_location = TaintFlowGraph::isCallSpecialized(
                 $graph,
                 $statements_analyzer->codebase,
@@ -1521,9 +1525,6 @@ final class FunctionCallReturnTypeFetcher
             $specialization_location,
         );
 
-        // a function named as a callable, `strtoupper(...)` or 'system', is called as PHP code calls it: its
-        // parameters are sinks, and it returns what its body, its `@psalm-flow` and its escapes give (see TaintedCall)
-        $is_wired = $target !== null && !$callable_storage instanceof MethodStorage;
         $wired_param_nodes = [];
         $closure_params = [];
 
