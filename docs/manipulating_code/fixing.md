@@ -225,6 +225,23 @@ class C {
 C::foo("hello");
 ```
 
+A method whose name is also called on a value of an unknown type, or by a variable name, only gets a docblock type, without the literal values of the calls Psalm knows:
+
+```php
+<?php
+class C {
+  /**
+   * @param string $s
+   */
+  public function foo($s) : void {} // no native type, no @psalm-param 'hello'
+}
+(new C)->foo("hello");
+
+/** @var mixed */
+$c = null;
+$c->foo(5);
+```
+
 ### MissingPropertyType
 
 Running `vendor/bin/psalter --issues=MissingPropertyType` on

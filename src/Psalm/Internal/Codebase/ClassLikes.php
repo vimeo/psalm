@@ -20,6 +20,7 @@ use Psalm\Exception\TypeParseTreeException;
 use Psalm\Exception\UnpopulatedClasslikeException;
 use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
@@ -3269,8 +3270,11 @@ final class ClassLikes
                     $possible_type = Type::combineUnionTypes($possible_type, $default_type);
                 }
 
+                // a call Psalm can't resolve may pass another value, or a value of another type: only a docblock is
+                // written, with the types of the values of the calls it knows
                 if ($has_variable_calls) {
-                    $possible_type = $possible_type->setProperties(['from_docblock' => true]);
+                    $possible_type = ClosureAnalyzer::widenLiterals($possible_type)
+                        ->setProperties(['from_docblock' => true]);
                 }
 
                 $param_type = TemplateInferredTypeReplacer::getWritableType($possible_type, $codebase);
@@ -3292,8 +3296,9 @@ final class ClassLikes
                     $project_analyzer,
                     $param->name,
                     $param_type,
-                    $possible_type->from_docblock
-                        && $project_analyzer->only_replace_php_types_with_non_docblock_types,
+                    $has_variable_calls
+                        || ($possible_type->from_docblock
+                            && $project_analyzer->only_replace_php_types_with_non_docblock_types),
                 );
             }
         }

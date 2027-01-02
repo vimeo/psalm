@@ -325,8 +325,6 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                     class C extends Base {
                         /**
                          * @param string $a
-                         *
-                         * @psalm-param \'hello\' $a
                          */
                         public function fooFoo($a): void {}
                     }
@@ -828,8 +826,6 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                     class C {
                         /**
                          * @param string $a
-                         *
-                         * @psalm-param \'hello\' $a
                          */
                         public function fooFoo($a): void {}
                     }
@@ -842,6 +838,54 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                 'php_version' => '7.1',
                 'issues_to_fix' => ['MissingParamType'],
                 'safe_types' => true,
+            ],
+            'noNativeParamTypeWhenAMethodOfTheNameIsCalledOnAnUnknownType' => [
+                'input' => '<?php
+                    declare(strict_types=1);
+
+                    final class Column {
+                        public static function name() {
+                            return new static();
+                        }
+
+                        public static function checkbox(): string {
+                            return static::name()->content(5);
+                        }
+
+                        public function editable(): string {
+                            return $this->content("editable");
+                        }
+
+                        public function content($content): string {
+                            return (string) json_encode($content);
+                        }
+                    }',
+                'output' => '<?php
+                    declare(strict_types=1);
+
+                    final class Column {
+                        public static function name() {
+                            return new static();
+                        }
+
+                        public static function checkbox(): string {
+                            return static::name()->content(5);
+                        }
+
+                        public function editable(): string {
+                            return $this->content("editable");
+                        }
+
+                        /**
+                         * @param string $content
+                         */
+                        public function content($content): string {
+                            return (string) json_encode($content);
+                        }
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
             ],
             'noStringParamTypeWithDocblockCall' => [
                 'input' => '<?php
