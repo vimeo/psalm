@@ -143,7 +143,6 @@ final class Pool
      * @param array<string> $process_task_data_iterator
      * An array of task data items to be divided up among the
      * workers. The size of this is the number of forked processes.
-     * @phpcsSuppress SlevomatCodingStandard.TypeHints.ParameterTypeHint
      * @param class-string<Task<TResult, TReceive, TSend>> $main_task A task to execute on each task data.
      *                                                                It must return an array (to be gathered).
      *

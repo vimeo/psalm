@@ -520,8 +520,8 @@ class Union implements TypeNode
     }
 
     /**
+     * @param static $node
      * @param-out self $node
-     * @phpcsSuppress SlevomatCodingStandard.TypeHints.ParameterTypeHint.MissingAnyTypeHint
      */
     #[Override]
     public static function visitMutable(MutableTypeVisitor $visitor, &$node, bool $cloned): bool

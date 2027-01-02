@@ -1724,11 +1724,8 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         return $this->aliases;
     }
 
-    /**
-     * @phpcsSuppress SlevomatCodingStandard.TypeHints.ReturnTypeHint.MissingAnyTypeHint
-     */
     #[Override]
-    public function afterTraverse(array $nodes)
+    public function afterTraverse(array $nodes): null
     {
         $this->file_storage->type_aliases = $this->type_aliases;
 
