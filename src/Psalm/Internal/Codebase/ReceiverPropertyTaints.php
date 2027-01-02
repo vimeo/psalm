@@ -24,6 +24,7 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\ClosureVariableCalls;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
@@ -491,11 +492,7 @@ final class ReceiverPropertyTaints
                 || $node instanceof Include_
                 || ($node instanceof FuncCall
                     && $node->name instanceof Name
-                    && in_array(
-                        $node->name->toLowerString(),
-                        ['compact', 'extract', 'get_defined_vars', 'parse_str'],
-                        true,
-                    )),
+                    && in_array($node->name->toLowerString(), ClosureVariableCalls::SCOPE_FUNCTIONS, true)),
         );
 
         if ($hidden_access !== null) {

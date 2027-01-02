@@ -170,6 +170,13 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         try {
             return self::analyzeCall($statements_analyzer, $stmt, $context, $template_result, $may_have_effect);
         } finally {
+            if ($statements_analyzer->closure_variable_calls !== null
+                && $stmt->name instanceof PhpParser\Node\Expr\Variable
+                && is_string($stmt->name->name)
+            ) {
+                self::recordClosureVariableCall($statements_analyzer, $stmt, '$' . $stmt->name->name);
+            }
+
             UnusedAssignmentRemover::markCall($statements_analyzer, $context, $stmt, $may_have_effect);
 
             // of the call of one of several callables
@@ -177,6 +184,27 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $context->union_receiver_assertions?->endCall($context, $statements_analyzer->codebase);
             }
         }
+    }
+
+    private static function recordClosureVariableCall(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        string $var_id,
+    ): void {
+        if (!isset($statements_analyzer->closure_variable_calls[$var_id])) {
+            return;
+        }
+
+        $arg_types = [];
+
+        // ClosureVariableCalls leaves out a variable called with an argument that is not a positional one
+        foreach ($stmt->getRawArgs() as $arg) {
+            if ($arg instanceof PhpParser\Node\Arg) {
+                $arg_types[] = $statements_analyzer->node_data->getType($arg->value);
+            }
+        }
+
+        $statements_analyzer->closure_variable_calls[$var_id][] = $arg_types;
     }
 
     /**

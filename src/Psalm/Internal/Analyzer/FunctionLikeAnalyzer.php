@@ -119,6 +119,7 @@ use UnexpectedValueException;
 use function array_any;
 use function array_column;
 use function array_diff_key;
+use function array_fill_keys;
 use function array_filter;
 use function array_find_key;
 use function array_keys;
@@ -818,6 +819,14 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 }
             }
         }
+
+        $this->inferClosureVariableParams(
+            $function_stmts,
+            $context,
+            $global_context,
+            $statements_analyzer,
+            $byref_uses && $this instanceof ClosureAnalyzer,
+        );
 
         if ($byref_uses && $this instanceof ClosureAnalyzer) {
             $ref_context = clone $context;
@@ -4136,6 +4145,57 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         }
 
         return true;
+    }
+
+    /**
+     * Types each untyped parameter of a closure that a variable only calls with the arguments of those calls, which a
+     * first pass over the body collects; that pass's issues are dropped. A pass analysing the body around it, and a
+     * closure with by-reference captures, whose body is analysed with the values of later calls, leave them untyped.
+     *
+     * @param array<PhpParser\Node\Stmt> $function_stmts
+     */
+    private function inferClosureVariableParams(
+        array $function_stmts,
+        Context $context,
+        ?Context $global_context,
+        StatementsAnalyzer $statements_analyzer,
+        bool $has_byref_uses,
+    ): void {
+        $params_by_var = ClosureVariableCalls::find(
+            $function_stmts,
+            $this->codebase,
+            $this->getFilePath(),
+            $context->vars_in_scope,
+        );
+
+        if ($params_by_var === [] || $has_byref_uses || $statements_analyzer->collects_closure_variable_calls) {
+            return;
+        }
+
+        $calls_analyzer = new StatementsAnalyzer(
+            clone $this,
+            new NodeDataProvider(),
+            true,
+            array_fill_keys(array_keys($params_by_var), []),
+        );
+        $bounds_before = $statements_analyzer->type_variable_tracker->snapshotBounds();
+        // an issue that is dropped doesn't make a suppression used
+        $used_suppressions = IssueBuffer::getUsedSuppressions();
+        $edits_before = IssueBuffer::startDiscardedRecording();
+        $calls_analyzer->analyze(
+            $function_stmts,
+            clone $context,
+            $global_context !== null ? clone $global_context : null,
+        );
+        IssueBuffer::stopDiscardedRecording($edits_before);
+        IssueBuffer::restoreUsedSuppressions($used_suppressions);
+        $statements_analyzer->type_variable_tracker->discardBoundsRecordedBetween($bounds_before);
+
+        ClosureVariableCalls::inferParamTypes(
+            $params_by_var,
+            $calls_analyzer->closure_variable_calls ?? [],
+            $this->codebase,
+        );
     }
 
     /**
