@@ -139,11 +139,36 @@ final class TypeVariableTracker
     private function record(string $name, TemplateBound $bound, bool $is_lower): void
     {
         if ($is_lower) {
+            $bounds = $this->bounds[$name];
+            $constraint = $bounds->upper_bounds[0] ?? null;
+            if ($constraint !== null
+                && $constraint->from_declared_constraint
+                && $bound->recorded_order > $constraint->recorded_order
+                && ($bound->from_argument_value || $bound->property_value_id !== null)
+                && !$bound->from_constraint_fallback
+                && !$bound->from_invariant_argument_mirror
+                && !$constraint->type->isVanillaMixed()
+                && !self::hasTypeVariable($constraint)
+            ) {
+                $comparison_result = new TypeComparisonResult();
+                if (!UnionTypeComparator::isContainedBy(
+                    $this->codebase,
+                    $bound->type,
+                    $constraint->type,
+                    false,
+                    false,
+                    $comparison_result,
+                ) && $comparison_result->type_coerced_from_mixed) {
+                    $bounds->rejected_mixed_bounds[] = [$bound, $constraint, $comparison_result];
+                    return;
+                }
+            }
+
             $has_type_variable = self::hasTypeVariable($bound);
-            $this->bounds[$name]->addLowerBound($bound);
+            $bounds->addLowerBound($bound);
 
             if ($has_type_variable) {
-                foreach ($this->bounds[$name]->upper_bounds as $upper_bound) {
+                foreach ($bounds->upper_bounds as $upper_bound) {
                     if (!self::hasTypeVariable($upper_bound)) {
                         $this->addBoundsBetween($name, $bound, $upper_bound);
                     }
@@ -261,9 +286,9 @@ final class TypeVariableTracker
     }
 
     /**
-     * How many lower and upper bounds each variable has so far.
+     * How many lower, upper and rejected mixed bounds each variable has so far.
      *
-     * @return array<string, array{int, int}>
+     * @return array<string, array{int, int, int}>
      * @psalm-mutation-free
      */
     public function snapshotBounds(): array
@@ -272,6 +297,7 @@ final class TypeVariableTracker
             static fn(TypeVariableBounds $bounds): array => [
                 count($bounds->lower_bounds),
                 count($bounds->upper_bounds),
+                count($bounds->rejected_mixed_bounds),
             ],
             $this->bounds,
         );
@@ -285,22 +311,27 @@ final class TypeVariableTracker
      * keeps its bounds: the types it is in can outlive it, and only the
      * analysis that minted it constrains them.
      *
-     * @param array<string, array{int, int}> $from
-     * @param array<string, array{int, int}>|null $to
+     * @param array<string, array{int, int, int}> $from
+     * @param array<string, array{int, int, int}>|null $to
      */
     public function discardBoundsRecordedBetween(array $from, ?array $to = null): void
     {
-        foreach ($from as $name => [$lower_from, $upper_from]) {
+        foreach ($from as $name => [$lower_from, $upper_from, $rejected_from]) {
             if (!isset($this->bounds[$name])) {
                 continue;
             }
 
             $bounds = $this->bounds[$name];
 
-            [$lower_to, $upper_to] = $to[$name] ?? [count($bounds->lower_bounds), count($bounds->upper_bounds)];
+            [$lower_to, $upper_to, $rejected_to] = $to[$name] ?? [
+                count($bounds->lower_bounds),
+                count($bounds->upper_bounds),
+                count($bounds->rejected_mixed_bounds),
+            ];
 
             array_splice($bounds->lower_bounds, $lower_from, $lower_to - $lower_from);
             array_splice($bounds->upper_bounds, $upper_from, $upper_to - $upper_from);
+            array_splice($bounds->rejected_mixed_bounds, $rejected_from, $rejected_to - $rejected_from);
         }
     }
 
@@ -436,6 +467,16 @@ final class TypeVariableTracker
                         $upper_bounds[$i] = $resolved_bound;
                     }
                 }
+            }
+
+            foreach ($bounds->rejected_mixed_bounds as [$rejected, $constraint, $comparison_result]) {
+                self::reportViolatedUpperBound(
+                    $rejected,
+                    $constraint,
+                    $comparison_result,
+                    $fallback_location,
+                    $suppressed_issues,
+                );
             }
 
             $nested_bounds = self::reconcileLowerBoundsWithUpperBounds(
@@ -622,6 +663,7 @@ final class TypeVariableTracker
             if (!$upper_bound->from_argument_requirement
                 && $upper_bound->property_requirement_id === null
                 && (!$upper_bound->from_return_requirement || $comparison_result->type_coerced_from_as_mixed)
+                && !($upper_bound->from_declared_constraint && $lower_bound_is_later)
             ) {
                 return false;
             }

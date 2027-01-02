@@ -3670,6 +3670,10 @@ abstract class CallAnalyzer
 
                                 // the function may add the value to each `Coll<`_0>` a call returned
                                 if (self::isVariableOfCallResult($bound_with_equality->type)) {
+                                    foreach ($comparison_result->type_variable_lower_bounds as [$_, $value_bound]) {
+                                        $value_bound->from_argument_value = true;
+                                    }
+
                                     $statements_analyzer->type_variable_tracker->addBounds(
                                         $comparison_result->type_variable_lower_bounds,
                                         [],
