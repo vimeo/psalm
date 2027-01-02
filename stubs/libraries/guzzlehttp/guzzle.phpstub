@@ -23,6 +23,7 @@ namespace GuzzleHttp
          * @throws GuzzleException
          *
          * @psalm-taint-sink ssrf $uri
+         * @psalm-taint-sink ssrf $options['base_uri']
          * @psalm-taint-source input
          */
         public function request(string $method, $uri, array $options = []): ResponseInterface;
@@ -34,6 +35,7 @@ namespace GuzzleHttp
          * @return PromiseInterface<ResponseInterface, mixed>
          *
          * @psalm-taint-sink ssrf $uri
+         * @psalm-taint-sink ssrf $options['base_uri']
          * @psalm-taint-source input
          */
         public function requestAsync(string $method, $uri, array $options = []): PromiseInterface;
@@ -66,6 +68,7 @@ namespace GuzzleHttp
          * @throws GuzzleException
          *
          * @psalm-taint-sink ssrf $uri
+         * @psalm-taint-sink ssrf $options['base_uri']
          * @psalm-taint-source input
          */
         abstract public function request(string $method, $uri, array $options = []): ResponseInterface;
@@ -77,6 +80,7 @@ namespace GuzzleHttp
          * @throws GuzzleException
          *
          * @psalm-taint-sink ssrf $uri
+         * @psalm-taint-sink ssrf $options['base_uri']
          * @psalm-taint-source input
          */
         public function get($uri, array $options = []): ResponseInterface {}
@@ -88,6 +92,7 @@ namespace GuzzleHttp
          * @throws GuzzleException
          *
          * @psalm-taint-sink ssrf $uri
+         * @psalm-taint-sink ssrf $options['base_uri']
          * @psalm-taint-source input
          */
         public function head($uri, array $options = []): ResponseInterface {}
@@ -99,6 +104,7 @@ namespace GuzzleHttp
          * @throws GuzzleException
          *
          * @psalm-taint-sink ssrf $uri
+         * @psalm-taint-sink ssrf $options['base_uri']
          * @psalm-taint-source input
          */
         public function put($uri, array $options = []): ResponseInterface {}
@@ -110,6 +116,7 @@ namespace GuzzleHttp
          * @throws GuzzleException
          *
          * @psalm-taint-sink ssrf $uri
+         * @psalm-taint-sink ssrf $options['base_uri']
          * @psalm-taint-source input
          */
         public function post($uri, array $options = []): ResponseInterface {}
@@ -121,6 +128,7 @@ namespace GuzzleHttp
          * @throws GuzzleException
          *
          * @psalm-taint-sink ssrf $uri
+         * @psalm-taint-sink ssrf $options['base_uri']
          * @psalm-taint-source input
          */
         public function patch($uri, array $options = []): ResponseInterface {}
@@ -132,6 +140,7 @@ namespace GuzzleHttp
          * @throws GuzzleException
          *
          * @psalm-taint-sink ssrf $uri
+         * @psalm-taint-sink ssrf $options['base_uri']
          * @psalm-taint-source input
          */
         public function delete($uri, array $options = []): ResponseInterface {}
@@ -143,6 +152,7 @@ namespace GuzzleHttp
          * @return PromiseInterface<ResponseInterface, mixed>
          *
          * @psalm-taint-sink ssrf $uri
+         * @psalm-taint-sink ssrf $options['base_uri']
          * @psalm-taint-source input
          */
         abstract public function requestAsync(string $method, $uri, array $options = []): PromiseInterface;
@@ -153,6 +163,7 @@ namespace GuzzleHttp
          * @return PromiseInterface<ResponseInterface, mixed>
          *
          * @psalm-taint-sink ssrf $uri
+         * @psalm-taint-sink ssrf $options['base_uri']
          * @psalm-taint-source input
          */
         public function getAsync($uri, array $options = []): PromiseInterface {}
@@ -163,6 +174,7 @@ namespace GuzzleHttp
          * @return PromiseInterface<ResponseInterface, mixed>
          *
          * @psalm-taint-sink ssrf $uri
+         * @psalm-taint-sink ssrf $options['base_uri']
          * @psalm-taint-source input
          */
         public function headAsync($uri, array $options = []): PromiseInterface {}
@@ -173,6 +185,7 @@ namespace GuzzleHttp
          * @return PromiseInterface<ResponseInterface, mixed>
          *
          * @psalm-taint-sink ssrf $uri
+         * @psalm-taint-sink ssrf $options['base_uri']
          * @psalm-taint-source input
          */
         public function putAsync($uri, array $options = []): PromiseInterface {}
@@ -183,6 +196,7 @@ namespace GuzzleHttp
          * @return PromiseInterface<ResponseInterface, mixed>
          *
          * @psalm-taint-sink ssrf $uri
+         * @psalm-taint-sink ssrf $options['base_uri']
          * @psalm-taint-source input
          */
         public function postAsync($uri, array $options = []): PromiseInterface {}
@@ -193,6 +207,7 @@ namespace GuzzleHttp
          * @return PromiseInterface<ResponseInterface, mixed>
          *
          * @psalm-taint-sink ssrf $uri
+         * @psalm-taint-sink ssrf $options['base_uri']
          * @psalm-taint-source input
          */
         public function patchAsync($uri, array $options = []): PromiseInterface {}
@@ -203,6 +218,7 @@ namespace GuzzleHttp
          * @return PromiseInterface<ResponseInterface, mixed>
          *
          * @psalm-taint-sink ssrf $uri
+         * @psalm-taint-sink ssrf $options['base_uri']
          * @psalm-taint-source input
          */
         public function deleteAsync($uri, array $options = []): PromiseInterface {}
@@ -216,12 +232,20 @@ namespace GuzzleHttp
         use ClientTrait;
 
         /**
+         * @param array $config Client configuration options.
+         *
+         * @psalm-taint-sink ssrf $config['base_uri']
+         */
+        public function __construct(array $config = []) {}
+
+        /**
          * @param string              $method  HTTP method.
          * @param string|UriInterface $uri     URI object or string.
          * @param array               $options Request options to apply.
          * @return PromiseInterface<ResponseInterface, mixed>
          *
          * @psalm-taint-sink ssrf $uri
+         * @psalm-taint-sink ssrf $options['base_uri']
          * @psalm-taint-source input
          */
         public function requestAsync(string $method, $uri = '', array $options = []): PromiseInterface {}
@@ -234,6 +258,7 @@ namespace GuzzleHttp
          * @throws GuzzleException
          *
          * @psalm-taint-sink ssrf $uri
+         * @psalm-taint-sink ssrf $options['base_uri']
          * @psalm-taint-source input
          */
         public function request(string $method, $uri = '', array $options = []): ResponseInterface {}

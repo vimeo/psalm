@@ -96,6 +96,17 @@ final class HttpLibraryStubsTest extends LibraryStubsTestCase
                     'TaintedSSRF on line 5',
                 ],
             ],
+            'clientBaseUri' => [
+                '<?php
+                    $url = (string) $_GET["url"];
+                    (new GuzzleHttp\Client(["base_uri" => $url]))->get("path");
+                    (new GuzzleHttp\Client())->request("GET", "path", ["base_uri" => $url]);
+                    (new GuzzleHttp\Client(["base_uri" => "https://example.com"]))->request("GET", "path", ["timeout" => $url]);',
+                [
+                    'TaintedSSRF on line 3',
+                    'TaintedSSRF on line 4',
+                ],
+            ],
             'clientResponse' => [
                 '<?php
                     $response = (new GuzzleHttp\Client())->get("https://example.com");
