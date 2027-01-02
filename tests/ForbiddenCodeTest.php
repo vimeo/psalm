@@ -315,7 +315,7 @@ final class ForbiddenCodeTest extends TestCase
                 '<?xml version="1.0"?>
                 <psalm>
                     <forbiddenConstants>
-                        <constant name="app\LEGACY" />
+                        <constant name="App\LEGACY" />
                     </forbiddenConstants>
                 </psalm>',
             ),

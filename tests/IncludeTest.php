@@ -3284,6 +3284,17 @@ final class IncludeTest extends TestCase
                 }',
             [],
         ];
+        yield 'checked with defined() before the file defines it' => [
+            '<?php',
+            '<?php
+                if (defined("foo\\\\ONE")) { echo \Foo\ONE; }
+                if (defined("Foo\\\\TWO")) { echo \foo\TWO; }
+                echo \foo\THREE;
+                define("Foo\\\\ONE", 1);
+                define("Foo\\\\TWO", 1);
+                define("Foo\\\\THREE", 1);',
+            ['reader.php: UndefinedConstant@4'],
+        ];
         yield 'by the value of a constant in a docblock type' => [
             $declaration,
             '<?php

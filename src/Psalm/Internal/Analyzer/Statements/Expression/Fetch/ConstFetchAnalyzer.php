@@ -111,7 +111,11 @@ final class ConstFetchAnalyzer
             $const_type = self::getConstType($statements_analyzer, $fallback_const_name, $context);
         }
 
-        if (isset($codebase->config->forbidden_constants[CodeUseGraph::constantMemberId($const_name)])) {
+        $declared_name = self::getDeclaredName($codebase, $const_name);
+
+        if (isset($codebase->config->forbidden_constants[$const_name])
+            || isset($codebase->config->forbidden_constants[$declared_name])
+        ) {
             IssueBuffer::maybeAdd(
                 new ForbiddenCode(
                     'You have forbidden the use of ' . $const_name,
@@ -121,7 +125,7 @@ final class ConstFetchAnalyzer
             );
         }
 
-        $const_name = self::getDeclaredName($codebase, $const_name);
+        $const_name = $declared_name;
 
         if ($const_type !== null && $const_name === 'PHP_VERSION_ID') {
             // narrowed by a PHP_VERSION_ID comparison guarding this branch
@@ -273,7 +277,7 @@ final class ConstFetchAnalyzer
 
         // a declaration on some path only (a define() in a branch) counts, as it does for the rest of the analysis
         if (!isset($declared[$const_id])
-            || $context->hasVariable($fq_name)
+            || self::isInContext($context, $fq_name)
             || self::isDeclaredElsewhere($codebase, $statements_analyzer->getFilePath(), $fq_name)
         ) {
             return;
@@ -287,6 +291,26 @@ final class ConstFetchAnalyzer
             ),
             $statements_analyzer->getSuppressedIssues(),
         );
+    }
+
+    /**
+     * Whether the context has the constant, e.g. from a defined() that may write its namespace in another case
+     */
+    private static function isInContext(Context $context, string $const_name): bool
+    {
+        if ($context->hasVariable($const_name)) {
+            return true;
+        }
+
+        $const_id = CodeUseGraph::constantMemberId($const_name);
+
+        foreach ($context->constants as $known_const_name => $_) {
+            if (CodeUseGraph::constantMemberId($known_const_name) === $const_id) {
+                return $context->hasVariable($known_const_name);
+            }
+        }
+
+        return false;
     }
 
     /**
