@@ -21,7 +21,10 @@ use Psalm\Type\Union;
 use WeakMap;
 
 use function array_intersect_key;
+use function array_pop;
+use function count;
 use function explode;
+use function implode;
 use function is_int;
 use function str_starts_with;
 use function strtolower;
@@ -37,6 +40,9 @@ final class ParamPropertyMutationResolver
 {
     /** Stands for what a builtin, or a function-like whose body is not known, writes of an object */
     public const UNKNOWN_PROPERTY = '{}';
+
+    /** The most properties a path getHeldObjectMutations() gives has */
+    private const MAX_HELD_OBJECT_PATH_DEPTH = 3;
 
     /**
      * Of the file being analyzed ($resolved_file): a function called by name resolves to the declaration that file
@@ -345,6 +351,25 @@ final class ParamPropertyMutationResolver
                 $callee_param_name = self::getParamName($callee_storage, $arg);
 
                 $written = match (true) {
+                    $arg === null && $property !== null => $callee_storage instanceof MethodStorage
+                        ? self::getHeldObjectMutations(
+                            $property[0],
+                            self::writesUnknownProperty($statements_analyzer->codebase, $callee_storage)
+                                ? [self::UNKNOWN_PROPERTY => true]
+                                : self::mergeWrites(
+                                    $callee_storage->this_property_mutations ?? [],
+                                    self::resolveOnce(
+                                        $statements_analyzer,
+                                        $callee_storage,
+                                        $resolved,
+                                        $found,
+                                        $visited,
+                                        $changed,
+                                    )['this'] ?? [],
+                                ),
+                            $callee_storage->this_property_item_mutations,
+                        )
+                        : [],
                     $property !== null => self::getPassedPropertyMutations($callee_storage, $arg, $property),
                     $arg === null => $callee_storage instanceof MethodStorage
                         ? self::mergeWrites(
@@ -421,6 +446,59 @@ final class ParamPropertyMutationResolver
         $writes_variable = $arg === null ? null : self::writesArgumentByReference($callee_storage->params, $arg);
 
         return $writes_variable === null ? [] : [$property[0] => $writes_variable && $property[1]];
+    }
+
+    /**
+     * What a method called on the object the property $property holds writes, as paths under that property: the
+     * properties of its `$this` it writes, and the items or properties of what those hold
+     *
+     * @param array<string, bool> $this_mutations
+     * @param array<string, array<string, bool>> $item_mutations
+     * @return array<string, bool>
+     * @psalm-pure
+     */
+    private static function getHeldObjectMutations(
+        string $property,
+        array $this_mutations,
+        array $item_mutations,
+    ): array {
+        if (isset($this_mutations[self::UNKNOWN_PROPERTY])) {
+            return [$property => false];
+        }
+
+        $paths = [];
+
+        foreach ($this_mutations as $name => $writes_property) {
+            if ($writes_property || !isset($item_mutations[$name])) {
+                $paths[] = [$property . '->' . $name, $writes_property];
+
+                continue;
+            }
+
+            foreach ($item_mutations[$name] as $sub_path => $writes_last) {
+                $paths[] = $sub_path === ''
+                    ? [$property . '->' . $name, false]
+                    : [$property . '->' . $name . '->' . $sub_path, $writes_last];
+            }
+        }
+
+        $written = [];
+
+        foreach ($paths as [$path, $writes_last]) {
+            // a method of the held object may call one of an object it holds in turn, of the same class in a linked
+            // list: a longer path is cut to the properties that hold what it leads to, so the resolution ends
+            $segments = explode('->', $path, self::MAX_HELD_OBJECT_PATH_DEPTH + 1);
+
+            if (count($segments) > self::MAX_HELD_OBJECT_PATH_DEPTH) {
+                array_pop($segments);
+                $path = implode('->', $segments);
+                $writes_last = false;
+            }
+
+            $written[$path] = $writes_last || ($written[$path] ?? false);
+        }
+
+        return $written;
     }
 
     /**
