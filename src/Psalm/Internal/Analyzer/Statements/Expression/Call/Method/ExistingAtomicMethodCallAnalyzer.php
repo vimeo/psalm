@@ -470,6 +470,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                 $context,
                 $method_storage,
                 $stmt->getArgs(),
+                $class_storage->name,
             );
         }
 
