@@ -52,6 +52,43 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                         echo $title;',
                 ],
             ],
+            'dontRemoveVariableAFunctionOfAnotherFileTakesAsAGlobal' => [
+                'input' => '<?php // bootstrap.php
+                    $dummy = new DateTime();
+                    $unused = new DateTime();',
+                'output' => '<?php // bootstrap.php
+                    $dummy = new DateTime();
+                    new DateTime();',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+                'allow_backwards_incompatible_changes' => true,
+                'other_files' => [
+                    'lib.php' => '<?php
+                        function now(): string {
+                            global $dummy;
+                            return $dummy->format("c");
+                        }',
+                ],
+            ],
+            'dontRemoveVariableAnotherFileReadsInGlobals' => [
+                'input' => '<?php // bootstrap.php
+                    $dummy = new DateTime();
+                    $unused = new DateTime();',
+                'output' => '<?php // bootstrap.php
+                    $dummy = new DateTime();
+                    new DateTime();',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+                'allow_backwards_incompatible_changes' => true,
+                'other_files' => [
+                    'lib.php' => '<?php
+                        function now(): string {
+                            return $GLOBALS["dummy"]->format("c");
+                        }',
+                ],
+            ],
             'dontRemoveAnAssignmentWhoseValueIsStoredInAnUnusedArray' => [
                 'input' => '<?php
                     $array = [

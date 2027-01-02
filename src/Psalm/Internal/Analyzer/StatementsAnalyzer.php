@@ -2141,7 +2141,9 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
     /**
      * Whether code that the data flow of these statements doesn't follow may read the variable: that of a reference to
-     * it, or of a function-like of the file that takes the global (`global $x`, `$GLOBALS['x']`)
+     * it, or of a function-like that takes the global (`global $x`, `$GLOBALS['x']`). One of another file counts even
+     * when no include between the files is seen: a bootstrap file, a path in a variable or a server setting may include
+     * them.
      */
     private function isReadOutsideOfItsScope(string $var_id, Context $context): bool
     {
@@ -2158,8 +2160,19 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
         $file_storage = $this->codebase->file_storage_provider->get($this->file_path);
 
-        return $file_storage->has_dynamic_global
-            || isset($file_storage->global_variables[substr($var_id, 1)]);
+        if ($file_storage->has_dynamic_global) {
+            return true;
+        }
+
+        if ($this->codebase->global_variables_of_files === null) {
+            $this->codebase->global_variables_of_files = [];
+
+            foreach ($this->codebase->file_storage_provider->getAll() as $other_file_storage) {
+                $this->codebase->global_variables_of_files += $other_file_storage->global_variables;
+            }
+        }
+
+        return isset($this->codebase->global_variables_of_files[substr($var_id, 1)]);
     }
 
     /**
