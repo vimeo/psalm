@@ -135,6 +135,9 @@ final class MethodStorage extends FunctionLikeStorage
      */
     public bool $returns_this = false;
 
+    /** The property of its class the method returns, when it is a direct getter (see PropertyStorage::$getter_method) */
+    public ?string $getter_of_property = null;
+
     /**
      * The docblock return type if `$this` is one member of its union, as in `?$this`. The method must return its
      * receiver for an object only that member accepts; callers still see `static`, so `$returns_this` stays false.

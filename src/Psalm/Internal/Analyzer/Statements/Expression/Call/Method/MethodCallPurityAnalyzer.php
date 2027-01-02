@@ -1168,6 +1168,54 @@ final class MethodCallPurityAnalyzer
         TemplateResult $template_result,
         array &$visited,
     ): bool {
+        if (self::propertiesMayHoldMutableObjects($codebase, $class_storage, $template_result, $visited)) {
+            return true;
+        }
+
+        if ($class_storage->final) {
+            return false;
+        }
+
+        // an object of an interface or of a class that is not final may be one of a class extending it
+        foreach ($codebase->classlikes->getDescendants($class_storage->name) as $descendant) {
+            if (self::isMutable($descendant)
+                || self::propertiesMayHoldMutableObjects(
+                    $codebase,
+                    $descendant,
+                    self::getTemplateResult($codebase, $descendant, new TNamedObject($descendant->name)),
+                    $visited,
+                )
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether an object of the class itself may be changed: a DateTimeImmutable is not, though its stub only marks its
+     * methods (those of a class extending it are checked as that class)
+     *
+     * @psalm-mutation-free
+     */
+    private static function isMutable(ClassLikeStorage $class_storage): bool
+    {
+        return !$class_storage->isMutationFree() && strtolower($class_storage->name) !== 'datetimeimmutable';
+    }
+
+    /**
+     * Whether a property the class declares or inherits may hold a mutable object
+     *
+     * @param array<string, true> $visited
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private static function propertiesMayHoldMutableObjects(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        TemplateResult $template_result,
+        array &$visited,
+    ): bool {
         $property_ids = $class_storage->appearing_property_ids;
 
         // the private properties of a parent don't appear in the class
@@ -1191,30 +1239,6 @@ final class MethodCallPurityAnalyzer
                         TemplateInferredTypeReplacer::replace($property_storage->type, $template_result, $codebase),
                         $visited,
                     ))
-            ) {
-                return true;
-            }
-        }
-
-        if ($class_storage->final) {
-            return false;
-        }
-
-        // an object of an interface or of a class that is not final may be one of a class extending it
-        foreach ($codebase->classlikes->getDescendants($class_storage->name) as $name => $descendant) {
-            if (isset($visited[$name])) {
-                continue;
-            }
-
-            $visited[$name] = true;
-
-            if (!$descendant->isMutationFree()
-                || self::mayHoldMutableObjects(
-                    $codebase,
-                    $descendant,
-                    self::getTemplateResult($codebase, $descendant, new TNamedObject($descendant->name)),
-                    $visited,
-                )
             ) {
                 return true;
             }
@@ -1269,7 +1293,7 @@ final class MethodCallPurityAnalyzer
                 $storage = $codebase->classlike_storage_provider->get($atomic->value);
 
                 if (!$storage->is_enum
-                    && (!$storage->isMutationFree()
+                    && (self::isMutable($storage)
                         || self::mayHoldMutableObjects(
                             $codebase,
                             $storage,
@@ -2145,11 +2169,11 @@ final class MethodCallPurityAnalyzer
         if ($property === null
             || $property->hook_get !== null
             || $property->hook_set !== null
-            // a subclass may redeclare the property with a hook
             || ($in_subclasses
                 && !$class_storage->final
                 && $property->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE
-                && $codebase->analysis_php_version_id >= 8_04_00)
+                && $codebase->analysis_php_version_id >= 8_04_00
+                && self::isRedeclaredWithAHook($codebase, $class_storage->name, $name))
         ) {
             return null;
         }
@@ -2158,7 +2182,25 @@ final class MethodCallPurityAnalyzer
     }
 
     /**
-     * The property a method returns, if it is a direct getter (see PropertyStorage::$getter_method)
+     * Whether a subclass redeclares the property with a hook
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isRedeclaredWithAHook(Codebase $codebase, string $fq_class_name, string $name): bool
+    {
+        foreach ($codebase->classlikes->getDescendants($fq_class_name) as $descendant) {
+            $property = $descendant->properties[$name] ?? null;
+
+            if ($property !== null && ($property->hook_get !== null || $property->hook_set !== null)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The property a method returns, if it is a direct getter (see MethodStorage::$getter_of_property)
      *
      * @param lowercase-string $method_name
      * @psalm-capabilities read-props
@@ -2185,16 +2227,10 @@ final class MethodCallPurityAnalyzer
             return null;
         }
 
-        $declaring_class = $codebase->classlike_storage_provider->get($declaring_method_id->fq_class_name);
+        $name = $codebase->methods->getStorage($declaring_method_id)->getter_of_property;
 
-        foreach ($declaring_class->properties as $name => $property) {
-            // the property read is that of the class of the object, which may redeclare it
-            if ($property->getter_method === $method_name) {
-                return self::getPlainProperty($codebase, $class_storage, $name) !== null ? $name : null;
-            }
-        }
-
-        return null;
+        // the property read is that of the class of the object, which may redeclare it
+        return $name !== null && self::getPlainProperty($codebase, $class_storage, $name) !== null ? $name : null;
     }
 
     /**

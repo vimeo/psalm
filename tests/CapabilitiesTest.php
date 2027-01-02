@@ -850,6 +850,81 @@ final class CapabilitiesTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'writeToAMutableObjectKeepsMemoizedResultOfAnImmutableObjectHoldingADate' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Counter {
+                        public int $n = 0;
+                    }
+                    /** @psalm-immutable */
+                    final class Event {
+                        public function __construct(private ?string $name, public DateTimeImmutable $at) {}
+                        public function label(): ?string { return $this->name === null ? null : $this->name . "!"; }
+                    }
+                    function useString(string $_s): void {}
+                    function f(Counter $c, Event $e): void {
+                        if ($e->label() === null) {
+                            return;
+                        }
+                        $c->n = 1;
+                        useString($e->label());
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'writeToAMutableObjectKeepsMemoizedResultOfAGetterOfANonFinalImmutableClass' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Counter {
+                        public int $n = 0;
+                    }
+                    /** @psalm-immutable */
+                    class Event {
+                        public function __construct(public ?string $name, public Counter $counter) {}
+                        public function getName(): ?string { return $this->name; }
+                    }
+                    function useString(string $_s): void {}
+                    function f(Counter $c, Event $e): void {
+                        if ($e->getName() === null) {
+                            return;
+                        }
+                        $c->n = 1;
+                        useString($e->getName());
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'writeToAMutableObjectKeepsMemoizedResultsOfTwoGettersOfOneProperty' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Counter {
+                        public int $n = 0;
+                    }
+                    /** @psalm-immutable */
+                    final class Event {
+                        public function __construct(private ?string $name, private Counter $counter) {}
+                        public function getName(): ?string { return $this->name; }
+                        public function name(): ?string { return $this->name; }
+                        public function getCounter(): Counter { return $this->counter; }
+                    }
+                    function useString(string $_s): void {}
+                    function f(Counter $c, Event $e): void {
+                        if ($e->getName() === null || $e->name() === null) {
+                            return;
+                        }
+                        $c->n = 1;
+                        useString($e->getName());
+                        useString($e->name());
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'writeToAMutableObjectKeepsMemoizedResultOfAnImmutableObjectExtendingABoxOfInts' => [
                 'code' => <<<'PHP'
                     <?php
@@ -8016,6 +8091,63 @@ final class CapabilitiesTest extends TestCase
                 'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:12',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'writeToAMutableObjectForgetsMemoizedResultOfAnImmutableObjectHoldingADateOfAMutableClass' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Counter {
+                        public int $n = 0;
+                    }
+                    final class MutableDate extends DateTimeImmutable {
+                        public string $note = "";
+                    }
+                    /** @psalm-immutable */
+                    final class Event {
+                        public function __construct(private ?string $name, public DateTimeImmutable $at) {}
+                        public function label(): ?string { return $this->name === null ? null : $this->name . "!"; }
+                    }
+                    function useString(string $_s): void {}
+                    function f(Counter $c, Event $e): void {
+                        if ($e->label() === null) {
+                            return;
+                        }
+                        $c->n = 1;
+                        useString($e->label());
+                    }
+                    PHP,
+                'error_message' => 'PossiblyNullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:15',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'writeToAMutableObjectForgetsMemoizedResultOfAGetterOfAPropertyASubclassRedeclaresWithAHook' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Counter {
+                        public int $n = 0;
+                    }
+                    /** @psalm-immutable */
+                    class Event {
+                        public function __construct(public ?string $name, public Counter $counter) {}
+                        public function getName(): ?string { return $this->name; }
+                    }
+                    /** @psalm-immutable */
+                    final class HookedEvent extends Event {
+                        public ?string $name {
+                            get => $this->counter->n > 0 ? "x" : null;
+                        }
+                    }
+                    function useString(string $_s): void {}
+                    function f(Counter $c, Event $e): void {
+                        if ($e->getName() === null) {
+                            return;
+                        }
+                        $c->n = 1;
+                        useString($e->getName());
+                    }
+                    PHP,
+                'error_message' => 'PossiblyNullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:22:15',
+                'error_levels' => [],
+                'php_version' => '8.4',
             ],
             'writeToAMutableObjectForgetsMemoizedResultOfATemplatedImmutableObjectHoldingIt' => [
                 'code' => <<<'PHP'

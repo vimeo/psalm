@@ -426,6 +426,7 @@ final class FunctionLikeNodeScanner
                 }
 
                 $property->getter_method = $stmt->name->toLowerString();
+                $storage->getter_of_property = $property_name;
             }
         }
 
