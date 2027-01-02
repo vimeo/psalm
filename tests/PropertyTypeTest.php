@@ -14213,6 +14213,74 @@ final class PropertyTypeTest extends TestCase
                         return "";
                     }',
             ],
+            'narrowedPropertyOfAStdClassIntersectedWithAShapeIsForgottenAfterACall' => [
+                'code' => '<?php
+                    function change(object $o): void {
+                        $o->a = null;
+                    }
+
+                    /** @param stdClass&object{a: ?int} $o */
+                    function again(object $o): void {
+                        if ($o->a === null) {
+                            return;
+                        }
+                        change($o);
+                        if ($o->a === null) {
+                            echo 1;
+                        }
+                    }
+
+                    /** @param stdClass&object{a: ?int} $o */
+                    function assignedThenChanged(object $o): void {
+                        if ($o->a === null) {
+                            return;
+                        }
+                        $o->a = null;
+                        change($o);
+                        /** @psalm-check-type-exact $o = stdClass&object{a: int|null} */;
+                    }',
+            ],
+            'checkOfAPropertyOfAClassIntersectedWithAShapeNarrowsTheShape' => [
+                'code' => '<?php
+                    class Plain {}
+
+                    class WithProp {
+                        public ?int $a = null;
+                    }
+
+                    /** @param object{a: ?int} $o */
+                    function needsInt(object $o): void {}
+
+                    /** @param Plain&object{a: ?int} $o */
+                    function plain(object $o): void {
+                        if ($o->a === null) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $o = Plain&object{a: int} */;
+                        needsInt($o);
+                    }
+
+                    /** @param WithProp&object{a: 5|null} $o */
+                    function withProp(object $o): void {
+                        if ($o->a === null) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $o = WithProp&object{a: 5} */;
+                    }',
+            ],
+            'checksOfPropertiesOfAStdClassIntersectedWithAShapeKeepOneType' => [
+                'code' => '<?php
+                    /** @param stdClass&object{a: ?int, b: ?int} $o */
+                    function f(object $o): void {
+                        if ($o->a !== null) {
+                            echo 1;
+                        }
+                        if ($o->b !== null) {
+                            echo 2;
+                        }
+                        /** @psalm-check-type-exact $o = stdClass&object{a: int|null, b: int|null} */;
+                    }',
+            ],
             'unsetPropertyOfACastObjectIsMarkedUnsetInItsShape' => [
                 'code' => '<?php
                     function f(): void {
@@ -22331,6 +22399,22 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'ImplicitToStringCast',
+            ],
+            'narrowedPropertyOfAStdClassIntersectedWithAShapeIsNotKeptAfterACall' => [
+                'code' => '<?php
+                    function change(object $o): void {
+                        $o->a = null;
+                    }
+
+                    /** @param stdClass&object{a: ?int} $o */
+                    function missed(object $o): int {
+                        if ($o->a === null) {
+                            return 0;
+                        }
+                        change($o);
+                        return $o->a;
+                    }',
+                'error_message' => 'NullableReturnStatement',
             ],
             'optionalObjectShapePropertyReadsAsNullableNotAsPossiblyUndefined' => [
                 'code' => '<?php
