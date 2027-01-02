@@ -16,6 +16,7 @@ use Psalm\Type;
 
 use function array_fill;
 use function implode;
+use function sort;
 use function str_repeat;
 
 use const DIRECTORY_SEPARATOR;
@@ -298,6 +299,131 @@ final class ArrayAssignmentTest extends TestCase
         }
 
         $this->assertSame(['DuplicateArrayKey: String keys are not supported in unpacked arrays'], $messages);
+    }
+
+    /**
+     * Before PHP 8.1, an array with string keys can't be unpacked
+     */
+    #[DataProvider('providerPhpVersionsBeforeAndAfterUnpackingStringKeys')]
+    public function testItemOfAnUnknownClassConstantIsKept(string $php_version): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion($php_version, 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class A {
+                    /** @var non-empty-list<int> */
+                    public const ITEMS = [Missing::INT];
+
+                    /** @var array{a: int, b: int} */
+                    public const SHAPE = ["a" => Missing::INT, "b" => 1];
+
+                    /** @var array{a: int, b: int} */
+                    public const KEY = [Missing::KEY => 1, "b" => 2];
+
+                    /** @var non-empty-list<int> */
+                    public const SPREAD = [...Missing::ITEMS];
+
+                    /** @var non-empty-list<int> */
+                    public array $items = [Missing::INT];
+
+                    /** @var list<int> */
+                    public array $spread = [...Missing::ITEMS];
+
+                    /** @var list<int> */
+                    public array $spread_and_item = [...Missing::ITEMS, 1];
+
+                    /** @var array<string, int> */
+                    public array $keyed = [Missing::KEY => 1];
+
+                    /** @param array<string, int> $a */
+                    public function keyDefault(array $a = [Missing::KEY => 1]): void {}
+
+                    /** @param list<int> $a */
+                    public function spreadDefault(array $a = [...Missing::ITEMS]): void {}
+
+                    /** @param list<int> $a */
+                    public function valueDefault(array $a = [Missing::INT]): void {}
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issue_types = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issue_types[] = $issue->type;
+        }
+
+        $this->assertSame(array_fill(0, 11, 'UndefinedClass'), $issue_types);
+    }
+
+    /**
+     * An item of unknown key or value is accepted only where it may have the declared type
+     */
+    #[DataProvider('providerPhpVersionsBeforeAndAfterUnpackingStringKeys')]
+    public function testItemOfAnUnknownClassConstantThatCannotHaveTheDeclaredTypeIsReported(string $php_version): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion($php_version, 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class A {
+                    /** @var array{a: string, b: int} */
+                    public const KEY = [Missing::KEY => 1, "b" => 2];
+
+                    /** @var array<string, string> */
+                    public array $keyed = [Missing::KEY => 1];
+
+                    /** @var list<string> */
+                    public array $items = [Missing::INT, 2];
+
+                    /** @param array<string, string> $a */
+                    public function keyDefault(array $a = [Missing::KEY => 1]): void {}
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issue_types = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issue_types[] = $issue->type;
+        }
+
+        sort($issue_types);
+
+        $this->assertSame(
+            [
+                'InvalidConstantAssignmentValue',
+                'InvalidParamDefault',
+                'InvalidPropertyAssignmentValue',
+                'InvalidPropertyAssignmentValue',
+                'UndefinedClass',
+                'UndefinedClass',
+                'UndefinedClass',
+                'UndefinedClass',
+            ],
+            $issue_types,
+        );
+    }
+
+    /**
+     * @psalm-pure
+     * @return iterable<string, array{string}>
+     */
+    public static function providerPhpVersionsBeforeAndAfterUnpackingStringKeys(): iterable
+    {
+        yield 'php 8.0' => ['8.0'];
+        yield 'php 8.1' => ['8.1'];
     }
 
     /**

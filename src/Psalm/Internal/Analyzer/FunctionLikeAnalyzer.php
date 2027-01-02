@@ -66,6 +66,7 @@ use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\TypeVisitor\GeneratedParamNamer;
 use Psalm\Internal\TypeVisitor\KeyOfListReleaser;
 use Psalm\Internal\TypeVisitor\MissingTypeArgumentsChecker;
+use Psalm\Internal\TypeVisitor\MixedToTypeVariableReplacer;
 use Psalm\Internal\TypeVisitor\TypeChecker;
 use Psalm\Issue\DeprecatedSyntax;
 use Psalm\Issue\ImpureFunctionCall;
@@ -2490,7 +2491,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         if (!$default_type->hasMixed()
             && !self::acceptsDefault(
                 $statements_analyzer->codebase,
-                $default_type,
+                // a part of unknown type, as a constant of an unknown class, may have the declared type
+                MixedToTypeVariableReplacer::replace($default_type),
                 $default_param_type,
                 !$default instanceof New_,
             )

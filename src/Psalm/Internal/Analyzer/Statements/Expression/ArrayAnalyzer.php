@@ -631,11 +631,16 @@ final class ArrayAnalyzer
         PhpParser\Node\ArrayItem $item,
         Codebase $codebase,
     ): ?array {
-        if (ExpressionAnalyzer::analyze($statements_analyzer, $item->value, $context) === false) {
-            return $shape_creation_infos;
-        }
+        $analyzed = ExpressionAnalyzer::analyze($statements_analyzer, $item->value, $context) !== false;
 
         $unpacked_array_type = $statements_analyzer->node_data->getType($item->value);
+
+        // a value whose analysis failed, as a constant of an unknown class, is an array nothing is known of: its
+        // issue is reported already (before PHP 8.1, only one with integer keys can be unpacked)
+        if (!$analyzed && ($unpacked_array_type === null || $unpacked_array_type->isMixed())) {
+            $unpacked_array_type = ($codebase->analysis_php_version_id >= 8_01_00 ? Type::getArray() : Type::getList())
+                ->setParentNodes($unpacked_array_type->parent_nodes ?? []);
+        }
 
         if (!$unpacked_array_type) {
             return $shape_creation_infos;
@@ -713,13 +718,8 @@ final class ArrayAnalyzer
         PhpParser\Node\ArrayItem $item,
         Codebase $codebase,
     ): void {
-        $item_key_info = self::analyzeItemKey($statements_analyzer, $context, $array_creation_info, $item);
-
-        if ($item_key_info === null) {
-            return;
-        }
-
-        [$item_key_type, $key_type, $item_key_value, $key_is_class_string] = $item_key_info;
+        [$item_key_type, $key_type, $item_key_value, $key_is_class_string]
+            = self::analyzeItemKey($statements_analyzer, $context, $array_creation_info, $item);
 
         $explicit_key_type = $key_type;
         $explicit_key_value = $item_key_value;
@@ -744,9 +744,8 @@ final class ArrayAnalyzer
             $item->value->setAttribute(InstancePropertyFetchAnalyzer::REFERENCE_TO_NULL_ATTRIBUTE, true);
         }
 
-        if (ExpressionAnalyzer::analyze($statements_analyzer, $item->value, $context) === false) {
-            return;
-        }
+        // an item whose analysis failed, as one using a constant of an unknown class, is still an item
+        ExpressionAnalyzer::analyze($statements_analyzer, $item->value, $context);
 
         if ($graph = $statements_analyzer->getDataFlowGraphWithSuppressed()) {
             if ($item_value_type = $statements_analyzer->node_data->getType($item->value)) {
@@ -907,16 +906,15 @@ final class ArrayAnalyzer
     /**
      * Analyses the key of an item that isn't unpacked
      *
-     * @return array{?Union, ?Union, int|string|null, bool}|null the type of the key expression, the type of
-     *     the key once cast (null when the item has no key), its literal value, whether it is a class-string literal;
-     *     null when the key can't be analysed
+     * @return array{?Union, ?Union, int|string|null, bool} the type of the key expression, the type of
+     *     the key once cast (null when the item has no key), its literal value, whether it is a class-string literal
      */
     private static function analyzeItemKey(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         ArrayCreationInfo $array_creation_info,
         PhpParser\Node\ArrayItem $item,
-    ): ?array {
+    ): array {
         $item_key_value = null;
         $item_key_type = null;
         $key_type = null;
@@ -925,14 +923,13 @@ final class ArrayAnalyzer
         if ($item->key) {
             $was_inside_general_use = $context->inside_general_use;
             $context->inside_general_use = true;
-            if (ExpressionAnalyzer::analyze($statements_analyzer, $item->key, $context) === false) {
-                $context->inside_general_use = $was_inside_general_use;
-
-                return null;
-            }
+            $analyzed = ExpressionAnalyzer::analyze($statements_analyzer, $item->key, $context) !== false;
             $context->inside_general_use = $was_inside_general_use;
 
-            if ($item_key_type = $statements_analyzer->node_data->getType($item->key)) {
+            $item_key_type = $statements_analyzer->node_data->getType($item->key);
+
+            // a key whose analysis failed, as a constant of an unknown class, is any key: its issue is reported already
+            if ($item_key_type && ($analyzed || !$item_key_type->isMixed())) {
                 $key_type = $item_key_type;
 
                 if ($item_key_type->isFromTypeVariable()) {

@@ -9,6 +9,7 @@ use Psalm\Config;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer;
+use Psalm\Internal\TypeVisitor\MixedToTypeVariableReplacer;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
@@ -36,6 +37,7 @@ use Psalm\Type\Atomic\TTraitString;
 use Psalm\Type\Union;
 
 use function array_all;
+use function array_any;
 use function array_filter;
 use function array_values;
 use function count;
@@ -130,6 +132,21 @@ final class KeyedArrayComparator
         $input_properties = $input_type_part->properties;
         foreach ($container_type_part->properties as $key => $container_property_type) {
             if (!isset($input_properties[$key])) {
+                // an item of unknown key, as one keyed by a constant of an unknown class, may be this one
+                if ($input_fallback_params !== null
+                    && MixedToTypeVariableReplacer::isUnknown($input_fallback_params[0])
+                    && self::isPartContainedBy(
+                        $codebase,
+                        $input_fallback_params[1],
+                        $container_property_type->setPossiblyUndefined(false),
+                        $allow_interface_equality,
+                        null,
+                        $allow_float_int_equality,
+                    )
+                ) {
+                    continue;
+                }
+
                 if (!$container_property_type->possibly_undefined) {
                     $all_types_contain = false;
 
@@ -240,8 +257,22 @@ final class KeyedArrayComparator
                 return false;
             }
 
-            // the keys an unsealed input may hold beyond those it declares fit as an array<K, V> would
-            if ($input_fallback_params !== null) {
+            // the keys an unsealed input may hold beyond those it declares fit as an array<K, V> would, and an item of
+            // unknown key may be one the container declares
+            if ($input_fallback_params !== null
+                && !(MixedToTypeVariableReplacer::isUnknown($input_fallback_params[0])
+                    && array_any(
+                        $container_type_part->properties,
+                        static fn(Union $container_property_type): bool => self::isPartContainedBy(
+                            $codebase,
+                            $input_fallback_params[1],
+                            $container_property_type->setPossiblyUndefined(false),
+                            $allow_interface_equality,
+                            null,
+                            $allow_float_int_equality,
+                        ),
+                    ))
+            ) {
                 $fallback_comparison = new TypeComparisonResult();
 
                 if (!ArrayTypeComparator::isContainedBy(

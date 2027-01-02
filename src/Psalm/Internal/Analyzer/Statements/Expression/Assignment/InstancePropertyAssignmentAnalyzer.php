@@ -46,6 +46,7 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\TypeVisitor\MixedToTypeVariableReplacer;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Issue\DynamicPropertyAssignment;
 use Psalm\Issue\ImpurePropertyAssignment;
@@ -281,6 +282,18 @@ final class InstancePropertyAssignmentAnalyzer
             );
 
             return;
+        }
+
+        // a default with parts of unknown type, as constants of an unknown class, is left unchecked like an unknown
+        // one where those parts may have the declared type
+        if ($class_property_type) {
+            $known_default_type = MixedToTypeVariableReplacer::replace($default_type);
+
+            if ($known_default_type->getId() !== $default_type->getId()
+                && UnionTypeComparator::isContainedBy($codebase, $known_default_type, $class_property_type)
+            ) {
+                return;
+            }
         }
 
         self::checkAssignmentToNamedProperty(
