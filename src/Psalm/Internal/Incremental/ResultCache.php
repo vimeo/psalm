@@ -6,6 +6,7 @@ namespace Psalm\Internal\Incremental;
 
 use Psalm\Codebase;
 use Psalm\Config;
+use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Cache;
 use Psalm\Internal\CacheMode;
 use Psalm\Internal\Codebase\Analyzer;
@@ -196,6 +197,7 @@ final class ResultCache
     public function analyzeFile(Progress $progress, string $file_path): array
     {
         RuntimeCaches::clearAnalysisMemos();
+        NamespaceAnalyzer::clearCache();
         $this->clearData();
         ReadRecorder::start();
 

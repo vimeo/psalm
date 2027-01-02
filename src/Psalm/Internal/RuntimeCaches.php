@@ -9,7 +9,6 @@ use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\IncludedBodies;
 use Psalm\Internal\Analyzer\IncluderReads;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
-use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CalledOverridesResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ParamPropertyMutationResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\ObjectHandOffAnalyzer;
@@ -75,7 +74,6 @@ abstract class RuntimeCaches
         IncludedBodies::clearCache();
         IncluderReads::clearCache();
         InheritedMethodTaints::clearCache();
-        NamespaceAnalyzer::clearCache();
         ObjectHandOffAnalyzer::clearCache();
         ParamPropertyMutationResolver::clearCache();
         TypeExpander::clearCache();
