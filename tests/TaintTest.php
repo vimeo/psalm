@@ -21,6 +21,7 @@ use PhpParser\Node\Name;
 use PhpParser\Node\Scalar\String_;
 use Psalm\CodeLocation;
 use Psalm\CodeLocation\Raw;
+use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Config\IssueHandler;
 use Psalm\Context;
@@ -129,6 +130,50 @@ final class TaintTest extends TestCase
         $this->analyzeFile('somefile.php', new Context(), false);
 
         $this->assertSame([], IssueBuffer::getIssuesData());
+    }
+
+    public function testTaintOfAnInstancePropertyReadWithDifferentClassCasing(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            class Preview { public string $type = ""; }
+
+            function fill(Preview $p): void { $p->type = (string) $_GET["type"]; }
+
+            function show(preview $p): void { echo $p->type; }');
+        $this->project_analyzer->trackTaintedInputs();
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $issues = array_map(
+            static fn(IssueData $issue): string => $issue->type . ' on line ' . $issue->line_from,
+            IssueBuffer::getIssuesDataForFile($file_path),
+        );
+        sort($issues);
+
+        self::assertSame(
+            ['InvalidClass on line 6', 'PossiblyInvalidCast on line 4', 'TaintedHtml on line 6', 'TaintedTextWithQuotes on line 6'],
+            $issues,
+        );
+    }
+
+    public function testPropertyFlowNodeIdsIgnoreOnlyClassCasing(): void
+    {
+        $property_id = 'Preview::$Type[Key::$Other]';
+        $fetch = DataFlowNode::getForPropertyFetch($property_id);
+        $inherited = DataFlowNode::getForInheritedProperty($property_id);
+
+        self::assertSame($property_id, $fetch->label);
+        self::assertSame($property_id, $inherited->label);
+        self::assertSame('RelayNode', DataFlowNode::getForPropertyFetch('RelayNode')->id);
+        foreach (['database Rows::$Type', 'database[E:Items.Rows::$Type]'] as $store) {
+            self::assertSame($store, DataFlowNode::getForPropertyFetch($store)->id);
+        }
+        self::assertSame('RelayNode inherited', DataFlowNode::getForInheritedProperty('RelayNode')->id);
+        self::assertSame(
+            ['preview::$Type[Key::$Other]', 'preview::$Type[Key::$Other] inherited'],
+            [$fetch->id, $inherited->id],
+        );
     }
 
     public function testUnsupportedArrayReferenceBindingDoesNotAffectUnusedVariableWithTaintAnalysis(): void
@@ -4227,6 +4272,47 @@ final class TaintTest extends TestCase
                 static fn(IssueData $issue): bool => str_starts_with($issue->type, 'Tainted'),
             )),
         );
+    }
+
+    public function testPluginPropertyAssignmentWithDifferentClassCasing(): void
+    {
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            final class Preview { public string $type = ""; }
+
+            function fill(): void { $type = $_GET["type"]; }
+
+            function show(Preview $p): void { echo $p->type; }');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $handler = new class implements AfterExpressionAnalysisInterface {
+            #[Override]
+            public static function afterExpressionAnalysis(AfterExpressionAnalysisEvent $event): ?bool
+            {
+                $expr = $event->getExpr();
+                $source = $event->getStatementsSource();
+
+                if ($expr instanceof ArrayDimFetch) {
+                    $type = $source->getNodeTypeProvider()->getType($expr);
+                    foreach ($type->parent_nodes ?? [] as $parent_node) {
+                        $event->getCodebase()->addTaintPath(
+                            $source,
+                            $parent_node,
+                            Codebase::getTaintPropertyNode('preview::$type'),
+                        );
+                    }
+                }
+
+                return null;
+            }
+        };
+        $codebase = $this->project_analyzer->getCodebase();
+        $socket = new PluginRegistrationSocket($codebase->config, $codebase);
+        $socket->registerHooksFromClass($handler::class);
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('TaintedHtml');
+        $this->analyzeFile($file_path, new Context(), false);
     }
 
     public function testPluginsRemoveTaintsFromEachReadOfAPropertyWithATaintSource(): void
@@ -15659,6 +15745,15 @@ final class TaintTest extends TestCase
                     function show(Row $row, string $name): void {
                         echo (string) $row->$name;
                     }',
+            ],
+            'safePropertyWrittenWithDifferentClassCasing' => [
+                'code' => '<?php
+                    class Preview { public string $type = ""; }
+
+                    /** @psalm-suppress InvalidClass */
+                    function fill(preview $p): void { $p->type = "safe"; }
+
+                    function show(Preview $p): void { echo $p->type; }',
             ],
             'propertyOfAnotherSpecializedObjectIsNotAssignedUnderAVariableName' => [
                 'code' => '<?php
@@ -44797,6 +44892,40 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintInstancePropertyWrittenWithDifferentClassCasing' => [
+                'code' => '<?php
+                    class Preview { public string $type = ""; }
+
+                    /** @psalm-suppress InvalidClass */
+                    function fill(preview $p): void { $p->type = (string) $_GET["type"]; }
+
+                    function show(Preview $p): void { echo $p->type; }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintInstancePropertyReadWithDifferentDocblockClassCasing' => [
+                'code' => '<?php
+                    class Preview { public string $type = ""; }
+
+                    function fill(Preview $p): void { $p->type = (string) $_GET["type"]; }
+
+                    /**
+                     * @param preview $p
+                     * @psalm-suppress InvalidClass
+                     */
+                    function show($p): void { echo $p->type; }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintInheritedPropertyReadWithDifferentClassCasing' => [
+                'code' => '<?php
+                    class BasePreview { public string $type = ""; }
+                    final class Preview extends BasePreview {}
+
+                    function fill(Preview $p): void { $p->type = (string) $_GET["type"]; }
+
+                    /** @psalm-suppress InvalidClass */
+                    function show(preview $p): void { echo $p->type; }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintThePropertyOfASubclassWithTheExtraArgumentItGivesTheMethodItOverrides' => [
                 'code' => '<?php
                     class ArrayStorage {
@@ -50581,6 +50710,16 @@ final class TaintTest extends TestCase
 
                     (new Sub())->set((string) $_GET["title"]);
                     echo Sub::$title;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintStaticPropertyReadWithDifferentClassCasing' => [
+                'code' => '<?php
+                    class Preview { public static string $type = ""; }
+
+                    Preview::$type = (string) $_GET["type"];
+
+                    /** @psalm-suppress InvalidClass */
+                    function show(): void { echo preview::$type; }',
                 'error_message' => 'TaintedHtml',
             ],
             'taintAStaticPropertySetThroughASubclassReadThroughAnother' => [
