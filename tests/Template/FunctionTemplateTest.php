@@ -3527,6 +3527,26 @@ final class FunctionTemplateTest extends TestCase
                     '$user===' => 'User',
                 ],
             ],
+            'invariantListArgumentWithoutATemplateGivenANewObjectOfAShape' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /**
+                     * @template T
+                     * @param Box<list<int>> $a
+                     * @param T $b
+                     */
+                    function take(Box $a, $b): void {}
+
+                    take(new Box([1, 2]), 1);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'intOffsetOfATemplateBoundToAListShapeReadsTheItemAtThatOffset' => [
                 'code' => '<?php
                     /**
@@ -15738,6 +15758,62 @@ final class FunctionTemplateTest extends TestCase
                         }
                     }',
                 'error_message' => 'Incompatible types found for T',
+            ],
+            'invariantListArgumentWithoutATemplateGivenAShape' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Inv {}
+
+                    /**
+                     * @template T
+                     * @param Inv<list<int>> $a
+                     * @param T $b
+                     */
+                    function take(Inv $a, $b): void {}
+
+                    /** @param Inv<list{int, int}> $a */
+                    function give(Inv $a): void {
+                        take($a, 1);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'invariantNonEmptyListArgumentWithoutATemplateGivenAShape' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Inv {}
+
+                    /**
+                     * @template T
+                     * @param Inv<non-empty-list<int>> $a
+                     * @param T $b
+                     */
+                    function take(Inv $a, $b): void {}
+
+                    /** @param Inv<list{int, int}> $a */
+                    function give(Inv $a): void {
+                        take($a, 1);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'invariantListOfAClassTemplateArgumentGivenAShape' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Inv {}
+
+                    /** @template T */
+                    final class Repo {
+                        /** @param Inv<list<T>> $a */
+                        public function take(Inv $a): void {}
+                    }
+
+                    /**
+                     * @param Repo<string> $repo
+                     * @param Inv<list{string, string}> $a
+                     */
+                    function give(Repo $repo, Inv $a): void {
+                        $repo->take($a);
+                    }',
+                'error_message' => 'InvalidArgument',
             ],
             'recursiveCallGivenAConflictingReference' => [
                 'code' => '<?php

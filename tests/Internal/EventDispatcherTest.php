@@ -79,6 +79,18 @@ final class EventDispatcherTest extends TestCase
         self::assertSame($expected, $dispatcher->hasScanHandlers());
     }
 
+    public function testHasCallTaintsHandlers(): void
+    {
+        foreach ([AddCallTaintsInterface::class, RemoveCallTaintsInterface::class] as $interface) {
+            $dispatcher = new EventDispatcher();
+            $dispatcher->registerClass($this->createStub(AddTaintsInterface::class)::class);
+            self::assertFalse($dispatcher->hasCallTaintsHandlers());
+
+            $dispatcher->registerClass($this->createStub($interface)::class);
+            self::assertTrue($dispatcher->hasCallTaintsHandlers());
+        }
+    }
+
     public function testTheFirstExistingPathGivenForAClassIsUsed(): void
     {
         $class = 'Acme\GivenByAPlugin';

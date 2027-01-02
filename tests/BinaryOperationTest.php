@@ -331,6 +331,71 @@ final class BinaryOperationTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testAppendOfAFloatWithACompoundAssignmentInStrictMode(): void
+    {
+        Config::getInstance()->strict_binary_operands = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /**
+                 * @param list<float> $sums
+                 * @return list<float>
+                 */
+                function add(array $sums, float $f): array {
+                    $sums[] += $f;
+                    $sums[] -= 1.5;
+                    $sums[] *= $f;
+                    $sums[] /= 1.5;
+
+                    return $sums;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testAppendOfAnIntComputedWithAFloatInStrictMode(): void
+    {
+        Config::getInstance()->strict_binary_operands = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param list<int> $list */
+                function add(array $list, float $f): void {
+                    $list[] %= $f;
+                }',
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('Cannot process ints and floats in strict binary operands mode');
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testAppendOfANumericStringWithACompoundAssignmentInStrictMode(): void
+    {
+        Config::getInstance()->strict_binary_operands = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /**
+                 * @param list<int|float> $sums
+                 * @param numeric-string $n
+                 */
+                function add(array $sums, string $n): void {
+                    $sums[] += $n;
+                }',
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('Cannot process numeric types together in strict binary operands mode');
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testDifferingNumericTypesAdditionInStrictMode(): void
     {
         $config = Config::getInstance();
@@ -662,6 +727,64 @@ final class BinaryOperationTest extends TestCase
 
         $this->analyzeFile('somefile.php', new Context());
         $this->addToAssertionCount(1);
+    }
+
+    public function testUnaryMinusUsesOnlyAcceptableOperandParts(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @return array|int */
+                function intOrArray() { return 1; }
+                /** @return array|float */
+                function floatOrArray() { return 1.5; }
+                $int = -intOrArray();
+                $float = -floatOrArray();',
+        );
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        self::assertSame('int', $context->vars_in_scope['$int']->getId());
+        self::assertSame('float', $context->vars_in_scope['$float']->getId());
+        $message = 'Cannot perform unary - with a non-numeric type array<array-key, mixed>';
+        self::assertSame(
+            [
+                [6, 24, 'PossiblyInvalidOperand', $message],
+                [7, 26, 'PossiblyInvalidOperand', $message],
+            ],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->line_from, $issue->column_from, $issue->type, $issue->message],
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testUnaryMinusOfAnArrayInAClassConstant(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                class C {
+                    const NEGATED_ARRAY = -[1];
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $storage = $this->project_analyzer->getCodebase()->classlike_storage_provider->get('C');
+        self::assertNull($storage->constants['NEGATED_ARRAY']->inferred_type);
+        self::assertSame(
+            [[3, 43, 'InvalidOperand', 'Cannot perform unary - with a non-numeric type list{1}']],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->line_from, $issue->column_from, $issue->type, $issue->message],
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
     }
 
     public function testConcatenationWithNullOrFalseOnlyReportsNullAndFalseOperand(): void
@@ -1476,6 +1599,59 @@ final class BinaryOperationTest extends TestCase
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'multiplyWithAnAccumulatorInALoop' => [
+                'code' => '<?php
+                    /** @param list<float> $xs */
+                    function multiply(array $xs): void {
+                        $r = null;
+                        foreach ($xs as $x) {
+                            $r = $r === null ? $x : $r * 2;
+                        }
+                        /** @psalm-check-type-exact $r = float|null */;
+                    }',
+            ],
+            'arrayUnionAssignmentWithAnAccumulatorInALoop' => [
+                'code' => '<?php
+                    /** @param list<int> $ids */
+                    function plusAssign(array $ids): ?int {
+                        $r = null;
+                        foreach ($ids as $id) {
+                            if ($r === null) {
+                                $r = ["a" => $id];
+                            } else {
+                                $r += ["b" => "x"];
+                            }
+                        }
+                        $a = $r === null ? null : $r["a"];
+                        /** @psalm-check-type-exact $a = int|null */;
+                        return $a;
+                    }',
+            ],
+            'arrayUnionWithAnAccumulatorOnTheRightInALoop' => [
+                'code' => '<?php
+                    /** @param list<int> $ids */
+                    function plusOnRight(array $ids): ?int {
+                        $r = null;
+                        foreach ($ids as $id) {
+                            $r = $r === null ? ["a" => $id] : ["b" => "x"] + $r;
+                        }
+                        $a = $r === null ? null : $r["a"];
+                        /** @psalm-check-type-exact $a = int|null */;
+                        return $a;
+                    }',
+            ],
+            'arrayUnionWithAnArrayBoundTemplateAndNever' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, int>
+                     * @param T $array
+                     */
+                    function plusTemplate(bool $skip, array $array, ?array $bottom): void {
+                        /** @var never $bottom */
+                        $r = $skip ? ["fallback"] : $bottom + $array;
+                        /** @psalm-check-type-exact $r = list{\'fallback\'} */;
+                    }',
             ],
             'unionOfAClassStringKeyedArrayAndAShapeMayHaveTheKey' => [
                 'code' => '<?php
@@ -4104,13 +4280,104 @@ final class BinaryOperationTest extends TestCase
                     PHP,
                 'assertions' => [
                     '$string===' => 'int<-96, 96>',
-                    '$bool===' => 'int',
+                    '$bool===' => 'int<-1, 1>',
                     '$divisor===' => 'int',
                     '$union===' => 'int<-2, 2>',
                     '$concatenated===' => 'int<-96, 96>',
                 ],
                 'ignored_issues' => ['InvalidOperand', 'PossiblyInvalidOperand'],
                 'php_version' => '8.3',
+            ],
+            'arithmeticOnABoolIsAsOnAnInt' => [
+                'code' => '<?php
+                    function compare(bool $a, bool $b): int {
+                        return $a - $b;
+                    }
+
+                    /** @param list<bool> $flags */
+                    function countSet(array $flags): int {
+                        $count = 0;
+                        foreach ($flags as $flag) {
+                            $count += $flag;
+                        }
+                        return $count;
+                    }
+
+                    function f(bool $flag, int $i, float $f, string $s, ?bool $nullable): void {
+                        $product = $i * $flag;
+                        /** @psalm-check-type-exact $product = int */;
+                        $true = true + 1;
+                        /** @psalm-check-type-exact $true = int */;
+                        $with_nullable = $nullable + $i;
+                        /** @psalm-check-type-exact $with_nullable = int */;
+                        $float = $flag + $f;
+                        /** @psalm-check-type-exact $float = float */;
+                        $quotient = $i / $flag;
+                        /** @psalm-check-type-exact $quotient = float|int */;
+                        $power = $flag ** $i;
+                        /** @psalm-check-type-exact $power = float|int */;
+                        $with_string = $flag + $s;
+                        /** @psalm-check-type-exact $with_string = float|int */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidOperand', 'PossiblyNullOperand'],
+            ],
+            'arithmeticOnAUnionCountsItsBool' => [
+                'code' => '<?php
+                    /**
+                     * @param bool|float $bool_or_float
+                     * @param bool|int $bool_or_int
+                     * @param int|numeric-string $number
+                     */
+                    function f($bool_or_float, $bool_or_int, $number, bool $flag, int $i): void {
+                        $sum = $bool_or_float + $i;
+                        /** @psalm-check-type-exact $sum = float|int */;
+                        $product = $bool_or_int * $bool_or_int;
+                        /** @psalm-check-type-exact $product = int */;
+                        $with_number = $flag + $number;
+                        /** @psalm-check-type-exact $with_number = float|int */;
+                    }
+
+                    /** @param 2|true $literal */
+                    function literal($literal): int {
+                        $sum = $literal + 3;
+                        /** @psalm-check-type-exact $sum = int */;
+                        return $sum;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidOperand', 'PossiblyInvalidOperand'],
+            ],
+            'falseAndNullWithABoolGiveAnInt' => [
+                'code' => '<?php
+                    /** @param float|false $float_or_false */
+                    function f($float_or_false, ?float $nullable, bool $flag): void {
+                        $sum = $float_or_false + $flag;
+                        /** @psalm-check-type-exact $sum = float|int */;
+                        $difference = $flag - $nullable;
+                        /** @psalm-check-type-exact $difference = float|int */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidOperand', 'PossiblyInvalidOperand', 'PossiblyFalseOperand', 'PossiblyNullOperand'],
+            ],
+            'incrementOfABoolGivesNoInt' => [
+                'code' => '<?php
+                    /** @param "a"|bool $letter_or_bool */
+                    function increment($letter_or_bool): string|bool {
+                        $letter_or_bool++;
+                        return $letter_or_bool;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidOperand', 'PossiblyInvalidOperand', 'StringIncrement'],
+                'php_version' => '8.0',
+            ],
+            'constantOfABoolAndAnIntIsAnInt' => [
+                'code' => '<?php
+                    class A {
+                        const SUM = true + 1;
+                    }
+                    $sum = A::SUM;',
+                'assertions' => ['$sum===' => 'int'],
+                'ignored_issues' => ['InvalidOperand'],
             ],
             'literalNumericStringsAreComputedAsNumbers' => [
                 'code' => <<<'PHP'
@@ -5796,6 +6063,53 @@ final class BinaryOperationTest extends TestCase
                     '$bool===' => 'int',
                 ],
             ],
+            'unaryOperatorsOfArraysAndPlainObjectsAreMixed' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param class-string-map<T, T> $map
+                     */
+                    function negate(array $array, stdClass $object, array $map): void {
+                        $minus = -$array;
+                        /** @psalm-check-type-exact $minus = mixed */
+                        $plus = +$array;
+                        /** @psalm-check-type-exact $plus = mixed */
+                        $negated_object = -$object;
+                        /** @psalm-check-type-exact $negated_object = mixed */
+                        $negated_map = -$map;
+                        /** @psalm-check-type-exact $negated_map = mixed */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidOperand', 'MixedAssignment'],
+            ],
+            'unaryOperatorsOfObjectsThatMayBeNumbersAreNotReported' => [
+                'code' => '<?php
+                    class XmlChild extends SimpleXMLElement {}
+                    final class XmlGrandchild extends XmlChild {}
+                    final class Plain {}
+
+                    /**
+                     * @template T of SimpleXMLElement|Plain
+                     * @param T&Countable $template
+                     * @param Countable&Stringable $intersection
+                     */
+                    function negate(
+                        SimpleXMLElement $xml,
+                        XmlChild $child,
+                        XmlGrandchild $grandchild,
+                        Countable $interface,
+                        object $object,
+                        $template,
+                        $intersection,
+                        ?bool $scalar,
+                    ): int {
+                        return -$grandchild + -$xml + -$child + -$interface + -$object
+                            + -$template + -$intersection + +$scalar;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'unaryMinusOverflows' => [
                 'code' => <<<'PHP'
                     <?php
@@ -7095,6 +7409,43 @@ final class BinaryOperationTest extends TestCase
                     $a = [1] + 1;',
                 'error_message' => 'InvalidOperand',
             ],
+            'arrayUnionWithWhatADocblockRulesOutHasNoValue' => [
+                'code' => '<?php
+                    /** @param list<int> $list */
+                    function plus($list): void {
+                        if (!is_array($list)) {
+                            $sum = $list + [1];
+                        }
+                    }',
+                'error_message' => 'NoValueGivenDocblockType',
+                'error_levels' => ['DocblockTypeContradiction'],
+            ],
+            'moduloByZeroOfWhatADocblockRulesOutHasNoValue' => [
+                'code' => '<?php
+                    /** @param int $value */
+                    function modulo($value): void {
+                        if (!is_int($value)) {
+                            $rest = $value % 0;
+                        }
+                    }',
+                'error_message' => 'NoValue',
+                'error_levels' => ['DocblockTypeContradiction'],
+            ],
+            'moduloByAZeroKeyOfATemplateOfWhatADocblockRulesOutHasNoValue' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<0, int>
+                     * @param int $value
+                     * @param key-of<T> $key
+                     */
+                    function modulo($value, $key): void {
+                        if (!is_int($value)) {
+                            $rest = $value % $key;
+                        }
+                    }',
+                'error_message' => 'NoValue',
+                'error_levels' => ['DocblockTypeContradiction'],
+            ],
             'concatenateNegativeIntRightSideIsNotNumeric' => [
                 'code' => '<?php
                     /**
@@ -7145,6 +7496,95 @@ final class BinaryOperationTest extends TestCase
                     $a = "hi" + (new stdClass);',
                 'error_message' => 'InvalidOperand',
             ],
+            'arrayAddedToTheItemAnAppendDoesNotRead' => [
+                'code' => '<?php
+                    $a = [[1]];
+                    $a[] += [2];',
+                'error_message' => 'InvalidOperand',
+            ],
+            'appendWithACompoundAssignmentReadsAnObject' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<int|null, mixed> */
+                    final class Box implements ArrayAccess {
+                        public function offsetExists($offset): bool { return true; }
+                        public function offsetGet($offset): stdClass { return new stdClass; }
+                        public function offsetSet($offset, $value): void {}
+                        public function offsetUnset($offset): void {}
+                    }
+
+                    final class A {
+                        public function __construct(private Box $box) {}
+
+                        public function add(): void {
+                            $this->box[] += 1;
+                        }
+                    }',
+                'error_message' => 'InvalidOperand',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'appendWithACompoundAssignmentReadsThePropertyOfAnotherObject' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<int|null, mixed> */
+                    final class Box implements ArrayAccess {
+                        public function offsetExists($offset): bool { return true; }
+                        public function offsetGet($offset): stdClass { return new stdClass; }
+                        public function offsetSet($offset, $value): void {}
+                        public function offsetUnset($offset): void {}
+                    }
+
+                    final class Holder {
+                        public function __construct(public Box $box) {}
+                    }
+
+                    function add(Holder $holder): void {
+                        $holder->box[] += 1;
+                    }',
+                'error_message' => 'InvalidOperand',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'appendWithACompoundAssignmentReadsAnObjectOfAnArray' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<int|null, mixed> */
+                    final class Box implements ArrayAccess {
+                        public function offsetExists($offset): bool { return true; }
+                        public function offsetGet($offset): stdClass { return new stdClass; }
+                        public function offsetSet($offset, $value): void {}
+                        public function offsetUnset($offset): void {}
+                    }
+
+                    /** @param array{Box} $boxes */
+                    function add(array $boxes): void {
+                        $boxes[0][] += 1;
+                    }',
+                'error_message' => 'InvalidOperand',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'appendWithACompoundAssignmentToAnUninitializedProperty' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var list<string> */
+                        private array $list;
+
+                        public function __construct() {
+                            $this->list[] .= "a";
+                            echo count($this->list);
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'appendWithACompoundAssignmentReadsWhatMayBeAnObject' => [
+                'code' => '<?php
+                    /** @param mixed $box */
+                    function add($box): void {
+                        $box[] += 1;
+                    }',
+                'error_message' => 'MixedArrayAccess',
+            ],
             'arrayKeyOperandIsOnlyPossiblyInvalid' => [
                 'code' => '<?php
                     final class H {
@@ -7172,6 +7612,92 @@ final class BinaryOperationTest extends TestCase
                     $b = rand(0, 1) ? [] : 4;
                     echo $b + 5;',
                 'error_message' => 'PossiblyInvalidOperand',
+            ],
+            'invalidUnaryMinusOnArray' => [
+                'code' => '<?php
+                    function negate(array $value): void {
+                        $result = -$value;
+                    }',
+                'error_message' => 'InvalidOperand - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:3:35 - Cannot perform unary - with a non-numeric type array<array-key, mixed',
+            ],
+            'invalidUnaryPlusOnArray' => [
+                'code' => '<?php
+                    $result = +[1];',
+                'error_message' => 'InvalidOperand - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:2:31 - Cannot perform unary + with a non-numeric type list{1',
+            ],
+            'invalidUnaryMinusOnResource' => [
+                'code' => '<?php
+                    /** @param resource $value */
+                    function negate($value): void {
+                        $result = -$value;
+                    }',
+                'error_message' => 'InvalidOperand - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:4:35 - Cannot perform unary - with a non-numeric type resource',
+            ],
+            'invalidUnaryPlusOnClosedResource' => [
+                'code' => '<?php
+                    /** @param closed-resource $value */
+                    function positive($value): void {
+                        $result = +$value;
+                    }',
+                'error_message' => 'InvalidOperand - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:4:35 - Cannot perform unary + with a non-numeric type closed-resource',
+            ],
+            'invalidUnaryMinusOnObject' => [
+                'code' => '<?php
+                    function negate(stdClass $value): void {
+                        $result = -$value;
+                    }',
+                'error_message' => 'InvalidOperand - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:3:35 - Cannot perform unary - with a non-numeric type stdClass',
+            ],
+            'invalidUnaryMinusOnArrayBoundTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T $value
+                     */
+                    function negate($value): void {
+                        $result = -$value;
+                    }',
+                'error_message' => 'InvalidOperand - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:7:35 - Cannot perform unary - with a non-numeric type array<array-key, mixed',
+            ],
+            'invalidUnaryMinusOnClassStringMap' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param class-string-map<T, T> $map
+                     */
+                    function negate(array $map): void {
+                        $result = -$map;
+                    }',
+                'error_message' => 'InvalidOperand - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:7:35 - Cannot perform unary - with a non-numeric type class-string-map<',
+            ],
+            'invalidUnaryMinusOnObjectOfAUserClass' => [
+                'code' => '<?php
+                    class Money {
+                        public int $amount = 5;
+                    }
+
+                    $result = -new Money();',
+                'error_message' => 'InvalidOperand - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:6:31 - Cannot perform unary - with a non-numeric type Money',
+            ],
+            'invalidUnaryMinusOnObjectOfAChildUserClass' => [
+                'code' => '<?php
+                    class Money {
+                        public int $amount = 5;
+                    }
+
+                    final class Euro extends Money {}
+
+                    $result = -new Euro();',
+                'error_message' => 'InvalidOperand - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:8:31 - Cannot perform unary - with a non-numeric type Euro',
             ],
             'bitwiseOperationOfAnIntOrStringWithAnIntOrStringIsPossiblyInvalid' => [
                 'code' => '<?php
@@ -7333,6 +7859,15 @@ final class BinaryOperationTest extends TestCase
                     $a = false;
                     $a++;',
                 'error_message' => 'FalseOperand',
+            ],
+            'incrementOfABoolIsNotAnInt' => [
+                'code' => '<?php
+                    /** @psalm-suppress InvalidOperand */
+                    function increment(bool $flag): int {
+                        $flag++;
+                        return $flag;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
             ],
             'trueIncrement' => [
                 'code' => '<?php

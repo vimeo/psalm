@@ -78,7 +78,6 @@ use function spl_object_id;
 use function str_contains;
 use function str_starts_with;
 use function strcspn;
-use function strpos;
 use function strtolower;
 use function substr;
 use function usort;
@@ -2945,31 +2944,8 @@ final class TemplateStandinTypeReplacer
                 }
             }
 
-            // a type variable standing in for the template itself keeps
-            // recording bounds, but one nested inside the replacement is
-            // structural: it resolves to its construction-site inference,
-            // unless a call returned it (`Coll<Coll<`_0>>`): it can be widened
-            $resolved_atomic_types = [];
-
-            foreach ($atomic_types as $candidate_atomic_type) {
-                if ($candidate_atomic_type instanceof TTypeVariable
-                    || isset(LeafTypes::LEAF_CLASSES[$candidate_atomic_type::class])
-                ) {
-                    $resolved_atomic_types[] = $candidate_atomic_type;
-                    continue;
-                }
-
-                $candidate_union = new Union([$candidate_atomic_type]);
-                $candidate_resolver = new TypeVariableResolver($codebase, from_call: false);
-                $candidate_resolver->traverse($candidate_union);
-
-                foreach ($candidate_union->getAtomicTypes() as $resolved_atomic_type) {
-                    $resolved_atomic_types[] = $resolved_atomic_type;
-                }
-            }
-
-            $atomic_types = $resolved_atomic_types;
-
+            // a type variable nested in the replacement stays open: it is not resolved to the
+            // bounds recorded so far, so a later widening (`$g->set("b")`) still reaches it
             foreach ($atomic_types as &$t) {
                 if ($t instanceof TNamedObject
                     || $t instanceof TTemplateParam
@@ -3131,7 +3107,7 @@ final class TemplateStandinTypeReplacer
             $generic_param = $generic_param->freeze();
 
             // limiting `T&Foo` does not limit `T`, so this upper bound stays under that key
-            $upper_bound_key = strpos($key, '&') ? $key : $atomic_type->param_name;
+            $upper_bound_key = str_contains($key, '&') ? $key : $atomic_type->param_name;
 
             $upper_bound = $template_result->upper_bounds
                 [$upper_bound_key]
@@ -4082,7 +4058,7 @@ final class TemplateStandinTypeReplacer
                 return $atomic_input_type;
             }
 
-            if (!empty($classlike_storage->template_extended_params[$base_type->value])) {
+            if (($classlike_storage->template_extended_params[$base_type->value] ?? []) !== []) {
                 $input_unbound_offsets = [];
                 /** @var non-empty-list<Union> $params */
                 $params = self::getMappedGenericTypeParams(
@@ -4385,7 +4361,8 @@ final class TemplateStandinTypeReplacer
             $replacement_templates = [];
             $star_templates = [];
 
-            if ($input_template_types
+            if ($input_template_types !== null
+                && $input_template_types !== []
                 && (!$container_type_part instanceof TGenericObject
                     || !$container_type_part->remapped_params
                     || !self::holdsTemplatesOfClass($read_type_params, $input_type_part->value))

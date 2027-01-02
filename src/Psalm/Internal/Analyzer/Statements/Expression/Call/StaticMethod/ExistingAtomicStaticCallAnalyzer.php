@@ -215,6 +215,15 @@ final class ExistingAtomicStaticCallAnalyzer
 
         AttributesAnalyzer::analyzeStaticGetAttributesCall($statements_analyzer, $method_id, $stmt);
 
+        // `parent::__construct()`, `self::__construct()` and `A::__construct()` run the constructor they name
+        if ($declaring_method_id !== null
+            && strtolower($stmt_name->name) === '__construct'
+            && $stmt->class instanceof PhpParser\Node\Name
+            && strtolower($stmt->class->name) !== 'static'
+        ) {
+            NewAnalyzer::checkLiteralDateArgument($statements_analyzer, $codebase, $args, $declaring_method_id);
+        }
+
         // the arguments are evaluated before the body runs: `parent::__construct($this->name)` reads the property
         // before the constructor of the parent sets it
         if ($context->collect_initializations && $context->self !== null) {
@@ -430,6 +439,7 @@ final class ExistingAtomicStaticCallAnalyzer
                 $context,
                 $method_storage,
                 $stmt->getArgs(),
+                self::getRunningClass($codebase, $stmt, $context, $method_id, $class_storage),
             );
         }
 
@@ -455,7 +465,7 @@ final class ExistingAtomicStaticCallAnalyzer
             $codebase->analyzer->addNodeReference(
                 $statements_analyzer->getFilePath(),
                 $stmt->name,
-                $method_id . '()',
+                (string) $method_id . '()',
             );
 
             $codebase->analyzer->addNodeType(
@@ -538,11 +548,14 @@ final class ExistingAtomicStaticCallAnalyzer
             $method_storage,
         );
 
+        $running_class = self::getRunningClass($codebase, $stmt, $context, $method_id, $class_storage);
+
         CallAnalyzer::forgetArgumentPropertiesWrittenByCallee(
             $statements_analyzer,
             $context,
             $method_storage,
             $args,
+            called_class: $running_class,
         );
 
         // `parent::method()` and `Ancestor::method()` run an instance method on `$this`
@@ -558,6 +571,7 @@ final class ExistingAtomicStaticCallAnalyzer
             if ($context->self !== null) {
                 MethodCallPurityAnalyzer::forgetWhatAncestorMethodWrites(
                     $statements_analyzer,
+                    $stmt,
                     $codebase,
                     $context,
                     $method_id,
@@ -567,10 +581,21 @@ final class ExistingAtomicStaticCallAnalyzer
             }
         }
 
-        if ($static_property_mutations !== [] && !$context->collect_initializations) {
+        if ($context->collect_initializations) {
+            return;
+        }
+
+        CallAnalyzer::forgetStaticPropertiesWrittenByOverrides(
+            $statements_analyzer,
+            $context,
+            $method_storage,
+            $running_class,
+        );
+
+        if ($static_property_mutations !== []) {
             $context->resetMutatedStaticProperties(
                 $static_property_mutations,
-                self::forwardsStatic($stmt) && $context->self !== null ? $context->self : $class_storage->name,
+                $running_class,
                 $codebase->methods->getAppearingMethodId($method_id)->fq_class_name
                     ?? $declaring_method_id->fq_class_name,
                 $codebase,
@@ -704,6 +729,7 @@ final class ExistingAtomicStaticCallAnalyzer
             $statements_analyzer,
             $context,
             $args,
+            $method_storage->params,
             $call_capabilities,
             ImpureMethodCall::class,
             'method ' . $cased_method_id,
@@ -1022,7 +1048,7 @@ final class ExistingAtomicStaticCallAnalyzer
             IssueBuffer::maybeAdd(
                 new AbstractMethodCall(
                     'Cannot call an abstract ' . ($method_storage->is_static ? 'static ' : '')
-                        . 'method ' . $method_id . ' directly',
+                        . 'method ' . (string) $method_id . ' directly',
                     $code_location,
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -1209,6 +1235,24 @@ final class ExistingAtomicStaticCallAnalyzer
     }
 
     /**
+     * The class `static` stands for in the method called
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getRunningClass(
+        Codebase $codebase,
+        StaticCall $stmt,
+        Context $context,
+        MethodIdentifier $method_id,
+        ClassLikeStorage $class_storage,
+    ): string {
+        return $context->self !== null
+            && (self::forwardsStatic($stmt) || self::runsOnThis($codebase, $context, $method_id))
+                ? $context->self
+                : $class_storage->name;
+    }
+
+    /**
      * Whether a call of the method runs it on the `$this` of the caller: an instance method of its class or of an
      * ancestor
      *
@@ -1266,13 +1310,15 @@ final class ExistingAtomicStaticCallAnalyzer
             }
         }
 
-        if ($found_generic_params
+        if ($found_generic_params !== null
+            && $found_generic_params !== []
             && !$forwarded_inside_the_class
             && ($runs_on_this
                 || ($stmt->class instanceof PhpParser\Node\Name && $stmt->class->getParts() === ['parent']))
             && $context->self
             && ($self_class_storage = $codebase->classlike_storage_provider->get($context->self))
-            && $self_class_storage->template_extended_params
+            && $self_class_storage->template_extended_params !== null
+            && $self_class_storage->template_extended_params !== []
         ) {
             foreach ($self_class_storage->template_extended_params as $template_fq_class_name => $extended_types) {
                 foreach ($extended_types as $type_key => $extended_type) {

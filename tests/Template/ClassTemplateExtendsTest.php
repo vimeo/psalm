@@ -2043,7 +2043,7 @@ final class ClassTemplateExtendsTest extends TestCase
 
                     $n = wrap(new Node())->same();',
                 'assertions' => [
-                    '$n===' => 'Box<Node>',
+                    '$n===' => 'Box<`_0:Node>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.3',
@@ -10939,7 +10939,7 @@ final class ClassTemplateExtendsTest extends TestCase
                     function f(Closure $callback): void {
                         (new ListHandler($callback))->handle(["not an int"]);
                     }',
-                'error_message' => 'InvalidArgument',
+                'error_message' => 'IncompatibleTypeParameters',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

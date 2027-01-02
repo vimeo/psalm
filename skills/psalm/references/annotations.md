@@ -6,7 +6,8 @@ Full reference: `docs/annotating_code/supported_annotations.md` and `docs/annota
 
 Write the plain tag wherever Psalm reads it with the same meaning: `@param`, `@return`, `@var`,
 `@template`, `@template-covariant`, `@extends`, `@implements`, `@use`, `@param-out`, `@property`,
-`@method`, `@mixin`, `@readonly`, `@api`, `@pure` (on functions), `@seal-properties`, `@seal-methods`.
+`@method`, `@mixin`, `@readonly`, `@api`, `@pure` (on functions), `@inheritors`, `@seal-properties`,
+`@seal-methods`.
 Other tools (IDEs, PHPStan, phpDocumentor) read them too.
 
 The `@psalm-` prefix is for:
@@ -100,3 +101,5 @@ function make(string $class): object { … } // a check `$service instanceof $cl
 - `/** @var Foo $x */` before an assignment overrides the inferred type without a check: only for a type a library
   guarantees but its signature doesn't say.
 - `@param-out T $ref` for by-reference parameters.
+- `@property` or `@psalm-seal-properties` on a class with `#[AllowDynamicProperties]` limits it to the listed properties.
+  Without them Psalm accepts any property name and reads it as `mixed`.

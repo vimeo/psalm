@@ -108,6 +108,143 @@ final class KeyOfTemplateTest extends TestCase
                 ],
                 'ignored_issues' => ['MissingParamType'],
             ],
+            'inheritedReturnOfAnItemAtAKeyOfTheMethodIsTheItemOfTheTemplateTheClassGives' => [
+                'code' => '<?php
+                    /** @template TArray of array */
+                    interface Response {
+                        /** @return TArray */
+                        public function toArray(): array;
+
+                        /**
+                         * @template K of key-of<TArray>
+                         * @param K $offset
+                         * @return TArray[K]
+                         */
+                        public function get($offset);
+                    }
+
+                    /**
+                     * @template U of array{id: string}
+                     * @implements Response<U>
+                     */
+                    abstract class Middle implements Response {
+                        public function get($offset) {
+                            return $this->toArray()[$offset];
+                        }
+                    }
+
+                    /** @extends Middle<array{id: "a"}> */
+                    final class Created extends Middle {
+                        public function toArray(): array {
+                            return ["id" => "a"];
+                        }
+                    }
+
+                    $id = (new Created())->get("id");',
+                'assertions' => [
+                    '$id===' => "'a'",
+                ],
+                'ignored_issues' => ['MissingParamType'],
+            ],
+            'inheritedReturnOfAnItemAtAKeyOfTheMethodThroughTemplatesOfTheSameName' => [
+                'code' => '<?php
+                    /** @template T of array */
+                    interface Response {
+                        /** @return T */
+                        public function toArray(): array;
+
+                        /**
+                         * @template K of key-of<T>
+                         * @param K $offset
+                         * @return T[K]
+                         */
+                        public function get($offset);
+                    }
+
+                    /**
+                     * @template T of array{id: string}
+                     * @extends Response<T>
+                     */
+                    interface IdResponse extends Response {}
+
+                    /**
+                     * @template T of array{id: string}
+                     * @implements IdResponse<T>
+                     */
+                    abstract class Middle implements IdResponse {
+                        public function get($offset) {
+                            return $this->toArray()[$offset];
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingParamType'],
+            ],
+            'inheritedParamsOfTheKeysAndValuesOfAnArrayAreThoseOfTheTemplateTheClassGives' => [
+                'code' => '<?php
+                    /** @template TArray of array */
+                    interface Store {
+                        /**
+                         * @param key-of<TArray> $offset
+                         * @param value-of<TArray> $value
+                         */
+                        public function set($offset, $value): void;
+                    }
+
+                    /**
+                     * @template U of array{id: string}
+                     * @implements Store<U>
+                     */
+                    abstract class Middle implements Store {
+                        public function set($offset, $value): void {
+                            self::takesId($offset);
+                            echo strlen($value);
+                        }
+
+                        /** @param "id" $offset */
+                        private static function takesId(string $offset): void {
+                            echo $offset;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingParamType'],
+            ],
+            'inheritedParamsOfTheKeysAndValuesOfTwoTemplatesOfTheSameNameKeepBoth' => [
+                'code' => '<?php
+                    /** @template TArray of array */
+                    interface Store {
+                        /**
+                         * @template T of array{n: int}
+                         * @param T $other
+                         * @param key-of<T>|key-of<TArray> $offset
+                         * @param value-of<T>|value-of<TArray> $value
+                         */
+                        public function set(array $other, $offset, $value): void;
+                    }
+
+                    /**
+                     * @template T of array{id: string}
+                     * @implements Store<T>
+                     */
+                    abstract class Middle implements Store {
+                        public function set(array $other, $offset, $value): void {
+                            self::takesBoth($offset, $value);
+                        }
+
+                        /** @param "id"|"n" $offset */
+                        private static function takesBoth(string $offset, string|int $value): void {
+                            echo $offset, $value;
+                        }
+                    }
+
+                    /** @param Middle<array{id: string}> $middle */
+                    function f(Middle $middle): void {
+                        $middle->set(["n" => 1], "id", "a");
+                        $middle->set(["n" => 1], "n", 1);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingParamType'],
+                'php_version' => '8.0',
+            ],
             'issetOfAnItemOfATemplateBoundedByAShapeAtATemplateKeyOfIt' => [
                 'code' => '<?php
                     /**
@@ -355,6 +492,127 @@ final class KeyOfTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'typeCheckOfATemplateBoundedByKeyOfNarrowsTheArrayOfTheBound' => [
+                'code' => '<?php
+                    function takesString(string $s): void {
+                        echo $s;
+                    }
+
+                    function takesInt(int $i): void {
+                        echo $i;
+                    }
+
+                    /**
+                     * @template T of array<array-key, int>
+                     * @template K of key-of<T>
+                     * @param T $t
+                     * @param K $k
+                     * @return key-of<T>
+                     */
+                    function viaIsString(array $t, int|string $k): int|string {
+                        if (is_string($k)) {
+                            takesString($k);
+                            return $k;
+                        }
+                        echo count($t);
+                        takesInt($k);
+                        return $k;
+                    }
+
+                    /**
+                     * @template T of array<array-key, int>
+                     * @template K of key-of<T>
+                     * @param T $t
+                     * @param K|null $k
+                     */
+                    function nullable(array $t, int|string|null $k): void {
+                        if (is_string($k)) {
+                            takesString($k);
+                        }
+                        echo count($t);
+                    }
+
+                    /**
+                     * @template T of array<array-key, int>
+                     * @template K of key-of<T>
+                     * @template L of K
+                     * @param T $t
+                     * @param L $l
+                     */
+                    function boundedByAnotherTemplate(array $t, int|string $l): void {
+                        if (is_string($l)) {
+                            takesString($l);
+                        }
+                        echo count($t);
+                    }
+
+                    /**
+                     * @template T of array<array-key, int>
+                     * @template K of key-of<T>
+                     */
+                    final class Entry {
+                        /** @param K $k */
+                        public function __construct(public int|string $k) {}
+
+                        public function int(): int {
+                            return is_int($this->k) ? $this->k : 0;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'comparisonOfATemplateBoundedByKeyOfWithALiteralKey' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array{a: 1, b: 2}
+                     * @template K of key-of<T>
+                     * @param K $k
+                     */
+                    function viaTemplate(string $k): int {
+                        return $k === "a" ? 1 : 2;
+                    }',
+            ],
+            'indexedAccessOfATemplateBoundedByKeyOfAfterATruthyCheck' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<array-key, int>
+                     * @template K of key-of<T>
+                     * @param T $t
+                     * @param K $k
+                     * @return T[K]
+                     */
+                    function truthy(array $t, int|string $k): int {
+                        if ($k) {
+                            return $t[$k];
+                        }
+                        return $t[$k];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'typeCheckOfATemplateBoundedByKeyOfAfterACombinedCondition' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<array-key, int>
+                     * @template K of key-of<T>
+                     * @param T $t
+                     * @param K $k
+                     */
+                    function afterACombinedCondition(array $t, int|string $k): void {
+                        echo count($t);
+                        if (is_int($k) && $k > 3) {
+                            return;
+                        }
+                        if (is_int($k)) {
+                            echo $k;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'acceptsArrayKeysFn' => [
                 'code' => '<?php
                     /**
@@ -561,6 +819,82 @@ final class KeyOfTemplateTest extends TestCase
                     function toListOfKeys(array $array): array {
                         return array_keys($array);
                     }',
+            ],
+            'overrideOfAParamThatIsAKeyOfATemplateTheClassBinds' => [
+                'code' => '<?php
+                    /** @template T of array<string, mixed> */
+                    abstract class Repo {
+                        /** @param key-of<T> $property */
+                        public function by(string $property): void { echo $property; }
+                    }
+
+                    /** @extends Repo<array{name: string, age: int}> */
+                    final class UserRepo extends Repo {
+                        public function by(string $property): void { echo $property; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'overrideOfAParamThatIsAKeyOfATemplateBoundThroughAnotherClass' => [
+                'code' => '<?php
+                    /** @template T of array<string, mixed> */
+                    interface Repo {
+                        /** @param key-of<T> $property */
+                        public function by(string $property): void;
+                    }
+
+                    /**
+                     * @template U of array<string, int>
+                     * @implements Repo<U>
+                     */
+                    abstract class IntRepo implements Repo {
+                        /** @param key-of<U> $property */
+                        public function by(string $property): void { echo $property; }
+                    }
+
+                    /** @extends IntRepo<array{age: int}> */
+                    final class AgeRepo extends IntRepo {
+                        public function by(string $property): void { echo $property; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'implementationOfATraitMethodWithAKeyOfATemplateTheUseBinds' => [
+                'code' => '<?php
+                    /** @template T of array<string, mixed> */
+                    trait Getter {
+                        /** @param key-of<T> $key */
+                        abstract public function get(string $key): void;
+                    }
+
+                    final class UserGetter {
+                        /** @use Getter<array{name: string}> */
+                        use Getter;
+
+                        public function get(string $key): void { echo $key; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'inheritedConstructorSetsAPropertyToAKeyOfATemplateTheClassBinds' => [
+                'code' => '<?php
+                    /** @template T of array<string, mixed> */
+                    abstract class Sort {
+                        /** @var key-of<T> */
+                        public string $column;
+
+                        /** @param key-of<T> $column */
+                        public function __construct(string $column) { $this->column = $column; }
+                    }
+
+                    /** @extends Sort<array{name: string, age: int}> */
+                    final class UserSort extends Sort {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'offsetOfAKeyOfATemplateBoundedByAShape' => [
                 'code' => '<?php
@@ -1273,6 +1607,58 @@ final class KeyOfTemplateTest extends TestCase
                 'error_message' => 'InvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:21:41 - The declared return type \'int|string\' for Wrong::get is incorrect',
                 'error_levels' => ['MissingParamType'],
             ],
+            'inheritedReturnOfAnItemAtAKeyOfTheTemplateTheClassGivesStillChecksTheValue' => [
+                'code' => '<?php
+                    /** @template TArray of array */
+                    interface Response {
+                        /**
+                         * @template K of key-of<TArray>
+                         * @param K $offset
+                         * @return TArray[K]
+                         */
+                        public function get($offset);
+                    }
+
+                    /**
+                     * @template U of array{id: string}
+                     * @implements Response<U>
+                     */
+                    abstract class Wrong implements Response {
+                        public function get($offset) {
+                            return 1.5;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:41 - The declared return type \'U[K]\' for Wrong::get is incorrect',
+                'error_levels' => ['MissingParamType'],
+            ],
+            'offsetOfAKeyOfAnotherTemplateThanTheClassGivesIsInvalid' => [
+                'code' => '<?php
+                    /** @template TArray of array */
+                    interface Response {
+                        /**
+                         * @template K of key-of<TArray>
+                         * @param K $offset
+                         * @return TArray[K]
+                         */
+                        public function get($offset);
+                    }
+
+                    /**
+                     * @template A of array{id: string}
+                     * @template B of array{n: int}
+                     * @implements Response<B>
+                     */
+                    abstract class Two implements Response {
+                        /** @return A */
+                        abstract public function other(): array;
+
+                        public function get($offset) {
+                            return $this->other()[$offset];
+                        }
+                    }',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:22:36',
+                'error_levels' => ['MissingParamType', 'MixedReturnStatement'],
+            ],
             'offsetOfAKeyOfATemplateThatTheArrayMayNotHaveIsPossiblyInvalid' => [
                 'code' => '<?php
                     /**
@@ -1286,6 +1672,39 @@ final class KeyOfTemplateTest extends TestCase
                     }
                 ',
                 'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:32',
+            ],
+            'overrideOfAParamThatIsAKeyOfATemplateTakesFewerKeys' => [
+                'code' => '<?php
+                    /** @template T of array<string, mixed> */
+                    abstract class Repo {
+                        /** @param key-of<T> $property */
+                        public function by(string $property): void { echo $property; }
+                    }
+
+                    /** @extends Repo<array{name: string, age: int}> */
+                    final class UserRepo extends Repo {
+                        /** @param "name" $property */
+                        public function by(string $property): void { echo $property; }
+                    }',
+                'error_message' => "Argument 1 of UserRepo::by has the more specific type ''name'', expecting ''age'|'name'' as defined by Repo::by",
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'overrideReturnsNoKeyOfTheTemplateTheClassBinds' => [
+                'code' => '<?php
+                    /** @template T of array<string, mixed> */
+                    abstract class Repo {
+                        /** @return key-of<T> */
+                        abstract public function column(): string;
+                    }
+
+                    /** @extends Repo<array{name: string, age: int}> */
+                    final class UserRepo extends Repo {
+                        public function column(): string { return "id"; }
+                    }',
+                'error_message' => "InvalidReturnStatement - src" . DIRECTORY_SEPARATOR . "somefile.php:10:67",
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'argumentOfAMethodAtAKeyOfATemplateBoundedByAStaticClassConstantIsOneOfTheKeysOfThatOfTheCalledClass' => [
                 'code' => '<?php
@@ -1393,6 +1812,36 @@ final class KeyOfTemplateTest extends TestCase
                      */
                     function f(array $array, $k): void {
                         if (is_int($k)) {}
+                    }
+                ',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'typeCheckOfATemplateBoundedByKeyOfAnArrayWithStringKeysIsRedundant' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, int>
+                     * @template K of key-of<T>
+                     * @param T $t
+                     * @param K $k
+                     */
+                    function f(array $t, string $k): void {
+                        if (is_string($k)) {}
+                        echo count($t);
+                    }
+                ',
+                'error_message' => 'RedundantConditionGivenDocblockType',
+            ],
+            'typeCheckOfATemplateBoundedByKeyOfAnArrayWithIntKeysIsImpossible' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<int, int>
+                     * @template K of key-of<T>
+                     * @param T $t
+                     * @param K $k
+                     */
+                    function f(array $t, int $k): void {
+                        if (is_string($k)) {}
+                        echo count($t);
                     }
                 ',
                 'error_message' => 'DocblockTypeContradiction',

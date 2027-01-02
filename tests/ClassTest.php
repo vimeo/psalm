@@ -921,6 +921,50 @@ final class ClassTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'classDeclaredUnderVersionCompareWithPhpVersion' => [
+                'code' => '<?php
+                    use function version_compare as compare;
+
+                    if (version_compare(PHP_VERSION, "8.0", ">=")
+                        && compare(PHP_VERSION, "8.1", ">=")
+                        && version_compare(PHP_VERSION, "8.2.0") >= 0
+                        && 0 >= \VERSION_COMPARE("8.3.0", PHP_VERSION)
+                    ) {
+                        final class A {
+                            public function value(): int { return 1; }
+                        }
+                    } else {
+                        final class A {}
+                    }
+
+                    if (version_compare("8.4", \PHP_VERSION, "le")) {
+                        final class B {}
+                    } else {
+                        final class B {
+                            public function value(): int { return 1; }
+                        }
+                    }
+
+                    echo (new A())->value() + (new B())->value();',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'classDeclaredUnderVersionCompareWithPhpversionAtPatchBoundary' => [
+                'code' => '<?php
+                    if (\VERSION_COMPARE(phpversion(), "8.3", ">")) {
+                        final class A {
+                            public function value(): int { return 1; }
+                        }
+                    } else {
+                        final class A {}
+                    }
+
+                    echo (new A())->value();',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'paramNamedAsInOneOfTwoConflictingAncestors' => [
                 'code' => '<?php
                     class A {
@@ -3639,7 +3683,7 @@ final class ClassTest extends TestCase
                     $a = box(rand(0, 1) ? $bag->toInt() : $bag->toFloat());
                     $b = $a->same();',
                 'assertions' => [
-                    '$b===' => 'Box<Bag<float>|Bag<int>>',
+                    '$b===' => 'Box<`_0:Bag<float>|Bag<int>>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -5566,6 +5610,72 @@ final class ClassTest extends TestCase
                     }',
                 'error_message' => 'DuplicateClass',
             ],
+            'classRedefinitionUnderVersionCompareAtPatchBoundary' => [
+                'code' => '<?php
+                    if (version_compare(PHP_VERSION, "8.3.5", ">=")) {
+                        final class A {
+                            public function value(): int { return 1; }
+                        }
+                    } else {
+                        final class A {}
+                    }
+
+                    echo (new A())->value();',
+                'error_message' => 'DuplicateClass',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'classRedefinitionUnderFunctionImportedAsVersionCompare' => [
+                'code' => '<?php
+                    namespace Vendor {
+                        function custom(string $left, string $right): int { return strcmp($right, $left); }
+                    }
+
+                    namespace {
+                        use function Vendor\custom as version_compare;
+
+                        if (version_compare(PHP_VERSION, "8.0") >= 0) {
+                            final class A {}
+                        } else {
+                            final class A {}
+                        }
+                    }',
+                'error_message' => 'DuplicateClass',
+            ],
+            'classRedefinitionUnderFunctionImportedAsPhpversion' => [
+                'code' => '<?php
+                    namespace Vendor {
+                        function custom(): string { return "7.4"; }
+                    }
+
+                    namespace {
+                        use function Vendor\custom as phpversion;
+
+                        if (version_compare(phpversion(), "8.0") >= 0) {
+                            final class A {}
+                        } else {
+                            final class A {}
+                        }
+                    }',
+                'error_message' => 'DuplicateClass',
+            ],
+            'classRedefinitionUnderConstantImportedAsPhpVersion' => [
+                'code' => '<?php
+                    namespace Vendor {
+                        const CUSTOM = "7.4";
+                    }
+
+                    namespace {
+                        use const Vendor\CUSTOM as PHP_VERSION;
+
+                        if (version_compare(PHP_VERSION, "8.0") >= 0) {
+                            final class A {}
+                        } else {
+                            final class A {}
+                        }
+                    }',
+                'error_message' => 'DuplicateClass',
+            ],
             'abstractClassInstantiation' => [
                 'code' => '<?php
                     abstract class A {}
@@ -6379,6 +6489,43 @@ final class ClassTest extends TestCase
                     PHP,
                 'error_message' => 'InheritorViolation',
                 'error_levels' => [],
+            ],
+            'classCannotExtendIfNotInInheritorsUsingUnprefixedInheritors' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @inheritors FooClass|BarClass
+                     */
+                    class BaseClass {}
+                    class BazClass extends BaseClass {} // this is an error
+                    PHP,
+                'error_message' => 'InheritorViolation',
+            ],
+            'psalmInheritorsWinOverUnprefixedInheritors' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @inheritors FooClass|BazClass
+                     * @psalm-inheritors FooClass
+                     */
+                    class BaseClass {}
+                    class FooClass extends BaseClass {}
+                    class BazClass extends BaseClass {}
+                    PHP,
+                'error_message' => 'InheritorViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:1',
+            ],
+            'phpstanSealedWinsOverUnprefixedInheritors' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @inheritors FooClass|BazClass
+                     * @phpstan-sealed FooClass
+                     */
+                    class BaseClass {}
+                    class FooClass extends BaseClass {}
+                    class BazClass extends BaseClass {}
+                    PHP,
+                'error_message' => 'InheritorViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:1',
             ],
             'classCannotImplementIfNotInInheritors' => [
                 'code' => <<<'PHP'
