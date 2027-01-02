@@ -42,6 +42,7 @@ use Psalm\Issue\UndefinedInterfaceMethod;
 use Psalm\Issue\UndefinedMagicMethod;
 use Psalm\Issue\UndefinedMethod;
 use Psalm\IssueBuffer;
+use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -222,6 +223,29 @@ final class MethodCallAnalyzer extends CallAnalyzer
             $result,
         );
 
+        $unresolved_target_capabilities = $result->unresolved_target_capabilities;
+
+        if (($result->non_existent_class_method_ids || $result->non_existent_interface_method_ids)
+            && self::canASubclassHaveTheMissingMethod($codebase, $result)
+        ) {
+            $unresolved_target_capabilities = Capabilities::ALL;
+        }
+
+        // without the option, a call Psalm can't resolve may write any property, as an abstract method may
+        if (!$codebase->config->remember_property_assignments_after_call
+            && !$context->collect_initializations
+            && !$context->inside_type_only_call
+            && !$stmt->isFirstClassCallable()
+            && $unresolved_target_capabilities !== Capabilities::NONE
+        ) {
+            // the arguments are evaluated before the method runs
+            if (!$result->existent_method_ids) {
+                AtomicMethodCallAnalyzer::analyzeArgumentsOnce($statements_analyzer, $stmt, $context, $result);
+            }
+
+            $context->removeMutableObjectVars(false, $unresolved_target_capabilities);
+        }
+
         AttributesAnalyzer::analyzeGetAttributesCall($statements_analyzer, $result, $stmt);
 
         // one missing class is enough for what the call returns to be unknown
@@ -290,7 +314,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
 
             IssueBuffer::maybeAdd(
                 new TooManyArguments(
-                    'Too many arguments for method ' . $error_method_id . ' - saw ' . count($stmt->getArgs()),
+                    'Too many arguments for method ' . (string) $error_method_id . ' - saw ' . count($stmt->getArgs()),
                     new CodeLocation($statements_analyzer, $stmt->name),
                     (string) $error_method_id,
                 ),
