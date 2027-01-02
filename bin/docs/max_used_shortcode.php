@@ -10,7 +10,7 @@ require_once(dirname(__DIR__, 2) . '/vendor/autoload.php');
 $issue_types = IssueHandler::getAllIssueTypes();
 
 $shortcodes = array_map(
-    function ($issue_type): int {
+    function (string $issue_type): int {
         $issue_class = '\\Psalm\\Issue\\' . $issue_type;
         /** @var int */
         return $issue_class::SHORTCODE;

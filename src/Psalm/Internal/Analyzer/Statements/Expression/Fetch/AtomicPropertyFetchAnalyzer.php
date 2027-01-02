@@ -46,6 +46,7 @@ use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualIdentifier;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\EnumCaseStorage;
 use Psalm\Storage\PropertyStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -69,6 +70,7 @@ use function array_flip;
 use function array_intersect_key;
 use function array_keys;
 use function array_map;
+use function array_values;
 use function count;
 use function in_array;
 use function strtolower;
@@ -1500,19 +1502,17 @@ final class AtomicPropertyFetchAnalyzer
             return;
         }
 
-        $relevant_enum_case_names ??= array_keys($class_storage->enum_cases);
-
         $statements_analyzer->node_data->setType(
             $stmt,
             self::combineWithTypeOfEarlierParts(
                 $statements_analyzer,
                 $stmt,
-                $relevant_enum_case_names === []
-                    ? Type::getNonEmptyString()
-                    : new Union(array_map(
-                        static fn(string $name): TString => Type::getAtomicStringFromLiteral($name),
-                        $relevant_enum_case_names,
-                    )),
+                self::getEnumPropertyType(
+                    $statements_analyzer->codebase,
+                    $class_storage,
+                    $relevant_enum_case_names,
+                    'name',
+                ) ?? Type::getNonEmptyString(),
             ),
         );
     }
@@ -1651,6 +1651,48 @@ final class AtomicPropertyFetchAnalyzer
 
         // the receiver is a template param or an intersection, which stands for the enum without naming its cases
         return $case_names === [] ? null : $case_names;
+    }
+
+    /**
+     * The type of the `value` or `name` of an enum that is one of $case_names, or any of its cases when that is null
+     *
+     * @param list<string>|null $case_names
+     */
+    public static function getEnumPropertyType(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        ?array $case_names,
+        string $prop_name,
+    ): ?Union {
+        if (!$class_storage->is_enum) {
+            return null;
+        }
+
+        if ($prop_name === 'name') {
+            $case_names ??= array_keys($class_storage->enum_cases);
+
+            return $case_names === []
+                ? Type::getNonEmptyString()
+                : new Union(array_map(
+                    static fn(string $name): TString => Type::getAtomicStringFromLiteral($name),
+                    $case_names,
+                ));
+        }
+
+        if ($prop_name !== 'value' || $class_storage->enum_type === null) {
+            return null;
+        }
+
+        $enum_cases = $case_names === null
+            ? $class_storage->enum_cases
+            : array_intersect_key($class_storage->enum_cases, array_flip($case_names));
+
+        return $enum_cases === []
+            ? null
+            : new Union(array_map(
+                static fn(EnumCaseStorage $case): Atomic => $case->getValueType($codebase->classlikes),
+                array_values($enum_cases),
+            ));
     }
 
     /**
@@ -2161,6 +2203,34 @@ final class AtomicPropertyFetchAnalyzer
             $var_id,
             $missing_in_isset,
         );
+
+        if (PropertyAccessAnalyzer::allowsUndeclaredProperty($codebase, $property_id)) {
+            $has_valid_fetch_type = true;
+
+            if (!$context->inside_isset && !$context->collect_initializations) {
+                if (UnsetAnalyzer::writesFetchedProperty($context, $stmt, null)
+                    && !isset($class_storage->declaring_method_ids['__unset'])
+                ) {
+                    InstancePropertyAssignmentAnalyzer::checkDynamicPropertyWrite(
+                        $statements_analyzer,
+                        $stmt,
+                        $property_id,
+                        $class_storage,
+                        $context,
+                    );
+                }
+
+                self::signalFetchMutation(
+                    $statements_analyzer,
+                    $stmt,
+                    $context,
+                    $stmt_var_id,
+                    null,
+                    $class_storage,
+                    false,
+                );
+            }
+        }
     }
 
     /**

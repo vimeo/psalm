@@ -125,6 +125,8 @@ final readonly class StringContext
         private bool $after_query = false,
         /** the characters of the scheme started so far, lowercase */
         private string $scheme_start = '',
+        /** whether a URL-encoded value embedded here can't be a server (see isUrlQueryValue()) */
+        private bool $is_query_value = false,
     ) {
     }
 
@@ -261,7 +263,17 @@ final readonly class StringContext
     {
         // the scheme is only open before and in the value of an attribute
         if ($this->scheme === self::SCHEME_DECIDED || $this->scheme === self::SCHEME_RUNNING_CODE) {
-            return $this;
+            return $this->is_query_value
+                ? new self(
+                    $this->sql,
+                    $this->html,
+                    $this->tag,
+                    $this->attribute,
+                    $this->scheme,
+                    $this->after_query,
+                    $this->scheme_start,
+                )
+                : $this;
         }
 
         return new self(
@@ -298,6 +310,19 @@ final readonly class StringContext
         return $this->after_query
             ? TaintKind::INPUT_REDIRECT | TaintKind::INPUT_URL_PATH | TaintKind::SHADOW_REDIRECT_HOST
             : 0;
+    }
+
+    /**
+     * Whether a URL-encoded value embedded here can't choose the server a URL is sent to, whatever the start of the URL
+     * is: a literal `?` or `#` is before it, and no other server can start since the last `=`, `&`, `?` or `#`. One can
+     * after `?a=b/resource=http://`, which `php://filter` reads, in the list `ldap_connect()` takes
+     * (`ldap://a/??sub ldap://`), or after text that isn't known.
+     *
+     * @psalm-mutation-free
+     */
+    public function isUrlQueryValue(): bool
+    {
+        return $this->is_query_value;
     }
 
     /**
@@ -385,6 +410,7 @@ final readonly class StringContext
             },
             $this->after_query && $other->after_query,
             $same_html && $same_scheme ? $this->scheme_start : '',
+            $this->is_query_value && $other->is_query_value,
         );
     }
 
@@ -393,7 +419,14 @@ final readonly class StringContext
      */
     private function afterLiteral(string $text): self
     {
-        return $this->afterHtml($text, $this->afterSql($text), $this->after_query || strpbrk($text, '?#') !== false);
+        $after_query = $this->after_query || strpbrk($text, '?#') !== false;
+        $is_query_value = $this->is_query_value;
+
+        if (preg_match('~[=&?#/\\\\@,\s](?=[^=&?#/\\\\@,\s]*+$)~D', $text, $matches) === 1) {
+            $is_query_value = $after_query && strpbrk($matches[0], '=&?#') !== false;
+        }
+
+        return $this->afterHtml($text, $this->afterSql($text), $after_query, $is_query_value);
     }
 
     /**
@@ -434,7 +467,7 @@ final readonly class StringContext
     /**
      * @psalm-mutation-free
      */
-    private function afterHtml(string $text, ?int $sql, bool $after_query): self
+    private function afterHtml(string $text, ?int $sql, bool $after_query, bool $is_query_value): self
     {
         $state = $this->html;
         $tag = $this->tag;
@@ -449,7 +482,7 @@ final readonly class StringContext
             $last_tag_start = $matches[0][$count - 1][1] ?? null;
 
             if ($last_tag_start === null) {
-                return new self($sql, null, '', '', self::SCHEME_DECIDED, $after_query);
+                return new self($sql, null, '', '', self::SCHEME_DECIDED, $after_query, '', $is_query_value);
             }
 
             $state = self::HTML_TEXT;
@@ -559,7 +592,7 @@ final readonly class StringContext
             $scheme_start = '';
         }
 
-        return new self($sql, $state, $tag, $attribute, $scheme, $after_query, $scheme_start);
+        return new self($sql, $state, $tag, $attribute, $scheme, $after_query, $scheme_start, $is_query_value);
     }
 
     /**
