@@ -38,7 +38,9 @@ use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\IterationPurity;
+use Psalm\Internal\Type\StringRefinement;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
+use Psalm\Internal\Type\TemplateKeyOrValueOf;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
@@ -67,9 +69,28 @@ use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
+use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TArrayKey;
+use Psalm\Type\Atomic\TBool;
+use Psalm\Type\Atomic\TConditional;
+use Psalm\Type\Atomic\TEmptyScalar;
+use Psalm\Type\Atomic\TFalse;
+use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TLiteralFloat;
+use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNonEmptyScalar;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TNumeric;
+use Psalm\Type\Atomic\TScalar;
+use Psalm\Type\Atomic\TString;
+use Psalm\Type\Atomic\TTemplateIndexedAccess;
+use Psalm\Type\Atomic\TTemplateKeyOf;
+use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTemplateValueOf;
+use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Union;
 
 use function array_any;
@@ -78,15 +99,34 @@ use function array_diff_key;
 use function array_filter;
 use function array_values;
 use function count;
+use function filter_var;
 use function in_array;
+use function is_finite;
+use function is_numeric;
 use function str_starts_with;
 use function strtolower;
+use function trim;
+
+use const FILTER_VALIDATE_INT;
+use const PHP_INT_MAX;
+use const PHP_INT_MIN;
 
 /**
  * @internal
  */
 final class ReturnTypeAnalyzer
 {
+    private const NATIVE_INT = 1;
+    private const NATIVE_FLOAT = 2;
+    private const NATIVE_STRING = 4;
+    private const NATIVE_BOOL = 8;
+    private const NATIVE_TRUE = 16;
+    private const NATIVE_FALSE = 32;
+
+    private const TYPE_UNCHANGED = 0;
+    private const TYPE_COERCED = 1;
+    private const TYPE_REJECTED = 2;
+
     /**
      * @param ?string $fq_class_name the class analyzed, not the parent or interface the return type comes from
      * @psalm-capabilities read-props
@@ -882,6 +922,12 @@ final class ReturnTypeAnalyzer
                             $suppressed_issues,
                         )
                         && self::containsOverrideReturnTypes($codebase, $function_like_storage, $inferred_return_type)
+                        && !self::nativeReturnTypeCoercesInferredType(
+                            $codebase,
+                            $function_like_storage?->signature_return_type,
+                            $inferred_return_type,
+                            $source,
+                        )
                         && $write_return_type($inferred_return_type)
                     ) {
                         return;
@@ -1773,6 +1819,310 @@ final class ReturnTypeAnalyzer
             union_comparison_result: $comparison_result,
             allow_float_int_equality: false,
         ) && !$comparison_result->to_string_cast;
+    }
+
+    /**
+     * Whether PHP without strict_types coerces at least one value of $inferred_return_type into
+     * $native_return_type without rejecting it, so removing or narrowing the native type would change what the
+     * function returns
+     */
+    private static function nativeReturnTypeCoercesInferredType(
+        Codebase $codebase,
+        ?Union $native_return_type,
+        Union $inferred_return_type,
+        SourceAnalyzer $source,
+    ): bool {
+        if ($native_return_type === null
+            || $inferred_return_type->isNever()
+            || DeclareAnalyzer::declaresStrictTypes($codebase, $source->getFilePath())
+        ) {
+            return false;
+        }
+
+        $fqcln = $source->getFQCLN();
+        $native_return_type = TypeExpander::expandUnion(
+            $codebase,
+            $native_return_type,
+            $fqcln,
+            $fqcln,
+            $source->getParentFQCLN(),
+        );
+
+        if ($native_return_type->isMixed()) {
+            return false;
+        }
+
+        return self::unionCoercionResult($codebase, $inferred_return_type, $native_return_type)
+            === self::TYPE_COERCED;
+    }
+
+    /**
+     * @return self::TYPE_*
+     */
+    private static function unionCoercionResult(
+        Codebase $codebase,
+        Union $inferred_return_type,
+        Union $native_return_type,
+    ): int {
+        $inferred_return_type = UnionTypeComparator::getComparedInputType($codebase, $inferred_return_type);
+        $has_coerced = false;
+
+        foreach ($inferred_return_type->getAtomicTypes() as $inferred_type) {
+            $result = self::atomicCoercionResult($codebase, $inferred_type, $native_return_type);
+
+            if ($result === self::TYPE_REJECTED) {
+                return self::TYPE_REJECTED;
+            }
+
+            if ($result === self::TYPE_COERCED) {
+                $has_coerced = true;
+            }
+        }
+
+        return $has_coerced ? self::TYPE_COERCED : self::TYPE_UNCHANGED;
+    }
+
+    /**
+     * @return self::TYPE_*
+     */
+    private static function atomicCoercionResult(
+        Codebase $codebase,
+        Atomic $inferred_type,
+        Union $native_return_type,
+    ): int {
+        if ($inferred_type instanceof TTemplateParam) {
+            $bounds = [$inferred_type->as];
+
+            foreach ($inferred_type->extra_types as $extra_type) {
+                $bounds[] = new Union([$extra_type]);
+            }
+
+            // A template value satisfies every intersected bound, so one bound PHP accepts as it is or coerces
+            // decides the result
+            $has_coerced = false;
+
+            foreach ($bounds as $bound) {
+                $result = self::unionCoercionResult($codebase, $bound, $native_return_type);
+
+                if ($result === self::TYPE_UNCHANGED) {
+                    return self::TYPE_UNCHANGED;
+                }
+
+                if ($result === self::TYPE_COERCED) {
+                    $has_coerced = true;
+                }
+            }
+
+            return $has_coerced ? self::TYPE_COERCED : self::TYPE_REJECTED;
+        }
+
+        if ($inferred_type instanceof TConditional) {
+            return self::unionCoercionResult(
+                $codebase,
+                Type::combineUnionTypes($inferred_type->if_type, $inferred_type->else_type, $codebase),
+                $native_return_type,
+            );
+        }
+
+        if ($inferred_type instanceof TTemplateIndexedAccess) {
+            $inferred_type = $inferred_type->getValueOf();
+
+            if ($inferred_type === null) {
+                return self::TYPE_REJECTED;
+            }
+        }
+
+        if ($inferred_type instanceof TTemplateKeyOf || $inferred_type instanceof TTemplateValueOf) {
+            $bound = TemplateKeyOrValueOf::getBound($inferred_type, $codebase);
+
+            if ($bound === null) {
+                return self::TYPE_REJECTED;
+            }
+
+            return self::unionCoercionResult(
+                $codebase,
+                $bound,
+                $native_return_type,
+            );
+        }
+
+        $native_targets = self::nativeTargetTypes($native_return_type);
+
+        if ($inferred_type instanceof TArrayKey
+            || $inferred_type instanceof TNumeric
+            || $inferred_type instanceof TScalar
+        ) {
+            if (self::abstractScalarIsUnchangedByNativeReturnType($inferred_type, $native_targets)) {
+                return self::TYPE_UNCHANGED;
+            }
+
+            return self::scalarTypeIsCoercedToNativeType($inferred_type, $native_targets)
+                ? self::TYPE_COERCED
+                : self::TYPE_REJECTED;
+        }
+
+        $comparison_result = new TypeComparisonResult();
+
+        if (UnionTypeComparator::isContainedBy(
+            $codebase,
+            new Union([$inferred_type]),
+            $native_return_type,
+            false,
+            false,
+            $comparison_result,
+            allow_float_int_equality: false,
+        )) {
+            return $comparison_result->to_string_cast ? self::TYPE_COERCED : self::TYPE_UNCHANGED;
+        }
+
+        if ($inferred_type instanceof TInt
+            || $inferred_type instanceof TFloat
+            || $inferred_type instanceof TBool
+            || $inferred_type instanceof TString
+        ) {
+            return self::scalarTypeIsCoercedToNativeType($inferred_type, $native_targets)
+                ? self::TYPE_COERCED
+                : self::TYPE_REJECTED;
+        }
+
+        return self::TYPE_REJECTED;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function nativeTargetTypes(Union $native_return_type): int
+    {
+        $native_targets = 0;
+
+        foreach ($native_return_type->getAtomicTypes() as $native_type) {
+            if ($native_type instanceof TInt) {
+                $native_targets |= self::NATIVE_INT;
+            } elseif ($native_type instanceof TFloat) {
+                $native_targets |= self::NATIVE_FLOAT;
+            } elseif ($native_type instanceof TString) {
+                $native_targets |= self::NATIVE_STRING;
+            } elseif ($native_type instanceof TTrue) {
+                $native_targets |= self::NATIVE_TRUE;
+            } elseif ($native_type instanceof TFalse) {
+                $native_targets |= self::NATIVE_FALSE;
+            } elseif ($native_type instanceof TBool) {
+                $native_targets |= self::NATIVE_BOOL;
+            }
+        }
+
+        return $native_targets;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function abstractScalarIsUnchangedByNativeReturnType(
+        Atomic $inferred_type,
+        int $native_targets,
+    ): bool {
+        $ints_floats_strings = self::NATIVE_INT | self::NATIVE_FLOAT | self::NATIVE_STRING;
+
+        if ($inferred_type instanceof TArrayKey) {
+            return ($native_targets & (self::NATIVE_INT | self::NATIVE_STRING))
+                === (self::NATIVE_INT | self::NATIVE_STRING);
+        }
+
+        if ($inferred_type instanceof TNumeric) {
+            return ($native_targets & $ints_floats_strings) === $ints_floats_strings;
+        }
+
+        if ($inferred_type instanceof TEmptyScalar) {
+            return ($native_targets & $ints_floats_strings) === $ints_floats_strings
+                && ($native_targets & (self::NATIVE_BOOL | self::NATIVE_FALSE)) !== 0;
+        }
+
+        if ($inferred_type instanceof TNonEmptyScalar) {
+            return ($native_targets & $ints_floats_strings) === $ints_floats_strings
+                && ($native_targets & (self::NATIVE_BOOL | self::NATIVE_TRUE)) !== 0;
+        }
+
+        return ($native_targets & ($ints_floats_strings | self::NATIVE_BOOL))
+            === ($ints_floats_strings | self::NATIVE_BOOL);
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function scalarTypeIsCoercedToNativeType(Atomic $inferred_type, int $native_targets): bool
+    {
+        $scalar_targets = $native_targets
+            & (self::NATIVE_INT | self::NATIVE_FLOAT | self::NATIVE_STRING | self::NATIVE_BOOL);
+
+        if ($inferred_type instanceof TInt) {
+            return $scalar_targets !== 0;
+        }
+
+        if ($inferred_type instanceof TFloat) {
+            if (($scalar_targets & (self::NATIVE_FLOAT | self::NATIVE_STRING | self::NATIVE_BOOL)) !== 0) {
+                return true;
+            }
+
+            return ($scalar_targets & self::NATIVE_INT) !== 0
+                && $inferred_type instanceof TLiteralFloat
+                && is_finite($inferred_type->value)
+                && $inferred_type->value >= PHP_INT_MIN
+                && $inferred_type->value < PHP_INT_MAX;
+        }
+
+        if ($inferred_type instanceof TBool) {
+            return $scalar_targets !== 0;
+        }
+
+        if ($inferred_type instanceof TString) {
+            if (($scalar_targets & (self::NATIVE_STRING | self::NATIVE_BOOL)) !== 0) {
+                return true;
+            }
+
+            if (($scalar_targets & self::NATIVE_FLOAT) !== 0
+                && StringRefinement::isNumeric($inferred_type)
+            ) {
+                return true;
+            }
+
+            return ($scalar_targets & self::NATIVE_INT) !== 0
+                && $inferred_type instanceof TLiteralString
+                && self::literalStringCoercesToInt($inferred_type->value);
+        }
+
+        if ($inferred_type instanceof TArrayKey
+            || $inferred_type instanceof TNumeric
+            || $inferred_type instanceof TScalar
+        ) {
+            if (($scalar_targets & (self::NATIVE_STRING | self::NATIVE_BOOL)) !== 0) {
+                return true;
+            }
+
+            return $inferred_type instanceof TNumeric
+                && ($scalar_targets & self::NATIVE_FLOAT) !== 0;
+        }
+
+        return false;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function literalStringCoercesToInt(string $value): bool
+    {
+        if (!is_numeric($value)) {
+            return false;
+        }
+
+        $value = trim($value);
+
+        if (filter_var($value, FILTER_VALIDATE_INT) !== false) {
+            return true;
+        }
+
+        $number = (float) $value;
+
+        return is_finite($number) && $number >= PHP_INT_MIN && $number < PHP_INT_MAX;
     }
 
     /**

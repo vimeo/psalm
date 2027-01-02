@@ -4263,6 +4263,427 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['InvalidReturnType'],
                 'safe_types' => false,
             ],
+            'keepNativeStringReturnTypesPhpCoercesWithoutStrictTypes' => [
+                'input' => '<?php
+                    final class Html
+                    {
+                        public function __toString(): string
+                        {
+                            return \'<b>\';
+                        }
+                    }
+
+                    /** @param list<Html|int> $children */
+                    function render(array $children): string
+                    {
+                        $strings = array_map(function ($child): string {
+                            if ($child instanceof Html) {
+                                return $child;
+                            }
+
+                            return $child;
+                        }, $children);
+
+                        return json_encode($strings);
+                    }
+
+                    final class User
+                    {
+                        public function __construct(private int $id) {}
+
+                        public function key(): string
+                        {
+                            return $this->id;
+                        }
+                    }',
+                'output' => '<?php
+                    final class Html
+                    {
+                        public function __toString(): string
+                        {
+                            return \'<b>\';
+                        }
+                    }
+
+                    /** @param list<Html|int> $children */
+                    function render(array $children): string
+                    {
+                        $strings = array_map(function ($child): string {
+                            if ($child instanceof Html) {
+                                return $child;
+                            }
+
+                            return $child;
+                        }, $children);
+
+                        return json_encode($strings);
+                    }
+
+                    final class User
+                    {
+                        public function __construct(private int $id) {}
+
+                        public function key(): string
+                        {
+                            return $this->id;
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => false,
+            ],
+            'keepNativeStringReturnTypesPhpCoercesWithoutStrictTypesWithSafeTypes' => [
+                'input' => '<?php
+                    final class Html
+                    {
+                        public function __toString(): string
+                        {
+                            return \'<b>\';
+                        }
+                    }
+
+                    /** @param list<Html|int> $children */
+                    function render(array $children): string
+                    {
+                        $strings = array_map(function ($child): string {
+                            if ($child instanceof Html) {
+                                return $child;
+                            }
+
+                            return $child;
+                        }, $children);
+
+                        return json_encode($strings);
+                    }
+
+                    final class User
+                    {
+                        public function __construct(private int $id) {}
+
+                        public function key(): string
+                        {
+                            return $this->id;
+                        }
+                    }',
+                'output' => '<?php
+                    final class Html
+                    {
+                        public function __toString(): string
+                        {
+                            return \'<b>\';
+                        }
+                    }
+
+                    /** @param list<Html|int> $children */
+                    function render(array $children): string
+                    {
+                        $strings = array_map(function ($child): string {
+                            if ($child instanceof Html) {
+                                return $child;
+                            }
+
+                            return $child;
+                        }, $children);
+
+                        return json_encode($strings);
+                    }
+
+                    final class User
+                    {
+                        public function __construct(private int $id) {}
+
+                        public function key(): string
+                        {
+                            return $this->id;
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => true,
+            ],
+            'fixNativeStringReturnTypesWithStrictTypes' => [
+                'input' => '<?php
+                    declare(strict_types=1);
+
+                    final class Html
+                    {
+                        public function __toString(): string
+                        {
+                            return \'<b>\';
+                        }
+                    }
+
+                    /** @param list<Html|int> $children */
+                    function render(array $children): string
+                    {
+                        $strings = array_map(function ($child): string {
+                            if ($child instanceof Html) {
+                                return $child;
+                            }
+
+                            return $child;
+                        }, $children);
+
+                        return json_encode($strings);
+                    }
+
+                    final class User
+                    {
+                        public function __construct(private int $id) {}
+
+                        public function key(): string
+                        {
+                            return $this->id;
+                        }
+                    }',
+                'output' => '<?php
+                    declare(strict_types=1);
+
+                    final class Html
+                    {
+                        public function __toString(): string
+                        {
+                            return \'<b>\';
+                        }
+                    }
+
+                    /** @param list<Html|int> $children */
+                    function render(array $children): string
+                    {
+                        $strings = array_map(function ($child): int|Html {
+                            if ($child instanceof Html) {
+                                return $child;
+                            }
+
+                            return $child;
+                        }, $children);
+
+                        return json_encode($strings);
+                    }
+
+                    final class User
+                    {
+                        public function __construct(private int $id) {}
+
+                        public function key(): int
+                        {
+                            return $this->id;
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => false,
+            ],
+            'keepNativeScalarReturnTypesPhpCoercesWithoutStrictTypes' => [
+                'input' => '<?php
+                    function stringToInt(): int
+                    {
+                        return "42";
+                    }
+
+                    function numericStringToFloat(): float
+                    {
+                        return "1.5";
+                    }
+
+                    function boolToString(): string
+                    {
+                        return true;
+                    }
+
+                    function intToBool(): bool
+                    {
+                        return 5;
+                    }
+
+                    function floatToString(): string
+                    {
+                        return 1.5;
+                    }
+
+                    function literalFloatToInt(): int
+                    {
+                        return 1.5;
+                    }
+
+                    function scientificNumericStringToInt(): int
+                    {
+                        return "1e2";
+                    }
+
+                    function paddedNumericStringToInt(): int
+                    {
+                        return " 42 ";
+                    }
+
+                    function nullableString(bool $flag): ?string
+                    {
+                        return $flag ? 5 : null;
+                    }
+
+                    function stringOrInt(bool $flag): string|int
+                    {
+                        return $flag;
+                    }
+
+                    /**
+                     * @template T of int
+                     * @param T $value
+                     */
+                    function templateToString(int $value): string
+                    {
+                        return $value;
+                    }',
+                'output' => '<?php
+                    function stringToInt(): int
+                    {
+                        return "42";
+                    }
+
+                    function numericStringToFloat(): float
+                    {
+                        return "1.5";
+                    }
+
+                    function boolToString(): string
+                    {
+                        return true;
+                    }
+
+                    function intToBool(): bool
+                    {
+                        return 5;
+                    }
+
+                    function floatToString(): string
+                    {
+                        return 1.5;
+                    }
+
+                    function literalFloatToInt(): int
+                    {
+                        return 1.5;
+                    }
+
+                    function scientificNumericStringToInt(): int
+                    {
+                        return "1e2";
+                    }
+
+                    function paddedNumericStringToInt(): int
+                    {
+                        return " 42 ";
+                    }
+
+                    function nullableString(bool $flag): ?string
+                    {
+                        return $flag ? 5 : null;
+                    }
+
+                    function stringOrInt(bool $flag): string|int
+                    {
+                        return $flag;
+                    }
+
+                    /**
+                     * @template T of int
+                     * @param T $value
+                     */
+                    function templateToString(int $value): string
+                    {
+                        return $value;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => false,
+            ],
+            'fixNativeScalarReturnTypesPhpDoesNotCoerceWithoutStrictTypes' => [
+                'input' => '<?php
+                    function nonNumericStringToInt(): int
+                    {
+                        return "hello";
+                    }
+
+                    function hugeNumericStringToInt(): int
+                    {
+                        return "9223372036854775808";
+                    }
+
+                    function hugeFloatToInt(): int
+                    {
+                        return 9223372036854775807.0;
+                    }
+
+                    function stringToInt(string $value): int
+                    {
+                        return $value;
+                    }
+
+                    function floatToInt(float $value): int
+                    {
+                        return $value;
+                    }
+
+                    function arrayToString(): string
+                    {
+                        return [];
+                    }',
+                'output' => '<?php
+                    function nonNumericStringToInt(): string
+                    {
+                        return "hello";
+                    }
+
+                    function hugeNumericStringToInt(): string
+                    {
+                        return "9223372036854775808";
+                    }
+
+                    function hugeFloatToInt(): float
+                    {
+                        return 9223372036854775807.0;
+                    }
+
+                    function stringToInt(string $value): string
+                    {
+                        return $value;
+                    }
+
+                    function floatToInt(float $value): float
+                    {
+                        return $value;
+                    }
+
+                    /**
+                     * @psalm-return array<never, never>
+                     */
+                    function arrayToString(): array
+                    {
+                        return [];
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => false,
+            ],
+            'fixInvalidDocblockReturnTypeWithoutNativeType' => [
+                'input' => '<?php
+                    /**
+                     * @return int
+                     */
+                    function foo() {
+                        return "hello";
+                    }',
+                'output' => '<?php
+                    /**
+                     * @psalm-return \'hello\'
+                     */
+                    function foo(): string {
+                        return "hello";
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => false,
+            ],
             'fixLessSpecificReturnTypeWithTheBoundsOfAParamNarrowedInBetween' => [
                 'input' => '<?php
                     /**
