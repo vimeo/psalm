@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Analyzer\Statements\Expression\Call\Method;
 
+use Psalm\Codebase;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Type;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Union;
 
@@ -17,6 +19,11 @@ use Psalm\Type\Union;
 final class AtomicMethodCallAnalysisResult
 {
     public ?Union $return_type = null;
+
+    /**
+     * What the sealed `__call()` of a receiver type returns for a method reported as undefined
+     */
+    public ?Union $undefined_magic_method_return_type = null;
 
     public bool $returns_by_ref = false;
 
@@ -153,7 +160,7 @@ final class AtomicMethodCallAnalysisResult
      * Sets aside the methods the earlier targets of the call found and missed, and how they return, so that those of
      * the next target can be told apart
      *
-     * @return array{array<string, bool>, bool, array<string>, array<string>, array<string>, bool, bool}
+     * @return array{array<string, bool>, bool, array<string>, array<string>, array<string>, bool, bool, ?Union}
      * @psalm-external-mutation-free
      */
     public function startTarget(): array
@@ -166,6 +173,7 @@ final class AtomicMethodCallAnalysisResult
             $this->non_existent_magic_method_ids,
             $this->returns_by_ref,
             $this->returns_by_value,
+            $this->undefined_magic_method_return_type,
         ];
 
         $this->existent_method_ids = [];
@@ -175,6 +183,7 @@ final class AtomicMethodCallAnalysisResult
         $this->non_existent_magic_method_ids = [];
         $this->returns_by_ref = false;
         $this->returns_by_value = false;
+        $this->undefined_magic_method_return_type = null;
         $this->target_may_have_effect = true;
 
         return $aside;
@@ -183,10 +192,10 @@ final class AtomicMethodCallAnalysisResult
     /**
      * Adds back what startTarget() set aside, without the methods the target missed when $drop_missing_methods is true
      *
-     * @param array{array<string, bool>, bool, array<string>, array<string>, array<string>, bool, bool} $aside
+     * @param array{array<string, bool>, bool, array<string>, array<string>, array<string>, bool, bool, ?Union} $aside
      * @psalm-external-mutation-free
      */
-    public function endTarget(array $aside, bool $drop_missing_methods): void
+    public function endTarget(array $aside, bool $drop_missing_methods, Codebase $codebase): void
     {
         [
             $existent_method_ids,
@@ -196,6 +205,7 @@ final class AtomicMethodCallAnalysisResult
             $non_existent_magic_method_ids,
             $returns_by_ref,
             $returns_by_value,
+            $undefined_magic_method_return_type,
         ] = $aside;
 
         $this->may_have_effect = $this->may_have_effect || $this->target_may_have_effect;
@@ -211,6 +221,7 @@ final class AtomicMethodCallAnalysisResult
             $this->non_existent_class_method_ids = $non_existent_class_method_ids;
             $this->non_existent_interface_method_ids = $non_existent_interface_method_ids;
             $this->non_existent_magic_method_ids = $non_existent_magic_method_ids;
+            $this->undefined_magic_method_return_type = $undefined_magic_method_return_type;
         } else {
             $this->non_existent_class_method_ids = [
                 ...$non_existent_class_method_ids,
@@ -224,6 +235,14 @@ final class AtomicMethodCallAnalysisResult
                 ...$non_existent_magic_method_ids,
                 ...$this->non_existent_magic_method_ids,
             ];
+
+            if ($undefined_magic_method_return_type !== null) {
+                $this->undefined_magic_method_return_type = Type::combineUnionTypes(
+                    $undefined_magic_method_return_type,
+                    $this->undefined_magic_method_return_type,
+                    $codebase,
+                );
+            }
         }
     }
 }

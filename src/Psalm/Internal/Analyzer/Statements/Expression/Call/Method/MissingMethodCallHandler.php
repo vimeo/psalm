@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\TemplateResult;
+use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\ConditionExpander;
 use Psalm\Issue\ImpureMethodCall;
@@ -33,10 +34,12 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
+use function array_is_list;
 use function array_map;
 use function array_merge;
 use function count;
@@ -315,6 +318,24 @@ final class MissingMethodCallHandler
             }
         } elseif ($all_intersection_return_type === null && $class_storage->hasSealedMethods($codebase->config)) {
             $result->non_existent_magic_method_ids[] = $method_id->__toString();
+            $magic_call_return_type = self::getMagicCallReturnType(
+                $statements_analyzer,
+                $codebase,
+                $stmt,
+                $stmt_name,
+                $method_id,
+                $class_storage,
+                $lhs_type_part,
+                $static_type,
+            );
+
+            if ($magic_call_return_type !== null) {
+                $result->undefined_magic_method_return_type = Type::combineUnionTypes(
+                    $result->undefined_magic_method_return_type,
+                    $magic_call_return_type,
+                    $codebase,
+                );
+            }
 
             return null;
         }
@@ -758,6 +779,104 @@ final class MissingMethodCallHandler
     }
 
     /**
+     * What `__call()` says it returns, given the name and the array of arguments PHP passes it
+     *
+     * @param TNamedObject|TTemplateParam $static_type
+     */
+    private static function getMagicCallReturnType(
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+        PhpParser\Node\Expr\MethodCall $stmt,
+        PhpParser\Node\Identifier $stmt_name,
+        MethodIdentifier $method_id,
+        ClassLikeStorage $class_storage,
+        TNamedObject $lhs_type_part,
+        Atomic $static_type,
+    ): ?Union {
+        $call_method_id = new MethodIdentifier($method_id->fq_class_name, '__call');
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId($call_method_id);
+
+        if ($declaring_method_id === null) {
+            return null;
+        }
+
+        $self_class = null;
+        $return_type = $codebase->methods->getMethodReturnType($codebase, $call_method_id, $self_class);
+
+        if ($return_type === null || $return_type->isMixed()) {
+            return null;
+        }
+
+        $declaring_class_storage = $codebase->classlike_storage_provider->get($declaring_method_id->fq_class_name);
+        $call_storage = $codebase->methods->getStorage($declaring_method_id);
+
+        $template_result = new TemplateResult($call_storage->template_types ?? [], ClassTemplateParamCollector::collect(
+            $codebase,
+            $declaring_class_storage,
+            $class_storage,
+            '__call',
+            $lhs_type_part,
+        ) ?? []);
+
+        $passed_types = [
+            Type::getString($stmt_name->name),
+            self::getMagicCallArgsType($statements_analyzer, $stmt),
+        ];
+
+        foreach ($passed_types as $offset => $passed_type) {
+            $param_type = $call_storage->params[$offset]->type ?? null;
+
+            if ($param_type !== null && ($call_storage->template_types ?? []) !== []) {
+                TemplateStandinTypeReplacer::fillTemplateResult(
+                    $param_type,
+                    $template_result,
+                    $codebase,
+                    $statements_analyzer,
+                    $passed_type,
+                    $offset,
+                );
+            }
+        }
+
+        return self::getPseudoMethodReturnType(
+            $codebase,
+            $stmt,
+            $call_method_id,
+            $return_type,
+            $template_result,
+            $declaring_class_storage,
+            $class_storage,
+            $static_type,
+            count($passed_types),
+        );
+    }
+
+    /**
+     * The array of the arguments of a call that `__call()` gets
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getMagicCallArgsType(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\MethodCall $stmt,
+    ): Union {
+        $properties = [];
+
+        foreach ($stmt->getArgs() as $offset => $arg) {
+            if ($arg->unpack) {
+                return Type::getArray();
+            }
+
+            $properties[$arg->name->name ?? $offset] = $statements_analyzer->node_data->getType($arg->value)
+                ?? Type::getMixed();
+        }
+
+        return $properties === []
+            ? Type::getEmptyArray()
+            : new Union([TKeyedArray::make($properties, is_list: array_is_list($properties))]);
+    }
+
+    /**
      * @param TNamedObject|TTemplateParam $static_type
      */
     private static function getPseudoMethodReturnType(
@@ -769,6 +888,7 @@ final class MissingMethodCallHandler
         ClassLikeStorage $self_class_storage,
         ClassLikeStorage $class_storage,
         Atomic $static_type,
+        ?int $arg_count = null,
     ): Union {
         return TypeExpander::expandUnion(
             $codebase,
@@ -776,7 +896,7 @@ final class MissingMethodCallHandler
                 $return_type,
                 $template_result,
                 $method_id,
-                count($stmt->getArgs()),
+                $arg_count ?? count($stmt->getArgs()),
                 $codebase,
             ),
             $self_class_storage->name,

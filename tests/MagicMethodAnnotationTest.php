@@ -3115,6 +3115,241 @@ final class MagicMethodAnnotationTest extends TestCase
                 'ignored_issues' => ['UndefinedMagicMethod'],
                 'php_version' => '8.1',
             ],
+            'callOnAUnionWithAClassWhoseSealedMagicCallRefusesItReturnsWhatTheMagicCallReturns' => [
+                'code' => '<?php
+                    final class Dao {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): static {
+                            return $this;
+                        }
+
+                        public function fetchAll(): array {
+                            return [];
+                        }
+                    }
+
+                    final class Sql {
+                        public function where(string $value): Sql {
+                            return $this;
+                        }
+                    }
+
+                    /** @template T */
+                    final class Box {
+                        /**
+                         * @param list<mixed> $args
+                         * @return T
+                         */
+                        public function __call(string $name, array $args): mixed {
+                            throw new Exception();
+                        }
+                    }
+
+                    final class Untyped {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed {
+                            return 1;
+                        }
+                    }
+
+                    function query(Dao|Sql $query): void {
+                        $query = $query->where("b");
+                        /** @psalm-check-type-exact $query = Dao|Sql */;
+
+                        if ($query instanceof Dao) {
+                            $query->fetchAll();
+                        }
+                    }
+
+                    /** @param Box<int>|Sql $box */
+                    function box(Box|Sql $box): void {
+                        $r = $box->where("b");
+                        /** @psalm-check-type-exact $r = Sql|int */;
+                    }
+
+                    function untyped(Untyped|Sql $untyped): void {
+                        $r = $untyped->where("b");
+                        /** @psalm-check-type-exact $r = Sql */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedMagicMethod'],
+                'php_version' => '8.0',
+            ],
+            'correlatedCallOfAMethodTheSealedMagicCallRefusesReturnsOnlyWhatTheOtherClassReturns' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): string {
+                            return $name;
+                        }
+
+                        public function a(): int {
+                            return 1;
+                        }
+                    }
+
+                    final class B {
+                        public function b(): int {
+                            return 2;
+                        }
+                    }
+
+                    function f(A|B $r): int {
+                        $m = $r instanceof A ? "a" : "b";
+                        return $r->$m();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callOnAUnionWithAClassWhoseSealedMagicCallRefusesItResolvesWhatTheMagicCallReturnsForTheName' => [
+                'code' => '<?php
+                    final class Sql {
+                        public function where(string $v): Sql {
+                            return $this;
+                        }
+                    }
+
+                    final class Conditional {
+                        /**
+                         * @param list<mixed> $args
+                         * @return ($name is "where" ? int : string)
+                         */
+                        public function __call(string $name, array $args): int|string {
+                            return $name === "where" ? 1 : "";
+                        }
+                    }
+
+                    final class Named {
+                        /**
+                         * @template TName of string
+                         * @param TName $name
+                         * @param list<mixed> $args
+                         * @return TName
+                         */
+                        public function __call(string $name, array $args): string {
+                            return $name;
+                        }
+                    }
+
+                    final class Counted {
+                        /**
+                         * @param list<mixed> $args
+                         * @return (func_num_args() is 2 ? int : string)
+                         */
+                        public function __call(string $name, array $args): int|string {
+                            return 1;
+                        }
+                    }
+
+                    /** @psalm-suppress UndefinedMagicMethod */
+                    function conditional(Conditional|Sql $q): int|Sql {
+                        return $q->where("b");
+                    }
+
+                    /**
+                     * @psalm-suppress UndefinedMagicMethod
+                     * @return "where"|Sql
+                     */
+                    function named(Named|Sql $q): string|Sql {
+                        return $q->where("b");
+                    }
+
+                    /** @psalm-suppress UndefinedMagicMethod */
+                    function counted(Counted|Sql $q): int|Sql {
+                        return $q->where("b");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'correlatedCallOfMethodsASealedMagicCallRefusesCanReturnWhatTheMagicCallReturns' => [
+                'code' => '<?php
+                    final class Dao {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): static {
+                            return $this;
+                        }
+                    }
+
+                    final class Sql {
+                        public function where(): Sql {
+                            return $this;
+                        }
+
+                        public function having(): Sql {
+                            return $this;
+                        }
+                    }
+
+                    function g(Dao|Sql $q, bool $b): void {
+                        $m = $b ? "where" : "having";
+                        /** @psalm-suppress UndefinedMagicMethod */
+                        $r = $q->$m();
+                        if ($r instanceof Dao) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'memoizedCallOnAUnionWithAClassWhoseSealedMagicCallRefusesItKeepsItsNarrowing' => [
+                'code' => '<?php
+                    /** @psalm-immutable */
+                    final class Magic {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): ?string {
+                            return null;
+                        }
+                    }
+
+                    /** @psalm-immutable */
+                    final class Real {
+                        public function __construct(private ?string $name) {}
+
+                        public function getName(): ?string {
+                            return $this->name;
+                        }
+                    }
+
+                    function g(Magic|Real $o): int {
+                        if ($o->getName() !== null) {
+                            return strlen($o->getName());
+                        }
+
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedMagicMethod'],
+                'php_version' => '8.0',
+            ],
+            'conditionOnAMemoizedCallThatASealedMagicCallRefusesCanHoldWhatTheMagicCallReturns' => [
+                'code' => '<?php
+                    final class Dao {}
+
+                    /** @psalm-immutable */
+                    final class Sql {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): Dao {
+                            return new Dao();
+                        }
+                    }
+
+                    /** @psalm-immutable */
+                    final class Builder {
+                        public function where(): self {
+                            return $this;
+                        }
+                    }
+
+                    function h(Sql|Builder $o): void {
+                        if ($o->where() instanceof Dao) {
+                            echo "dao";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedMagicMethod'],
+                'php_version' => '8.0',
+            ],
             'fullyQualifiedParam' => [
                 'code' => '<?php
                     namespace Foo {
@@ -5832,6 +6067,28 @@ final class MagicMethodAnnotationTest extends TestCase
                     $child->getString();
                     $child->foo();',
                 'error_message' => 'UndefinedMagicMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:29 - Magic method Child::foo does not exist',
+            ],
+            'callOnAUnionWithAClassWhoseSealedMagicCallRefusesItIsStillReported' => [
+                'code' => '<?php
+                    final class Dao {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): static {
+                            return $this;
+                        }
+                    }
+
+                    final class Sql {
+                        public function where(string $value): Sql {
+                            return $this;
+                        }
+                    }
+
+                    function query(Dao|Sql $query): Dao|Sql {
+                        return $query->where("b");
+                    }',
+                'error_message' => 'UndefinedMagicMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:40 - Magic method Dao::where does not exist',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'annotationInvalidArg' => [
                 'code' => '<?php

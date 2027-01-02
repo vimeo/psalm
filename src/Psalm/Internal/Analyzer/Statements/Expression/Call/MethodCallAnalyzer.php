@@ -258,6 +258,18 @@ final class MethodCallAnalyzer extends CallAnalyzer
             return false;
         }
 
+        // a method that another type of the receiver has is still run by the sealed `__call()` that refuses it
+        if ($result->undefined_magic_method_return_type !== null
+            && $result->existent_method_ids
+            && $result->return_type !== null
+        ) {
+            $result->return_type = Type::combineUnionTypes(
+                $result->return_type,
+                $result->undefined_magic_method_return_type,
+                $codebase,
+            );
+        }
+
         if ($method_var_id !== null) {
             self::memoizeReturnType($codebase, $stmt, $context, $method_var_id, $memoized_type, $result);
         }
@@ -955,6 +967,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
                         $result->non_existent_class_method_ids,
                         $result->non_existent_interface_method_ids,
                         $result->non_existent_magic_method_ids,
+                        $result->undefined_magic_method_return_type,
                     ];
                 }
 
@@ -964,7 +977,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
                 }
 
                 // a correlated call's missing methods are reported once every receiver is known
-                $result->endTarget($aside, $correlated_call);
+                $result->endTarget($aside, $correlated_call, $codebase);
 
                 $targets_vars?->endTarget(
                     $context,
@@ -1003,7 +1016,9 @@ final class MethodCallAnalyzer extends CallAnalyzer
             $targets_if_false_assertions,
         );
 
-        foreach ($correlated_misses as [$receiver, $method_name_lc, $class_ids, $interface_ids, $magic_ids]) {
+        foreach ($correlated_misses as $correlated_miss) {
+            [$receiver, $method_name_lc, $class_ids, $interface_ids, $magic_ids, $magic_type] = $correlated_miss;
+
             if (isset($receivers_with_a_method[$receiver], $names_of_a_method[$method_name_lc])) {
                 continue;
             }
@@ -1011,6 +1026,14 @@ final class MethodCallAnalyzer extends CallAnalyzer
             array_push($result->non_existent_class_method_ids, ...$class_ids);
             array_push($result->non_existent_interface_method_ids, ...$interface_ids);
             array_push($result->non_existent_magic_method_ids, ...$magic_ids);
+
+            if ($magic_type !== null) {
+                $result->undefined_magic_method_return_type = Type::combineUnionTypes(
+                    $result->undefined_magic_method_return_type,
+                    $magic_type,
+                    $codebase,
+                );
+            }
         }
 
         return $possible_new_class_types;
