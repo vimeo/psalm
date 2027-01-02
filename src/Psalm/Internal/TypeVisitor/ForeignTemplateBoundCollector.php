@@ -47,7 +47,7 @@ final class ForeignTemplateBoundCollector extends TypeVisitor
      * @param list<lowercase-string> $own_definers the classes and function-likes (`fn-class::method`) whose templates
      *     are not foreign
      * @return array<string, array<string, Union>>
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-pure
      */
     public static function collect(Union $type, array $own_definers, Codebase $codebase): array
     {
@@ -58,7 +58,7 @@ final class ForeignTemplateBoundCollector extends TypeVisitor
     }
 
     /**
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     #[Override]
     protected function enterNode(TypeNode $type): ?int
@@ -83,6 +83,7 @@ final class ForeignTemplateBoundCollector extends TypeVisitor
 
         // a template a callable type declares is bound by it
         if ($name === null
+            || $defining_class === null
             || $defining_class === CallableTemplates::OWNER
             || in_array(strtolower($defining_class), $this->own_definers, true)
         ) {
@@ -102,11 +103,11 @@ final class ForeignTemplateBoundCollector extends TypeVisitor
     /**
      * What a derived type keeps of its template, the template itself or its bound, as the bound
      *
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function getBound(Union $as): Union
     {
-        while ($as->isSingle() && ($template = $as->getSingleAtomic()) instanceof TTemplateParam) {
+        while ($as->isSingleAtomic() && ($template = $as->getSingleAtomic()) instanceof TTemplateParam) {
             $as = $template->as;
         }
 
