@@ -299,6 +299,46 @@ final class IncludeTest extends TestCase
     }
 
     /**
+     * The constructor and the method it calls have their own variables, which each sets with its own include
+     */
+    #[DataProvider('providerConstructorsCallingAMethodThatRequiresTheSameFile')]
+    public function testFileRequiredByAConstructorAndTheMethodItCalls(string $constructor_code): void
+    {
+        $dir = (string) getcwd() . DIRECTORY_SEPARATOR;
+        $this->addFile($dir . 'values.php', '<?php $x = 5; return "values";');
+        $this->addFile($dir . 'main.php', '<?php
+            final class A {
+                public string $p;
+
+                public function __construct(bool $b) {
+                    ' . $constructor_code . '
+                    $this->p = "a" . $x;
+                }
+
+                private function init(bool $b): void {
+                    if ($b) {
+                        return;
+                    }
+
+                    echo strlen(require_once "values.php") + $x;
+                }
+            }
+        ');
+
+        $this->assertSame([], $this->analyzeFilesInOrder(['main.php']));
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function providerConstructorsCallingAMethodThatRequiresTheSameFile(): iterable
+    {
+        yield 'callsBefore' => ['$this->init($b); require_once "values.php";'];
+        yield 'callsAfter' => ['require_once "values.php"; $this->init($b);'];
+    }
+
+    /**
      * The globals `callWriter()` writes are those of the `writeGlobal()` the calling file includes, whichever file
      * is analyzed first
      *

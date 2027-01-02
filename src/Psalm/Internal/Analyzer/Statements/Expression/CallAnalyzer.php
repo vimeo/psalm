@@ -298,6 +298,10 @@ abstract class CallAnalyzer
                 // the followed method starts without the conditions of its caller (see ClassLikeAnalyzer)
                 $local_clauses = $context->clauses;
 
+                // it has its own variables, which the files included by its caller don't set
+                $local_included_files = $context->included_files;
+                $context->included_files = [];
+
                 $old_calling_method_id = $context->calling_method_id;
 
                 // the class whose code has the method: the class using the trait that declares it, or the ancestor
@@ -339,6 +343,7 @@ abstract class CallAnalyzer
                 }
 
                 $context->clauses = $local_clauses;
+                $context->included_files = $local_included_files;
 
                 foreach ($local_vars_possibly_in_scope as $var => $_) {
                     $context->vars_possibly_in_scope[$var] = true;
