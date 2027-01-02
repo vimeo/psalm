@@ -18,9 +18,12 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\AssertionsFromInheritanceResolver;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\PhpVisitor\CheckTrivialExprVisitor;
+use Psalm\StatementsSource;
+use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\MethodStorage;
 
+use function max;
 use function preg_match;
 use function rtrim;
 use function str_ends_with;
@@ -28,6 +31,7 @@ use function strlen;
 use function substr;
 
 /**
+ * @psalm-import-type CapabilitySet from Capabilities
  * @internal
  */
 final class UnusedAssignmentRemover
@@ -36,6 +40,59 @@ final class UnusedAssignmentRemover
      * Whether a call can be removed with the assignment of its result, see markCall()
      */
     public const REMOVABLE_CALL_ATTRIBUTE = 'removable_call';
+
+    /**
+     * Where the analysis found code that changes something, or that runs a method that may (`__get()` of a property
+     * fetch, `__toString()` of a conversion, `__clone()`...), as the start and end positions of the code by file
+     *
+     * @var array<string, array<int, int>>
+     */
+    private static array $effects = [];
+
+    /**
+     * Records that $node may change something, when $capabilities are more than reads
+     *
+     * @param CapabilitySet $capabilities
+     */
+    public static function markEffect(
+        StatementsSource $source,
+        PhpParser\Node $node,
+        int $capabilities,
+    ): void {
+        $start = $node->getStartFilePos();
+
+        if ($source->getCodebase()->alter_code
+            && $start >= 0
+            && ($capabilities & ~(Capabilities::READ_PROPS | Capabilities::READ_GLOBALS)) !== Capabilities::NONE
+        ) {
+            $file_path = $source->getFilePath();
+            self::$effects[$file_path][$start] = max(self::$effects[$file_path][$start] ?? 0, $node->getEndFilePos());
+        }
+    }
+
+    /**
+     * Forgets the effects found in an earlier analysis of the file
+     */
+    public static function forgetEffects(string $file_path): void
+    {
+        unset(self::$effects[$file_path]);
+    }
+
+    /**
+     * Whether code of $file_path between $start and $end was found to change something (see markEffect())
+     *
+     * @psalm-capabilities read-globals
+     */
+    public static function hasEffectBetween(string $file_path, int $start, int $end): bool
+    {
+        foreach (self::$effects[$file_path] ?? [] as $effect_start => $effect_end) {
+            if ($effect_start >= $start && $effect_end <= $end) {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /**
      * Records whether an analysis of the call found that it does nothing but return a value. The same call is analysed
@@ -136,7 +193,9 @@ final class UnusedAssignmentRemover
                 && $var->getStartFilePos() === $var_location->raw_file_start
             ) {
                 // the fix of the first assignment removes the whole statement
-                if ($assignment !== $stmt->expr && self::isTrivial($stmt->expr, $is_used_write)) {
+                if ($assignment !== $stmt->expr
+                    && self::isTrivial($stmt->expr, $is_used_write, $var_location->file_path)
+                ) {
                     return;
                 }
 
@@ -145,7 +204,7 @@ final class UnusedAssignmentRemover
                 if ($assignment === $stmt->expr) {
                     $statement_removal = self::getStatementRemoval($contents, $stmt);
 
-                    if (self::isTrivial($assignment->expr, $is_used_write)) {
+                    if (self::isTrivial($assignment->expr, $is_used_write, $var_location->file_path)) {
                         FileManipulationBuffer::add($var_location->file_path, [$statement_removal]);
 
                         return;
@@ -200,8 +259,12 @@ final class UnusedAssignmentRemover
     /**
      * @param Closure(PhpParser\Node\Expr\Variable):bool $is_used_write
      */
-    private static function isTrivial(PhpParser\Node\Expr $expr, Closure $is_used_write): bool
+    private static function isTrivial(PhpParser\Node\Expr $expr, Closure $is_used_write, string $file_path): bool
     {
+        if (self::hasEffectBetween($file_path, $expr->getStartFilePos(), $expr->getEndFilePos())) {
+            return false;
+        }
+
         $visitor = new CheckTrivialExprVisitor($is_used_write);
 
         (new PhpParser\NodeTraverser($visitor))->traverse([$expr]);

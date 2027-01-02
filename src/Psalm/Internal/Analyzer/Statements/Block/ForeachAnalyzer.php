@@ -2292,31 +2292,9 @@ final class ForeachAnalyzer
                 );
             } elseif ($iterator_atomic_type instanceof TIterable) {
                 [$intersection_key_type, $intersection_value_type] = $iterator_atomic_type->type_params;
-                // each part of an intersection bounds what iterating over the value may do
-                $iteration_capabilities = Capabilities::ALL;
-                // without what the `_` of a parameter iterated here would charge to the callers
-                $inferred_iteration_capabilities = Capabilities::ALL;
-                $wildcard_path = PurityWildcardInference::getParamPath($statements_analyzer, $expr);
 
-                foreach ([$iterator_atomic_type, ...array_values($iterator_atomic_type->extra_types)] as $part) {
-                    if (!$part instanceof TIterable) {
-                        continue;
-                    }
-
-                    $part_capabilities = CallPurityResolver::resolvePurity($part->purity, $statements_analyzer);
-                    $iteration_capabilities &= $part_capabilities;
-
-                    $inferred_iteration_capabilities &= $wildcard_path !== null
-                        && PurityWildcardInference::isDefaultPurity($part->purity)
-                        && PurityWildcardInference::record(
-                            $wildcard_path[0],
-                            $wildcard_path[1],
-                            PurityWildcardPaths::purityArgument($wildcard_path[2], 'iterable', 0, ['impure']),
-                        )
-                            ? Capabilities::NONE
-                            : $part_capabilities;
-
-                    if ($part !== $iterator_atomic_type) {
+                foreach ($iterator_atomic_type->extra_types as $part) {
+                    if ($part instanceof TIterable) {
                         $intersection_key_type = Type::intersectUnionTypes(
                             $intersection_key_type,
                             $part->type_params[0],
@@ -2348,15 +2326,7 @@ final class ForeachAnalyzer
 
                 $has_valid_iterator = true;
 
-                // what iterating over the iterable may do is its purity
-                $statements_analyzer->signalMutation(
-                    $iteration_capabilities,
-                    $context,
-                    'iterating over ' . $iterator_atomic_type->getId(),
-                    ImpureMethodCall::class,
-                    $expr,
-                    $inferred_iteration_capabilities,
-                );
+                self::signalIterableIteration($statements_analyzer, $iterator_atomic_type, $expr, $context);
             } elseif ($iterator_atomic_type instanceof TNamedObject) {
                 if ($iterator_atomic_type->value !== 'Traversable' &&
                     $iterator_atomic_type->value !== $statements_analyzer->getClassName()
@@ -2394,31 +2364,7 @@ final class ForeachAnalyzer
                     $raw_object_types[] = $iterator_atomic_type->value;
                 }
 
-                // foreach calls the Iterator methods (or getIterator() and then those of the
-                // iterator it returns) implicitly: what they may do is what the loop may do
-                $statements_analyzer->signalMutation(
-                    self::getObjectIterationCapabilities(
-                        $statements_analyzer,
-                        $iterator_atomic_type,
-                        $expr,
-                        $context,
-                        false,
-                    ),
-                    $context,
-                    'iterating over ' . $iterator_atomic_type->getId(),
-                    ImpureMethodCall::class,
-                    $expr,
-                    // without what the `_` of a parameter iterated here would charge to the callers
-                    PurityWildcardInference::getParamPath($statements_analyzer, $expr) === null
-                        ? null
-                        : self::getObjectIterationCapabilities(
-                            $statements_analyzer,
-                            $iterator_atomic_type,
-                            $expr,
-                            $context,
-                            true,
-                        ),
-                );
+                self::signalObjectIteration($statements_analyzer, $iterator_atomic_type, $expr, $context);
             }
         }
 
@@ -3043,6 +2989,113 @@ final class ForeachAnalyzer
         }
 
         return $combined_type;
+    }
+
+    /**
+     * Signals what iterating over a value of $type may do, as the unpacking of it (`[...$x]`, `f(...$x)`) does
+     */
+    public static function signalIteration(
+        StatementsAnalyzer $statements_analyzer,
+        Union $type,
+        PhpParser\Node\Expr $expr,
+        Context $context,
+    ): void {
+        $remaining_atomic_types = array_values($type->getAtomicTypes());
+
+        while ($remaining_atomic_types) {
+            $atomic_type = array_shift($remaining_atomic_types);
+
+            if ($atomic_type instanceof TTemplateParam) {
+                array_unshift($remaining_atomic_types, ...CastAnalyzer::getTemplateBoundAtomics($atomic_type));
+            } elseif ($atomic_type instanceof TIterable) {
+                self::signalIterableIteration($statements_analyzer, $atomic_type, $expr, $context);
+            } elseif ($atomic_type instanceof TNamedObject) {
+                $objects = self::expandIntersectedTemplates($atomic_type);
+
+                if ($objects !== [$atomic_type]) {
+                    array_unshift($remaining_atomic_types, ...$objects);
+                } else {
+                    self::signalObjectIteration($statements_analyzer, $atomic_type, $expr, $context);
+                }
+            } elseif ($atomic_type instanceof TObject
+                || $atomic_type instanceof TMixed
+                || $atomic_type instanceof TNever
+            ) {
+                $statements_analyzer->signalMutation(
+                    Capabilities::ALL,
+                    $context,
+                    'iterating over an unknown object',
+                    ImpureMethodCall::class,
+                    $expr,
+                );
+            }
+        }
+    }
+
+    /**
+     * Signals what iterating over the iterable may do: its purity, bounded by that of each part of an intersection
+     */
+    private static function signalIterableIteration(
+        StatementsAnalyzer $statements_analyzer,
+        TIterable $iterable,
+        PhpParser\Node\Expr $expr,
+        Context $context,
+    ): void {
+        $iteration_capabilities = Capabilities::ALL;
+        // without what the `_` of a parameter iterated here would charge to the callers
+        $inferred_iteration_capabilities = Capabilities::ALL;
+        $wildcard_path = PurityWildcardInference::getParamPath($statements_analyzer, $expr);
+
+        foreach ([$iterable, ...array_values($iterable->extra_types)] as $part) {
+            if (!$part instanceof TIterable) {
+                continue;
+            }
+
+            $part_capabilities = CallPurityResolver::resolvePurity($part->purity, $statements_analyzer);
+            $iteration_capabilities &= $part_capabilities;
+
+            $inferred_iteration_capabilities &= $wildcard_path !== null
+                && PurityWildcardInference::isDefaultPurity($part->purity)
+                && PurityWildcardInference::record(
+                    $wildcard_path[0],
+                    $wildcard_path[1],
+                    PurityWildcardPaths::purityArgument($wildcard_path[2], 'iterable', 0, ['impure']),
+                )
+                    ? Capabilities::NONE
+                    : $part_capabilities;
+        }
+
+        $statements_analyzer->signalMutation(
+            $iteration_capabilities,
+            $context,
+            'iterating over ' . $iterable->getId(),
+            ImpureMethodCall::class,
+            $expr,
+            $inferred_iteration_capabilities,
+        );
+    }
+
+    /**
+     * Signals what iterating over the object may do: what the Iterator methods (or getIterator() and then those of the
+     * iterator it returns) that PHP calls implicitly may do
+     */
+    private static function signalObjectIteration(
+        StatementsAnalyzer $statements_analyzer,
+        TNamedObject $object,
+        PhpParser\Node\Expr $expr,
+        Context $context,
+    ): void {
+        $statements_analyzer->signalMutation(
+            self::getObjectIterationCapabilities($statements_analyzer, $object, $expr, $context, false),
+            $context,
+            'iterating over ' . $object->getId(),
+            ImpureMethodCall::class,
+            $expr,
+            // without what the `_` of a parameter iterated here would charge to the callers
+            PurityWildcardInference::getParamPath($statements_analyzer, $expr) === null
+                ? null
+                : self::getObjectIterationCapabilities($statements_analyzer, $object, $expr, $context, true),
+        );
     }
 
     /**

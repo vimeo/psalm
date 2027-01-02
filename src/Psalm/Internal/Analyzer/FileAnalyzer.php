@@ -14,6 +14,7 @@ use Psalm\Exception\UnpreparedAnalysisException;
 use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\Statements\DeclareAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\IncludeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\UnusedAssignmentRemover;
 use Psalm\Internal\Codebase\Functions;
 use Psalm\Internal\Codebase\Reflection;
 use Psalm\Internal\Codebase\VariableUseGraph;
@@ -175,6 +176,8 @@ class FileAnalyzer extends SourceAnalyzer
         $codebase = $this->project_analyzer->getCodebase();
 
         $file_storage = $codebase->file_storage_provider->get($this->file_path);
+
+        UnusedAssignmentRemover::forgetEffects($this->file_path);
 
         if (!$file_storage->deep_scan && !$codebase->server_mode) {
             throw new UnpreparedAnalysisException('File ' . $this->file_path . ' has not been properly scanned');

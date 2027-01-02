@@ -3937,6 +3937,44 @@ final class CapabilitiesTest extends TestCase
                         return $s;
                     }',
             ],
+            'unpackingWhatIsPureToIterateIsPure' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-pure
+                     * @return Generator<int, int>
+                     */
+                    function gen(): Generator {
+                        yield 1;
+                        return 0;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param list<int> $l
+                     * @param Traversable[pure]<int, int> $t
+                     * @return list<int>
+                     */
+                    function all(array $l, Traversable $t): array {
+                        return [...$l, ...$t, ...gen()];
+                    }
+
+                    /** @psalm-pure */
+                    function sumOf(int ...$n): int {
+                        return array_sum($n);
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param list<int> $l
+                     * @param Traversable[pure]<int, int> $t
+                     */
+                    function total(array $l, Traversable $t): int {
+                        return sumOf(...$l, ...$t, ...gen());
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'foreachOverAGeneratorACallProducedIsPure' => [
                 'code' => '<?php
                     /**
@@ -13641,6 +13679,29 @@ final class CapabilitiesTest extends TestCase
                         return $s;
                     }',
                 'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:34 - The context is pure but iterating over Generator<int, int, mixed, mixed> requires impure',
+            ],
+            'unpackingAGeneratorWithoutAKnownPurityIsImpure' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-pure
+                     * @param Generator<int, int> $g
+                     * @return list<int>
+                     */
+                    function all(Generator $g): array {
+                        return [...$g];
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:36 - The context is pure but iterating over Generator<int, int, mixed, mixed> requires impure',
+            ],
+            'unpackingAGeneratorIntoArgumentsIsImpure' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-pure
+                     * @param Generator<int, int> $g
+                     */
+                    function largest(Generator $g): int {
+                        return max(0, ...$g);
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:42 - The context is pure but iterating over Generator<int, int, mixed, mixed> requires impure',
             ],
             'callingAGeneratorFunctionCostsItsBody' => [
                 'code' => '<?php

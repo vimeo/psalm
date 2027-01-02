@@ -8,6 +8,7 @@ use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\Statements\Block\ForeachAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ConcatAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
@@ -640,6 +641,8 @@ final class ArrayAnalyzer
         if (!$unpacked_array_type) {
             return $shape_creation_infos;
         }
+
+        ForeachAnalyzer::signalIteration($statements_analyzer, $unpacked_array_type, $item->value, $context);
 
         $unpacked_array_type = self::getUnpackedType($codebase, $unpacked_array_type);
 
