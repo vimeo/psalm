@@ -207,8 +207,12 @@ final class IncludeTest extends TestCase
         yield 'includedFileWithOtherCode' => [
             '<?php use Foo\Bar;' . $includes . 'require_once "values.php";' . $function,
             '<?php $x = 5;',
-            ['a.php', 'b.php', 'c.php', 'd.php', 'values.php', 'values.php', 'values.php', 'values.php'],
+            ['a.php', 'b.php', 'c.php', 'd.php', 'values.php'],
         ];
+
+        yield 'otherCode' => ['<?php $x = 5;' . $includes . $function, '<?php', $files];
+        yield 'otherCodeInNamespace' => ['<?php namespace Foo; $x = 5;' . $includes . $function, '<?php', $files];
+        yield 'otherCodeAfterTheIncludes' => ['<?php' . $includes . $function . '$x = 5;', '<?php', $files];
 
         yield 'includesInFunctions' => [
             '<?php use Foo\Bar; function {name}(): void {' . $includes . '}',
@@ -221,6 +225,56 @@ final class IncludeTest extends TestCase
             '<?php',
             $files,
         ];
+    }
+
+    /**
+     * `require_once` runs the file unless it ran before, which only the code of the same scope and block is sure of
+     */
+    #[DataProvider('providerCodeRequiringAFileAgain')]
+    public function testFileRequiredAgain(string $code, string $expected_type): void
+    {
+        $dir = (string) getcwd() . DIRECTORY_SEPARATOR;
+        $this->addFile($dir . 'values.php', '<?php $x = 5; return "values";');
+        $this->addFile($dir . 'main.php', '<?php
+            function run(bool $b): void {
+                ' . $code . '
+                /** @psalm-trace $x */;
+            }
+        ');
+
+        $this->assertSame(['main.php: Trace@4'], $this->analyzeFilesInOrder(['main.php']));
+        $this->assertSame(
+            '$x: ' . $expected_type,
+            IssueBuffer::getIssuesDataForFile($dir . 'main.php')[0]->message,
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function providerCodeRequiringAFileAgain(): iterable
+    {
+        $require = 'require_once "values.php";';
+
+        yield 'keepsTheVariables' => [$require . ' $x = "changed"; ' . $require, "'changed'"];
+        yield 'returnsTrue' => [$require . ' $x = require_once "values.php";', 'true'];
+        yield 'withRequire' => [$require . ' $x = "changed"; require "values.php";', '5'];
+        yield 'afterRequire' => ['require "values.php"; $x = "changed"; ' . $require, "'changed'"];
+        yield 'afterIf' => ['if ($b) { ' . $require . ' } ' . $require, '5'];
+        yield 'afterElse' => ['if ($b) { echo 1; } else { ' . $require . ' } ' . $require, '5'];
+        yield 'afterAnd' => ['$b && require_once "values.php"; ' . $require, '5'];
+        yield 'afterOr' => ['$b || require_once "values.php"; ' . $require, '5'];
+        yield 'afterTernary' => ['$b ? require_once "values.php" : 1; ' . $require, '5'];
+        yield 'afterSwitch' => ['switch ($b) { case true: ' . $require . ' } ' . $require, '5'];
+        yield 'afterWhile' => ['while (rand(0, 1)) { ' . $require . ' } ' . $require, '5'];
+        yield 'afterForeach' => ['foreach ([1, 2] as $_) { ' . $require . ' } ' . $require, '5'];
+        yield 'afterTry' => [
+            'try { if ($b) { throw new Exception(); } ' . $require . ' } catch (Exception $_) {} ' . $require,
+            '5',
+        ];
+        yield 'afterClosure' => ['(function (): void { ' . $require . ' })(); ' . $require, '5'];
+        yield 'afterArrowFunction' => ['(fn() => require_once "values.php")(); ' . $require, '5'];
     }
 
     /**

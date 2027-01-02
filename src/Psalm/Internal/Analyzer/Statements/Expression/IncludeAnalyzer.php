@@ -27,6 +27,7 @@ use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualInclude;
 use Psalm\Node\Expr\VirtualTernary;
 use Psalm\Storage\FileStorage;
+use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\TaintKind;
@@ -175,6 +176,13 @@ final class IncludeAnalyzer
             return;
         }
 
+        // it ran before in this scope, where the variables it set still are
+        if ($is_include_once && isset($context->included_files[$path_to_file])) {
+            $statements_analyzer->node_data->setType($stmt, Type::getTrue());
+
+            return;
+        }
+
         // the included code runs in the process of the code including it
         $cli_only = CliOutput::isInCliOnlyCode($statements_analyzer, $context);
 
@@ -182,10 +190,6 @@ final class IncludeAnalyzer
 
         if ($is_included
             && (!$included_file_storage->has_extra_statements
-                // the variables the files it includes set are still in this scope
-                || ($included_file_storage->only_includes !== null
-                    && $is_include_once
-                    && isset($context->included_files[$path_to_file]))
                 || self::onlyDeclares($codebase, $path_to_file)
                 || ($config->respect_include_once
                     && $is_include_once
