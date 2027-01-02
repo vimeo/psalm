@@ -125,6 +125,7 @@ use function is_int;
 use function is_string;
 use function preg_match;
 use function preg_replace;
+use function preg_replace_callback;
 use function spl_object_id;
 use function str_contains;
 use function str_ends_with;
@@ -3646,7 +3647,9 @@ abstract class CallAnalyzer
             unset($bounds[$key]);
 
             foreach ($bounds as $other_key => $other_bound) {
-                if ($types[$key]->getId() === $types[$other_key]->getId()) {
+                if (self::getIdUpToTypeVariableNames($types[$key])
+                    === self::getIdUpToTypeVariableNames($types[$other_key])
+                ) {
                     continue;
                 }
 
@@ -3676,6 +3679,36 @@ abstract class CallAnalyzer
         }
 
         return true;
+    }
+
+    /**
+     * The id of the type, with the type variables it still has (those a recursive type refers back to) named by where
+     * they first appear in it: `1|Box<`_0:1|Box<`_0>>` and `1|Box<`_1:1|Box<`_1>>` are the same type
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function getIdUpToTypeVariableNames(Union $type): string
+    {
+        $id = $type->getId();
+
+        if (!str_contains($id, '`_')) {
+            return $id;
+        }
+
+        $names = [];
+
+        // a quoted literal string or key is left as it is
+        return (string) preg_replace_callback(
+            '/\'(?:[^\'\\\\]|\\\\.)*\'|"(?:[^"\\\\]|\\\\.)*"|`_\d+/',
+            static function (array $matches) use (&$names): string {
+                if ($matches[0][0] !== '`') {
+                    return $matches[0];
+                }
+
+                return $names[$matches[0]] ??= '`_' . count($names);
+            },
+            $id,
+        );
     }
 
     /**
