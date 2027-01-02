@@ -1764,6 +1764,7 @@ abstract class Type
 
     /**
      * @return array{Union, Union}|null
+     * @psalm-capabilities read-props
      */
     private static function getKeyAndValue(Atomic $type): ?array
     {
