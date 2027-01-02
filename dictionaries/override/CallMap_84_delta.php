@@ -9,6 +9,12 @@ return array (
       'array' => 'array<array-key, mixed>',
       'callback' => 'callable[impure]',
     ),
+    'grapheme_str_split' => 
+    array (
+      0 => 'false|list<non-empty-string>',
+      'string' => 'string',
+      'length=' => 'int',
+    ),
     'reflectionproperty::gethooks' => 
     array (
       0 => 'array{get?: ReflectionMethod, set?: ReflectionMethod}',

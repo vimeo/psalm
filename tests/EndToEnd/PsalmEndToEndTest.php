@@ -1520,6 +1520,14 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringNotContainsString('crashed', $output);
     }
 
+    public function testDebugByLinePrintsTheLineOfEachStatement(): void
+    {
+        $this->runPsalmInit(1);
+
+        $result = $this->runPsalm(['--debug-by-line', '--threads=1'], self::$tmpDir, true);
+        $this->assertMatchesRegularExpression('/FileWithErrors\.php:7\r?$/m', $result['STDERR']);
+    }
+
     public function testPsalm(): void
     {
         $this->runPsalmInit(1);

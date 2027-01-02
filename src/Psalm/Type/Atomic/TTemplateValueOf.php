@@ -34,7 +34,8 @@ final class TTemplateValueOf extends Atomic
     #[Override]
     public function getKey(bool $include_extra = true): string
     {
-        return 'value-of<' . $this->param_name . '>';
+        // as for a template, the scope tells templates of the same name apart
+        return 'value-of<' . $this->param_name . ':' . $this->defining_class . '>';
     }
 
     #[Override]

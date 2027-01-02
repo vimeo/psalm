@@ -184,7 +184,11 @@ final class TypeCombiner
         $combined = self::combine($types, $codebase);
 
         foreach ($types as $type) {
-            if ((($type instanceof TTypeVariable && $type->isNeverBound()) || $type instanceof TTemplateParamClass)
+            if ((($type instanceof TTypeVariable && $type->isNeverBound())
+                    || $type instanceof TTemplateParamClass
+                    // `object` holds the class `Number`, but not the `int|float` the name is if no class has it,
+                    // known once TypeExpander combines the types with the codebase
+                    || ($codebase === null && $type instanceof TNamedObject && $type->scalar !== null))
                 && !$combined->hasType($type->getKey())
             ) {
                 $combined = $combined->getBuilder()->addType($type)->freeze();
@@ -2875,7 +2879,10 @@ final class TypeCombiner
 
             $max_bound = TIntRange::getNewHighestBound($last->max_bound, $range->max_bound);
 
-            if ($max_bound !== $last->max_bound || $range->dependent_list_key !== $last->dependent_list_key) {
+            if ($max_bound !== $last->max_bound
+                || $range->dependent_list_key !== $last->dependent_list_key
+                || $range->dependent_list_count !== $last->dependent_list_count
+            ) {
                 $last = new TIntRange(
                     $last->min_bound,
                     $max_bound,
@@ -2890,6 +2897,7 @@ final class TypeCombiner
                         $range->dependent_list_key === $last->dependent_list_key => $last->dependent_list_key,
                         default => null,
                     },
+                    $range->dependent_list_count === $last->dependent_list_count ? $last->dependent_list_count : null,
                 );
             }
         }

@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace Psalm\Internal\Analyzer\Statements\Expression\Call\Method;
 
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Union;
 
 /**
+ * @psalm-import-type CapabilitySet from Capabilities
  * @internal
  */
 final class AtomicMethodCallAnalysisResult
@@ -29,6 +31,14 @@ final class AtomicMethodCallAnalysisResult
     public bool $has_valid_method_call_type = false;
 
     public bool $has_mixed_method_call = false;
+
+    /**
+     * What the targets of the call may do whose effects Psalm hasn't charged: a method of a value of unknown type, of
+     * a missing or mock class, or one called by an unknown name, which a contract of its class may limit
+     *
+     * @var CapabilitySet
+     */
+    public int $unresolved_target_capabilities = Capabilities::NONE;
 
     /**
      * Whether a call that found no method analysed the arguments: they are evaluated once
@@ -122,6 +132,14 @@ final class AtomicMethodCallAnalysisResult
      * @var array<string, int>
      */
     public array $property_writer_counts = [];
+
+    /**
+     * The properties the call writes for a type of the receiver that hides them from the calling code, or that runs the
+     * method of a mixin, and that are to be read again after it, by var id
+     *
+     * @var array<string, true>
+     */
+    public array $properties_to_read_again = [];
 
     /**
      * The types of the receiver the purity of the call was analysed for, with their template types

@@ -329,7 +329,9 @@ final class TypeVariableTracker
         // collection is an empty list, and the surrounding analysis can
         // only see that once the variable has become `never`. Variables
         // bound to something stay live in there for later constraints.
-        $nested_resolver = new TypeVariableResolver($codebase, true);
+        // The object a call made from no value can still be given some: only
+        // what an array holds of it is `never` (below).
+        $nested_resolver = new TypeVariableResolver($codebase, true, from_call: false);
         $nested_resolver->traverse($resolved);
 
         // An array is a copy: adding to it doesn't add to the collection it

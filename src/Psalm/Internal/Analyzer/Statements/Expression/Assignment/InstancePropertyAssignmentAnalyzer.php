@@ -46,6 +46,7 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Issue\DynamicPropertyAssignment;
 use Psalm\Issue\ImpurePropertyAssignment;
 use Psalm\Issue\InaccessibleProperty;
@@ -597,37 +598,29 @@ final class InstancePropertyAssignmentAnalyzer
 
         $matching_results = [];
         $replacement_type = null;
-        $stores_value = true;
         $can_narrow_property = true;
+        $stored_value_type = null;
+        $is_converted = false;
+
         foreach ($assigned_properties as $assigned_property) {
-            if ($assigned_property->through_set_hook) {
-                $stores_value = false;
-                $can_narrow_property = false;
-                break;
-            }
-
-            if ($assigned_property->read_through_get_hook) {
+            if ($assigned_property->through_set_hook || $assigned_property->read_through_get_hook) {
                 $can_narrow_property = false;
             }
-        }
 
-        if ($stores_value) {
-            $stored_value_type = null;
-            $is_converted = false;
-
-            foreach ($assigned_properties as $assigned_property) {
-                $stored_type = self::getStoredType(
+            // an assignment that a set hook or `__set()` receives evaluates to the value given
+            $stored_type = $assigned_property->through_set_hook
+                ? $assigned_property->assignment_type
+                : self::getStoredType(
                     $codebase,
                     $assigned_property->assignment_type,
                     $assigned_property->native_type,
                 );
-                $is_converted = $is_converted || $stored_type !== $assigned_property->assignment_type;
-                $stored_value_type = Type::combineUnionTypes($stored_value_type, $stored_type, $codebase);
-            }
+            $is_converted = $is_converted || $stored_type !== $assigned_property->assignment_type;
+            $stored_value_type = Type::combineUnionTypes($stored_value_type, $stored_type, $codebase);
+        }
 
-            if ($is_converted) {
-                $stmt->setAttribute(self::STORED_VALUE_TYPE, $stored_value_type);
-            }
+        if ($is_converted) {
+            $stmt->setAttribute(self::STORED_VALUE_TYPE, $stored_value_type);
         }
 
         foreach ($assigned_properties as $assigned_property) {
@@ -1279,17 +1272,12 @@ final class InstancePropertyAssignmentAnalyzer
 
         $can_set_readonly_property = true;
         if ($appearing_property_class) {
-            $can_set_readonly_property = $context->self
-                && $context->calling_method_id
-                && ($appearing_property_class === $context->self
-                    || $codebase->classExtends($context->self, $appearing_property_class))
-                && (str_ends_with($context->calling_method_id, '::__construct')
-                    || str_ends_with($context->calling_method_id, '::unserialize')
-                    || str_ends_with($context->calling_method_id, '::__unserialize')
-                    || str_ends_with($context->calling_method_id, '::__wakeup')
-                    || str_ends_with($context->calling_method_id, '::__clone')
-                    || $property_storage->allow_private_mutation
-                    || $property_var_pure_compatible);
+            $can_set_readonly_property = self::canWriteReadonlyProperties(
+                $codebase,
+                $context,
+                $appearing_property_class,
+                $property_storage->allow_private_mutation || $property_var_pure_compatible,
+            );
 
             if (!$can_set_readonly_property
                 && $property_storage->readonly
@@ -1333,6 +1321,65 @@ final class InstancePropertyAssignmentAnalyzer
         }
 
         return $can_set_readonly_property;
+    }
+
+    /**
+     * Reports writing or unsetting a property that `#[AllowDynamicProperties]` allows on an immutable object, where a
+     * declared one would be reported (see checkReadonlyPropertyWrite())
+     */
+    public static function checkDynamicPropertyWrite(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\PropertyFetch $stmt,
+        string $property_id,
+        ClassLikeStorage $class_storage,
+        Context $context,
+    ): void {
+        $codebase = $statements_analyzer->codebase;
+        $var_type = $statements_analyzer->node_data->getType($stmt->var);
+
+        if (!$class_storage->isMutationFree()
+            || !PropertyAccessAnalyzer::allowsUndeclaredProperty($codebase, $property_id)
+            || self::canWriteReadonlyProperties(
+                $codebase,
+                $context,
+                $class_storage->name,
+                $var_type !== null && $var_type->reference_free && $var_type->allow_mutations,
+            )
+        ) {
+            return;
+        }
+
+        IssueBuffer::maybeAdd(
+            new InaccessibleProperty(
+                $property_id . ' is a property of an immutable object',
+                new CodeLocation($statements_analyzer, $stmt),
+            ),
+            $statements_analyzer->getSuppressedIssues(),
+        );
+    }
+
+    /**
+     * Whether the code is in the class or a child of it, in a method that builds its object unless any method may write
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function canWriteReadonlyProperties(
+        Codebase $codebase,
+        Context $context,
+        string $class_name,
+        bool $allowed_in_any_method,
+    ): bool {
+        $method_id = $context->calling_method_id;
+
+        return $context->self
+            && $method_id
+            && ($class_name === $context->self || $codebase->classExtends($context->self, $class_name))
+            && ($allowed_in_any_method
+                || str_ends_with($method_id, '::__construct')
+                || str_ends_with($method_id, '::unserialize')
+                || str_ends_with($method_id, '::__unserialize')
+                || str_ends_with($method_id, '::__wakeup')
+                || str_ends_with($method_id, '::__clone'));
     }
 
     /**
@@ -1901,6 +1948,12 @@ final class InstancePropertyAssignmentAnalyzer
 
             self::reportMixedObject($statements_analyzer, $codebase, $stmt, $context, $lhs_var_id);
 
+            // what a condition said of the property no longer holds: a later read is a fetch on the mixed value again.
+            // A write to an item of it leaves the updated array in the scope
+            if ($direct_assignment && $var_id !== null) {
+                unset($context->vars_in_scope[$var_id]);
+            }
+
             return [];
         }
 
@@ -1929,7 +1982,7 @@ final class InstancePropertyAssignmentAnalyzer
             IssueBuffer::maybeAdd(
                 new PossiblyNullPropertyAssignment(
                     ExpressionIdentifier::getNameForMessage($lhs_var_id, $stmt->var)
-                        . ' with possibly null type \'' . $lhs_type . '\' cannot be assigned to',
+                        . ' with possibly null type \'' . (string) $lhs_type . '\' cannot be assigned to',
                     new CodeLocation($statements_analyzer, $stmt->var),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -2024,6 +2077,8 @@ final class InstancePropertyAssignmentAnalyzer
                 } else {
                     $context_type = Type::combineUnionTypes($context_type, $read_type, $codebase);
                 }
+            } else {
+                $context_type = Type::combineUnionTypes($context_type, $assignment_value_type, $codebase);
             }
         }
 
@@ -2346,6 +2401,7 @@ final class InstancePropertyAssignmentAnalyzer
         ) {
             $has_magic_setter = true;
             $mixin = null;
+            $object_storage = $class_storage;
 
             if (!isset($class_storage->pseudo_property_set_types['$' . $prop_name])) {
                 if ($assignment_value) {
@@ -2420,6 +2476,7 @@ final class InstancePropertyAssignmentAnalyzer
                     $fq_class_name,
                     $prop_name,
                     $class_storage,
+                    $object_storage,
                     $class_storage->pseudo_property_set_types['$' . $prop_name],
                     $assignment_value_type,
                     $lhs_var_id,
@@ -2516,6 +2573,11 @@ final class InstancePropertyAssignmentAnalyzer
         // when property existence is asserted by a plugin it doesn't necessarily has storage
         || $codebase->properties->findStorage($property_id)?->is_static === true
         ) {
+            // __set() is checked as a call
+            if (!$has_magic_setter) {
+                self::checkDynamicPropertyWrite($statements_analyzer, $stmt, $property_id, $class_storage, $context);
+            }
+
             // a property that isset() or property_exists() found is there, declared or not
             $property_var_id = ExpressionIdentifier::getExtendedVarId($stmt, $context->self, $statements_analyzer);
 
@@ -2532,7 +2594,18 @@ final class InstancePropertyAssignmentAnalyzer
                 $has_magic_setter,
             );
 
-            return null;
+            // under several possible names, the value is checked against the properties declared among them
+            if (!$has_magic_setter || $var_id === null) {
+                return null;
+            }
+
+            return new AssignedProperty(
+                Type::getMixed(),
+                $property_id,
+                $assignment_value_type,
+                true,
+                self::getMagicReadType($codebase, $class_storage, $assignment_value_type) ?? $assignment_value_type,
+            );
         }
 
         if ($codebase->store_node_types
@@ -2879,6 +2952,8 @@ final class InstancePropertyAssignmentAnalyzer
     }
 
     /**
+     * @param ClassLikeStorage $class_storage the class that documents the property: the one of the object, or its mixin
+     * @param ClassLikeStorage $object_storage the class of the object, whose `__get()` PHP calls
      * @param Union $set_type what `@property` or `@property-write` declares the property to take
      */
     private static function getAssignedPseudoProperty(
@@ -2887,6 +2962,7 @@ final class InstancePropertyAssignmentAnalyzer
         string $fq_class_name,
         string $prop_name,
         ClassLikeStorage $class_storage,
+        ClassLikeStorage $object_storage,
         Union $set_type,
         Union $assignment_value_type,
         ?string $lhs_var_id,
@@ -2931,6 +3007,8 @@ final class InstancePropertyAssignmentAnalyzer
             )) {
                 $read_type = $declared_read_type;
             }
+        } else {
+            $read_type = self::getMagicReadType($codebase, $object_storage, $assignment_value_type);
         }
 
         return new AssignedProperty(
@@ -2940,6 +3018,55 @@ final class InstancePropertyAssignmentAnalyzer
             $read_type !== null,
             $read_type,
         );
+    }
+
+    /**
+     * What `__get()` returns for a property that `__set()` was given $value_type for, null if it can return that value,
+     * or a part of it: the docblock of `__get()` may only be incomplete then
+     */
+    private static function getMagicReadType(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        Union $value_type,
+    ): ?Union {
+        // PHP creates the property if there is no `__set()`, and `__set()` may do so: it is then read without `__get()`
+        if (!isset($class_storage->declaring_method_ids['__get'], $class_storage->declaring_method_ids['__set'])
+            || $class_storage->hasAttributeIncludingParents('AllowDynamicProperties', $codebase)
+        ) {
+            return null;
+        }
+
+        $get_method_id = new MethodIdentifier($class_storage->name, '__get');
+        $self_class = $class_storage->name;
+        $read_type = $codebase->methods->getMethodReturnType($codebase, $get_method_id, $self_class);
+
+        if ($read_type === null || $read_type->isVoid() || $read_type->isNever()) {
+            return null;
+        }
+
+        $template_collector = new TemplateTypeCollector(true);
+        $template_collector->traverse($read_type);
+
+        if ($template_collector->getTemplateTypes() !== []) {
+            return null;
+        }
+
+        $read_type = TypeExpander::expandUnion(
+            $codebase,
+            $read_type,
+            $self_class,
+            $class_storage->name,
+            $codebase->methods->getParentClassInSignature($get_method_id),
+        );
+
+        return UnionTypeComparator::isContainedBy($codebase, $value_type, $read_type)
+            || UnionTypeComparator::canBeContainedBy(
+                $codebase,
+                $value_type,
+                $read_type,
+                ignore_null: true,
+                coerced_parts_match: true,
+            ) ? null : $read_type;
     }
 
     /**
@@ -3165,8 +3292,7 @@ final class InstancePropertyAssignmentAnalyzer
     }
 
     /**
-     * Whether `@property` or `@property-write` declares the property although there is no `__set`, and
-     * `usePhpDocPropertiesWithoutMagicCall` or `#[AllowDynamicProperties]` lets it stand in for one
+     * Whether `@property` or `@property-write` declares the property and the class needs no `__set()` for it
      *
      * @psalm-capabilities read-props
      */
@@ -3176,8 +3302,7 @@ final class InstancePropertyAssignmentAnalyzer
         string $prop_name,
     ): bool {
         return isset($class_storage->pseudo_property_set_types['$' . $prop_name])
-            && ($codebase->config->use_phpdoc_property_without_magic_or_parent
-                || $class_storage->hasAttributeIncludingParents('AllowDynamicProperties', $codebase));
+            && PropertyAccessAnalyzer::hasPseudoPropertiesWithoutMagicMethod($codebase, $class_storage);
     }
 
     /** @psalm-capabilities read-props */

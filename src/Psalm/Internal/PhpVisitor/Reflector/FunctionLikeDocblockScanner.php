@@ -1373,6 +1373,7 @@ final class FunctionLikeDocblockScanner
                 }
 
                 $storage_param = new FunctionLikeParameter($param_name, false, is_optional: false, is_variadic: true);
+                $storage_param->is_docblock_only = true;
 
                 $storage->addParam($storage_param);
             }
