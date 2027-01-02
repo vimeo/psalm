@@ -4366,6 +4366,55 @@ final class PurityTemplateTest extends TestCase
                 'error_levels' => ['DeprecatedFunction'],
                 'php_version' => '8.0',
             ],
+            'pregReplaceCallbackReturningAnObjectWhoseToStringWritesItself' => [
+                'code' => '<?php
+                    final class Memo implements Stringable {
+                        private int $calls = 0;
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function __toString(): string {
+                            $this->calls++;
+                            return "memo" . $this->calls;
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function viaClosure(string $text, Memo $memo): ?string {
+                        return preg_replace_callback("/a+/", static fn(array $_m): Memo => $memo, $text);
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:62 - The context is pure but possibly-mutating method Memo::__toString requires write-props',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'pregReplaceCallbackOfThisReturningAnObjectWhoseToStringWritesItself' => [
+                'code' => '<?php
+                    final class Memo implements Stringable {
+                        private int $calls = 0;
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function __toString(): string {
+                            $this->calls++;
+                            return "memo" . $this->calls;
+                        }
+                    }
+
+                    final class Holder {
+                        public function __construct(private Memo $memo) {}
+
+                        /** @psalm-capabilities read-props */
+                        public function __invoke(array $_m): Memo {
+                            return $this->memo;
+                        }
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function replace(string $text): ?string {
+                            return preg_replace_callback("/a+/", $this, $text);
+                        }
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:22:66 - The context is read-props|write-this-props but possibly-mutating method Memo::__toString requires write-props',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'arrayObjectSortWithImpureComparator' => [
                 'code' => '<?php
                     /**

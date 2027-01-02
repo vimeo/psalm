@@ -58,6 +58,7 @@ use Psalm\Issue\ParentNotFound;
 use Psalm\Issue\PositionalArgumentNotAllowed;
 use Psalm\Issue\PossiblyInvalidArgument;
 use Psalm\IssueBuffer;
+use Psalm\Node\Expr\VirtualPipeValue;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualNode;
 use Psalm\Storage\FunctionLikeParameter;
@@ -2971,7 +2972,7 @@ final class ArgumentAnalyzer
      * Signals the __toString calls of the objects that the callback passed to a builtin of
      * CALLBACK_RESULT_TO_STRING_BUILTINS returns: the builtin converts them to strings
      */
-    private static function convertCallbackResultObjects(
+    private static function signalCallbackResultToStringCalls(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         string $builtin_id,
@@ -3002,11 +3003,15 @@ final class ArgumentAnalyzer
 
             $returned_types = array_values($callable->return_type->getAtomicTypes());
 
+            // the receiver of __toString is what the callback returns, located at the callback
+            $result = new VirtualPipeValue($callable->return_type, $expr->getAttributes());
+            $statements_analyzer->node_data->setType($result, $callable->return_type);
+
             foreach (CastAnalyzer::getStringConvertedObjects($returned_types) as $object) {
                 MethodCallPurityAnalyzer::signalImplicitToStringCall(
                     $statements_analyzer,
                     $context,
-                    $expr,
+                    $result,
                     $object,
                     $expr,
                 );
@@ -3433,7 +3438,7 @@ final class ArgumentAnalyzer
         }
 
         if ($in_call_map) {
-            self::convertCallbackResultObjects(
+            self::signalCallbackResultToStringCalls(
                 $statements_analyzer,
                 $context,
                 $cased_method_id,
