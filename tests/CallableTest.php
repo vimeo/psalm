@@ -10597,6 +10597,28 @@ final class CallableTest extends TestCase
                     }',
                 'error_message' => 'InvalidReturnStatement',
             ],
+            'nonStaticMethodStringOrAnIntReturnedAsCallable' => [
+                'code' => '<?php
+                    final class Mailer {
+                        public function send(): void {}
+                    }
+
+                    function handler(bool $b): callable {
+                        return $b ? "Mailer::send" : 1;
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+            ],
+            'nonStaticMethodStringOrAClosureReturnedAsCallable' => [
+                'code' => '<?php
+                    final class Mailer {
+                        public function send(): void {}
+                    }
+
+                    function handler(bool $b): callable {
+                        return $b ? "Mailer::send" : static function (): void {};
+                    }',
+                'error_message' => 'PossiblyInvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+            ],
             'nonStaticMethodPairReturnedAsCallableFromAStaticMethodOfItsClass' => [
                 'code' => '<?php
                     final class Mailer {
