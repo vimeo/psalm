@@ -1046,6 +1046,165 @@ final class AssignmentTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'variableVariableWriteMayWriteEachVariable' => [
+                'code' => '<?php
+                    function f(string $name): string {
+                        $flag = false;
+                        $other = false;
+                        $$name = true;
+
+                        if ($flag) {
+                            return "a";
+                        }
+                        if (!$other) {
+                            return "b";
+                        }
+
+                        return "c";
+                    }
+
+                    final class Box {
+                        public ?int $p = null;
+                    }
+
+                    /**
+                     * @param list<int> $list
+                     * @param-out int $o
+                     */
+                    function takesRef(mixed &$o, array $list): void {
+                        $o = count($list);
+                    }
+
+                    function concat(string $name): void {
+                        $box = new Box();
+                        $box->p = 3;
+                        $s = 1;
+                        $$name .= "b";
+                        /** @psalm-check-type-exact $s = 1|non-falsy-string */;
+                        if ($box instanceof Box) {
+                            $p = $box->p;
+                            /** @psalm-check-type-exact $p = int|null */;
+                        }
+                    }
+
+                    /** @param list<int> $list */
+                    function iterate(string $name, array $list): void {
+                        $i = null;
+                        foreach ($list as $$name) {}
+                        /** @psalm-check-type-exact $i = int|null */;
+                    }
+
+                    function destructure(string $name): void {
+                        $j = null;
+                        [$$name] = [true];
+                        /** @psalm-check-type-exact $j = null|true */;
+                    }
+
+                    /** @param list<int> $list */
+                    function byReference(string $name, array $list): void {
+                        $k = null;
+                        takesRef($$name, $list);
+                        /** @psalm-check-type-exact $k = int|null */;
+                    }
+
+                    function literal(bool $b): void {
+                        $name = $b ? "flag" : "other";
+                        $flag = false;
+                        $other = false;
+                        $kept = false;
+                        $$name = true;
+                        /** @psalm-check-type-exact $flag = bool */;
+                        /** @psalm-check-type-exact $other = bool */;
+                        /** @psalm-check-type-exact $kept = false */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'itemWriteOfAVariableVariableMayWriteAnItemOfEachVariable' => [
+                'code' => '<?php
+                    function append(string $name): string {
+                        $list = [];
+                        $$name[] = 1;
+
+                        return $list ? "a" : "b";
+                    }
+
+                    function knownItem(string $name): string {
+                        $row = ["k" => false];
+                        $$name["k"] = true;
+
+                        return $row["k"] ? "a" : "b";
+                    }
+
+                    function literalName(): string {
+                        $name = "list";
+                        $list = [];
+                        $$name[] = 1;
+
+                        return $list ? "a" : "b";
+                    }
+
+                    function destructure(string $name): string {
+                        $row = ["x" => false];
+                        [$$name["x"]] = [true];
+
+                        return $row["x"] ? "a" : "b";
+                    }
+
+                    function iterate(string $name): string {
+                        $row = ["x" => 0];
+                        foreach ([1, 2] as $$name["x"]) {}
+
+                        return $row["x"] === 0 ? "a" : "b";
+                    }
+
+                    function byReference(string $name): string {
+                        $row = ["x" => null];
+                        preg_match("/a/", "a", $$name["x"]);
+
+                        return $row["x"] === null ? "a" : "b";
+                    }
+
+                    function push(string $name): string {
+                        $list = [];
+                        /** @psalm-suppress MixedArgument */
+                        array_push($$name, 1);
+
+                        return $list ? "a" : "b";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'itemWriteOfAVariableVariableKeepsWhatItCannotWrite' => [
+                'code' => '<?php
+                    function f(string $name, bool $b): void {
+                        $row = ["k" => false, "j" => 1];
+                        $empty = [];
+                        $nullable = null;
+                        $int = 5;
+                        $string = "abc";
+                        $$name["k"] = true;
+                        /** @psalm-check-type-exact $row = array{j: 1, k: bool} */;
+                        /** @psalm-check-type-exact $empty = array{k?: true} */;
+                        /** @psalm-check-type-exact $nullable = array{k: true}|null */;
+                        /** @psalm-check-type-exact $int = 5 */;
+                        /** @psalm-check-type-exact $string = "abc" */;
+
+                        $other = $b ? "row" : "kept";
+                        $row = ["k" => false];
+                        $kept = ["k" => false];
+                        $untouched = ["k" => false];
+                        $$other["k"] = true;
+                        /** @psalm-check-type-exact $row = array{k: bool} */;
+                        /** @psalm-check-type-exact $kept = array{k: bool} */;
+                        /** @psalm-check-type-exact $untouched = array{k: false} */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'assignmentInByRefParams' => [
                 'code' => '<?php
                     function foo(?string $s, ?string $t): void {}

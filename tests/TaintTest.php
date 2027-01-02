@@ -13132,6 +13132,30 @@ final class TaintTest extends TestCase
                 'code' => '<?php
                     extract(["name" => $_GET["name"]]);',
             ],
+            'variableVariableWriteUnderAKnownNameTaintsOnlyThatVariable' => [
+                'code' => '<?php
+                    function knownName(): void {
+                        $title = "safe";
+                        $other = "safe";
+                        $name = "other";
+                        $$name = $_GET["x"];
+                        echo $title;
+                    }
+
+                    function knownNameOfAnItem(): void {
+                        $row = ["x" => "safe"];
+                        $other = ["x" => "safe"];
+                        $name = "other";
+                        $$name["x"] = $_GET["x"];
+                        echo $row["x"];
+                    }
+
+                    function otherItem(string $name): void {
+                        $row = ["x" => "safe", "y" => "safe"];
+                        $$name["x"] = $_GET["x"];
+                        echo $row["y"];
+                    }',
+            ],
             'extractSealedShapeParamTaintsOnlyTheVariableOfItsKey' => [
                 'code' => '<?php
                     /** @param array{name: string, greeting: string} $data */
@@ -57422,6 +57446,24 @@ final class TaintTest extends TestCase
                 'code' => '<?php
                     time_sleep_until($_GET["timestamp"]);',
                 'error_message' => 'TaintedSleep',
+            ],
+            'variableVariableWriteUnderAnUnknownNameMayTaintEachVariable' => [
+                'code' => '<?php
+                    function unknownName(string $name): void {
+                        $title = "safe";
+                        $$name = $_GET["x"];
+                        echo $title;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'itemWriteOfAVariableVariableMayTaintAnItemOfEachVariable' => [
+                'code' => '<?php
+                    function unknownName(string $name): void {
+                        $row = ["x" => "safe"];
+                        $$name["x"] = $_GET["x"];
+                        echo $row["x"];
+                    }',
+                'error_message' => 'TaintedHtml',
             ],
             'taintedExtract' => [
                 'code' => '<?php

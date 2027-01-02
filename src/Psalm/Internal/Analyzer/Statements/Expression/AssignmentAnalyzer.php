@@ -3237,6 +3237,16 @@ final class AssignmentAnalyzer
             $source->markPassedByReference($stmt->name);
         }
 
+        if ($stmt instanceof PhpParser\Node\Expr\Variable && !is_string($stmt->name)) {
+            self::widenVariablesAVariableVariableMayWrite(
+                $statements_analyzer,
+                $statements_analyzer->codebase,
+                $stmt->name,
+                $by_ref_out_type,
+                $context,
+            );
+        }
+
         if ($stmt instanceof PhpParser\Node\Expr\PropertyFetch
             && ($prop_name = InstancePropertyFetchAnalyzer::getPropertyName($statements_analyzer, $stmt)) !== null
         ) {
@@ -4702,7 +4712,72 @@ final class AssignmentAnalyzer
 
             // `$$name = ...` may write any variable
             self::markAllCapturedByRefWritten($statements_analyzer, $context);
+            self::widenVariablesAVariableVariableMayWrite(
+                $statements_analyzer,
+                $codebase,
+                $assign_var->name,
+                $assign_value_type,
+                $context,
+            );
         }
+    }
+
+    /**
+     * Each variable `$$name = ...` may write (see getVariablesAVariableVariableMayBe()) may hold the value afterwards
+     */
+    private static function widenVariablesAVariableVariableMayWrite(
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+        PhpParser\Node\Expr $name,
+        Union $assign_value_type,
+        Context $context,
+    ): void {
+        foreach (self::getVariablesAVariableVariableMayBe($statements_analyzer, $name, $context) as $var_id) {
+            $existing_type = $context->vars_in_scope[$var_id];
+            $new_type = Type::combineUnionTypes($existing_type, $assign_value_type, $codebase);
+
+            $context->removeDescendents($var_id, $existing_type, $new_type, $statements_analyzer);
+            $context->vars_in_scope[$var_id] = $new_type;
+            $context->possibly_assigned_var_ids[$var_id] = true;
+        }
+    }
+
+    /**
+     * The variables in scope `$$name` may be: those the name may be, or every variable when it isn't known
+     *
+     * @return list<non-falsy-string>
+     * @psalm-capabilities read-props
+     */
+    public static function getVariablesAVariableVariableMayBe(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $name,
+        Context $context,
+    ): array {
+        $name_type = $statements_analyzer->node_data->getType($name);
+        $names = null;
+
+        if ($name_type !== null && $name_type->allStringLiterals()) {
+            $names = [];
+
+            foreach ($name_type->getLiteralStrings() as $literal) {
+                $names['$' . $literal->value] = true;
+            }
+        }
+
+        $var_ids = [];
+
+        foreach ($context->vars_in_scope as $var_id => $_) {
+            // `$this` can't be written
+            if ($var_id !== '$this'
+                && ExpressionIdentifier::isPlainVarId($var_id)
+                && !VariableFetchAnalyzer::isSuperGlobal($var_id)
+                && ($names === null || isset($names[$var_id]))
+            ) {
+                $var_ids[] = $var_id;
+            }
+        }
+
+        return $var_ids;
     }
 
     /**

@@ -12,6 +12,7 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ReturnsThisAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
@@ -69,6 +70,7 @@ use Psalm\Type\Atomic\TNonFalsyLowercaseString;
 use Psalm\Type\Atomic\TNonspecificLiteralString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumeric;
+use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateIndexedAccess;
@@ -410,6 +412,14 @@ final class ArrayAssignmentAnalyzer
                 $root_type,
                 $child_stmts,
             );
+        } elseif ($root_array_expr instanceof PhpParser\Node\Expr\Variable && !is_string($root_array_expr->name)) {
+            self::writeItemOfVariablesAVariableVariableMayBe(
+                $statements_analyzer,
+                $context,
+                $root_array_expr->name,
+                $child_stmts,
+                $assignment_type,
+            );
         }
 
         // the clauses of an item that is assigned are dropped by AssignmentAnalyzer
@@ -452,6 +462,106 @@ final class ArrayAssignmentAnalyzer
         }
 
         return null;
+    }
+
+    /**
+     * Each variable whose item `$$name[...] = ...` may write (see
+     * AssignmentAnalyzer::getVariablesAVariableVariableMayBe()) may hold the item afterwards, and what was known of
+     * its items is forgotten. A variable that can't hold items keeps its type: PHP throws for it
+     *
+     * @param non-empty-list<PhpParser\Node\Expr\ArrayDimFetch> $child_stmts the item of `$$name` last
+     */
+    private static function writeItemOfVariablesAVariableVariableMayBe(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr $name,
+        array $child_stmts,
+        Union $assignment_type,
+    ): void {
+        $codebase = $statements_analyzer->codebase;
+        $dim = $child_stmts[count($child_stmts) - 1]->dim;
+        $key_type = $dim === null
+            ? Type::getInt()
+            : self::getArrayKeysOfOffsetType($statements_analyzer->node_data->getType($dim) ?? Type::getArrayKey());
+        // what an item under the written one holds afterwards isn't known
+        $item_type = count($child_stmts) === 1 ? $assignment_type : Type::getMixed();
+        $literal_keys = $dim === null || count($child_stmts) > 1 ? [] : self::getLiteralKeyValues($key_type);
+
+        $var_ids = AssignmentAnalyzer::getVariablesAVariableVariableMayBe($statements_analyzer, $name, $context);
+
+        foreach ($var_ids as $var_id) {
+            $type = $context->vars_in_scope[$var_id];
+            $array_types = [];
+            $holds_items = false;
+
+            foreach ($type->getAtomicTypes() as $atomic_type) {
+                if ($atomic_type instanceof TArray
+                    || $atomic_type instanceof TKeyedArray
+                    || $atomic_type instanceof TClassStringMap
+                ) {
+                    $array_types[] = $atomic_type;
+                } elseif ($atomic_type instanceof TNull || $atomic_type instanceof TFalse) {
+                    // the write makes an array of it
+                    $array_types[] = new TArray([Type::getNever(), Type::getNever()]);
+                } elseif ($atomic_type instanceof TMixed
+                    || $atomic_type instanceof TString
+                    || $atomic_type instanceof TNamedObject
+                    || $atomic_type instanceof TObject
+                    || $atomic_type instanceof TTemplateParam
+                ) {
+                    $holds_items = true;
+                }
+            }
+
+            if ($type->possibly_undefined) {
+                $array_types[] = new TArray([Type::getNever(), Type::getNever()]);
+            }
+
+            if ($array_types === [] && !$holds_items) {
+                continue;
+            }
+
+            $new_type = $type;
+
+            if ($array_types !== []) {
+                $array_type = new Union($array_types);
+                $written_types = [];
+
+                foreach ($literal_keys as $literal_key) {
+                    $written_types[] = self::setItemOfKey($codebase, $array_type, $literal_key, $item_type);
+                }
+
+                $new_type = Type::combineUnionTypeArray(
+                    [
+                        $type,
+                        ...($written_types !== [] ? $written_types : [
+                            new Union([
+                                $dim === null
+                                    ? Type::getNonEmptyListAtomic($item_type)
+                                    : new TNonEmptyArray([$key_type, $item_type]),
+                            ]),
+                        ]),
+                    ],
+                    $codebase,
+                );
+            }
+
+            if ($statements_analyzer->data_flow_graph) {
+                self::taintArrayAssignment(
+                    $statements_analyzer,
+                    $child_stmts[count($child_stmts) - 1],
+                    $new_type,
+                    $assignment_type,
+                    $var_id,
+                    self::getDimKeyValues($statements_analyzer, $dim),
+                    keeps_item: true,
+                );
+            }
+
+            $context->removeDescendents($var_id, $type, $new_type, $statements_analyzer);
+            $context->vars_in_scope[$var_id] = $new_type;
+            $context->possibly_assigned_var_ids[$var_id] = true;
+        }
     }
 
     /**

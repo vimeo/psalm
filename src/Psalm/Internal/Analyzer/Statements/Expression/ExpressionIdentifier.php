@@ -85,6 +85,7 @@ final class ExpressionIdentifier
      * Whether the id is that of a variable, not of an offset, a property or a call
      *
      * @psalm-pure
+     * @psalm-assert-if-true non-falsy-string $var_id
      */
     public static function isPlainVarId(string $var_id): bool
     {
