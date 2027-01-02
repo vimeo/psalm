@@ -58,36 +58,6 @@ final class UnusedVariableTest extends TestCase
         );
     }
 
-    public function testParentCallWithoutParentReportsOnlyTheParentWhenItsArgumentUsesAVariable(): void
-    {
-        $this->testConfig->throw_exception = false;
-        $file_path = self::$src_dir_path . 'somefile.php';
-
-        $this->addFile(
-            $file_path,
-            '<?php
-                final class NoParent {
-                    public static function go(): void {
-                        $foo = "foo";
-
-                        parent::config(["foo" => $foo]);
-                    }
-                }
-
-                NoParent::go();',
-        );
-
-        $this->analyzeFile($file_path, new Context(), false);
-
-        self::assertSame(
-            ['ParentNotFound'],
-            array_map(
-                static fn(IssueData $issue): string => $issue->type,
-                IssueBuffer::getIssuesDataForFile($file_path),
-            ),
-        );
-    }
-
     public function testStaticCallOnUndefinedClassReportsOnlyTheClassWhenItsArgumentUsesAVariable(): void
     {
         $this->testConfig->throw_exception = false;
@@ -645,6 +615,21 @@ final class UnusedVariableTest extends TestCase
                 'ignored_issues' => ['ParentNotFound'],
                 'php_version' => '8.1',
             ],
+            'variableCompactedInArgumentOfAParentCallWithoutParent' => [
+                'code' => '<?php
+                    final class NoParent {
+                        public function go(): void {
+                            $foo = "foo";
+
+                            parent::config(implode(",", compact("foo")));
+                        }
+                    }
+
+                    (new NoParent())->go();',
+                'assertions' => [],
+                'ignored_issues' => ['ParentNotFound'],
+                'php_version' => '8.1',
+            ],
             'variableUsedAsMethodNameOfAParentCallWithoutParent' => [
                 'code' => '<?php
                     final class NoParent {
@@ -744,6 +729,39 @@ final class UnusedVariableTest extends TestCase
                     f();',
                 'assertions' => [],
                 'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'argumentsOfAMissingClassAreNotEvaluated' => [
+                'code' => '<?php
+                    interface I {}
+
+                    final class NoParent {
+                        public function newInterface(): int {
+                            $x = 1;
+
+                            try {
+                                new I($x = "changed");
+                            } catch (Error) {
+                            }
+
+                            return $x;
+                        }
+
+                        public function newParent(): int {
+                            $x = 1;
+
+                            try {
+                                new parent($x = "changed");
+                            } catch (Error) {
+                            }
+
+                            return $x;
+                        }
+                    }
+
+                    echo (new NoParent())->newInterface() + (new NoParent())->newParent();',
+                'assertions' => [],
+                'ignored_issues' => ['InterfaceInstantiation'],
                 'php_version' => '8.1',
             ],
             'variableUsedInArgumentOfANewInterface' => [

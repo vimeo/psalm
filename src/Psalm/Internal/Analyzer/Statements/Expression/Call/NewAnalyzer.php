@@ -29,6 +29,7 @@ use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\Statements\UnusedAssignmentRemover;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Analyzer\UnanalyzedCodeReferences;
 use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\Codebase\ConditionalTaintSinks;
@@ -515,7 +516,7 @@ final class NewAnalyzer extends CallAnalyzer
                         $statements_analyzer->getSuppressedIssues(),
                     );
 
-                    ArgumentsAnalyzer::analyze($statements_analyzer, $stmt->getArgs(), null, null, $context);
+                    UnanalyzedCodeReferences::addArguments($statements_analyzer, $stmt->getArgs(), $context);
 
                     return true;
                 }
@@ -580,7 +581,7 @@ final class NewAnalyzer extends CallAnalyzer
             }
         } elseif ($stmt->class instanceof PhpParser\Node\Name) {
             // `parent` without a parent, or `self` outside a class
-            ArgumentsAnalyzer::analyze($statements_analyzer, $stmt->getArgs(), null, null, $context);
+            UnanalyzedCodeReferences::addArguments($statements_analyzer, $stmt->getArgs(), $context);
         }
 
         if (!$config->remember_property_assignments_after_call && !$context->collect_initializations) {
@@ -909,6 +910,27 @@ final class NewAnalyzer extends CallAnalyzer
         );
     }
 
+    private static function reportAbstractInstantiation(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\New_ $stmt,
+        Context $context,
+        string $fq_class_name,
+    ): bool {
+        if (!IssueBuffer::acceptsOrRecords(
+            new AbstractInstantiation(
+                'Unable to instantiate an abstract class ' . $fq_class_name,
+                new CodeLocation($statements_analyzer, $stmt),
+            ),
+            $statements_analyzer->getSuppressedIssues(),
+        )) {
+            return false;
+        }
+
+        UnanalyzedCodeReferences::addArguments($statements_analyzer, $stmt->getArgs(), $context);
+
+        return true;
+    }
+
     private static function analyzeNamedConstructor(
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
@@ -928,18 +950,11 @@ final class NewAnalyzer extends CallAnalyzer
         }
 
         // if we're not calling this constructor via new static()
-        if ($storage->abstract && !$can_extend) {
-            if (IssueBuffer::acceptsOrRecords(
-                new AbstractInstantiation(
-                    'Unable to instantiate an abstract class ' . $fq_class_name,
-                    new CodeLocation($statements_analyzer, $stmt),
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            )) {
-                ArgumentsAnalyzer::analyze($statements_analyzer, $stmt->getArgs(), null, null, $context);
-
-                return;
-            }
+        if ($storage->abstract
+            && !$can_extend
+            && self::reportAbstractInstantiation($statements_analyzer, $stmt, $context, $fq_class_name)
+        ) {
+            return;
         }
 
         self::checkInstantiationProhibitions($statements_analyzer, $context, $stmt, $storage, $fq_class_name);
