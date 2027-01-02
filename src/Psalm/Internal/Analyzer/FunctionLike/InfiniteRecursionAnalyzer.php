@@ -167,7 +167,7 @@ final class InfiniteRecursionAnalyzer
             return null;
         }
 
-        $throw = $stmt->stmts[0];
+        $throw = $stmt->stmts[0] ?? null;
 
         if (!$throw instanceof Stmt\Expression
             || !$throw->expr instanceof Expr\Throw_
@@ -177,7 +177,7 @@ final class InfiniteRecursionAnalyzer
         }
 
         $thrown_type = $statements_analyzer->node_data->getType($throw->expr->expr);
-        $thrown_class = $thrown_type !== null && $thrown_type->isSingle()
+        $thrown_class = $thrown_type !== null && $thrown_type->isSingleAtomic()
             ? $thrown_type->getSingleAtomic()
             : null;
 
@@ -293,6 +293,8 @@ final class InfiniteRecursionAnalyzer
     /**
      * Whether the node may throw without calling a function: an include, an operation that may throw an
      * ArithmeticError, and a foreach over what may be a Traversable
+     *
+     * @psalm-capabilities read-props
      */
     private static function mayThrowWithoutACall(StatementsAnalyzer $statements_analyzer, Node $node): bool
     {
