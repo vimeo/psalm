@@ -3184,6 +3184,11 @@ final class AssignmentAnalyzer
 
         if ($may_keep_reference) {
             PropertyWrites::record($statements_analyzer, $context, $stmt);
+
+            // what the function-like keeps may read what the variable is assigned afterwards, and write it
+            if ($stmt instanceof PhpParser\Node\Expr\Variable && is_string($stmt->name)) {
+                $statements_analyzer->markCapturedByReference('$' . $stmt->name, true);
+            }
         }
 
         $source = $statements_analyzer->getSource();

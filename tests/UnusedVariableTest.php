@@ -184,6 +184,57 @@ final class UnusedVariableTest extends TestCase
                         });
                     }',
             ],
+            'assignmentAfterACallThatKeepsTheReferenceIsUsed' => [
+                'code' => '<?php
+                    final class Chain {
+                        /**
+                         * @param array<string, int> $responses
+                         * @return Closure(string): int
+                         */
+                        public function make(array &$responses): Closure {
+                            return function (string $key) use (&$responses): int {
+                                return $responses[$key];
+                            };
+                        }
+                    }
+
+                    final class Holder {
+                        public function __construct(public int &$value) {}
+                    }
+
+                    /** @param-out int $n */
+                    function keep(?int &$n): Closure {
+                        $n = 0;
+                        $f = function () use (&$n): int {
+                            return $n;
+                        };
+                        return $f;
+                    }
+
+                    function method(): int {
+                        $responses = ["a" => 1];
+                        $get = (new Chain())->make($responses);
+                        $responses = ["a" => 2];
+                        return $get("a");
+                    }
+
+                    function constructor(): int {
+                        $value = 1;
+                        $holder = new Holder($value);
+                        $value = 2;
+                        return $holder->value;
+                    }
+
+                    function func(): int {
+                        $n = null;
+                        $get = keep($n);
+                        $n = 2;
+                        return (int) $get();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'incrementAfterAClosureCapturesTheVariableByReferenceIsUsed' => [
                 'code' => '<?php
                     function f(): int {
@@ -4768,6 +4819,38 @@ final class UnusedVariableTest extends TestCase
                         return $c();
                     }',
                 'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25',
+            ],
+            'assignmentAfterACallThatOnlyWritesTheReferenceIsUnused' => [
+                'code' => '<?php
+                    /** @param-out list<int> $a */
+                    function fill(?array &$a): void {
+                        $a = [1];
+                    }
+
+                    function f(): array {
+                        $x = null;
+                        fill($x);
+                        $x = [2];
+                        return [];
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:25',
+            ],
+            'assignmentOverwrittenBeforeACallThatKeepsTheReferenceIsUnused' => [
+                'code' => '<?php
+                    /** @return Closure(): int */
+                    function keep(int &$n): Closure {
+                        return function () use (&$n): int {
+                            return $n;
+                        };
+                    }
+
+                    function f(): int {
+                        $n = 0;
+                        $n = 1;
+                        $get = keep($n);
+                        return $get();
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:25',
             ],
             'assignmentToAnotherVariableAfterAClosureCapturesOneByReferenceIsUnused' => [
                 'code' => '<?php
