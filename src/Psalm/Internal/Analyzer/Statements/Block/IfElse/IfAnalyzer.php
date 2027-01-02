@@ -521,6 +521,20 @@ final class IfAnalyzer
         $codebase = $statements_analyzer->codebase;
 
         foreach ($reconciled_var_ids as $changed_var_id => $_) {
+            // an array whose shape changed because the condition narrowed one of its offsets keeps its other offsets
+            if (isset($types_before[$changed_var_id])
+                && $types_before[$changed_var_id]->isArray()
+                && array_any(
+                    array_keys($reconciled_var_ids),
+                    static fn(string $reconciled_var_id): bool => str_starts_with(
+                        $reconciled_var_id,
+                        $changed_var_id . '[',
+                    ),
+                )
+            ) {
+                continue;
+            }
+
             foreach ($branch_context->vars_in_scope as $var_id => $_) {
                 // the cheap checks come first: this runs for every variable in scope and every variable narrowed
                 if (str_contains($var_id, $changed_var_id)

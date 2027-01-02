@@ -4991,6 +4991,55 @@ final class ConditionalTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedArrayAccess'],
             ],
+            'offsetNarrowedOnTheLeftOfAnAndKeepsTheOtherOffsetsOfItsArrayOnTheRight' => [
+                'code' => '<?php
+                    function rightOperand(array $info): bool {
+                        if (!is_string($info["a"]["name"])) {
+                            return false;
+                        }
+                        return !empty($info["v"]["x"]) && strlen($info["a"]["name"]) > 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess'],
+            ],
+            'offsetNarrowedByAWhileConditionKeepsTheOtherOffsetsOfItsArray' => [
+                'code' => '<?php
+                    function inWhile(array $info): void {
+                        if (!is_string($info["a"]["name"])) {
+                            return;
+                        }
+                        while (!empty($info["v"]["x"]) && rand(0, 1)) {
+                            echo $info["a"]["name"];
+                        }
+                    }
+
+                    function inWhileAlone(array $info): void {
+                        if (!is_string($info["a"]["name"])) {
+                            return;
+                        }
+                        while (!empty($info["v"]["x"])) {
+                            echo $info["a"]["name"];
+                            $info["v"]["x"] = null;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess'],
+            ],
+            'offsetNarrowedByAnOuterIfKeepsTheOtherOffsetsOfItsArrayInAnInnerIf' => [
+                'code' => '<?php
+                    function nested(array $info): void {
+                        if (!is_string($info["a"]["name"])) {
+                            return;
+                        }
+                        if (!empty($info["v"]["x"])) {
+                            if (strlen($info["a"]["name"]) > 1) {
+                                echo "long";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess'],
+            ],
             'instanceofOnTheLeftOfAnAndNarrowsTheTypeAfterAnIfWhoseElseLeaves' => [
                 'code' => '<?php
                     interface Data {}
