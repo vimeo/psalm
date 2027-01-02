@@ -2043,7 +2043,7 @@ final class ClassTemplateExtendsTest extends TestCase
 
                     $n = wrap(new Node())->same();',
                 'assertions' => [
-                    '$n===' => 'Box<Node>',
+                    '$n===' => 'Box<`_0:Node>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.3',
