@@ -657,6 +657,7 @@ class FileAnalyzer extends SourceAnalyzer
         $call_context = new Context($this_context->self);
         $call_context->collect_initializations = $this_context->collect_initializations;
         $call_context->collect_nonprivate_initializations = $this_context->collect_nonprivate_initializations;
+        $call_context->uninitialized_private_properties = $this_context->uninitialized_private_properties;
         $call_context->initialized_methods = $this_context->initialized_methods;
         $call_context->include_location = $this_context->include_location;
         $call_context->calling_method_id = $this_context->calling_method_id;

@@ -225,8 +225,6 @@ abstract class CallAnalyzer
                 return;
             }
 
-            $context->initialized_methods[(string) $declaring_method_id] = true;
-
             $method_storage = $codebase->methods->getStorage($declaring_method_id);
 
             $class_analyzer = $source->getSource();
@@ -260,11 +258,14 @@ abstract class CallAnalyzer
                 }
             }
 
+            $is_overridable = $visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE && !$is_final;
+
             // a call from trait code is followed into private and final methods only: following every public chain
             // of a trait (Eloquent's attribute methods) multiplies the analysis time
             $collects_initializations = ($context->collect_nonprivate_initializations && !$in_trait_of_self)
-                || $visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE
-                || $is_final;
+                || !$is_overridable;
+
+            $context->initialized_methods[(string) $declaring_method_id] = $is_overridable;
 
             if (!$collects_initializations || $only_reads) {
                 if ($context->reads_of_unset_properties?->mayGetNewOnesFrom($declaring_method_id, $context) !== true) {
@@ -278,6 +279,8 @@ abstract class CallAnalyzer
 
             if ($class_analyzer instanceof ClassLikeAnalyzer && !$method_storage->is_static) {
                 $local_vars_in_scope = [];
+                $old_vars_in_scope = $context->vars_in_scope;
+                $old_initialized_methods = $context->initialized_methods;
 
                 foreach ($context->vars_in_scope as $var_id => $type) {
                     if (str_starts_with($var_id, '$this->')) {
@@ -325,6 +328,21 @@ abstract class CallAnalyzer
                 }
 
                 $context->calling_method_id = $old_calling_method_id;
+
+                // a child class may override the method, but can't set the private properties itself
+                if ($is_overridable && $context->uninitialized_private_properties !== []) {
+                    foreach ($context->uninitialized_private_properties as $var_id => $_) {
+                        $context->remove($var_id);
+
+                        if (isset($old_vars_in_scope[$var_id])) {
+                            $context->vars_in_scope[$var_id] = $old_vars_in_scope[$var_id];
+                        }
+                    }
+
+                    // a private or final method sets them when it is called again outside of this one
+                    $context->initialized_methods = $old_initialized_methods
+                        + array_filter($context->initialized_methods);
+                }
 
                 // the properties the method initialized are assigned by the call (a finally block hands them to the
                 // returns of the constructor it runs for)
