@@ -170,6 +170,21 @@ final class AtomicPropertyFetchAnalyzer
                 self::getDynamicPropertyType($statements_analyzer, $stmt, $stmt_var_type, $prop_name),
             );
 
+            if (UnsetAnalyzer::writesFetchedProperty($context, $stmt, null)
+                && (!MethodCallPurityAnalyzer::receiverAllowsInternalMutations($statements_analyzer, $stmt->var)
+                    || MethodCallPurityAnalyzer::isFromGlobalState($statements_analyzer, $stmt->var))
+            ) {
+                $statements_analyzer->signalMutation(
+                    $stmt_var_id === '$this'
+                        ? Capabilities::WRITE_THIS_PROPS
+                        : Capabilities::WRITE_PROPS,
+                    $context,
+                    'unsetting a property on a mutable object',
+                    ImpurePropertyAssignment::class,
+                    $stmt,
+                );
+            }
+
             return;
         }
 
@@ -1791,6 +1806,18 @@ final class AtomicPropertyFetchAnalyzer
                 false,
                 $stmt_var_id === '$this',
                 $has_magic_getter,
+            );
+        }
+
+        if (UnsetAnalyzer::writesFetchedProperty($context, $stmt, null)) {
+            self::signalFetchMutation(
+                $statements_analyzer,
+                $stmt,
+                $context,
+                $stmt_var_id,
+                null,
+                $class_storage,
+                false,
             );
         }
 
