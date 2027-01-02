@@ -6339,8 +6339,38 @@ final class AssertAnnotationTest extends TestCase
                     $strings = getStrings();
                     assertPureStrings($strings);',
                 'assertions' => [
-                    '$strings===' => 'Iterator<int, string>&Traversable[pure]<int, string>',
+                    '$strings===' => 'Traversable[pure]<int, string>&Iterator<int, string>',
                 ],
+            ],
+            'assertTraversableOfStringsNarrowsAnInferredIterator' => [
+                'code' => '<?php
+                    /**
+                     * @param Traversable<mixed, mixed> $t
+                     * @psalm-assert Traversable<int, string> $t
+                     */
+                    function assertTraversableOfStrings(Traversable $t): void {}
+
+                    $mixed = new ArrayIterator([1, "a"]);
+                    assertTraversableOfStrings($mixed);
+                    $ints = new ArrayIterator([1, 2]);
+                    assertTraversableOfStrings($ints);',
+            ],
+            'assertIfTrueTraversableOfStrings' => [
+                'code' => '<?php
+                    /**
+                     * @param Traversable<mixed, mixed> $t
+                     * @psalm-assert-if-true Traversable<int, string> $t
+                     */
+                    function isTraversableOfStrings(Traversable $t): bool { return true; }
+
+                    /** @param ArrayIterator<int, int|string> $iterator */
+                    function takesIterator(ArrayIterator $iterator): void {
+                        if (isTraversableOfStrings($iterator)) {
+                            /** @psalm-check-type-exact $iterator = ArrayIterator<int, string> */
+                        } else {
+                            /** @psalm-check-type-exact $iterator = ArrayIterator<int, int|string> */
+                        }
+                    }',
             ],
             'assertListIsListOfStrings' => [
                 'code' => '<?php
