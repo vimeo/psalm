@@ -213,7 +213,7 @@ final class TypeChecker extends TypeVisitor
             foreach ($type->getAtomicTypes() as $atomic_type) {
                 if ($atomic_type instanceof TNamedObject
                     && (ConstFetchAnalyzer::getDocblockConstant($this->source->getCodebase(), $atomic_type) !== null
-                        || TypeExpander::getScalarOfDocblockName($this->source->getCodebase(), $atomic_type) !== null)
+                        || TypeExpander::getTypesOfDocblockName($this->source->getCodebase(), $atomic_type) !== null)
                 ) {
                     $this->constants[spl_object_id($atomic_type)] = true;
                 }
@@ -1035,7 +1035,7 @@ final class TypeChecker extends TypeVisitor
 
         $class_storage = $codebase->classlike_storage_provider->get($atomic->defining_class);
 
-        $template_offset = $class_storage->template_types
+        $template_offset = $class_storage->template_types !== null && $class_storage->template_types !== []
             ? array_search($atomic->param_name, array_keys($class_storage->template_types), true)
             : false;
 

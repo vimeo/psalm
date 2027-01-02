@@ -67,7 +67,7 @@ final class TValueOf extends Atomic
     #[Override]
     public function getKey(bool $include_extra = true): string
     {
-        return 'value-of<' . $this->type . '>';
+        return 'value-of<' . (string) $this->type . '>';
     }
 
     #[Override]

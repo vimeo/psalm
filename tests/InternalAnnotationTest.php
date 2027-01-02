@@ -2641,12 +2641,12 @@ final class InternalAnnotationTest extends TestCase
         $this->assertSame([], IssueBuffer::getIssuesDataForFile($test_file_path));
         $this->assertSame(
             [
-                ['InternalClass', 5, 'Psalm\\Tests\\Helper is internal to Psalm and Fixtures but called from Lib\\Client::run'],
-                ['InternalClass', 6, 'Psalm\\Tests\\Helper is internal to Psalm and Fixtures but called from Lib\\Client::run'],
+                ['InternalClass', 5, 'Psalm\\Tests\\Helper is internal to Fixtures and Psalm but called from Lib\\Client::run'],
+                ['InternalClass', 6, 'Psalm\\Tests\\Helper is internal to Fixtures and Psalm but called from Lib\\Client::run'],
                 [
                     'InternalMethod',
                     6,
-                    'The method Psalm\\Tests\\Helper::make is internal to Psalm and Fixtures but called from Lib\\Client::run',
+                    'The method Psalm\\Tests\\Helper::make is internal to Fixtures and Psalm but called from Lib\\Client::run',
                 ],
                 [
                     'InternalClass',

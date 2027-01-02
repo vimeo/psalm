@@ -1180,7 +1180,13 @@ final class ExpressionScanner
         }
 
         foreach (self::getIncludablePathExprs($stmt->expr) as $path_expr) {
-            $path_to_file = IncludeAnalyzer::getIncludedFilePath($path_expr, null, $file_storage->file_path, $config);
+            $path_to_file = IncludeAnalyzer::getIncludedFilePath(
+                $path_expr,
+                null,
+                $file_storage->file_path,
+                $config,
+                scanned_file: $file_storage,
+            );
 
             if ($path_to_file === null || $file_storage->file_path === $path_to_file) {
                 continue;
@@ -1209,7 +1215,7 @@ final class ExpressionScanner
      * @return list<PhpParser\Node\Expr>
      * @psalm-mutation-free
      */
-    private static function getIncludablePathExprs(PhpParser\Node\Expr $expr): array
+    public static function getIncludablePathExprs(PhpParser\Node\Expr $expr): array
     {
         if ($expr instanceof PhpParser\Node\Expr\Ternary) {
             return [

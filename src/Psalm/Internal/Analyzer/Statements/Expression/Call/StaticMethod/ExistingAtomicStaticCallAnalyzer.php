@@ -464,7 +464,7 @@ final class ExistingAtomicStaticCallAnalyzer
             $codebase->analyzer->addNodeReference(
                 $statements_analyzer->getFilePath(),
                 $stmt->name,
-                $method_id . '()',
+                (string) $method_id . '()',
             );
 
             $codebase->analyzer->addNodeType(
@@ -714,6 +714,7 @@ final class ExistingAtomicStaticCallAnalyzer
             $statements_analyzer,
             $context,
             $args,
+            $method_storage->params,
             $call_capabilities,
             ImpureMethodCall::class,
             'method ' . $cased_method_id,
@@ -1032,7 +1033,7 @@ final class ExistingAtomicStaticCallAnalyzer
             IssueBuffer::maybeAdd(
                 new AbstractMethodCall(
                     'Cannot call an abstract ' . ($method_storage->is_static ? 'static ' : '')
-                        . 'method ' . $method_id . ' directly',
+                        . 'method ' . (string) $method_id . ' directly',
                     $code_location,
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -1276,13 +1277,15 @@ final class ExistingAtomicStaticCallAnalyzer
             }
         }
 
-        if ($found_generic_params
+        if ($found_generic_params !== null
+            && $found_generic_params !== []
             && !$forwarded_inside_the_class
             && ($runs_on_this
                 || ($stmt->class instanceof PhpParser\Node\Name && $stmt->class->getParts() === ['parent']))
             && $context->self
             && ($self_class_storage = $codebase->classlike_storage_provider->get($context->self))
-            && $self_class_storage->template_extended_params
+            && $self_class_storage->template_extended_params !== null
+            && $self_class_storage->template_extended_params !== []
         ) {
             foreach ($self_class_storage->template_extended_params as $template_fq_class_name => $extended_types) {
                 foreach ($extended_types as $type_key => $extended_type) {

@@ -106,7 +106,6 @@ use function max;
 use function min;
 use function str_contains;
 use function str_ends_with;
-use function strpos;
 use function strtolower;
 
 /**
@@ -616,7 +615,7 @@ final class SimpleAssertionReconciler extends Reconciler
         $existing_var_type = $existing_var_type->getBuilder();
 
         // if key references an array offset
-        $redundant = !(($key && strpos($key, '['))
+        $redundant = !(($key !== null && str_contains($key, '['))
             || !$existing_var_type->initialized
             || $existing_var_type->possibly_undefined
             || $existing_var_type->possibly_undefined_from_try
@@ -2728,10 +2727,7 @@ final class SimpleAssertionReconciler extends Reconciler
         }
 
         $invoke_member = CallableTypeComparator::getInvokeMember($codebase, $type);
-        if ($invoke_member !== null
-            && ($codebase->classExists($invoke_member->value)
-                || $codebase->classlikes->enumExists($invoke_member->value))
-        ) {
+        if ($invoke_member !== null && $codebase->classOrInterfaceOrEnumExists($invoke_member->value)) {
             return $type;
         }
 

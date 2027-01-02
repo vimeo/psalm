@@ -1057,7 +1057,7 @@ final class NewAnalyzer extends CallAnalyzer
                 );
             }
 
-            if ($storage->template_types) {
+            if ($storage->template_types !== null && $storage->template_types !== []) {
                 self::setGenericType(
                     $statements_analyzer,
                     $stmt,
@@ -1638,6 +1638,7 @@ final class NewAnalyzer extends CallAnalyzer
             $statements_analyzer,
             $context,
             $args,
+            $method_storage->params,
             $constructor_capabilities,
             ImpureMethodCall::class,
             $cased_method_id,
