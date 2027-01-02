@@ -12,6 +12,7 @@ use Psalm\Internal\Perf;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\TypeVisitor\ClassStringMapBoundReplacer;
+use Psalm\Internal\TypeVisitor\RecursiveUnionFinder;
 use Psalm\Storage\Capabilities;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -108,6 +109,13 @@ use const ARRAY_FILTER_USE_BOTH;
  */
 final class TypeCombiner
 {
+    /**
+     * The pairs of types of elements being combined around this one, by their hashes
+     *
+     * @var array<string, true>
+     */
+    private static array $combining_elements = [];
+
     /**
      * The union of two types when one is inside a recursive alias, null otherwise: it is combined when it is unfolded,
      * as combining the types below it could never end
@@ -996,6 +1004,79 @@ final class TypeCombiner
         return $combined !== null && $overwrite_empty_array
             ? Type::combineArrayWithWrite($combined, $type, $codebase, false)
             : Type::combineUnionTypes($combined, $type, $codebase);
+    }
+
+    /**
+     * @param array<string, true> $combining_elements
+     * @return array<string, true> the previous ones
+     */
+    public static function setCombiningElements(array $combining_elements): array
+    {
+        $previous = self::$combining_elements;
+        self::$combining_elements = $combining_elements;
+
+        return $previous;
+    }
+
+    /**
+     * Combines the types of the elements of arrays that are combined. Next to mixed, a recursive alias is unfolded, and
+     * its arrays may hold the same two types again: these are mixed then, as combining them would never end.
+     *
+     * @psalm-external-mutation-free
+     * @psalm-suppress ImpureStaticProperty what it holds is gone when this returns
+     */
+    private static function combineElementTypes(
+        ?Union $type_1,
+        ?Union $type_2,
+        ?Codebase $codebase,
+        bool $overwrite_empty_array,
+        bool $allow_mixed_union,
+        ?bool $possibly_undefined = null,
+    ): Union {
+        $pair = null;
+
+        // only arrays have elements to combine, and a recursive alias is unfolded only next to mixed
+        if ($type_1 !== null
+            && $type_2 !== null
+            // the types of a recursive union can't be read while it is unfolded
+            && ($type_1->getRecursiveParts() !== null
+                || $type_2->getRecursiveParts() !== null
+                || $type_1->hasMixed()
+                || $type_2->hasMixed()
+            )
+            && ($type_1->getRecursiveParts() !== null || $type_1->hasArray())
+            && ($type_2->getRecursiveParts() !== null || $type_2->hasArray())
+            && (new RecursiveUnionFinder())->isInAny([$type_1, $type_2])
+        ) {
+            $pair = StructureHasher::hash($type_1) . StructureHasher::hash($type_2);
+
+            if (isset(self::$combining_elements[$pair])) {
+                return new Union([new TMixed()], [
+                    'from_docblock' => $type_1->from_docblock || $type_2->from_docblock,
+                    'possibly_undefined' => $possibly_undefined
+                        ?? ($type_1->possibly_undefined || $type_2->possibly_undefined),
+                    'parent_nodes' => DataFlowNode::combineParentNodes($type_1->parent_nodes, $type_2->parent_nodes),
+                ]);
+            }
+
+            self::$combining_elements[$pair] = true;
+        }
+
+        try {
+            return Type::combineUnionTypes(
+                $type_1,
+                $type_2,
+                $codebase,
+                $overwrite_empty_array,
+                $allow_mixed_union,
+                self::LITERAL_LIMIT,
+                $possibly_undefined,
+            );
+        } finally {
+            if ($pair !== null) {
+                unset(self::$combining_elements[$pair]);
+            }
+        }
     }
 
     /**
@@ -3591,13 +3672,12 @@ final class TypeCombiner
 
             foreach ($combination->objectlike_entries as $property_name => $property_type) {
                 if (!$value_is_mixed) {
-                    $objectlike_generic_type = Type::combineUnionTypes(
+                    $objectlike_generic_type = self::combineElementTypes(
                         $property_type,
                         $objectlike_generic_type,
                         $codebase,
                         $overwrite_values,
                         true,
-                        self::LITERAL_LIMIT,
                         false,
                     );
                 }
@@ -3612,13 +3692,12 @@ final class TypeCombiner
             }
 
             if ($combination->objectlike_value_type && !$value_is_mixed) {
-                $objectlike_generic_type = Type::combineUnionTypes(
+                $objectlike_generic_type = self::combineElementTypes(
                     $combination->objectlike_value_type,
                     $objectlike_generic_type,
                     $codebase,
                     $overwrite_values,
                     true,
-                    self::LITERAL_LIMIT,
                     false,
                 );
             }
@@ -3641,7 +3720,7 @@ final class TypeCombiner
             );
 
             if (!$value_is_mixed) {
-                $generic_type_params[1] = Type::combineUnionTypes(
+                $generic_type_params[1] = self::combineElementTypes(
                     $generic_type_params[1],
                     $objectlike_generic_type,
                     $codebase,

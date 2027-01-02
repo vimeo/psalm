@@ -228,6 +228,16 @@ final class ResultCacheTest extends TestCase
             ['A.php', 'B.php'],
         ];
 
+        yield 'constantDeclaredInANamespaceInAnotherCase' => [
+            [
+                'A.php' => '<?php namespace Foo;',
+                'B.php' => '<?php function b(): int { return \foo\VALUE; }',
+                'F.php' => $unrelated,
+            ],
+            ['A.php' => '<?php namespace Foo; const VALUE = 1;'],
+            ['A.php', 'B.php'],
+        ];
+
         yield 'classConstantUsedByAnotherOne' => [
             [
                 'A.php' => '<?php class A { const X = 1; }',

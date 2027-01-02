@@ -8920,6 +8920,14 @@ final class TaintTest extends TestCase
                     }
                 }
                 Signer::sign((string) $_GET["d"]);',
+            'constantReadInADifferentlyCasedNamespace' => '
+                namespace App {
+                    const KEY = "0123456789abcdef";
+                }
+                namespace {
+                    hash_hmac("sha256", (string) $_GET["a"], \App\KEY); // TaintedHardcodedSecret
+                    hash_hmac("sha256", (string) $_GET["b"], \APP\KEY); // TaintedHardcodedSecret
+                }',
             // openssl reads the key of `file://` and a path from that file; public keys and certificates aren't secrets
             'privateKeyFilesAndPublicKeys' => '
                 const KEY_DIR = "/etc/ssl/private";
@@ -19148,6 +19156,21 @@ final class TaintTest extends TestCase
                     Runner::run(Runner::get(), (string) $_GET['a']);
                     PHP,
             ],
+            'recursiveTypeAliasBesideMixedPassedToMixed' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-type Tuple = array{0: string, 1?: array<string, mixed>, 2?: array<Tuple>} */
+                    final class A {
+                        /** @param Tuple $tuple */
+                        public function f(array $tuple): void {
+                            g($tuple);
+                        }
+                    }
+                    function g(mixed $value): void {
+                        echo gettype($value);
+                    }
+                    PHP,
+            ],
             'untaintedRecursiveFunction' => [
                 'code' => '<?php
                     function f(string $s, int $depth): string {
@@ -25107,6 +25130,47 @@ final class TaintTest extends TestCase
     public static function providerInvalidCodeParse(): array
     {
         return [
+            'taintedClosureInARecursiveTypeAliasBesideMixed' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-type Tree = array{n: Tree|null, m: mixed, f: Closure(): string} */
+                    final class Trees {
+                        /** @param Tree $tree */
+                        public static function check(array $tree, bool $flag): void {
+                            $child = ['n' => $tree['n'], 'm' => $tree['m'], 'f' => bad(...)];
+                            $callbacks = ['n' => $flag ? $tree['n'] : $child, 'm' => $tree['m'], 'f' => $tree['f']];
+                            echo run_all($callbacks);
+                        }
+                    }
+                    /** @psalm-flow ($callbacks()) -> return */
+                    function run_all(mixed $callbacks): string { return ''; }
+                    /** @psalm-taint-source input */
+                    function bad(): string { return ''; }
+                    PHP,
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'taintedClosureInAnArrayInARecursiveTypeAliasBesideMixed' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-type Tree = array{n: Tree|null, m: mixed, f: array{f: Closure(): string}} */
+                    final class Trees {
+                        /** @param Tree $tree */
+                        public static function check(array $tree, bool $flag): void {
+                            $child = ['n' => $tree['n'], 'm' => $tree['m'], 'f' => ['f' => bad(...)]];
+                            $child = ['n' => $flag ? $tree['n'] : $child, 'm' => $tree['m'], 'f' => $tree['f']];
+                            $callbacks = ['n' => $flag ? $tree['n'] : $child, 'm' => $tree['m'], 'f' => $tree['f']];
+                            echo run_all($callbacks);
+                        }
+                    }
+                    /** @psalm-flow ($callbacks()) -> return */
+                    function run_all(mixed $callbacks): string { return ''; }
+                    /** @psalm-taint-source input */
+                    function bad(): string { return ''; }
+                    PHP,
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
             'taintedDynamicPropertyOfAClonedObject' => [
                 'code' => '<?php
                     #[AllowDynamicProperties]

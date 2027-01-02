@@ -112,7 +112,11 @@ final class ConstFetchAnalyzer
             $const_type = self::getConstType($statements_analyzer, $fallback_const_name, $context);
         }
 
-        if (isset($codebase->config->forbidden_constants[$const_name])) {
+        $declared_name = self::getDeclaredName($codebase, $const_name);
+
+        if (isset($codebase->config->forbidden_constants[$const_name])
+            || isset($codebase->config->forbidden_constants[$declared_name])
+        ) {
             IssueBuffer::maybeAdd(
                 new ForbiddenCode(
                     'You have forbidden the use of ' . $const_name,
@@ -121,6 +125,8 @@ final class ConstFetchAnalyzer
                 $statements_analyzer->getSuppressedIssues(),
             );
         }
+
+        $const_name = $declared_name;
 
         if ($const_type !== null && $const_name === 'PHP_VERSION_ID') {
             // narrowed by a PHP_VERSION_ID comparison guarding this branch
@@ -254,7 +260,9 @@ final class ConstFetchAnalyzer
 
             if (!isset($declared[$const_id])) {
                 // only one the file declares matters
-                if (!isset($declared[$global_const_id]) || self::isDeclaredInCode($codebase, $fq_name)) {
+                if (!isset($declared[$global_const_id])
+                    || self::isDeclaredInCode($codebase, self::getDeclaredName($codebase, $fq_name))
+                ) {
                     return;
                 }
 
@@ -270,7 +278,7 @@ final class ConstFetchAnalyzer
 
         // a declaration on some path only (a define() in a branch) counts, as it does for the rest of the analysis
         if (!isset($declared[$const_id])
-            || $context->hasVariable($fq_name)
+            || self::isInContext($context, $fq_name)
             || self::isDeclaredElsewhere($codebase, $statements_analyzer->getFilePath(), $fq_name)
         ) {
             return;
@@ -284,6 +292,26 @@ final class ConstFetchAnalyzer
             ),
             $statements_analyzer->getSuppressedIssues(),
         );
+    }
+
+    /**
+     * Whether the context has the constant, e.g. from a defined() that may write its namespace in another case
+     */
+    private static function isInContext(Context $context, string $const_name): bool
+    {
+        if ($context->hasVariable($const_name)) {
+            return true;
+        }
+
+        $const_id = CodeUseGraph::constantMemberId($const_name);
+
+        foreach ($context->constants as $known_const_name => $_) {
+            if (CodeUseGraph::constantMemberId($known_const_name) === $const_id) {
+                return $context->hasVariable($known_const_name);
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -535,10 +563,17 @@ final class ConstFetchAnalyzer
 
         // the storages are keyed by the lowercase path
         $file_path = strtolower($file_path);
+        $const_id = CodeUseGraph::constantMemberId($const_name);
 
         foreach (FileStorageProvider::getAll() as $other_file_path => $file_storage) {
-            if ($other_file_path !== $file_path && isset($file_storage->constants[$const_name])) {
-                return true;
+            if ($other_file_path === $file_path) {
+                continue;
+            }
+
+            foreach ($file_storage->constants as $other_const_name => $_) {
+                if (CodeUseGraph::constantMemberId($other_const_name) === $const_id) {
+                    return true;
+                }
             }
         }
 
@@ -895,6 +930,8 @@ final class ConstFetchAnalyzer
             ReadRecorder::constantName($type->text);
         }
 
+        $const_name = self::getDeclaredName($codebase, $const_name);
+
         if (!isset($const_names[$const_name])) {
             // an unqualified name of a namespace falls back to the global constant, as in PHP
             if ($type->imported_constant !== null
@@ -933,7 +970,25 @@ final class ConstFetchAnalyzer
     }
 
     /**
-     * @return array<string, true>
+     * The name the declaration of a constant gives it, whose namespace may be in another case than in $const_name, or
+     * $const_name if there is no declaration
+     */
+    public static function getDeclaredName(Codebase $codebase, string $const_name): string
+    {
+        if (!str_contains($const_name, '\\')) {
+            return $const_name;
+        }
+
+        ReadRecorder::constantName($const_name);
+        $const_names = self::getGlobalConstNames($codebase);
+
+        return $const_names[$const_name]
+            ?? $const_names[CodeUseGraph::constantMemberId($const_name)]
+            ?? $const_name;
+    }
+
+    /**
+     * @return array<string, string>
      */
     public static function getGlobalConstNames(Codebase $codebase): array
     {
@@ -944,18 +999,28 @@ final class ConstFetchAnalyzer
         // the callers record the names they look for
         $is_recording = ReadRecorder::$enabled;
         ReadRecorder::$enabled = false;
-        $const_names = array_fill_keys(array_keys($codebase->getAllStubbedConstants()), true)
-            + array_fill_keys(array_keys($codebase->config->getPredefinedConstants()), true);
+        $const_names = [];
+        $names_by_id = [];
+        $declarations = [$codebase->getAllStubbedConstants(), $codebase->config->getPredefinedConstants()];
 
         foreach ($codebase->file_storage_provider->getAll() as $file_storage) {
-            foreach ($file_storage->constants as $const_name => $_) {
-                $const_names[$const_name] = true;
+            $declarations[] = $file_storage->constants;
+        }
+
+        foreach ($declarations as $constants) {
+            foreach ($constants as $const_name => $_) {
+                $const_names[$const_name] = $const_name;
+
+                // define('\Foo\BAR', 1) keeps the first backslash in the name, which no fetch can read
+                if (str_contains($const_name, '\\') && $const_name[0] !== '\\') {
+                    $names_by_id[CodeUseGraph::constantMemberId($const_name)] ??= $const_name;
+                }
             }
         }
 
         ReadRecorder::$enabled = $is_recording;
 
-        return $codebase->global_constant_names = $const_names;
+        return $codebase->global_constant_names = $const_names + $names_by_id;
     }
 
     /**
@@ -993,8 +1058,12 @@ final class ConstFetchAnalyzer
      */
     private static function findGlobalConstTypesByWildcard(Codebase $codebase, string $pattern): array
     {
-        // the wildcard stays within the namespace of the pattern
-        $regex = '/^' . str_replace('\\*', '[^\\\\]*', preg_quote($pattern, '/')) . '$/';
+        [$namespace_name, $short_pattern] = self::splitName($pattern);
+        // the wildcard stays within the namespace of the pattern, whose case PHP ignores
+        $regex = '/^'
+            . ($namespace_name !== '' ? '(?i:' . preg_quote($namespace_name . '\\', '/') . ')' : '')
+            . str_replace('\\*', '[^\\\\]*', preg_quote($short_pattern, '/'))
+            . '$/';
         $types = [];
 
         foreach ($codebase->file_storage_provider->getAll() as $file_storage) {
@@ -1073,6 +1142,13 @@ final class ConstFetchAnalyzer
             return $context->vars_in_scope[$const_name];
         }
 
+        $codebase = $statements_analyzer->codebase;
+        $declared_name = self::getDeclaredName($codebase, $const_name);
+
+        if ($declared_name !== $const_name) {
+            return self::getConstType($statements_analyzer, $declared_name, $context);
+        }
+
         if ($context?->unexpected_constants !== null) {
             $unexpected_type = ($context->unexpected_constants)($const_name);
 
@@ -1081,7 +1157,6 @@ final class ConstFetchAnalyzer
             }
         }
 
-        $codebase = $statements_analyzer->codebase;
         $declaration = self::getDeclaration($statements_analyzer, $const_name);
         $unresolved = $declaration
             ? $declaration['unresolved']

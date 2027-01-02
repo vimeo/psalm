@@ -8,6 +8,7 @@ use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
+use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\PhpVisitor\Reflector\StringStartScanner;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
@@ -209,7 +210,9 @@ final class Fingerprints
                 ]);
 
             case self::CONSTANT_NAME:
-                return isset(ConstFetchAnalyzer::getGlobalConstNames($codebase)[$name]) ? '1' : '';
+                $const_names = ConstFetchAnalyzer::getGlobalConstNames($codebase);
+
+                return $const_names[$name] ?? $const_names[CodeUseGraph::constantMemberId($name)] ?? '';
 
             case self::ALL_FILES:
                 return $this->hashDeclarations();

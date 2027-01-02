@@ -231,7 +231,7 @@ final class ReadRecorder
     }
 
     /**
-     * Whether any file declares a global constant of this name
+     * The name of the global constant this one names, whose namespace may be in another case, if any is declared
      *
      * @psalm-capabilities write-refs
      */

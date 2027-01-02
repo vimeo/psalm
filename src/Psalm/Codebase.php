@@ -304,11 +304,11 @@ final class Codebase
     public array $global_constant_types_by_wildcard = [];
 
     /**
-     * The names of the global constants, null until one is looked up since the files were last scanned
-     * (see ConstFetchAnalyzer::getDocblockConstant())
+     * The names of the global constants by themselves and by CodeUseGraph::constantMemberId(), null until one is looked
+     * up since the files were last scanned (see ConstFetchAnalyzer::getDeclaredName())
      *
      * @internal
-     * @var array<string, true>|null
+     * @var array<string, string>|null
      */
     public ?array $global_constant_names = null;
 
