@@ -435,7 +435,7 @@ final class WhileTest extends TestCase
                 'assertions' => [
                     '$written===' => 'array{s: literal-string}',
                     '$rebuilt===' => 'array{n: array{s: literal-string&non-falsy-string}}',
-                    '$map===' => 'array<int, non-empty-literal-string>',
+                    '$map===' => 'array<int, literal-string&non-falsy-string>',
                     '$kept===' => "array{s: 'a'|'b'}",
                 ],
             ],
@@ -497,7 +497,7 @@ final class WhileTest extends TestCase
                     $s = (string) rand(0, 1);
                     $concatenated = ($s .= "a") === "1a" ? $s : "other";',
                 'assertions' => [
-                    '$afterLoop===' => '10',
+                    '$afterLoop===' => 'int<10, max>',
                     '$concatenated===' => '\'1a\'|\'other\'',
                 ],
             ],
@@ -957,7 +957,7 @@ final class WhileTest extends TestCase
                             $c = "s";
                         }
                         $z1 = $z[1] ?? 0;
-                        /** @psalm-check-type-exact $z1 = 0|'s' */;
+                        /** @psalm-check-type-exact $z1 = 0|non-empty-literal-string */;
                     }
                     PHP,
             ],
@@ -1365,7 +1365,7 @@ final class WhileTest extends TestCase
                         $z = null;
                         while (r()) {
                             $n = compact('z');
-                            /** @psalm-check-type-exact $n = array{z: 'a'|null} */;
+                            /** @psalm-check-type-exact $n = array{z: non-empty-literal-string|null} */;
                             if (r()) {
                                 $x = 'a';
                                 continue;
@@ -1440,7 +1440,7 @@ final class WhileTest extends TestCase
                             $b = [$c];
                             $c = "s";
                         }
-                        /** @psalm-check-type-exact $a = list{0?: list{0?: 0|'s'}} */;
+                        /** @psalm-check-type-exact $a = list{0?: list<0|'s'>} */;
                     }
                     PHP,
             ],
@@ -1708,7 +1708,7 @@ final class WhileTest extends TestCase
                             $b = $c;
                             $c = "s";
                         }
-                        /** @psalm-check-type-exact $a = 0|'s'|null */;
+                        /** @psalm-check-type-exact $a = 0|non-empty-literal-string|null */;
                     }
                     PHP,
             ],
@@ -1811,7 +1811,7 @@ final class WhileTest extends TestCase
                             $b = $c;
                             $c = "s";
                         }
-                        /** @psalm-check-type-exact $a = 0|'s' */;
+                        /** @psalm-check-type-exact $a = 0|non-empty-literal-string */;
                     }
                     PHP,
             ],
@@ -2168,7 +2168,7 @@ final class WhileTest extends TestCase
                             for ($j = 0; $j < 3; $j++) {
                                 $previous = [$previous ?? 0];
                             }
-                            /** @psalm-check-type-exact $previous = list{0|list{0|list{0|list{0|array<array-key, mixed>}}}} */;
+                            /** @psalm-check-type-exact $previous = list{0|list{0|list{0|list{int|array<array-key, mixed>}}}} */;
                             unset($previous);
                         }
                     }',
@@ -3043,9 +3043,9 @@ final class WhileTest extends TestCase
                         $c += -3;
                     }',
                 'assertions' => [
-                    '$a===' => 'int<0, 1>|int<3, max>',
-                    '$b===' => 'int<0, 1>|int<min, -2>',
-                    '$c===' => 'int<0, 1>|int<min, -2>',
+                    '$a===' => 'int<0, max>',
+                    '$b===' => 'int<min, 1>',
+                    '$c===' => 'int<min, 1>',
                 ],
             ],
             'variableAssignedInTheBodyOfALoopWhoseConditionHoldsForTheInitialLiteral' => [

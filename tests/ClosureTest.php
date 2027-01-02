@@ -4599,7 +4599,7 @@ final class ClosureTest extends TestCase
                         return 1;
                     };',
                 'assertions' => [
-                    '$count===' => '0|int<4, max>',
+                    '$count===' => 'int<0, max>',
                 ],
             ],
             'useByReferenceOfAPossiblyUndefinedVariableDefinesIt' => [
@@ -5239,7 +5239,7 @@ final class ClosureTest extends TestCase
                 ',
                 'assertions' => [
                     '$testBefore===' => '123',
-                    '$testInsideBefore===' => "'test'|int|null",
+                    '$testInsideBefore===' => 'int|non-empty-literal-string|null',
                     '$testInsideAfter===' => "'test'|null",
                     '$test===' => "'test'|123",
 

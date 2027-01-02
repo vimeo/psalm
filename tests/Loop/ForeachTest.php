@@ -2692,7 +2692,7 @@ final class ForeachTest extends TestCase
                             $node = ["name" => $name, "next" => $node];
                         }
                         $n4 = $node["next"]["next"]["next"]["next"] ?? null;
-                        /** @psalm-check-type-exact $n4 = array{id?: 1|2, name?: string, next?: array<array-key, mixed>|null}|null */;
+                        /** @psalm-check-type-exact $n4 = array{id?: int, name?: string, next?: array<array-key, mixed>|null}|null */;
                         if (is_array($n4) && isset($n4["name"]) && $n4["name"] !== "") {
                             return $n4["name"];
                         }

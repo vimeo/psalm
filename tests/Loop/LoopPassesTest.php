@@ -44,6 +44,47 @@ final class LoopPassesTest extends TestCase
         $this->testPassesOverTheLoopBody($code, $expected_passes);
     }
 
+    /**
+     * With the taint analysis, a second pass follows the data that comes from the property
+     */
+    #[DataProvider('providerTaintAnalysis')]
+    public function testThisPropertyPassedToACall(bool $tracks_taints, int $expected_passes): void
+    {
+        if ($tracks_taints) {
+            $this->project_analyzer->trackTaintedInputs();
+        }
+
+        $this->testPassesOverTheLoopBody(
+            '<?php
+                function counted(): void {}
+                function takes(object $a, string $b): void {}
+
+                final class A {
+                    public string $name = "";
+
+                    /** @param list<object> $list */
+                    public function f(array $list): void {
+                        foreach ($list as $a) {
+                            counted();
+                            takes($a, $this->name);
+                            $last = $a;
+                        }
+                    }
+                }',
+            $expected_passes,
+        );
+    }
+
+    /**
+     * @return iterable<string, array{bool, int}>
+     * @psalm-pure
+     */
+    public static function providerTaintAnalysis(): iterable
+    {
+        yield 'withoutTaints' => [false, 1];
+        yield 'withTaints' => [true, 2];
+    }
+
     public function testReassignedForeachKeyOrValueTakesNoMorePasses(): void
     {
         $this->project_analyzer->setPhpVersion('8.1', 'tests');
@@ -86,25 +127,6 @@ final class LoopPassesTest extends TestCase
      */
     public static function providerLoops(): iterable
     {
-        yield 'thisPropertyPassedToACall' => [
-            '<?php
-                function counted(): void {}
-                function takes(object $a, string $b): void {}
-
-                final class A {
-                    public string $name = "";
-
-                    /** @param list<object> $list */
-                    public function f(array $list): void {
-                        foreach ($list as $a) {
-                            counted();
-                            takes($a, $this->name);
-                            $last = $a;
-                        }
-                    }
-                }',
-            2,
-        ];
         yield 'staticPropertyPassedToACall' => [
             '<?php
                 function counted(): void {}
@@ -122,7 +144,7 @@ final class LoopPassesTest extends TestCase
                         $last = $a;
                     }
                 }',
-            2,
+            1,
         ];
         yield 'propertyOfAVariablePassedToACall' => [
             '<?php
@@ -141,7 +163,7 @@ final class LoopPassesTest extends TestCase
                         $last = $a;
                     }
                 }',
-            2,
+            1,
         ];
         yield 'propertyPassedToACallInNestedLoops' => [
             '<?php
@@ -164,7 +186,7 @@ final class LoopPassesTest extends TestCase
                         }
                     }
                 }',
-            4,
+            1,
         ];
         yield 'nestedWhileDefiningVariablesByReference' => [
             '<?php
@@ -229,7 +251,7 @@ final class LoopPassesTest extends TestCase
                         }
                     }
                 }',
-            4,
+            1,
         ];
         yield 'nestedLoopWithABreakStartsOver' => [
             '<?php
@@ -248,7 +270,7 @@ final class LoopPassesTest extends TestCase
                         unset($previous);
                     }
                 }',
-            4,
+            1,
         ];
         yield 'foreachValueNarrowedByABreak' => [
             '<?php
@@ -309,7 +331,7 @@ final class LoopPassesTest extends TestCase
                     }
                     return $delta;
                 }',
-            2,
+            1,
         ];
         yield 'foreachValueWithNoValueTakesNoMorePasses' => [
             '<?php
@@ -352,7 +374,7 @@ final class LoopPassesTest extends TestCase
                     }
                     return $z;
                 }',
-            3,
+            2,
         ];
         yield 'foreachValueAssignedInTheBody' => [
             '<?php
@@ -366,7 +388,7 @@ final class LoopPassesTest extends TestCase
                         $last = $s;
                     }
                 }',
-            2,
+            1,
         ];
         yield 'foreachKeyAndDestructuredValueAssignedInTheBody' => [
             '<?php
@@ -382,7 +404,7 @@ final class LoopPassesTest extends TestCase
                         $last = $k . $a . $b;
                     }
                 }',
-            2,
+            1,
         ];
         yield 'nestedSearchLoops' => [
             '<?php
@@ -403,7 +425,7 @@ final class LoopPassesTest extends TestCase
                         }
                     }
                 }',
-            3,
+            1,
         ];
         yield 'genericObjectMadeInNestedLoopsStartsNoMorePasses' => [
             '<?php
@@ -438,7 +460,7 @@ final class LoopPassesTest extends TestCase
                         } while (rand(0, 1));
                     } while (rand(0, 1));
                 }',
-            20,
+            8,
         ];
         yield 'bitwiseOrOfOneFlagTakesNoMorePasses' => [
             '<?php
@@ -453,7 +475,7 @@ final class LoopPassesTest extends TestCase
                     }
                     return $flags;
                 }',
-            2,
+            1,
         ];
         yield 'bitwiseOrOfFlagsInNestedLoopsSettles' => [
             '<?php
@@ -475,7 +497,7 @@ final class LoopPassesTest extends TestCase
                     }
                     return $flags;
                 }',
-            5,
+            1,
         ];
     }
 }

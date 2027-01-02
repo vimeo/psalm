@@ -544,7 +544,7 @@ final class ForTest extends TestCase
                             if ($i < 10) {
                                 continue;
                             }
-                            /** @psalm-check-type-exact $i = int<10, 12> */;
+                            /** @psalm-check-type-exact $i = int<10, max> */;
                             return $i;
                         }
                     }',
@@ -554,13 +554,15 @@ final class ForTest extends TestCase
                     function f(int $n): int {
                         $i = 0;
                         for ($j = 0; $j <= $n; ++$j) {
-                            /** @psalm-check-type-exact $i = int<0, max> */;
+                            /** @psalm-check-type-exact $i = int */;
                             $i = (int) $i;
                             $i += rand(0, 1) & 1;
                             $a = array_slice([1, 2, 3], 1, 2);
                         }
                         return $i;
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantCast'],
             ],
             'forEverVariableIsWhatTheBreaksLeave' => [
                 'code' => '<?php
@@ -1615,8 +1617,8 @@ final class ForTest extends TestCase
                         throw new Exception();
                     }',
                 'assertions' => [
-                    '$a===' => "'c'|'s'",
-                    '$b===' => "'c'|'s'",
+                    '$a===' => "'c'",
+                    '$b===' => "'c'",
                 ],
             ],
             'postExpressionReadsAVarAssignedBeforeTheContinueOfABodyEndingInAReturn' => [

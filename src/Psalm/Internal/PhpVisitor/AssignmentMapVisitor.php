@@ -9,17 +9,12 @@ use PhpParser;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 
 use function array_all;
-use function array_diff_key;
 use function array_filter;
-use function array_intersect_key;
 use function array_map;
 use function array_values;
 use function is_string;
-use function spl_object_id;
 use function str_contains;
 use function str_starts_with;
-use function strrpos;
-use function substr;
 
 /**
  * @internal
@@ -47,61 +42,11 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
     private array $defined_var_ids = [];
 
     /**
-     * The variables read where they may still hold what the previous iteration left in them: before the loop
-     * assigns them, or through a reference
-     *
-     * @var array<string, true>
-     */
-    private array $feeding_var_ids = [];
-
-    /**
-     * The variables assigned, incremented, unset or iterated by reference: a call doesn't change the type of the
-     * variables it is given other than by an assertion, which holds on the next iteration too
-     *
-     * @var array<string, true>
-     */
-    private array $written_var_ids = [];
-
-    /**
      * The variables given to a call, which may write them through a by-reference parameter
      *
      * @var array<string, true>
      */
     private array $by_ref_arg_var_ids = [];
-
-    /**
-     * The expression statements of the loop body, evaluated on every iteration that gets to them
-     *
-     * @var array<int, true>
-     */
-    private array $statement_expr_ids = [];
-
-    /**
-     * What is written (`$a` in `$a[$k] = 1`), which isn't read there
-     *
-     * @var array<int, true>
-     */
-    private array $written_node_ids = [];
-
-    /**
-     * The variables an expression statement of the loop body has overwritten so far
-     *
-     * @var array<string, true>
-     */
-    private array $overwritten_var_ids = [];
-
-    /**
-     * The variables overwritten where a `break`, or a `continue` of a loop around it, first leaves the loop; null
-     * without one
-     *
-     * @var array<string, true>|null
-     */
-    private ?array $overwritten_var_ids_at_first_exit = null;
-
-    /**
-     * The depth of the nested loops and switches, which a `break` leaves first
-     */
-    private int $breakable_depth = 0;
 
     /**
      * The variables the loop itself writes, and the ones it binds by reference
@@ -134,30 +79,16 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
      */
     private function __construct(
         private readonly ?string $this_class_name,
-        private readonly bool $collects_feeding_var_ids,
     ) {
     }
 
     /**
      * @param array<PhpParser\Node> $nodes of a loop: its conditions first, then its statements, then what `for`
      *                                     evaluates after them
-     * @param bool $collects_feeding_var_ids whether getFeedingVarIds() is needed
      */
-    public static function collect(
-        array $nodes,
-        ?string $this_class_name,
-        bool $collects_feeding_var_ids = false,
-    ): self {
-        $visitor = new self($this_class_name, $collects_feeding_var_ids);
-
-        if ($collects_feeding_var_ids) {
-            foreach ($nodes as $node) {
-                if ($node instanceof PhpParser\Node\Stmt\Expression) {
-                    $visitor->statement_expr_ids[spl_object_id($node->expr)] = true;
-                }
-            }
-        }
-
+    public static function collect(array $nodes, ?string $this_class_name): self
+    {
+        $visitor = new self($this_class_name);
         $visitor->visit($nodes);
 
         return $visitor;
@@ -193,14 +124,6 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
             return null;
         }
 
-        if ($this->collects_feeding_var_ids) {
-            $this->addReadOrExit($node);
-        }
-
-        if (self::isLeftByBreak($node)) {
-            ++$this->breakable_depth;
-        }
-
         if ($node instanceof PhpParser\Node\Expr\Assign) {
             $this->addAssignment($node);
 
@@ -229,23 +152,6 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
 
             foreach ($this->getReadVarIds(array_values(array_filter($yielded))) as $var_id => $_) {
                 $this->assignment_map[$var_id][$var_id] = true;
-            }
-        } elseif ($node instanceof PhpParser\Node\Stmt\Expression) {
-            // what is written only goes elsewhere where the result is used (`$b = $a++`, `$b = ($a = [$a])`)
-            if ($node->expr instanceof PhpParser\Node\Expr\Assign) {
-                $this->ignoreNestingInItself(
-                    $node->expr->expr,
-                    ExpressionIdentifier::getRootVarId($node->expr->var, $this->this_class_name),
-                );
-            } elseif (($node->expr instanceof PhpParser\Node\Expr\AssignOp
-                    || $node->expr instanceof PhpParser\Node\Expr\PostInc
-                    || $node->expr instanceof PhpParser\Node\Expr\PostDec
-                    || $node->expr instanceof PhpParser\Node\Expr\PreInc
-                    || $node->expr instanceof PhpParser\Node\Expr\PreDec)
-                // the item of `$a[$k] .= $b` is read from the array, which other statements may write
-                && !$node->expr->var instanceof PhpParser\Node\Expr\ArrayDimFetch
-            ) {
-                $this->addWrittenNode($node->expr->var);
             }
         } elseif ($node instanceof PhpParser\Node\Stmt\Unset_) {
             foreach ($node->vars as $var) {
@@ -285,18 +191,10 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
 
         // written through the reference
         if ($right_var_id !== null) {
-            $this->addLoopWrittenVarId($right_var_id, assigns_value: true);
+            $this->addWrittenVarId($right_var_id);
         }
 
-        foreach ($this->getAssignedRootVarIds($node->var) as $var_id) {
-            $this->addDefinedVarId($var_id);
-
-            // what is written to either of them goes into the other one
-            if ($right_var_id !== null && $right_var_id !== $var_id) {
-                $this->feeding_var_ids[$right_var_id] = true;
-                $this->feeding_var_ids[$var_id] = true;
-            }
-        }
+        $this->addDefinedVars([$node->var]);
     }
 
     private function addAssignment(PhpParser\Node\Expr\Assign $node): void
@@ -311,15 +209,6 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
 
         // what the sides change themselves (`$x = $counts['one']++`, `$a[$i++] = 1`) is in the map too
         $this->visitSides([$node->expr, $node->var]);
-
-        // the sides are evaluated before the variable is overwritten
-        if (isset($this->statement_expr_ids[spl_object_id($node)])) {
-            $overwritten_var_id = $this->getPlainVarId($node->var);
-
-            if ($overwritten_var_id !== null) {
-                $this->overwritten_var_ids[$overwritten_var_id] = true;
-            }
-        }
     }
 
     /**
@@ -353,15 +242,7 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
             $this->has_unfollowed_writes = true;
         }
 
-        $reads_names = $node instanceof PhpParser\Node\Expr\FuncCall
-            && $node->name instanceof PhpParser\Node\Name
-            && $node->name->toLowerString() === 'compact';
-
         foreach ($args as $arg) {
-            if ($reads_names && $arg->value instanceof PhpParser\Node\Scalar\String_) {
-                $this->addReadVarId('$' . $arg->value->value);
-            }
-
             $arg_var_id = ExpressionIdentifier::getRootVarId($arg->value, $this->this_class_name);
 
             if ($arg_var_id !== null) {
@@ -400,106 +281,7 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
     }
 
     /**
-     * @psalm-pure
-     */
-    private static function isLeftByBreak(PhpParser\Node $node): bool
-    {
-        return $node instanceof PhpParser\Node\Stmt\While_
-            || $node instanceof PhpParser\Node\Stmt\Do_
-            || $node instanceof PhpParser\Node\Stmt\For_
-            || $node instanceof PhpParser\Node\Stmt\Foreach_
-            || $node instanceof PhpParser\Node\Stmt\Switch_;
-    }
-
-    /**
-     * Adds the variable a node reads, or all those a jump leaves the loop with
-     */
-    private function addReadOrExit(PhpParser\Node\Expr|PhpParser\Node\Stmt $node): void
-    {
-        if ($node instanceof PhpParser\Node\Expr\Variable
-            || $node instanceof PhpParser\Node\Expr\PropertyFetch
-            || $node instanceof PhpParser\Node\Expr\StaticPropertyFetch
-        ) {
-            if (isset($this->written_node_ids[spl_object_id($node)])) {
-                return;
-            }
-
-            $var_id = ExpressionIdentifier::getRootVarId($node, $this->this_class_name);
-
-            if ($var_id !== null) {
-                $this->addReadVarId($var_id);
-            }
-        } elseif ($node instanceof PhpParser\Node\Stmt\Break_ || $node instanceof PhpParser\Node\Stmt\Continue_) {
-            $left = $node->num instanceof PhpParser\Node\Scalar\Int_ ? $node->num->value : 1;
-
-            // a `continue` stays in the last loop it counts
-            if ($left > $this->breakable_depth + ($node instanceof PhpParser\Node\Stmt\Continue_ ? 1 : 0)) {
-                $this->overwritten_var_ids_at_first_exit ??= $this->overwritten_var_ids;
-            }
-        }
-    }
-
-    /**
-     * A variable read after an expression evaluated on every iteration overwrote it holds what this iteration put in
-     * it, which the same pass carries
-     *
-     * @psalm-capabilities read-props|write-this-props|write-refs
-     */
-    private function addReadVarId(string $var_id): void
-    {
-        if (!$this->isOverwritten($var_id)) {
-            $this->feeding_var_ids[$var_id] = true;
-        }
-    }
-
-    /**
-     * A variable whose value only goes into its own next one (`$node = ['next' => $node]`) gets one level deeper on
-     * each pass: one more would tell nothing new
-     */
-    private function ignoreNestingInItself(PhpParser\Node\Expr $expr, ?string $var_id): void
-    {
-        if ($expr instanceof PhpParser\Node\Expr\Array_) {
-            foreach ($expr->items as $item) {
-                $this->ignoreNestingInItself($item->value, $var_id);
-            }
-        } elseif ($expr instanceof PhpParser\Node\Expr\Ternary) {
-            if ($expr->if) {
-                $this->ignoreNestingInItself($expr->if, $var_id);
-            }
-
-            $this->ignoreNestingInItself($expr->else, $var_id);
-        } elseif ($expr instanceof PhpParser\Node\Expr\Match_) {
-            foreach ($expr->arms as $arm) {
-                $this->ignoreNestingInItself($arm->body, $var_id);
-            }
-        } elseif ($expr instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
-            || $expr instanceof PhpParser\Node\Expr\BinaryOp\Plus
-        ) {
-            $this->ignoreNestingInItself($expr->left, $var_id);
-            $this->ignoreNestingInItself($expr->right, $var_id);
-        } elseif ($var_id !== null
-            && ExpressionIdentifier::getRootVarId($expr, $this->this_class_name) === $var_id
-        ) {
-            $this->addWrittenNode($expr);
-        }
-    }
-
-    /**
-     * Notes the variable or property a write targets, below its offsets
-     *
-     * @psalm-capabilities read-props|write-this-props|write-refs
-     */
-    private function addWrittenNode(PhpParser\Node\Expr $target): void
-    {
-        while ($target instanceof PhpParser\Node\Expr\ArrayDimFetch) {
-            $target = $target->var;
-        }
-
-        $this->written_node_ids[spl_object_id($target)] = true;
-    }
-
-    /**
-     * Adds what the sides of a write read and change themselves, which aren't traversed as children of the write
+     * Adds what the sides of a write change themselves, which aren't traversed as children of the write
      *
      * @param list<PhpParser\Node\Expr> $sides
      */
@@ -507,10 +289,6 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
     {
         if (!self::areLeaves($sides)) {
             $this->visit($sides);
-        } elseif ($this->collects_feeding_var_ids) {
-            foreach ($sides as $side) {
-                $this->addReadOrExit($side);
-            }
         }
     }
 
@@ -552,8 +330,6 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
             return $var_ids;
         }
 
-        $this->addWrittenNode($target);
-
         $var_id = ExpressionIdentifier::getRootVarId($target, $this->this_class_name);
 
         if ($var_id === null) {
@@ -563,51 +339,6 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
         }
 
         return [$var_id];
-    }
-
-    /**
-     * @psalm-mutation-free
-     */
-    private function isOverwritten(string $var_id): bool
-    {
-        return isset($this->overwritten_var_ids[$var_id]) && !$this->isObjectOfPropertyWritten($var_id);
-    }
-
-    /**
-     * Whether the loop body has so far written what `$a->b` in `$a->b->c` goes through: it may be another object now
-     *
-     * @psalm-mutation-free
-     */
-    private function isObjectOfPropertyWritten(string $var_id): bool
-    {
-        while (($arrow = strrpos($var_id, '->')) !== false) {
-            $var_id = substr($var_id, 0, $arrow);
-
-            if (isset($this->written_var_ids[$var_id])
-                || isset($this->defined_var_ids[$var_id])
-                || isset($this->by_ref_arg_var_ids[$var_id])
-            ) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * The id of a variable or of a chain of properties; null when an offset makes it stand for several values
-     */
-    private function getPlainVarId(PhpParser\Node\Expr $expr): ?string
-    {
-        if ($expr instanceof PhpParser\Node\Expr\PropertyFetch) {
-            return $expr->name instanceof PhpParser\Node\Identifier && $this->getPlainVarId($expr->var) !== null
-                ? ExpressionIdentifier::getRootVarId($expr, $this->this_class_name)
-                : null;
-        }
-
-        return $expr instanceof PhpParser\Node\Expr\Variable || $expr instanceof PhpParser\Node\Expr\StaticPropertyFetch
-            ? ExpressionIdentifier::getRootVarId($expr, $this->this_class_name)
-            : null;
     }
 
     /**
@@ -662,23 +393,6 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
     }
 
     /**
-     * The variables the loop writes whose value of the previous iteration is read, or is what the loop may be left
-     * with: when the last pass changes one, what it goes into or what is checked with it isn't known yet
-     *
-     * @return array<string, true>
-     * @psalm-capabilities read-props
-     */
-    public function getFeedingVarIds(): array
-    {
-        $changing_var_ids = $this->written_var_ids + $this->defined_var_ids + $this->by_ref_arg_var_ids;
-        $feeding_var_ids = array_intersect_key($this->feeding_var_ids, $changing_var_ids);
-
-        return $this->overwritten_var_ids_at_first_exit === null
-            ? $feeding_var_ids
-            : $feeding_var_ids + array_diff_key($changing_var_ids, $this->overwritten_var_ids_at_first_exit);
-    }
-
-    /**
      * The variables the loop writes, not counting the calls it gives them to
      *
      * @return array<string, true>
@@ -717,10 +431,6 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
     #[Override]
     public function leaveNode(PhpParser\Node $node): null
     {
-        if (self::isLeftByBreak($node)) {
-            --$this->breakable_depth;
-        }
-
         if ($node instanceof PhpParser\Node\FunctionLike) {
             --$this->function_like_depth;
 
@@ -737,25 +447,16 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
     /**
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    private function addWrittenVarId(string $var_id, bool $assigns_value = true): void
-    {
-        $this->written_var_ids[$var_id] = true;
-        $this->addLoopWrittenVarId($var_id, $assigns_value);
-    }
-
-    /**
-     * @psalm-capabilities read-props|write-this-props|write-refs
-     */
     private function addDefinedVarId(string $var_id): void
     {
         $this->defined_var_ids[$var_id] = true;
-        $this->addLoopWrittenVarId($var_id, assigns_value: true);
+        $this->addWrittenVarId($var_id);
     }
 
     /**
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    private function addLoopWrittenVarId(string $var_id, bool $assigns_value): void
+    private function addWrittenVarId(string $var_id, bool $assigns_value = true): void
     {
         // a function declared in the loop has its own variables, but the objects are shared, and so is `$this` with a
         // closure; a method of a class declared in the loop has its own `$this`

@@ -10830,10 +10830,10 @@ final class ArrayAssignmentTest extends TestCase
                     $e[] = new X;
                 ',
                 'assertions' => [
-                    '$a===' => "list{0: 'OR', 1?: X, ...<X>}",
-                    '$b===' => "list{0: 'OR', 1: 'AND', 2?: 'x', ...<'x'>}",
+                    '$a===' => "list{'OR', ...<X>}",
+                    '$b===' => "list{'OR', 'AND', ...<'x'>}",
                     '$c===' => "list{'OR', ...<X>}",
-                    '$d===' => "list{0: 'OR', 1?: 'AND'|X, 2?: X, ...<X>}",
+                    '$d===' => "list{0: 'OR', 1?: 'AND'|X, ...<'AND'|X>}",
                     '$e===' => "list{'OR', ...<X>}",
                 ],
             ],
@@ -11018,33 +11018,6 @@ final class ArrayAssignmentTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
-            ],
-            'nestedWritesAroundAnIfUnderAForgottenKeyKeepTheirKeysDefined' => [
-                'code' => <<<'PHP'
-                    <?php
-                    final class Row {
-                        public int $id = 0;
-                        public function load(): string {
-                            return (string) $this->id++;
-                        }
-                    }
-
-                    /** @param list<Row> $rows */
-                    function f(array $rows): void {
-                        $names = [];
-                        foreach ($rows as $row) {
-                            $names[$row->id]["first"] = "a";
-                            $last = $row->load();
-                            if ($last === "1") {
-                                echo "one";
-                            }
-                            $names[$row->id]["last"] = $last;
-                        }
-                        foreach ($names as $name) {
-                            echo $name["last"];
-                        }
-                    }
-                PHP,
             ],
             'arrayCreatedByANestedAssignmentInALoopIsNotEmpty' => [
                 'code' => <<<'PHP'
@@ -12405,7 +12378,7 @@ final class ArrayAssignmentTest extends TestCase
                         }
                     }',
                 'assertions' => [
-                    '$pieces===' => 'list{0: string, 1?: string, ...<string>}',
+                    '$pieces===' => 'non-empty-list<string>',
                 ],
             ],
             'listThatMayBeEmptyStaysPossiblyEmptyAfterAConditionalWriteUnderAnUnknownKeyAndALiteralKey' => [
@@ -12455,6 +12428,34 @@ final class ArrayAssignmentTest extends TestCase
 
                         return $a["c"];
                     }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'nestedWritesAroundAnIfUnderAForgottenKeyMayLeaveTheLastKeyUnset' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Row {
+                        public int $id = 0;
+                        public function load(): string {
+                            return (string) $this->id++;
+                        }
+                    }
+
+                    /** @param list<Row> $rows */
+                    function f(array $rows): void {
+                        $names = [];
+                        foreach ($rows as $row) {
+                            $names[$row->id]["first"] = "a";
+                            $last = $row->load();
+                            if ($last === "1") {
+                                echo "one";
+                            }
+                            $names[$row->id]["last"] = $last;
+                        }
+                        foreach ($names as $name) {
+                            echo $name["last"];
+                        }
+                    }
+                PHP,
                 'error_message' => 'PossiblyUndefinedArrayOffset',
             ],
             'variableSetToNullByReferenceInTheKeyOfAnArrayItem' => [

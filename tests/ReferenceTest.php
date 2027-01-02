@@ -2395,7 +2395,7 @@ final class ReferenceTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['MixedArrayAccess'],
+                'ignored_issues' => ['MixedArrayAccess', 'PossiblyInvalidArrayOffset'],
             ],
             'aReferenceUnsetInATryDoesNotShareWhatTheFinallyChecks' => [
                 'code' => '<?php
@@ -3093,7 +3093,7 @@ final class ReferenceTest extends TestCase
                     }
                     $r = "x";
                     echo $b;',
-                'assertions' => ['$a===' => "'x'|1"],
+                'assertions' => ['$a===' => "'x'|int"],
             ],
             'referenceBoundToTheReturnOfACallWritesToTheVariableItWasBoundTo' => [
                 'code' => '<?php
@@ -3294,7 +3294,7 @@ final class ReferenceTest extends TestCase
                     }
                     $r = "x";
                     echo $b . $c;',
-                'assertions' => ['$a===' => "'x'|1|2|3"],
+                'assertions' => ['$a===' => "'x'|int"],
             ],
             'referenceBoundToAnotherOneThatAContinueRebindsWritesToTheVariableItWasBoundTo' => [
                 'code' => '<?php
