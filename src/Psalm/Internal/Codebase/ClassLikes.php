@@ -102,6 +102,7 @@ use function preg_match;
 use function preg_quote;
 use function preg_replace;
 use function rtrim;
+use function sort;
 use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
@@ -116,6 +117,7 @@ use function trim;
 
 use const ARRAY_FILTER_USE_BOTH;
 use const PHP_EOL;
+use const SORT_STRING;
 use const T_ATTRIBUTE;
 use const T_CLASS;
 use const T_COMMENT;
@@ -3669,6 +3671,8 @@ final class ClassLikes
 
         // unshipped code may use the unshipped code of every other namespace
         $namespaces = array_values($namespaces);
+        // the storages are in the order the scanning processes finished in
+        sort($namespaces, SORT_STRING);
         foreach ($unshipped_classes as $storage) {
             $storage->internal = $namespaces;
         }
