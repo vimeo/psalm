@@ -1046,7 +1046,7 @@ final class FunctionClassStringTemplateTest extends TestCase
 
                     $outside = f(Other::class);',
                 'assertions' => [
-                    '$outside===' => 'list<Box<U:fn-f as object>>',
+                    '$outside===' => 'list<Box<object>>',
                 ],
             ],
             'classStringOutsideANullableBoundTakenByStringBindsNothing' => [

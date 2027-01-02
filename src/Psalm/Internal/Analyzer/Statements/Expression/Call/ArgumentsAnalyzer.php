@@ -3955,7 +3955,7 @@ final class ArgumentsAnalyzer
      *
      * @psalm-pure
      */
-    private static function getGeneratedTemplate(Union $param_type): ?TTemplateParam
+    public static function getGeneratedTemplate(Union $param_type): ?TTemplateParam
     {
         $param_template = $param_type->isSingleAtomic() ? $param_type->getSingleAtomic() : null;
 

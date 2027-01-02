@@ -11743,11 +11743,25 @@ final class FunctionTemplateTest extends TestCase
                      */
                     function make(?callable $maker = null): Handler { throw new Exception(); }
 
+                    /** @template-contravariant T */
+                    interface Consumer {}
+
+                    /**
+                     * @template T of Model
+                     * @param (callable(): Consumer<T>)|null $maker
+                     * @return Handler<T>
+                     */
+                    function consume(?callable $maker = null): Handler { throw new Exception(); }
+
+                    $consumer_omitted = consume();
+                    $consumer_null = consume(null);
                     $array_omitted = handlers();
                     $array_null = handlers(null);
                     $maker_omitted = make();
                     $maker_null = make(null);',
                 'assertions' => [
+                    '$consumer_omitted===' => 'Handler<Model>',
+                    '$consumer_null===' => 'Handler<Model>',
                     '$array_omitted===' => 'Handler<Model>',
                     '$array_null===' => 'Handler<Model>',
                     '$maker_omitted===' => 'Handler<Model>',
@@ -11875,6 +11889,98 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'conditionalOnAnOmittedParamReturnsTheBoundOfItsTemplate' => [
+                'code' => '<?php
+                    class Model {}
+
+                    /** @template T of Model */
+                    final class Query {}
+
+                    /**
+                     * @template T of Model
+                     * @param T|null $model
+                     * @return ($model is null ? Query<T> : T)
+                     */
+                    function query(?Model $model = null): object { throw new Exception(); }
+
+                    /**
+                     * @template T of Model
+                     * @param class-string<T>|null $class
+                     * @return ($class is null ? T : list<T>)
+                     */
+                    function make(?string $class = null): mixed { throw new Exception(); }
+
+                    /**
+                     * @template T of Model
+                     * @param (callable(): T)|null $factory
+                     * @return ($factory is null ? T : list<T>)
+                     */
+                    function build(?callable $factory = null): mixed { throw new Exception(); }
+
+                    /**
+                     * @template T
+                     * @template D
+                     * @param T $value
+                     * @param (callable(): D)|null $default
+                     * @return ($default is null ? T|D : list<T|D>)
+                     */
+                    function valueOr(mixed $value, ?callable $default = null): mixed { throw new Exception(); }
+
+                    $query_omitted = query();
+                    $query_null = query(null);
+                    $class_omitted = make();
+                    $class_null = make(null);
+                    $factory_omitted = build();
+                    $factory_null = build(null);
+                    $value_omitted = valueOr(5);
+                    $value_null = valueOr(5, null);',
+                'assertions' => [
+                    '$query_omitted===' => 'Query<Model>',
+                    '$query_null===' => 'Query<Model>',
+                    '$class_omitted===' => 'Model',
+                    '$class_null===' => 'Model',
+                    '$factory_omitted===' => 'Model',
+                    '$factory_null===' => 'Model',
+                    '$value_omitted===' => '5',
+                    '$value_null===' => '5',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'objectsOfAMissingCallbackOrListGiveNoValue' => [
+                'code' => '<?php
+                    /** @template-covariant T */
+                    interface Option {}
+
+                    /**
+                     * @template T
+                     * @template D
+                     * @param T $value
+                     * @param (callable(): Option<D>)|null $default
+                     * @return T|D
+                     */
+                    function valueOr(mixed $value, ?callable $default = null): mixed { throw new Exception(); }
+
+                    /**
+                     * @template T
+                     * @param list<Option<T>>|null $options
+                     * @return list<T>
+                     */
+                    function values(?array $options = null): array { throw new Exception(); }
+
+                    $callback_omitted = valueOr(5);
+                    $callback_null = valueOr(5, null);
+                    $list_omitted = values();
+                    $list_null = values(null);',
+                'assertions' => [
+                    '$callback_omitted===' => '5',
+                    '$callback_null===' => '5',
+                    '$list_omitted===' => 'array<never, never>',
+                    '$list_null===' => 'array<never, never>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'boundOfATemplateNamingAnotherOneGivenNothing' => [
                 'code' => '<?php
                     class Model {}
@@ -11900,6 +12006,19 @@ final class FunctionTemplateTest extends TestCase
 
                     $omitted = all();
                     $nulls = all(null, null);
+                    /**
+                     * @template A of array<string, int>
+                     * @template K of key-of<A>
+                     * @template V of value-of<A>
+                     * @param A|null $array
+                     * @param K|null $key
+                     * @param V|null $value
+                     * @return array{list<K>, V}
+                     */
+                    function item(?array $array = null, ?string $key = null, ?int $value = null): array { throw new Exception(); }
+
+                    $item_omitted = item();
+                    $item_null = item(null, null, null);
                     $one_given = all(new User());
                     $callbacks_omitted = build();
                     $callbacks_null = build(null, null);',
@@ -11907,6 +12026,8 @@ final class FunctionTemplateTest extends TestCase
                     '$omitted===' => 'list<Model>',
                     '$nulls===' => 'list<Model>',
                     '$one_given===' => 'list<User>',
+                    '$item_omitted===' => 'list{list<string>, int}',
+                    '$item_null===' => 'list{list<string>, int}',
                     '$callbacks_omitted===' => 'Model',
                     '$callbacks_null===' => 'Model',
                 ],
