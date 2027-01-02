@@ -712,9 +712,10 @@ final class ExpressionAnalyzer
                     $context->inside_by_ref_offset = $was_inside_by_ref_offset;
                 }
 
-                // what the variable is bound to may be read later, as a static variable is
+                // what the variable is bound to may be read later, until it is bound to something else; writing it is
+                // charged as a local write, as before
                 if ($stmt->var instanceof PhpParser\Node\Expr\Variable && is_string($stmt->var->name)) {
-                    $statements_analyzer->byref_uses['$' . $stmt->var->name] = true;
+                    $context->references_to_external_scope['$' . $stmt->var->name] = false;
                 }
 
                 return $analyzed;

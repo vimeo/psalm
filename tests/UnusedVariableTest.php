@@ -2990,6 +2990,23 @@ final class UnusedVariableTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['UnsupportedReferenceUsage', 'MixedAssignment'],
             ],
+            'byRefVariableReboundInOneBranchFromWhatPsalmCannotFollowIsUsed' => [
+                'code' => '<?php
+                    final class Config {
+                        public string $dot = "";
+                    }
+
+                    function reboundInABranch(Config $config, string $name, bool $local_only): void {
+                        $x = &$config->$name;
+                        $local = "";
+                        if ($local_only) {
+                            $x = &$local;
+                        }
+                        $x = "b";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnsupportedReferenceUsage', 'MixedAssignment'],
+            ],
             'createdAndUsedInCondition' => [
                 'code' => '<?php
                     class A {
@@ -4823,6 +4840,21 @@ final class UnusedVariableTest extends TestCase
                     }',
                 'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:25',
                 'error_levels' => ['UnusedParam'],
+            ],
+            'byRefVariableReboundFromWhatPsalmCannotFollowToAnUnusedParamIsUnused' => [
+                'code' => '<?php
+                    final class Config {
+                        public string $dot = "";
+                    }
+
+                    function rebound(Config $config, string $name, string $local): void {
+                        $x = &$config->$name;
+                        $x = "a";
+                        $x = &$local;
+                        $x = "b";
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:25',
+                'error_levels' => ['UnusedParam', 'UnsupportedReferenceUsage', 'MixedAssignment'],
             ],
             'assignmentOverwrittenBeforeAClosureCapturesTheVariableByReferenceIsUnused' => [
                 'code' => '<?php
