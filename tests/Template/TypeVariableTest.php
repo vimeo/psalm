@@ -2672,6 +2672,36 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'typeArgumentALoopBodyGivesAValueOfItsTypeStaysForTheNextIteration' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /** @param Box<non-empty-string> $b */
+                    function fill(Box $b): void {
+                        $b->value = "x";
+                    }
+
+                    /** @param non-empty-string $s */
+                    function ne(string $s): void {
+                        echo $s;
+                    }
+
+                    /** @param non-empty-string $n */
+                    function loop(string $n): void {
+                        $b = new Box($n);
+                        while (rand(0, 1)) {
+                            ne($b->value);
+                            fill($b);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'boxStoredInAPairThatIsPassedToAPairParameterAfterTheAdd' => [
                 'code' => '<?php
                     /** @template T */
@@ -8457,6 +8487,108 @@ final class TypeVariableTest extends TestCase
                     $bag->each(static function (int $item): void { echo $item; });',
                 'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
                     . 'somefile.php:16:32 - Type \'hello\' should be a subtype of int',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'typeArgumentAWhileBodyWidensIsReadByTheNextIteration' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /** @param Box<string> $b */
+                    function clear(Box $b): void {
+                        $b->value = "";
+                    }
+
+                    /** @param non-empty-string $s */
+                    function ne(string $s): void {
+                        echo $s;
+                    }
+
+                    /** @param non-empty-string $n */
+                    function loop(string $n): void {
+                        $b = new Box($n);
+                        while (rand(0, 1)) {
+                            ne($b->value);
+                            clear($b);
+                        }
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:22:32',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'typeArgumentADoBodyWidensIsReadByTheNextIteration' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /** @param Box<string> $b */
+                    function clear(Box $b): void {
+                        $b->value = "";
+                    }
+
+                    /** @param non-empty-string $s */
+                    function ne(string $s): void {
+                        echo $s;
+                    }
+
+                    /** @param non-empty-string $n */
+                    function loop(string $n): void {
+                        $b = new Box($n);
+                        do {
+                            ne($b->value);
+                            clear($b);
+                        } while (rand(0, 1));
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:22:32',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'typeArgumentOfACallResultAForeachBodyWidensIsReadByTheNextIteration' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /** @param Box<string> $b */
+                    function clear(Box $b): void {
+                        $b->value = "";
+                    }
+
+                    /** @param non-empty-string $s */
+                    function ne(string $s): void {
+                        echo $s;
+                    }
+
+                    /**
+                     * @template R
+                     * @param R $v
+                     * @return Box<R>
+                     */
+                    function box(mixed $v): Box {
+                        return new Box($v);
+                    }
+
+                    /** @param non-empty-string $n */
+                    function loop(string $n): void {
+                        $b = box($n);
+                        foreach ([1, 2] as $_) {
+                            ne($b->value);
+                            clear($b);
+                        }
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:31:32',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

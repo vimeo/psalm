@@ -427,6 +427,12 @@ final class LoopAnalyzer
                     $pass_start_types,
                 );
 
+                // the next iteration reads what this one gave the type variables of the objects created before the loop
+                // (a value written into one of them), which their types don't show
+                if ($type_variable_tracker->resolvesToOtherTypesSince($bounds_at_kept_pass_start)) {
+                    $has_changes = true;
+                }
+
                 // a key taken from a list is no key of it where the next iteration starts once the list, or a variable
                 // of its offset, changed: in the body, or as a foreach assigns its key and value
                 foreach ($loop_scope->iteration_var_ids as $var_id => $_) {
