@@ -2426,6 +2426,13 @@ final class Populator
                     );
                 }
 
+                // `@extends Collection<Tag>` gives the value, as a use does
+                $written_params = TemplateDefaults::readTheOnlyTypeArgumentAsTheValue(
+                    $written_params,
+                    $parent_storage,
+                    ProjectAnalyzer::getInstance()->getCodebase(),
+                ) ?? $written_params;
+
                 // `@extends Foo<A>` leaving out trailing templates with a default, `@extends Foo[pure]` for a
                 // class with type templates
                 $storage->template_extended_offsets[$parent_name_lc] = self::bindStarArguments(

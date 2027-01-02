@@ -727,8 +727,6 @@ final class Scanner
     {
         $this->progress->debug('Forking process for scanning' . PHP_EOL);
 
-        // the workers forget these (InitScannerTask), so the merge has to keep them over a later declaration
-        $earlier_classlike_storages = ClassLikeStorageProvider::getAll();
         $earlier_file_storages = FileStorageProvider::getAll();
         $earlier_new_file_storages = $this->file_storage_provider->getNew();
 
@@ -760,8 +758,8 @@ final class Scanner
             fn(string $taint_type): array => $this->codebase->registerTaintFromWorker($taint_type),
             new ShutdownScannerTask,
             // the results of a worker that has no files left, while the others still scan theirs
-            function (array $pool_data) use ($earlier_classlike_storages): void {
-                $this->mergeWorkerData($pool_data, $earlier_classlike_storages);
+            function (array $pool_data): void {
+                $this->mergeWorkerData($pool_data);
                 Perf\Collector::mergeDone();
             },
         );
@@ -783,9 +781,8 @@ final class Scanner
 
     /**
      * @param PoolData $pool_data
-     * @param array<string, ClassLikeStorage> $earlier_classlike_storages the storages held before the pool
      */
-    private function mergeWorkerData(array $pool_data, array $earlier_classlike_storages): void
+    private function mergeWorkerData(array $pool_data): void
     {
         Perf\Collector::addWorkerData($pool_data['perf'] ?? null);
 
@@ -820,7 +817,6 @@ final class Scanner
         );
         $this->codebase->classlike_storage_provider->addMore(
             $pool_data['classlike_storage'],
-            $earlier_classlike_storages,
             $this->codebase->analysis_php_version_id,
         );
 

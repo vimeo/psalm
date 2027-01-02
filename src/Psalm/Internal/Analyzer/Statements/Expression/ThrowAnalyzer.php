@@ -12,11 +12,13 @@ use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Scope\TryScope;
+use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\InvalidThrow;
 use Psalm\IssueBuffer;
 use Psalm\Type;
+use Psalm\Type\Atomic\TAnonymousClassInstance;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TTemplateParam;
@@ -267,6 +269,12 @@ final class ThrowAnalyzer
                 // a thrown supertype may be an instance of the caught class
                 || TypeExpander::isOrExtends($codebase, $catch_class, $atomic_type->value)
                 || $codebase->classlikes->mayBeRelatedThroughUnknownParent($atomic_type->value, $catch_class)
+                // one class may be a child of both, but `new A`, unlike `new static`, is never an object of a child
+                // (not checked for an intersection, as isAlwaysCaught() reads only its first part)
+                || ($atomic_type->extra_types === []
+                    && (!$atomic_type->definite_class || $atomic_type->is_static)
+                    && !$atomic_type instanceof TAnonymousClassInstance
+                    && AtomicTypeComparator::mayShareAChild($codebase, $atomic_type, new TNamedObject($catch_class)))
             ) {
                 return true;
             }

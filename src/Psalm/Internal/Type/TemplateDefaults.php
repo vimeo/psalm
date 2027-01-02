@@ -23,11 +23,20 @@ use Psalm\StatementsSource;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type;
+use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TClassConstant;
+use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTypeAlias;
+use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_key_first;
 use function array_keys;
+use function array_slice;
+use function array_values;
 use function count;
 use function reset;
 use function str_starts_with;
@@ -47,6 +56,123 @@ final class TemplateDefaults
      * @var array<string, true>
      */
     private static array $filling = [];
+
+    /**
+     * A use of a class with a template for its keys and one for its values giving one argument that can't be a key
+     * (`Collection<Tag>`) gives the value, as `array<Tag>` does: the key is left to its bound
+     */
+    public static function readTheOnlyArgumentAsTheValue(
+        TGenericObject $type,
+        ClassLikeStorage $storage,
+        Codebase $codebase,
+    ): TGenericObject {
+        if (!$type->from_docblock || $type->getProjections() !== []) {
+            return $type;
+        }
+
+        $type_params = self::readTheOnlyTypeArgumentAsTheValue($type->type_params, $storage, $codebase);
+
+        return $type_params === null
+            ? $type
+            : $type->setTypeParams($type_params)->setProjections([0 => TypeArgumentProjection::Omitted]);
+    }
+
+    /**
+     * The arguments written for a class with a template for its keys and one for its values (in a use or in
+     * `@extends`), with the key left to its bound when the only type argument can't be a key, or null
+     *
+     * @param list<Union> $type_params
+     * @return non-empty-list<Union>|null
+     */
+    public static function readTheOnlyTypeArgumentAsTheValue(
+        array $type_params,
+        ClassLikeStorage $storage,
+        Codebase $codebase,
+    ): ?array {
+        if (PurityArguments::countTypeTemplates($storage) !== 2) {
+            return null;
+        }
+
+        [$type_args, $purity_args] = PurityArguments::split($type_params);
+        $template_types = $storage->template_types ?? [];
+        $template_names = array_keys($template_types);
+
+        if (count($type_args) !== 1
+            || !isset($template_names[0], $template_names[1])
+            || isset($storage->template_defaults[$template_names[1]])
+        ) {
+            return null;
+        }
+
+        $key_bound = reset($template_types[$template_names[0]]);
+        $argument = self::withTemplatesAsTheirBounds(
+            TypeExpander::expandUnion($codebase, $type_args[0], null, null, null),
+        );
+
+        if ($key_bound->isMixed()
+            || !UnionTypeComparator::isContainedBy($codebase, $key_bound, Type::getArrayKey())
+            // an argument that names what isn't known yet, as a constant of a class not populated yet, may be the key
+            || array_any(
+                $argument->getAtomicTypes(),
+                static fn(Atomic $atomic): bool => $atomic instanceof TClassConstant
+                    || $atomic instanceof TTypeAlias
+                    || $atomic instanceof TKeyOf
+                    || $atomic instanceof TValueOf,
+            )
+            // a type with a value in common with array-key (key-of<...>, scalar) may be the key
+            || Type::intersectUnionTypes($argument, Type::getArrayKey(), $codebase) !== null
+        ) {
+            return null;
+        }
+
+        return [PurityArguments::getOmittedArgument($key_bound), $type_args[0], ...$purity_args];
+    }
+
+    /**
+     * How many type arguments a use must give: the type templates up to the last one without a default
+     *
+     * @psalm-mutation-free
+     */
+    public static function getRequiredTypeTemplateCount(ClassLikeStorage $storage): int
+    {
+        $type_template_names = array_slice(
+            array_keys($storage->template_types ?? []),
+            0,
+            PurityArguments::countTypeTemplates($storage),
+        );
+
+        for ($count = count($type_template_names); $count > 0; $count--) {
+            if (!isset($storage->template_defaults[$type_template_names[$count - 1]])) {
+                break;
+            }
+        }
+
+        return $count;
+    }
+
+    /**
+     * The type with each template replaced by its bound: a template may be a key where its bound may be
+     *
+     * @psalm-pure
+     */
+    private static function withTemplatesAsTheirBounds(Union $type): Union
+    {
+        for ($depth = 0; $depth < 8 && $type->hasTemplate(); $depth++) {
+            $atomics = [];
+
+            foreach ($type->getAtomicTypes() as $atomic) {
+                if ($atomic instanceof TTemplateParam) {
+                    $atomics = [...$atomics, ...array_values($atomic->as->getAtomicTypes())];
+                } else {
+                    $atomics[] = $atomic;
+                }
+            }
+
+            $type = new Union($atomics);
+        }
+
+        return $type;
+    }
 
     /**
      * The type arguments of a use giving only some of them (`Foo<A>`), plus the defaults of the trailing type templates

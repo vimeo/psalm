@@ -3153,6 +3153,157 @@ final class TypeAlgebraTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['RiskyTruthyFalsyComparison'],
             ],
+            'clauseIsKeptWhenAReferenceIsReboundToAnotherVariableAfterAChainOfReferences' => [
+                'code' => '<?php
+                    function takesInt(int $_i): void {}
+
+                    function load(): ?int {
+                        return rand(0, 1) ? null : 1;
+                    }
+
+                    function f(?int $a, ?int $b, ?int $c): void {
+                        $r = &$a;
+                        $s = &$r;
+                        $r = &$c;
+
+                        if ($s === null && $b === null) {
+                            return;
+                        }
+
+                        $c = load();
+
+                        if ($s === null) {
+                            takesInt($b);
+                        }
+                    }',
+            ],
+            'clauseIsKeptWhenAReferenceIsReboundToAnotherVariableAndTheNewValueIsAssigned' => [
+                'code' => '<?php
+                    function takesInt(int $_i): void {}
+
+                    function load(): ?int {
+                        return rand(0, 1) ? null : 1;
+                    }
+
+                    function f(?int $a, ?int $b, ?int $c): void {
+                        $r = &$a;
+                        $s = &$r;
+                        $r = &$c;
+
+                        if ($s === null && $b === null) {
+                            return;
+                        }
+
+                        $r = load();
+
+                        if ($s === null) {
+                            takesInt($b);
+                        }
+                    }',
+            ],
+            'referenceToAReferenceWhoseVariableWasReboundKeepsItsType' => [
+                'code' => '<?php
+                    function takesInt(int $_i): void {}
+
+                    function f(int $a, string $c): void {
+                        $r = &$a;
+                        $a = &$c;
+                        $s = &$r;
+
+                        takesInt($s);
+                    }',
+            ],
+            'assigningAReferenceToAReferenceWhoseVariableWasReboundLeavesTheNewVariable' => [
+                'code' => '<?php
+                    function takesInt(int $_i): void {}
+
+                    function g(int $a, int $c): void {
+                        $r = &$a;
+                        $a = &$c;
+                        $s = &$r;
+                        $s = null;
+
+                        takesInt($c);
+                    }',
+            ],
+            'referenceToAReferenceToAPropertyOfAMixedValueThatWasAssigned' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function f($m): void {
+                        $r = &$m->p;
+                        $m->p = 1;
+                        $s = &$r;
+                        echo gettype($s);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [
+                    'MixedAssignment',
+                    'MixedPropertyAssignment',
+                    'MixedPropertyFetch',
+                    'UnsupportedPropertyReferenceUsage',
+                ],
+            ],
+            'clauseOnAReferenceIsKeptWhenItsVariableIsReboundAndTheNewVariableIsAssigned' => [
+                'code' => '<?php
+                    function takesInt(int $_i): void {}
+
+                    function load(): ?int {
+                        return rand(0, 1) ? null : 1;
+                    }
+
+                    function h(?int $a, ?int $b, ?int $c): void {
+                        $r = &$a;
+                        $a = &$c;
+
+                        if ($r === null && $b === null) {
+                            return;
+                        }
+
+                        $c = load();
+
+                        if ($r === null) {
+                            takesInt($b);
+                        }
+                    }',
+            ],
+            'clauseOnAReferenceToAReferenceIsKeptWhenTheMiddleReferenceIsRebound' => [
+                'code' => '<?php
+                    function takesInt(int $_i): void {}
+
+                    function f(?int $a, ?int $b, ?int $c): void {
+                        $r = &$a;
+                        $s = &$r;
+
+                        if ($s === null && $b === null) {
+                            return;
+                        }
+
+                        $r = &$c;
+
+                        if ($s === null) {
+                            takesInt($b);
+                        }
+                    }',
+            ],
+            'clauseOnAReferenceIsKeptWhenAnotherReferenceToItsVariableIsRebound' => [
+                'code' => '<?php
+                    function takesInt(int $_i): void {}
+
+                    function f(?int $a, ?int $b, ?int $c): void {
+                        $r = &$a;
+                        $s = &$a;
+
+                        if ($s === null && $b === null) {
+                            return;
+                        }
+
+                        $r = &$c;
+
+                        if ($s === null) {
+                            takesInt($b);
+                        }
+                    }',
+            ],
             'anElseifReassigningAVariableTheIfAssignedToAnotherOneDoesNotKeepItsOldValue' => [
                 'code' => '<?php
                     final class User {
@@ -11995,6 +12146,128 @@ final class TypeAlgebraTest extends TestCase
                         $r = load();
 
                         if ($s === null) {
+                            takesInt($b);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'clauseOnAReferenceToAReferenceIsDroppedWhenTheVarIsAssigned' => [
+                'code' => '<?php
+                    function takesInt(int $_i): void {}
+
+                    function load(): ?int {
+                        return rand(0, 1) ? null : 1;
+                    }
+
+                    function f(?int $a, ?int $b): void {
+                        $r = &$a;
+                        $s = &$r;
+
+                        if ($s === null && $b === null) {
+                            return;
+                        }
+
+                        $a = load();
+
+                        if ($s === null) {
+                            takesInt($b);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'clauseOnVarIsDroppedWhenAChainOfReferencesIsAssigned' => [
+                'code' => '<?php
+                    function takesInt(int $_i): void {}
+
+                    function load(): ?int {
+                        return rand(0, 1) ? null : 1;
+                    }
+
+                    function f(?int $a, ?int $b): void {
+                        $r = &$a;
+                        $s = &$r;
+                        $t = &$s;
+
+                        if ($a === null && $b === null) {
+                            return;
+                        }
+
+                        $t = load();
+
+                        if ($a === null) {
+                            takesInt($b);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'clauseOnAReferenceToAReferenceIsDroppedWhenTheVarIsAssignedAfterTheMiddleReferenceIsRebound' => [
+                'code' => '<?php
+                    function takesInt(int $_i): void {}
+
+                    function load(): ?int {
+                        return rand(0, 1) ? null : 1;
+                    }
+
+                    function f(?int $a, ?int $b, ?int $c): void {
+                        $r = &$a;
+                        $s = &$r;
+                        $r = &$c;
+
+                        if ($s === null && $b === null) {
+                            return;
+                        }
+
+                        $a = load();
+
+                        if ($s === null) {
+                            takesInt($b);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'clauseOnAReferenceToAReferenceIsDroppedWhenTheMiddleReferenceIsAssigned' => [
+                'code' => '<?php
+                    function takesInt(int $_i): void {}
+
+                    function load(): ?int {
+                        return rand(0, 1) ? null : 1;
+                    }
+
+                    function f(?int $a, ?int $b): void {
+                        $r = &$a;
+                        $s = &$r;
+
+                        if ($s === null && $b === null) {
+                            return;
+                        }
+
+                        $r = load();
+
+                        if ($s === null) {
+                            takesInt($b);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'clauseOnVarReboundToItsOwnReferenceIsDroppedWhenTheReferenceIsAssigned' => [
+                'code' => '<?php
+                    function takesInt(int $_i): void {}
+
+                    function load(): ?int {
+                        return rand(0, 1) ? null : 1;
+                    }
+
+                    function f(?int $a, ?int $b): void {
+                        $r = &$a;
+                        $a = &$r;
+
+                        if ($a === null && $b === null) {
+                            return;
+                        }
+
+                        $r = load();
+
+                        if ($a === null) {
                             takesInt($b);
                         }
                     }',

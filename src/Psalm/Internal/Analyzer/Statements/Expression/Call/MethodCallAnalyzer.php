@@ -912,10 +912,11 @@ final class MethodCallAnalyzer extends CallAnalyzer
         $union_receiver_assertions = UnionReceiverAssertions::startCall($stmt, $context, $call_count);
 
         $targets_vars = CallTargetsVars::startCall($context, $call_count);
+        $result->targets_vars = $targets_vars;
 
         foreach ($calls as $receiver => [$lhs_type_part, $static_type, $method_names]) {
             foreach ($method_names as $method_name) {
-                $targets_vars?->startTarget($context, $result->arguments_analyzed);
+                $targets_vars?->startTarget($context);
                 $arguments_analyzed_before = $result->arguments_analyzed;
 
                 $aside = $result->startTarget();
@@ -1012,6 +1013,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
         }
 
         $targets_vars?->endCall($context, $codebase);
+        $result->targets_vars = null;
 
         $union_receiver_assertions?->endCall($context, $codebase);
 

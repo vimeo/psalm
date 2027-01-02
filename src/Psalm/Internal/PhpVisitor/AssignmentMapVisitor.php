@@ -110,6 +110,8 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
      */
     private int $breakable_depth = 0;
 
+    private bool $has_nested_loop = false;
+
     /**
      * The variables the loop itself writes, and the ones it binds by reference
      *
@@ -206,6 +208,10 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
 
         if (self::isLeftByBreak($node)) {
             ++$this->breakable_depth;
+
+            if ($this->function_like_depth === 0 && !$node instanceof PhpParser\Node\Stmt\Switch_) {
+                $this->has_nested_loop = true;
+            }
         }
 
         if ($node instanceof PhpParser\Node\Expr\Assign) {
@@ -677,6 +683,16 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
     public function getAssignmentMap(): array
     {
         return $this->assignment_map;
+    }
+
+    /**
+     * Whether the loop has another one in it, other than in a function or a closure
+     *
+     * @psalm-mutation-free
+     */
+    public function hasNestedLoop(): bool
+    {
+        return $this->has_nested_loop;
     }
 
     /**

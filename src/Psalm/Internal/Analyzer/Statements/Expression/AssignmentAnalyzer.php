@@ -2627,13 +2627,18 @@ final class AssignmentAnalyzer
             self::bindItemToReference($statements_analyzer, $stmt->var, $lhs_var_id, $rhs_var_id, $context);
         }
 
-        // the variable is another value now: what was known of it before holds no more
+        // the variable is another value now: what was known of it before holds no more, unlike what is known of the
+        // variables it was bound to
+        unset($context->references_in_scope[$lhs_var_id]);
         $context->removeVarFromConflictingClauses($lhs_var_id);
+
+        // the variable the chain starts from, so no reference points to another reference: it may be out of scope
+        $referenced_var_id = $context->references_in_scope[$rhs_var_id] ?? $rhs_var_id;
 
         $context->vars_in_scope[$lhs_var_id] = &$context->vars_in_scope[$rhs_var_id];
         $context->hasVariable($lhs_var_id);
-        $context->references_in_scope[$lhs_var_id] = $rhs_var_id;
-        $context->referenced_counts[$rhs_var_id] = ($context->referenced_counts[$rhs_var_id] ?? 0) + 1;
+        $context->references_in_scope[$lhs_var_id] = $referenced_var_id;
+        $context->referenced_counts[$referenced_var_id] = ($context->referenced_counts[$referenced_var_id] ?? 0) + 1;
         $context->forgetReferencesReleasedFromBoundOnes($lhs_var_id);
         if ($statements_analyzer->isReadThroughReference($rhs_var_id)) {
             $statements_analyzer->markCapturedByReference($lhs_var_id, true);

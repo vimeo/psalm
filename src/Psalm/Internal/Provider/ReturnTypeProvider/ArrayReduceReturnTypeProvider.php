@@ -158,13 +158,12 @@ final class ArrayReduceReturnTypeProvider implements FunctionReturnTypeProviderI
     }
 
     /**
-     * The callbacks of a type, one for each class and method of a `[$object, "method"]` pair. A null one is reported
-     * with the arguments of the call.
+     * The callbacks of a type, one for each class and method of a `[$object, "method"]` pair, without null
      *
      * @return list<Atomic>
      * @psalm-pure
      */
-    private static function getCallbacks(Union $callback_type): array
+    public static function getCallbacks(Union $callback_type): array
     {
         $callbacks = [];
 

@@ -89,6 +89,7 @@ use const PHP_INT_MAX;
 
 /**
  * @internal
+ * @psalm-import-type KnownFirstPass from LoopScope
  */
 final class LoopAnalyzer
 {
@@ -112,6 +113,7 @@ final class LoopAnalyzer
     ): void {
         $loop_context = $loop_scope->loop_context;
         $loop_parent_context = $loop_scope->loop_parent_context;
+        $is_in_draft = $loop_scope->is_draft;
 
         $loop_nodes = [...$pre_conditions, ...$stmts, ...$post_expressions];
 
@@ -354,32 +356,75 @@ final class LoopAnalyzer
 
             $continue_context->loop_scope = $loop_scope;
 
-            $first_assigned_after_stop = array_diff_key(
-                self::analyzeBody(
+            // what an earlier pass of a loop around this one found the first pass to leave
+            $known_first_pass = $loop_id !== null
+                && !$is_do
+                && $body_end_is_reached
+                ? $outermost_loop_scope->inner_loop_first_passes[$loop_id] ?? null
+                : null;
+
+            if ($known_first_pass !== null
+                && ($known_first_pass['references_in_scope'] !== $loop_context->references_in_scope
+                    || $known_first_pass['references_to_external_scope'] !== $loop_context->references_to_external_scope
+                    // `++$i` would keep the `mixed` it started from
+                    || array_any(
+                        $known_first_pass['mixed_var_ids'],
+                        static fn(string $var_id): bool
+                            => ($loop_context->vars_in_scope[$var_id] ?? null)?->hasMixed() !== true,
+                    ))
+            ) {
+                $known_first_pass = null;
+            }
+
+            // the last passes don't check the types the `return`s of a closure left
+            $starts_with_draft = !$is_in_draft
+                && $known_first_pass === null
+                && !$loop_scope->iterations_are_closure_calls
+                && $assignment_mapper->hasNestedLoop();
+
+            if ($known_first_pass !== null) {
+                foreach ($known_first_pass['types_left'] as $var_id => $type) {
+                    $continue_context->vars_in_scope[$var_id] = $type;
+                }
+
+                foreach ($known_first_pass['forgotten_var_ids'] as $var_id => $_) {
+                    unset($continue_context->vars_in_scope[$var_id]);
+                }
+
+                $continue_context->markVarsChanged($known_first_pass['changed_var_ids']);
+                $first_assigned_after_stop = [];
+            } else {
+                $loop_scope->is_draft = $is_in_draft || $starts_with_draft;
+
+                $first_assigned_after_stop = array_diff_key(
+                    self::analyzeBody(
+                        $statements_analyzer,
+                        $stmts,
+                        $loop_scope,
+                        $continue_context,
+                        $original_parent_context,
+                        $body_end_is_reached,
+                    ),
+                    $pre_loop_context->vars_in_scope,
+                );
+
+                $loop_scope->is_draft = $is_in_draft;
+
+                $continue_context->protected_var_ids = $original_protected_var_ids;
+
+                self::analyzeLoopEnd(
                     $statements_analyzer,
-                    $stmts,
-                    $loop_scope,
+                    $pre_conditions,
+                    $pre_condition_clauses,
+                    $post_expressions,
                     $continue_context,
-                    $original_parent_context,
-                    $body_end_is_reached,
-                ),
-                $pre_loop_context->vars_in_scope,
-            );
-
-            $continue_context->protected_var_ids = $original_protected_var_ids;
-
-            self::analyzeLoopEnd(
-                $statements_analyzer,
-                $pre_conditions,
-                $pre_condition_clauses,
-                $post_expressions,
-                $continue_context,
-                $loop_scope,
-                $is_do,
-                $inner_do_context,
-                $first_condition_written_var_ids,
-                $forgets_mixed_items,
-            );
+                    $loop_scope,
+                    $is_do,
+                    $inner_do_context,
+                    $first_condition_written_var_ids,
+                    $forgets_mixed_items,
+                );
+            }
 
             $recorded_issues = IssueBuffer::clearRecordingLevel();
             IssueBuffer::stopRecording();
@@ -388,8 +433,10 @@ final class LoopAnalyzer
             $issues_at_stops = self::getIssuesAtStop($statements_analyzer, $recorded_issues);
 
             // the data flow of the last pass is linked to the reads of the first one by one more pass
-            $max_passes = $assignment_depth;
+            $max_passes = $is_in_draft ? ($known_first_pass === null ? 0 : 1) : $assignment_depth;
+            $draft_pass_added = !$starts_with_draft && $known_first_pass === null;
             $data_flow_pass_added = false;
+            $ends_as_started = false;
             $widening_passes = 0;
             $string_passes = 0;
             $growing_string_var_ids = [];
@@ -405,7 +452,9 @@ final class LoopAnalyzer
             $bitwise_passes = 0;
             $widening_bounds = null;
             // what the code not analysed writes may no longer be in the context, which is no change of its own
-            $force_pass = $statements_analyzer->analysis_stopped;
+            $force_pass = $statements_analyzer->analysis_stopped
+                || $starts_with_draft
+                || $known_first_pass !== null;
             // what the variables held where the pass being checked started, before the conditions
             $pass_start_types = Context::copyVarsWithoutReferences($pre_loop_context->vars_in_scope);
             $settled = false;
@@ -917,6 +966,42 @@ final class LoopAnalyzer
                     ++$bitwise_passes;
                 }
 
+                // what the iterations of the inner loops the draft did not analyse left in a variable
+                if ($i + 1 === $max_passes && !$draft_pass_added && !$is_in_draft) {
+                    $draft_pass_added = true;
+                    // an iteration starts without the items and properties it does not start with
+                    $vars_at_end = array_filter(
+                        array_diff_key(
+                            self::getVarsStartingNextIteration(
+                                $continue_context,
+                                $loop_scope,
+                                $post_expression_var_ids,
+                            ),
+                            array_flip($always_assigned_before_loop_body_vars),
+                        ),
+                        static fn(string $var_id): bool => isset($pass_start_types[$var_id])
+                            || self::isLoopVar($var_id),
+                        ARRAY_FILTER_USE_KEY,
+                    );
+
+                    // a property or an item their iterations forgot is no longer known where the next one starts
+                    $forgotten_vars = array_diff_key(
+                        $pass_start_types,
+                        $continue_context->vars_in_scope,
+                        array_flip($always_assigned_before_loop_body_vars),
+                    );
+
+                    if ($forgotten_vars !== [] || self::getChangedVarIds(
+                        array_fill_keys(array_keys($vars_at_end), true),
+                        $pass_start_types,
+                        $vars_at_end,
+                    ) !== []) {
+                        ++$max_passes;
+                    } else {
+                        $ends_as_started = true;
+                    }
+                }
+
                 if ($i + 1 === $max_passes
                     && !$data_flow_pass_added
                     && $statements_analyzer->data_flow_graph
@@ -954,6 +1039,15 @@ final class LoopAnalyzer
             // kept for the next analysis of this loop when the variables it defines no longer change; a variable the
             // body unsets would also have to start possibly undefined
             if ($loop_id !== null) {
+                $outermost_loop_scope->inner_loop_first_passes[$loop_id] = $settled || $is_in_draft || $ends_as_started
+                    ? self::getKnownFirstPass(
+                        $statements_analyzer,
+                        $continue_context,
+                        $pre_loop_context,
+                        $always_assigned_before_loop_body_vars,
+                    )
+                    : null;
+
                 if ($unset_in_loop_vars
                     || (!$settled && !self::doLoopVarsEndAsTheyStarted(
                         $continue_context,
@@ -2721,6 +2815,84 @@ final class LoopAnalyzer
         }
 
         return true;
+    }
+
+    /**
+     * What a pass over the body of a loop left in the variables it changed, the variables it forgot or unset, and what
+     * the clauses don't hold of anymore: null when starting the next analysis of the loop from there may not be the
+     * same as analysing its first pass
+     *
+     * @param array<string> $always_assigned_before_loop_body_vars
+     * @return KnownFirstPass|null
+     * @psalm-capabilities read-props
+     */
+    private static function getKnownFirstPass(
+        StatementsAnalyzer $statements_analyzer,
+        Context $continue_context,
+        Context $pre_loop_context,
+        array $always_assigned_before_loop_body_vars,
+    ): ?array {
+        if ($statements_analyzer->analysis_stopped
+            || $continue_context->has_returned
+            || $continue_context->references_in_scope !== $pre_loop_context->references_in_scope
+            || $continue_context->references_to_external_scope !== $pre_loop_context->references_to_external_scope
+        ) {
+            return null;
+        }
+
+        $types_left = [];
+        $mixed_var_ids = [];
+        $is_assigned_before = array_flip($always_assigned_before_loop_body_vars);
+        // another analysis of what is before the loop gives other type variables to the objects it creates
+        $contains_type_variable = $statements_analyzer->type_variable_tracker->hasVariables()
+            ? new ContainsTypeVariableVisitor()
+            : null;
+
+        // startTheSame() doesn't compare the lists the types hold a key of
+        $may_hold_key_of_list = $continue_context->list_key_bound_lists !== [];
+
+        foreach ($continue_context->vars_in_scope as $var_id => $type) {
+            $type_before = $pre_loop_context->vars_in_scope[$var_id] ?? null;
+
+            if ($type !== $type_before
+                && !isset($is_assigned_before[$var_id])
+                && ($type_before !== null || self::isLoopVar($var_id))
+                && ($type_before === null || $may_hold_key_of_list || !self::startTheSame($type, $type_before))
+            ) {
+                if ($contains_type_variable?->isIn($type) === true) {
+                    return null;
+                }
+
+                $types_left[$var_id] = $type;
+
+                if ($type_before?->hasMixed() === true) {
+                    $mixed_var_ids[] = $var_id;
+                }
+            }
+        }
+
+        $var_ids_forgotten = array_diff_key(
+            $pre_loop_context->vars_in_scope,
+            $continue_context->vars_in_scope,
+            $is_assigned_before,
+        );
+
+        $var_ids_changed = [];
+
+        foreach ($continue_context->parent_remove_vars as $var_id => $stamp) {
+            if ($stamp > ($pre_loop_context->parent_remove_vars[$var_id] ?? 0)) {
+                $var_ids_changed[$var_id] = true;
+            }
+        }
+
+        return [
+            'types_left' => $types_left,
+            'forgotten_var_ids' => array_fill_keys(array_keys($var_ids_forgotten), true),
+            'changed_var_ids' => $var_ids_changed,
+            'references_in_scope' => $pre_loop_context->references_in_scope,
+            'references_to_external_scope' => $pre_loop_context->references_to_external_scope,
+            'mixed_var_ids' => $mixed_var_ids,
+        ];
     }
 
     /**

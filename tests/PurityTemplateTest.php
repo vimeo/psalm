@@ -1549,6 +1549,29 @@ final class PurityTemplateTest extends TestCase
                         );
                     }',
             ],
+            'pregReplaceCallbackReturningAnObjectWithAPureToString' => [
+                'code' => '<?php
+                    final class Quiet implements Stringable {
+                        /** @psalm-pure */
+                        public function __toString(): string {
+                            return "quiet";
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function quiet(array $_m): Quiet {
+                        return new Quiet();
+                    }
+
+                    /** @psalm-pure */
+                    function replace(string $text, Quiet $quiet): string {
+                        return (string) preg_replace_callback("/a+/", static fn(array $_m): Quiet => $quiet, $text)
+                            . (string) preg_replace_callback_array(["/b+/" => quiet(...)], $text);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'arrayObjectSortInheritsTheComparatorsPurity' => [
                 'code' => '<?php
                     /**
@@ -4291,6 +4314,106 @@ final class PurityTemplateTest extends TestCase
                         );
                     }',
                 'error_message' => 'function call on preg_replace_callback_array requires io',
+            ],
+            'pregReplaceCallbackReturningAnObjectWithAnImpureToString' => [
+                'code' => '<?php
+                    final class Loud implements Stringable {
+                        public function __toString(): string {
+                            echo "side effect";
+                            return "loud";
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function replace(string $text, Loud $loud): ?string {
+                        return preg_replace_callback("/a+/", static fn(array $_m): Loud => $loud, $text);
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'pregReplaceCallbackArrayReturningAnObjectWithAnImpureToString' => [
+                'code' => '<?php
+                    final class Loud implements Stringable {
+                        public function __toString(): string {
+                            echo "side effect";
+                            return "loud";
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function replace(string $text, Loud $loud): ?string {
+                        return preg_replace_callback_array(["/a+/" => static fn(array $_m): Loud => $loud], $text);
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'mbEregReplaceCallbackReturningAnObjectWithAnImpureToString' => [
+                'code' => '<?php
+                    final class Loud implements Stringable {
+                        public function __toString(): string {
+                            echo "side effect";
+                            return "loud";
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function replace(string $text, Loud $loud): ?string {
+                        return mb_ereg_replace_callback("a+", static fn(array $_m): Loud => $loud, $text);
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:',
+                'error_levels' => ['DeprecatedFunction'],
+                'php_version' => '8.0',
+            ],
+            'pregReplaceCallbackReturningAnObjectWhoseToStringWritesItself' => [
+                'code' => '<?php
+                    final class Memo implements Stringable {
+                        private int $calls = 0;
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function __toString(): string {
+                            $this->calls++;
+                            return "memo" . $this->calls;
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function viaClosure(string $text, Memo $memo): ?string {
+                        return preg_replace_callback("/a+/", static fn(array $_m): Memo => $memo, $text);
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:62 - The context is pure but possibly-mutating method Memo::__toString requires write-props',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'pregReplaceCallbackOfThisReturningAnObjectWhoseToStringWritesItself' => [
+                'code' => '<?php
+                    final class Memo implements Stringable {
+                        private int $calls = 0;
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function __toString(): string {
+                            $this->calls++;
+                            return "memo" . $this->calls;
+                        }
+                    }
+
+                    final class Holder {
+                        public function __construct(private Memo $memo) {}
+
+                        /** @psalm-capabilities read-props */
+                        public function __invoke(array $_m): Memo {
+                            return $this->memo;
+                        }
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function replace(string $text): ?string {
+                            return preg_replace_callback("/a+/", $this, $text);
+                        }
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:22:66 - The context is read-props|write-this-props but possibly-mutating method Memo::__toString requires write-props',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'arrayObjectSortWithImpureComparator' => [
                 'code' => '<?php
