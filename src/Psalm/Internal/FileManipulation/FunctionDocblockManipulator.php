@@ -540,7 +540,7 @@ final class FunctionDocblockManipulator extends DocblockManipulator
             if ($manipulator->keep_php_return_type) {
                 // the type is already declared, possibly written in another way
             } elseif ($manipulator->new_php_return_type) {
-                if ($manipulator->return_typehint_start && $manipulator->return_typehint_end) {
+                if ($manipulator->return_typehint_start !== null && $manipulator->return_typehint_end !== null) {
                     $file_manipulations[$manipulator->return_typehint_start] = new FileManipulation(
                         $manipulator->return_typehint_start,
                         $manipulator->return_typehint_end,
@@ -554,10 +554,10 @@ final class FunctionDocblockManipulator extends DocblockManipulator
                     );
                 }
             } elseif ($manipulator->new_php_return_type === ''
-                && $manipulator->return_typehint_colon_start
+                && $manipulator->return_typehint_colon_start !== null
                 && $manipulator->new_phpdoc_return_type
-                && $manipulator->return_typehint_start
-                && $manipulator->return_typehint_end
+                && $manipulator->return_typehint_start !== null
+                && $manipulator->return_typehint_end !== null
             ) {
                 $file_manipulations[$manipulator->return_typehint_start] = new FileManipulation(
                     $manipulator->return_typehint_colon_start,

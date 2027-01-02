@@ -7039,6 +7039,381 @@ final class TaintTest extends TestCase
 
                 (new A())->run();
                 (new B())->run();',
+            'a property one of the classes declares again' => '<?php
+                class Base {
+                    protected string $text = "";
+                    public function run(): void { $this->show(); }
+                    protected function show(): void { echo $this->text; } // TaintedHtml, TaintedTextWithQuotes
+                }
+                final class A extends Base {
+                    protected string $text = "";
+                    public function __construct() { $this->text = (string) $_GET["text"]; }
+                }
+
+                (new A())->run();',
+            'a property a class declares again in its constructor' => '<?php
+                class Base {
+                    protected string $text = "";
+                    public function run(): void { echo $this->text; } // TaintedHtml, TaintedTextWithQuotes
+                }
+                final class A extends Base {
+                    public function __construct(protected string $text) {}
+                }
+
+                (new A((string) $_GET["text"]))->run();',
+            'a property that is a source in one of the classes' => '<?php
+                class Base {
+                    protected string $text = "";
+                    public function run(): void { echo $this->text; } // TaintedHtml, TaintedTextWithQuotes
+                }
+                final class A extends Base {
+                    /** @psalm-taint-source input */
+                    protected string $text = "";
+                }
+
+                (new A())->run();',
+            'a property only one of the classes has' => '<?php
+                class Base {
+                    public function run(): void { echo $this->text; } // TaintedHtml, TaintedTextWithQuotes
+                }
+                final class A extends Base {
+                    public string $text = "";
+                }
+
+                $a = new A();
+                $a->text = (string) $_GET["text"];
+                $a->run();',
+            'a property one of the classes gives by __get()' => '<?php
+                class Base {
+                    public function run(): void { echo $this->text; } // TaintedHtml, TaintedTextWithQuotes
+                }
+                final class A extends Base {
+                    public function __get(string $name): string { return (string) $_GET[$name]; }
+                }
+
+                (new A())->run();',
+            'a method only one of the classes has' => '<?php
+                class Base {
+                    public function run(): void { $this->show(); }
+                    protected function show(): void { echo $this->text(); } // TaintedHtml, TaintedTextWithQuotes
+                }
+                final class A extends Base {
+                    public function text(): string { return (string) $_GET["text"]; }
+                }
+
+                (new A())->run();',
+            'a method one of the classes has by __call()' => '<?php
+                class Base {
+                    public function run(): void { echo $this->text(); } // TaintedHtml, TaintedTextWithQuotes
+                }
+                final class A extends Base {
+                    public function __call(string $name, array $arguments): string { return (string) $_GET[$name]; }
+                }
+
+                (new A())->run();',
+            'an object only one of the classes casts to a string' => '<?php
+                class Base {
+                    public function run(): void { echo $this; } // TaintedHtml, TaintedTextWithQuotes
+                }
+                final class A extends Base {
+                    public function __toString(): string { return (string) $_GET["text"]; }
+                }
+
+                (new A())->run();',
+            'the type one of the classes gives to a property' => '<?php
+                final class Input {
+                    public function read(): string { return (string) $_GET["text"]; }
+                }
+                class Base {
+                    /** @var object */
+                    protected $input;
+                    public function __construct(object $input) { $this->input = $input; }
+                    public function run(): void { echo $this->input->read(); } // TaintedHtml, TaintedTextWithQuotes
+                }
+                final class A extends Base {
+                    /** @var Input */
+                    protected $input;
+                }
+
+                (new A(new Input()))->run();',
+            'the type one of the classes returns' => '<?php
+                final class Input {
+                    public function read(): string { return (string) $_GET["text"]; }
+                }
+                abstract class Base {
+                    public function run(): void { echo $this->input()->read(); } // TaintedHtml, TaintedTextWithQuotes
+                    abstract protected function input(): object;
+                }
+                final class A extends Base {
+                    protected function input(): Input { return new Input(); }
+                }
+
+                (new A())->run();',
+            'the template one of the classes binds' => '<?php
+                final class Input {
+                    public function read(): string { return (string) $_GET["text"]; }
+                }
+                /** @template T of object */
+                class Base {
+                    /** @param T $input */
+                    public function __construct(protected object $input) {}
+                    public function run(): void { echo $this->input->read(); } // TaintedHtml, TaintedTextWithQuotes
+                }
+                /** @extends Base<Input> */
+                final class A extends Base {}
+
+                (new A(new Input()))->run();',
+            'a method only one of the classes has, in the body of the parent method' => '<?php
+                class Top {
+                    public function run(): void { echo $this->text(); } // TaintedHtml, TaintedTextWithQuotes
+                }
+                class Base extends Top {
+                    public function run(): void { parent::run(); }
+                }
+                final class A extends Base {
+                    public function text(): string { return (string) $_GET["text"]; }
+                }
+
+                (new A())->run();',
+            'a method only one of the classes has, in the body of a method called by the name of its class' => '<?php
+                class Top {
+                    public function run(): void { echo $this->text(); } // TaintedHtml, TaintedTextWithQuotes
+                }
+                class Base extends Top {
+                    public function run(): void { Top::run(); }
+                }
+                final class A extends Base {
+                    public function text(): string { return (string) $_GET["text"]; }
+                }
+
+                (new A())->run();',
+            'a method only one of the classes has, in methods calling each other' => '<?php
+                class Base {
+                    public function get(int $depth): string {
+                        if ($depth > 1) {
+                            $this->show($depth - 1);
+                        }
+                        return (string) $this->text();
+                    }
+                    public function show(int $depth): void {
+                        echo $this->get($depth); // TaintedHtml, TaintedTextWithQuotes
+                    }
+                }
+                final class A extends Base {
+                    public function text(): string { return (string) $_GET["text"]; }
+                }
+
+                $a = new A();
+                $a->get(0);
+                $a->show(0);',
+            'a property one of the classes declares again, in the body of the parent method' => '<?php
+                class Top {
+                    protected string $text = "";
+                    public function run(): void { echo $this->text; } // TaintedHtml, TaintedTextWithQuotes
+                }
+                class Base extends Top {
+                    public function run(): void { parent::run(); }
+                }
+                final class A extends Base {
+                    protected string $text = "";
+                    public function __construct() { $this->text = (string) $_GET["text"]; }
+                }
+
+                (new A())->run();',
+            'a property a class in between declares again' => '<?php
+                class Base {
+                    protected string $text = "";
+                    public function run(): void { echo $this->text; } // TaintedHtml, TaintedTextWithQuotes
+                }
+                class Middle extends Base {
+                    protected string $text = "";
+                    public function __construct() { $this->text = (string) $_GET["text"]; }
+                }
+                final class A extends Middle {}
+
+                (new A())->run();',
+            'a property a class in between declares again, returned by another method' => '<?php
+                class Base {
+                    protected string $text = "";
+                    public function run(): void { echo $this->get(); } // TaintedHtml, TaintedTextWithQuotes
+                    protected function get(): string { return $this->text; }
+                }
+                class Middle extends Base {
+                    protected string $text = "";
+                    public function __construct() { $this->text = (string) $_GET["text"]; }
+                }
+                class Child extends Middle {}
+                final class A extends Child {}
+
+                (new A())->run();',
+            'a property one of the classes declares again, read by a name in a variable' => '<?php
+                class Base {
+                    protected string $text = "";
+                    public function run(): void {
+                        $name = "text";
+                        echo $this->$name; // TaintedHtml, TaintedTextWithQuotes
+                    }
+                }
+                final class A extends Base {
+                    protected string $text = "";
+                    public function __construct() { $this->text = (string) $_GET["text"]; }
+                }
+
+                (new A())->run();',
+            'a property one of the classes declares again, read from a variable holding the object' => '<?php
+                class Base {
+                    protected string $text = "";
+                    public function run(): void {
+                        $object = $this;
+                        echo $object->text; // TaintedHtml, TaintedTextWithQuotes
+                    }
+                }
+                final class A extends Base {
+                    protected string $text = "";
+                    public function __construct() { $this->text = (string) $_GET["text"]; }
+                }
+
+                (new A())->run();',
+            'a property one of the classes declares again, read by get_object_vars()' => '<?php
+                class Base {
+                    protected string $text = "";
+                    public function run(): void {
+                        echo implode(",", get_object_vars($this)); // TaintedHtml, TaintedTextWithQuotes
+                    }
+                }
+                final class A extends Base {
+                    protected string $text = "";
+                    public function __construct() { $this->text = (string) $_GET["text"]; }
+                }
+
+                (new A())->run();',
+            'a property one of the classes declares again, given to a closure kept in an array' => '<?php
+                class Base {
+                    protected string $text = "";
+                    public function give(Closure $receive): void { $receive($this->text); }
+                }
+                final class A extends Base {
+                    protected string $text = "";
+                    public function __construct() { $this->text = (string) $_GET["text"]; }
+                }
+                final class Receivers {
+                    /** @var list<Closure(string): void> */
+                    private array $receivers = [];
+                    public function add(Closure $receiver): void { $this->receivers[] = $receiver; }
+                    public function run(A $a): void {
+                        foreach ($this->receivers as $receiver) {
+                            $a->give($receiver);
+                        }
+                    }
+                }
+
+                $receivers = new Receivers();
+                $receivers->add(function (string $text): void {
+                    echo $text; // TaintedHtml, TaintedTextWithQuotes
+                });
+                $receivers->run(new A());',
+            'a key one of the classes writes in the property it declares again' => '<?php
+                class Base {
+                    protected string $key = "";
+                    public function sign(string $value): string {
+                        return hash_hmac("sha256", $value, $this->key); // TaintedHardcodedSecret
+                    }
+                }
+                final class A extends Base {
+                    protected string $key = "3f9a8c71d2e64b05";
+                }
+
+                (new A())->sign("a");',
+            'the property of the only class a closure kept in an array sets' => '<?php
+                class Base {
+                    protected string $text = "";
+                    public function set(string $text): void { $this->text = $text; }
+                }
+                final class A extends Base {
+                    public function show(): void { echo $this->text; } // TaintedHtml, TaintedTextWithQuotes
+                }
+                final class B extends Base {
+                    public function show(): void { echo $this->text; }
+                }
+                final class Receivers {
+                    /** @var list<Closure(string): void> */
+                    private array $receivers = [];
+                    public function add(Closure $receiver): void { $this->receivers[] = $receiver; }
+                    public function run(string $text): void {
+                        foreach ($this->receivers as $receiver) {
+                            $receiver($text);
+                        }
+                    }
+                }
+
+                $a = new A();
+                $receivers = new Receivers();
+                $receivers->add(function (string $text) use ($a): void { $a->set($text); });
+                $receivers->run((string) $_GET["text"]);
+                $a->show();
+                $b = new B();
+                $b->set("safe");
+                $b->show();',
+            'the property of the only class set from what a generator is sent' => '<?php
+                class Base {
+                    protected string $text = "";
+                    public function set(string $text): void { $this->text = $text; }
+                }
+                final class A extends Base {
+                    public function show(): void { echo $this->text; } // TaintedHtml, TaintedTextWithQuotes
+                }
+                final class B extends Base {
+                    public function show(): void { echo $this->text; }
+                }
+                function receive(A $a): Generator {
+                    $text = yield 1;
+                    $a->set((string) $text);
+                }
+
+                $a = new A();
+                $generator = receive($a);
+                $generator->current();
+                $generator->send((string) $_GET["text"]);
+                $a->show();
+                $b = new B();
+                $b->set("safe");
+                $b->show();',
+            'the objects of the list one of the classes returns' => '<?php
+                final class Input {
+                    public function read(): string { return (string) $_GET["text"]; }
+                }
+                abstract class Base {
+                    public function run(): void {
+                        foreach ($this->inputs() as $input) {
+                            echo $input->read(); // TaintedHtml, TaintedTextWithQuotes
+                        }
+                    }
+                    abstract protected function inputs(): array;
+                }
+                final class A extends Base {
+                    /** @return list<Input> */
+                    protected function inputs(): array { return [new Input()]; }
+                }
+
+                (new A())->run();',
+            'the nullable type one of the classes returns' => '<?php
+                final class Input {
+                    public function read(): string { return (string) $_GET["text"]; }
+                }
+                abstract class Base {
+                    public function run(): void {
+                        $input = $this->input();
+                        if ($input !== null) {
+                            echo $input->read(); // TaintedHtml, TaintedTextWithQuotes
+                        }
+                    }
+                    abstract protected function input(): ?object;
+                }
+                final class A extends Base {
+                    protected function input(): ?Input { return new Input(); }
+                }
+
+                (new A())->run();',
             'a source each class is called for at a place of its own' => '<?php
                 abstract class Base {
                     /** @psalm-taint-source input */

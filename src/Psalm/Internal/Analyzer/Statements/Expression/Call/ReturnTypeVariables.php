@@ -19,12 +19,16 @@ use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\TemplateVariance;
+use Psalm\Type;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Union;
 
+use function array_all;
+use function array_any;
 use function array_diff_key;
 use function array_filter;
 use function array_keys;
@@ -32,6 +36,7 @@ use function array_map;
 use function array_slice;
 use function count;
 use function implode;
+use function in_array;
 use function min;
 use function str_starts_with;
 use function strtolower;
@@ -46,7 +51,8 @@ final class ReturnTypeVariables
      * invariant type argument of the object it returns (`Collection<R>`), it stays open to widening, as the templates
      * of a `new` do: as a type variable, or as an inferred argument (TypeArgumentProjection::Inferred) if nothing can
      * constrain it later. A template the call also gives out in another type (`Pair<R, list<R>>`, `@param-out R`,
-     * `@psalm-self-out self<R>`), which widening would not reach, is pinned.
+     * `@psalm-self-out self<R>`), which widening would not reach, is pinned. One the call gives nothing for
+     * (`collect()`, `collect([])`) stays open in the same way, until the first value the object takes.
      *
      * @param FunctionLikeStorage|MethodIdentifier $callee what declares the parameters
      * @param ?string $static_class the class `static` stands for in the signature of a method
@@ -94,13 +100,37 @@ final class ReturnTypeVariables
                     if ($template instanceof TTemplateParam
                         && !$template->extra_types
                         && str_starts_with($template->defining_class, 'fn-')
-                        && isset($template_result->lower_bounds[$template->param_name][$template->defining_class])
                         && isset($template_names[$offset])
-                        && self::isInvariantTemplate($storage, $offset, $template_names[$offset], $receiver_storage)
                         && $atomic_type->getProjection($offset) === null
                         && !self::isPartOfAnother($template, $types_of_the_object)
-                        && self::isOnlyGivenValues($statements_analyzer, $stmt, $callee, $template, $template_result)
                     ) {
+                        $is_given_nothing = self::isGivenNothing(
+                            $statements_analyzer,
+                            $callee,
+                            $template,
+                            $template_result,
+                        );
+                        $is_invariant = self::isInvariantTemplate(
+                            $storage,
+                            $offset,
+                            $template_names[$offset],
+                            $receiver_storage,
+                        );
+
+                        // a covariant type argument fits any wider type as it is, but takes no value if it is `never`
+                        if ((!$is_invariant && !$is_given_nothing)
+                            || !self::isOpenToWidening(
+                                $statements_analyzer,
+                                $stmt,
+                                $callee,
+                                $template,
+                                $template_result,
+                                $is_given_nothing,
+                            )
+                        ) {
+                            continue;
+                        }
+
                         if (!self::isUnconstrainableTemplate(
                             $codebase,
                             $storage,
@@ -113,9 +143,17 @@ final class ReturnTypeVariables
                                 $callee,
                                 $template,
                                 $template_result,
+                                $is_given_nothing,
+                                $receiver_storage !== null
+                                    ? ClassTemplateParamCollector::getExtendedType(
+                                        $receiver_storage,
+                                        $storage->name,
+                                        $template_names[$offset],
+                                    )
+                                    : null,
                             );
                             $opened = true;
-                        } elseif (!self::getUpperBound(
+                        } elseif ($is_invariant && !self::getUpperBound(
                             $statements_analyzer,
                             self::getArgs($stmt),
                             self::getParams($statements_analyzer, $callee),
@@ -135,6 +173,131 @@ final class ReturnTypeVariables
         }
 
         return $opened ? $return_type->setTypes($atomic_types) : $return_type;
+    }
+
+    /**
+     * The receiver of a method call whose result shares an inferred type argument (TypeArgumentProjection::Inferred)
+     * with it (`Deck<TKey, R>` for a `Deck<TKey, TValue>`): a type variable stands for the argument in both, so that
+     * widening the one widens the other, which may hold the same objects. An immutable receiver keeps its own.
+     *
+     * @param list<string> $method_names
+     * @return array{Union, Union}|null the receiver the method is called on and the one known after the call, null if
+     *                                  the result shares nothing with it
+     */
+    public static function openReceiver(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\MethodCall $stmt,
+        Union $receiver_type,
+        array $method_names,
+    ): ?array {
+        $codebase = $statements_analyzer->codebase;
+        $called_types = [];
+        $known_types = [];
+        $opened = false;
+
+        foreach ($receiver_type->getAtomicTypes() as $atomic_type) {
+            $known_type = $atomic_type;
+
+            if ($atomic_type instanceof TGenericObject
+                && in_array(TypeArgumentProjection::Inferred, $atomic_type->getProjections(), true)
+                && $codebase->classlike_storage_provider->has($atomic_type->value)
+            ) {
+                $storage = $codebase->classlike_storage_provider->get($atomic_type->value);
+                $shared_templates = self::getTemplatesSharedWithResult($codebase, $storage, $method_names);
+                $type_params = $atomic_type->type_params;
+                $template_result = new TemplateResult([], []);
+
+                foreach (array_keys($storage->template_types ?? []) as $offset => $template_name) {
+                    if (!isset($type_params[$offset])) {
+                        break;
+                    }
+
+                    if (isset($shared_templates[$template_name])
+                        && $atomic_type->getProjection($offset) === TypeArgumentProjection::Inferred
+                    ) {
+                        $constraint = TemplateInferredTypeReplacer::replace(
+                            $storage->template_types[$template_name][$storage->name] ?? Type::getMixed(),
+                            $template_result,
+                            $codebase,
+                        );
+                        $type_params[$offset] = self::getVariableOfCall(
+                            $statements_analyzer,
+                            $stmt,
+                            $storage->name,
+                            $template_name,
+                            [new TemplateBound($type_params[$offset])],
+                            null,
+                            $constraint,
+                            is_given_nothing: false,
+                        );
+                        $opened = true;
+                    }
+
+                    $template_result->lower_bounds[$template_name][$storage->name]
+                        = [new TemplateBound($type_params[$offset])];
+                }
+
+                $atomic_type = $atomic_type->setTypeParams($type_params);
+
+                if (!$storage->isMutationFree()) {
+                    $known_type = $atomic_type;
+                }
+            }
+
+            $called_types[] = $atomic_type;
+            $known_types[] = $known_type;
+        }
+
+        return $opened ? [$receiver_type->setTypes($called_types), $receiver_type->setTypes($known_types)] : null;
+    }
+
+    /**
+     * The templates of the class that an invariant type argument of an object one of its methods returns names
+     *
+     * @param list<string> $method_names
+     * @return array<string, true>
+     */
+    private static function getTemplatesSharedWithResult(
+        Codebase $codebase,
+        ClassLikeStorage $storage,
+        array $method_names,
+    ): array {
+        $shared_templates = [];
+
+        foreach ($method_names as $method_name) {
+            $self_class = $storage->name;
+            $return_type = $codebase->methods->getMethodReturnType(
+                $codebase,
+                new MethodIdentifier($storage->name, strtolower($method_name)),
+                $self_class,
+            );
+
+            foreach ($return_type?->getAtomicTypes() ?? [] as $atomic_type) {
+                if (!$atomic_type instanceof TGenericObject) {
+                    continue;
+                }
+
+                $returned_class = in_array($atomic_type->value, ['static', 'self'], true)
+                    ? $storage->name
+                    : $atomic_type->value;
+
+                if (!$codebase->classlike_storage_provider->has($returned_class)) {
+                    continue;
+                }
+
+                $returned_storage = $codebase->classlike_storage_provider->get($returned_class);
+
+                foreach ($atomic_type->type_params as $offset => $type_param) {
+                    if ($returned_storage->getTemplateVariance($offset) === TemplateVariance::Invariant
+                        && $atomic_type->getProjection($offset) === null
+                    ) {
+                        $shared_templates += NewAnalyzer::getMentionedClassTemplates($type_param, $storage);
+                    }
+                }
+            }
+        }
+
+        return $shared_templates;
     }
 
     /**
@@ -243,12 +406,8 @@ final class ReturnTypeVariables
                 continue;
             }
 
-            foreach ($type->getTemplateTypes() as $named_template) {
-                if ($named_template->param_name === $template->param_name
-                    && $named_template->defining_class === $template->defining_class
-                ) {
-                    return true;
-                }
+            if (self::namesTemplate($type, $template)) {
+                return true;
             }
         }
 
@@ -256,33 +415,71 @@ final class ReturnTypeVariables
     }
 
     /**
-     * Whether the call leaves the template open to any wider type: its arguments only gave values for it, and the
-     * object returned is all the call gives it out in
+     * @psalm-pure
      */
-    private static function isOnlyGivenValues(
+    private static function namesTemplate(Union $type, TTemplateParam $template): bool
+    {
+        return array_any(
+            $type->getTemplateTypes(),
+            static fn(TTemplateParam $named_template): bool => $named_template->param_name === $template->param_name
+                && $named_template->defining_class === $template->defining_class,
+        );
+    }
+
+    /**
+     * Whether the template is of a parameter that the call gave no value for (`collect()`, `collect([])`). One that no
+     * parameter names is for the caller to pick: it is `never`.
+     */
+    private static function isGivenNothing(
+        StatementsAnalyzer $statements_analyzer,
+        FunctionLikeStorage|MethodIdentifier $callee,
+        TTemplateParam $template,
+        TemplateResult $template_result,
+    ): bool {
+        return array_all(
+            $template_result->lower_bounds[$template->param_name][$template->defining_class] ?? [],
+            static fn(TemplateBound $bound): bool => $bound->type->isNever()
+                && $bound->equality_bound_classlike === null
+                && !$bound->from_constraint_fallback,
+        ) && array_any(
+            self::getParams($statements_analyzer, $callee),
+            static fn(FunctionLikeParameter $param): bool => $param->type !== null
+                && self::namesTemplate($param->type, $template),
+        );
+    }
+
+    /**
+     * Whether the call leaves the template open to any wider type: its arguments gave nothing else than values
+     * for it, and the object returned is all the call gives it out in
+     */
+    private static function isOpenToWidening(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr $stmt,
         FunctionLikeStorage|MethodIdentifier $callee,
         TTemplateParam $template,
         TemplateResult $template_result,
+        bool $is_given_nothing,
     ): bool {
         if (Capabilities::isPurityType($template->as)) {
             return false;
         }
 
-        $bounds = $template_result->lower_bounds[$template->param_name][$template->defining_class];
+        $codebase = $statements_analyzer->codebase;
 
-        foreach ($bounds as $bound) {
-            if (!$bound->isFromValue()) {
+        if (!$is_given_nothing) {
+            $bounds = $template_result->lower_bounds[$template->param_name][$template->defining_class] ?? [];
+
+            foreach ($bounds as $bound) {
+                if (!$bound->isFromValue()) {
+                    return false;
+                }
+            }
+
+            if ($bounds === []
+                || TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds($bounds, $codebase)->hasMixed()
+            ) {
                 return false;
             }
-        }
-
-        $codebase = $statements_analyzer->codebase;
-        $inferred_type = TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds($bounds, $codebase);
-
-        if ($inferred_type->hasMixed() || $inferred_type->isNever()) {
-            return false;
         }
 
         $params = self::getParams($statements_analyzer, $callee);
@@ -301,8 +498,9 @@ final class ReturnTypeVariables
         // `class-string<R>` names the type exactly
         $templates = [[$template->defining_class, $template->param_name]];
 
-        if (NewAnalyzer::isTemplateBoundThroughClassString($params, $templates)
-            || NewAnalyzer::isTemplateBoundThroughKnownObject($statements_analyzer, $args, $params, $templates)
+        if (!$is_given_nothing
+            && (NewAnalyzer::isTemplateBoundThroughClassString($params, $templates)
+                || NewAnalyzer::isTemplateBoundThroughKnownObject($statements_analyzer, $args, $params, $templates))
         ) {
             return false;
         }
@@ -318,12 +516,8 @@ final class ReturnTypeVariables
         }
 
         foreach ($out_types as $out_type) {
-            foreach ($out_type?->getTemplateTypes() ?? [] as $out_template) {
-                if ($out_template->param_name === $template->param_name
-                    && $out_template->defining_class === $template->defining_class
-                ) {
-                    return false;
-                }
+            if ($out_type !== null && self::namesTemplate($out_type, $template)) {
+                return false;
             }
         }
 
@@ -351,17 +545,23 @@ final class ReturnTypeVariables
             : $callee->params;
     }
 
+    /**
+     * @param ?Union $receiver_type what the class `static` stands for gives the template of the method's class
+     */
     private static function getTypeVariable(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr $stmt,
         FunctionLikeStorage|MethodIdentifier $callee,
         TTemplateParam $template,
         TemplateResult $template_result,
+        bool $is_given_nothing,
+        ?Union $receiver_type,
     ): Union {
         $codebase = $statements_analyzer->codebase;
         $args = self::getArgs($stmt);
         $params = self::getParams($statements_analyzer, $callee);
-        $bounds = $template_result->lower_bounds[$template->param_name][$template->defining_class];
+        $bounds = $template_result->lower_bounds[$template->param_name][$template->defining_class]
+            ?? [new TemplateBound(Type::getNever())];
         $template_result = MethodCallReturnTypeFetcher::withCallerStaticResolved($template_result);
         $arg_bounds = TemplateStandinTypeReplacer::getMostSpecificBounds(
             $template_result->lower_bounds[$template->param_name][$template->defining_class] ?? $bounds,
@@ -369,28 +569,112 @@ final class ReturnTypeVariables
         $arg_upper_bound = self::getUpperBound($statements_analyzer, $args, $params, $template, $template_result);
         $constraint = TemplateInferredTypeReplacer::replace($template->as, $template_result, $codebase);
 
+        // `Models::make()` only takes what the template of `Models` does, though `make()` is declared for any type
+        $receiver_template = $is_given_nothing && $receiver_type?->isSingleAtomic()
+            ? $receiver_type->getSingleAtomic()
+            : null;
+
+        if ($receiver_template instanceof TTemplateParam && !$receiver_template->as->hasTemplate()) {
+            $constraint = Type::intersectUnionTypes($constraint, $receiver_template->as, $codebase) ?? $constraint;
+        }
+
         // the class of the object may accept more than the template does (`Collection<object>` for an `R of Animal`)
         if (!$arg_upper_bound && !$constraint->isMixed() && !$template->as->hasTemplate()) {
             $arg_upper_bound = new TemplateBound($constraint);
         }
 
-        // a call made on each type of a union, or analyzed again in a loop, gives the same variable for the same
-        // types: a new one each time would add a type to the union it is called on (`$query = $query->map(...)`)
-        $bound_ids = array_map(static fn(TemplateBound $bound): string => $bound->type->getId(), $arg_bounds);
-        $key = $stmt->getStartFilePos() . ':' . $stmt->getEndFilePos()
-            . ':' . $template->defining_class . ':' . $template->param_name
-            . ':' . implode('&', $bound_ids)
-            . ':' . ($arg_upper_bound?->type->getId() ?? '') . ':' . $constraint->getId();
-
-        return $statements_analyzer->type_variable_tracker->call_variables[$key] ??= NewAnalyzer::mintTypeVariable(
+        return self::getVariableOfCall(
             $statements_analyzer,
             $stmt,
+            $template->defining_class,
+            $template->param_name,
             $arg_bounds,
             $arg_upper_bound,
             $constraint,
-            bound_through_class_string: false,
-            from_call: true,
+            $is_given_nothing,
         );
+    }
+
+    /**
+     * A call made on each type of a union, or analyzed again in a loop, gives the same variable for the same types:
+     * a new one each time would add a type to the union it is called on (`$query = $query->map(...)`). The object of
+     * the next pass over a loop doesn't have what the last one was given later, so it takes a new variable, unless the
+     * call is made on the last one.
+     *
+     * @param non-empty-list<TemplateBound> $bounds
+     */
+    private static function getVariableOfCall(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $stmt,
+        string $defining_class,
+        string $template_name,
+        array $bounds,
+        ?TemplateBound $upper_bound,
+        Union $constraint,
+        bool $is_given_nothing,
+    ): Union {
+        $bound_ids = array_map(static fn(TemplateBound $bound): string => $bound->type->getId(), $bounds);
+        $key = $stmt->getStartFilePos() . ':' . $stmt->getEndFilePos()
+            . ':' . $defining_class . ':' . $template_name
+            . ':' . implode('&', $bound_ids)
+            . ':' . ($upper_bound?->type->getId() ?? '') . ':' . $constraint->getId();
+
+        $tracker = $statements_analyzer->type_variable_tracker;
+        $variable = $tracker->call_variables[$key] ?? null;
+
+        if ($variable === null
+            || (self::hasLaterValues($variable)
+                && ($is_given_nothing || !self::isCalledOn($statements_analyzer, $stmt, $variable)))
+        ) {
+            $variable = $tracker->call_variables[$key] = NewAnalyzer::mintTypeVariable(
+                $statements_analyzer,
+                $stmt,
+                $bounds,
+                $upper_bound,
+                $constraint,
+                bound_through_class_string: false,
+                from_call: true,
+            );
+        }
+
+        return $variable;
+    }
+
+    /**
+     * Whether the receiver of the call, or of one it is chained to, has the variable as a type argument
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isCalledOn(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $stmt,
+        Union $variable,
+    ): bool {
+        while ($stmt instanceof PhpParser\Node\Expr\MethodCall) {
+            $stmt = $stmt->var;
+
+            foreach ($statements_analyzer->node_data->getType($stmt)?->getAtomicTypes() ?? [] as $atomic_type) {
+                foreach ($atomic_type instanceof TGenericObject ? $atomic_type->type_params : [] as $type_param) {
+                    if ($type_param->equals($variable)) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private static function hasLaterValues(Union $variable): bool
+    {
+        $type_variable = $variable->getSingleAtomic();
+
+        return $type_variable instanceof TTypeVariable
+            && $type_variable->bounds !== null
+            && count($type_variable->bounds->lower_bounds) > $type_variable->bounds->initial_lower_bound_count;
     }
 
     /**

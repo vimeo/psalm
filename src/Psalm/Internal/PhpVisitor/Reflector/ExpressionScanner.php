@@ -244,6 +244,10 @@ final class ExpressionScanner
                 foreach ($callee_ids as $callee_id) {
                     $functionlike_storage->called_function_like_ids[$callee_id] = true;
                 }
+
+                if ($functionlike_storage instanceof MethodStorage) {
+                    self::recordVirtualCall($node, $functionlike_storage);
+                }
             }
 
             self::scanObjectHandOffs($node, $aliases, $functionlike_storage);
@@ -428,8 +432,29 @@ final class ExpressionScanner
             return;
         }
 
+        self::recordVirtualCall($call, $storage);
+
         foreach (self::getCalleeIds($codebase, $call, $aliases, $storage) as $callee_id) {
             self::addParamCall($storage, ['this', $callee_id, null, null]);
+        }
+    }
+
+    /**
+     * Records a call of MethodStorage::$virtual_calls
+     */
+    private static function recordVirtualCall(PhpParser\Node\Expr\CallLike $node, MethodStorage $storage): void
+    {
+        $is_virtual = match (true) {
+            $node instanceof PhpParser\Node\Expr\MethodCall,
+            $node instanceof PhpParser\Node\Expr\NullsafeMethodCall
+                => $node->var instanceof PhpParser\Node\Expr\Variable && $node->var->name === 'this',
+            $node instanceof PhpParser\Node\Expr\StaticCall
+                => $node->class instanceof PhpParser\Node\Name && $node->class->toLowerString() === 'static',
+            default => false,
+        };
+
+        if ($is_virtual && $node->name instanceof PhpParser\Node\Identifier) {
+            $storage->virtual_calls[$node->name->toLowerString()] = true;
         }
     }
 
@@ -490,6 +515,7 @@ final class ExpressionScanner
 
                 if ($receiver_name === 'this' && $storage instanceof MethodStorage) {
                     $callee_id = strtolower($storage->defining_fqcln . '::' . $method_name);
+                    $storage->virtual_calls[strtolower($method_name)] = true;
                 }
             }
 
@@ -1180,7 +1206,13 @@ final class ExpressionScanner
         }
 
         foreach (self::getIncludablePathExprs($stmt->expr) as $path_expr) {
-            $path_to_file = IncludeAnalyzer::getIncludedFilePath($path_expr, null, $file_storage->file_path, $config);
+            $path_to_file = IncludeAnalyzer::getIncludedFilePath(
+                $path_expr,
+                null,
+                $file_storage->file_path,
+                $config,
+                scanned_file: $file_storage,
+            );
 
             if ($path_to_file === null || $file_storage->file_path === $path_to_file) {
                 continue;
@@ -1209,7 +1241,7 @@ final class ExpressionScanner
      * @return list<PhpParser\Node\Expr>
      * @psalm-mutation-free
      */
-    private static function getIncludablePathExprs(PhpParser\Node\Expr $expr): array
+    public static function getIncludablePathExprs(PhpParser\Node\Expr $expr): array
     {
         if ($expr instanceof PhpParser\Node\Expr\Ternary) {
             return [

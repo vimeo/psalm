@@ -2672,6 +2672,47 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'callResultHoldingItselfGivenWithADeclaredTypeForTheSameTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var list<T> */
+                        private array $items = [];
+
+                        /** @param T ...$items */
+                        public function __construct(mixed ...$items) { $this->items = array_values($items); }
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return list<T> */
+                        public function all(): array { return $this->items; }
+                    }
+
+                    /**
+                     * @template V
+                     * @param V $item
+                     * @return Box<V>
+                     */
+                    function make(mixed $item): Box { return new Box($item); }
+
+                    /**
+                     * @template T
+                     * @param Box<T> $a
+                     * @param Box<T> $b
+                     */
+                    function pair(Box $a, Box $b): void { $a->all(); $b->all(); }
+
+                    /** @param Box<int|Box<int|Box<int>>> $other */
+                    function f(Box $other): void {
+                        $box = make(1);
+                        $box->add($box);
+                        pair($box, $other);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'boxStoredInAPairThatIsPassedToAPairParameterAfterTheAdd' => [
                 'code' => '<?php
                     /** @template T */
@@ -3255,6 +3296,393 @@ final class TypeVariableTest extends TestCase
                     '$first===' => 'Holder<string>',
                     '$named===' => 'Holder<string>',
                     '$static===' => 'Holder<string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'typeArgumentThatAMethodTakesFromANewObjectIsWidened' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    class Deck {
+                        /** @param array<TKey, TValue> $cards */
+                        final public function __construct(private array $cards) {}
+
+                        /**
+                         * @template TResult
+                         * @param callable(TValue): TResult $convert
+                         * @return self<TKey, TResult>
+                         */
+                        public function convert(callable $convert): self {
+                            return new self(array_map($convert, $this->cards));
+                        }
+
+                        /** @return array<TKey, TValue> */
+                        public function cards(): array {
+                            return $this->cards;
+                        }
+                    }
+
+                    /**
+                     * @template K of array-key
+                     * @template V
+                     * @extends Deck<K, V>
+                     */
+                    final class Hand extends Deck {}
+
+                    /** @param Deck<int, string> $deck */
+                    function display(Deck $deck): void {
+                        echo implode(", ", $deck->cards());
+                    }
+
+                    $suits = new Deck(["spade", "heart"]);
+                    $labels = $suits->convert(static fn (string $suit): string => $suit . "!");
+                    display($labels);
+
+                    display((new Deck(["spade"]))->convert(static fn (string $suit): string => $suit . "!"));
+
+                    $hand = new Hand(["spade", "heart"]);
+                    $handLabels = $hand->convert(static fn (string $suit): string => $suit . "!");
+                    display($handLabels);',
+                'assertions' => [
+                    '$suits' => 'Deck<int, string>',
+                    '$labels' => 'Deck<int, string>',
+                    '$handLabels' => 'Deck<int, string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'typeArgumentThatAMethodTakesFromANewObjectIsWidenedInALoop' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    class Deck {
+                        /** @param array<TKey, TValue> $cards */
+                        final public function __construct(private array $cards) {}
+
+                        /**
+                         * @template TResult
+                         * @param callable(TValue): TResult $convert
+                         * @return self<TKey, TResult>
+                         */
+                        public function convert(callable $convert): self {
+                            return new self(array_map($convert, $this->cards));
+                        }
+
+                        /** @return array<TKey, TValue> */
+                        public function cards(): array {
+                            return $this->cards;
+                        }
+                    }
+
+                    /** @param Deck<int, string> $deck */
+                    function display(Deck $deck): void {
+                        echo implode(", ", $deck->cards());
+                    }
+
+                    function displayAll(int $times): void {
+                        $suits = new Deck(["spade", "heart"]);
+
+                        for ($i = 0; $i < $times; $i++) {
+                            display($suits->convert(static fn (string $suit): string => $suit . "!"));
+                        }
+
+                        display($suits);
+
+                        for ($i = 0; $i < $times; $i++) {
+                            $suits = $suits->convert(static fn (string $suit): string => $suit . "!");
+                        }
+
+                        display($suits);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'newObjectOfEachPassOverALoopIsNotWidenedWithTheLastOne' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /** @template T */
+                    final class Holder {
+                        /** @var Box<T> */
+                        private readonly Box $box;
+
+                        /** @param T $value */
+                        public function __construct(mixed $value) {
+                            $this->box = new Box($value);
+                        }
+
+                        /** @return Box<T> */
+                        public function box(): Box {
+                            return $this->box;
+                        }
+
+                        /** @return T */
+                        public function value(): mixed {
+                            return $this->box->value;
+                        }
+                    }
+
+                    /** @param Box<string> $box */
+                    function clearBox(Box $box): void {
+                        $box->value = "";
+                    }
+
+                    /** @param non-empty-string $name */
+                    function display(string $name): void {
+                        echo $name;
+                    }
+
+                    /** @param list<non-empty-string> $names */
+                    function displayAll(array $names): void {
+                        foreach ($names as $name) {
+                            $holder = new Holder($name);
+                            $box = $holder->box();
+                            display($holder->value());
+                            display($box->value);
+                            clearBox($box);
+                        }
+
+                        while ($names) {
+                            $holder = new Holder(array_shift($names));
+                            $box = $holder->box();
+                            display($holder->value());
+                            clearBox($box);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'objectThatACallReturnsInEachPassOverALoopIsNotWidenedWithTheLastOne' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /**
+                     * @template R
+                     * @param R $value
+                     * @return Box<R>
+                     */
+                    function box(mixed $value): Box {
+                        return new Box($value);
+                    }
+
+                    /** @param Box<string> $box */
+                    function clearBox(Box $box): void {
+                        $box->value = "";
+                    }
+
+                    /** @param non-empty-string $name */
+                    function display(string $name): void {
+                        echo $name;
+                    }
+
+                    /** @param list<non-empty-string> $names */
+                    function displayAll(array $names): void {
+                        foreach ($names as $name) {
+                            $box = box($name);
+                            display($box->value);
+                            clearBox($box);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'objectWidenedInNestedLoopsKeepsOneTypeVariable' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /** @template T */
+                    final class Holder {
+                        /** @var Box<T> */
+                        private readonly Box $box;
+
+                        /** @param T $value */
+                        public function __construct(mixed $value) {
+                            $this->box = new Box($value);
+                        }
+
+                        /** @return Box<T> */
+                        public function box(): Box {
+                            return $this->box;
+                        }
+
+                        /** @return T */
+                        public function value(): mixed {
+                            return $this->box->value;
+                        }
+                    }
+
+                    /** @param Box<string> $box */
+                    function clearBox(Box $box): void {
+                        $box->value = "";
+                    }
+
+                    /** @param non-empty-string $name */
+                    function display(string $name): void {
+                        echo $name;
+                    }
+
+                    $holder = new Holder("a");
+
+                    while (rand(0, 1)) {
+                        while (rand(0, 1)) {
+                            clearBox($holder->box());
+                        }
+                    }',
+                'assertions' => [
+                    '$holder===' => "Holder<'a'>|Holder<`_0:string>",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'objectReassignedFromItsOwnMethodInNestedLoopsKeepsOneTypeVariable' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $convert
+                         * @return Box<R>
+                         */
+                        public function map(callable $convert): Box {
+                            return new Box($convert($this->value));
+                        }
+                    }
+
+                    /** @param Box<string> $box */
+                    function clearBox(Box $box): void {
+                        $box->value = "";
+                    }
+
+                    $box = new Box("a");
+                    $chained = new Box("a");
+
+                    while (rand(0, 1)) {
+                        while (rand(0, 1)) {
+                            $box = $box->map(static fn (string $value): string => $value . "!");
+                            clearBox($box);
+
+                            $chained = $chained
+                                ->map(static fn (string $value): string => $value . "!")
+                                ->map(static fn (string $value): string => $value . "?");
+                            clearBox($chained);
+                        }
+                    }',
+                'assertions' => [
+                    '$box===' => "Box<`_0:'a'>|Box<`_2:string>|Box<`_5:string>",
+                    '$chained===' => "Box<`_1:'a'>|Box<`_4:string>|Box<`_7:string>",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'newObjectIsWidenedWithTheObjectItsMethodReturns' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /** @template T */
+                    final class Holder {
+                        /** @var Box<T> */
+                        private readonly Box $box;
+
+                        /** @param T $value */
+                        public function __construct(mixed $value) {
+                            $this->box = new Box($value);
+                        }
+
+                        /** @return Box<T> */
+                        public function box(): Box {
+                            return $this->box;
+                        }
+
+                        /** @return T */
+                        public function value(): mixed {
+                            return $this->box->value;
+                        }
+                    }
+
+                    /** @return non-empty-string */
+                    function name(): string {
+                        return "a";
+                    }
+
+                    /** @param Box<string> $box */
+                    function clear(Box $box): void {
+                        $box->value = "";
+                    }
+
+                    $holder = new Holder(name());
+                    $box = $holder->box();
+                    clear($box);
+                    $value = $holder->value();
+
+                    $untouched = new Holder(name());
+                    $untouched->box();
+                    $untouchedValue = $untouched->value();',
+                'assertions' => [
+                    '$value===' => 'string',
+                    '$untouchedValue===' => 'non-empty-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'newImmutableObjectKeepsItsTypeArgumentWhenTheObjectItsMethodReturnsIsWidened' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @psalm-immutable
+                     */
+                    final class Setting {
+                        /** @param T $value */
+                        public function __construct(public readonly mixed $value) {}
+
+                        /** @return self<T> */
+                        public function copy(): self {
+                            return new self($this->value);
+                        }
+                    }
+
+                    /** @param Setting<string> $setting */
+                    function save(Setting $setting): void {}
+
+                    /** @param Setting<non-empty-string> $setting */
+                    function saveNonEmpty(Setting $setting): void {}
+
+                    /** @return non-empty-string */
+                    function locale(): string {
+                        return "fr";
+                    }
+
+                    $setting = new Setting(locale());
+                    save($setting->copy());
+                    saveNonEmpty($setting);',
+                'assertions' => [
+                    '$setting===' => 'Setting<non-empty-string>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -5902,6 +6330,389 @@ final class TypeVariableTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'functionGivenNothingForATemplateReturnsAnOpenObject' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    final class Coll {
+                        /** @param array<TKey, TValue> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /**
+                         * @param TKey $key
+                         * @param TValue $value
+                         */
+                        public function put(int|string $key, mixed $value): void { $this->items[$key] = $value; }
+
+                        /** @return TValue|null */
+                        public function first(): mixed { return array_values($this->items)[0] ?? null; }
+
+                        /** @return array<TKey, TValue> */
+                        public function all(): array { return $this->items; }
+                    }
+                    /**
+                     * @template K of array-key
+                     * @template V
+                     * @param array<K, V> $items
+                     * @return Coll<K, V>
+                     */
+                    function collect(array $items = []): Coll { return new Coll($items); }
+
+                    $omitted = collect();
+                    $omitted->put(1, "a");
+                    $empty = collect([]);
+                    $empty->put(1, "a");
+                    $first = $empty->first();',
+                'assertions' => [
+                    '$omitted===' => "Coll<`_0:1, `_1:'a'>",
+                    '$empty===' => "Coll<`_2:1, `_3:'a'>",
+                    '$first===' => "'a'|null",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'methodGivenNothingForATemplateReturnsAnOpenObject' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    final class Coll {
+                        /** @param array<TKey, TValue> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /**
+                         * @param TKey $key
+                         * @param TValue $value
+                         */
+                        public function put(int|string $key, mixed $value): void { $this->items[$key] = $value; }
+
+                        /** @return TValue|null */
+                        public function first(): mixed { return array_values($this->items)[0] ?? null; }
+
+                        /** @return array<TKey, TValue> */
+                        public function all(): array { return $this->items; }
+
+                        /**
+                         * @template K of array-key
+                         * @template V
+                         * @param array<K, V> $items
+                         * @return self<K, V>
+                         */
+                        public function with(array $items = []): self { return new self($items); }
+                    }
+                    /** @param Coll<int, int> $ints */
+                    function test(Coll $ints): void {
+                        $omitted = $ints->with();
+                        $omitted->put("a", "b");
+                        $empty = $ints->with([]);
+                        $empty->put("a", "b");
+                        /** @psalm-check-type-exact $first = \'b\'|null */
+                        $first = $empty->first();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'staticMethodGivenNothingForATemplateReturnsAnOpenObject' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    final class Coll {
+                        /** @param array<TKey, TValue> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /**
+                         * @param TKey $key
+                         * @param TValue $value
+                         */
+                        public function put(int|string $key, mixed $value): void { $this->items[$key] = $value; }
+
+                        /** @return TValue|null */
+                        public function first(): mixed { return array_values($this->items)[0] ?? null; }
+
+                        /** @return array<TKey, TValue> */
+                        public function all(): array { return $this->items; }
+
+                        /**
+                         * @template K of array-key
+                         * @template V
+                         * @param iterable<K, V>|null $items
+                         * @return static<K, V>
+                         */
+                        public static function make(?iterable $items = null): static { return new static(is_array($items) ? $items : []); }
+                    }
+                    $omitted = Coll::make();
+                    $omitted->put("a", "b");
+                    $empty = Coll::make([]);
+                    $empty->put("a", "b");',
+                'assertions' => [
+                    '$omitted===' => "Coll<`_0:'a', `_1:'b'>",
+                    '$empty===' => "Coll<`_2:'a', `_3:'b'>",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'openObjectOfACallTakesTheTypeItIsReturnedOrPassedAs' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    final class Coll {
+                        /** @param array<TKey, TValue> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /**
+                         * @param TKey $key
+                         * @param TValue $value
+                         */
+                        public function put(int|string $key, mixed $value): void { $this->items[$key] = $value; }
+
+                        /** @return TValue|null */
+                        public function first(): mixed { return array_values($this->items)[0] ?? null; }
+
+                        /** @return array<TKey, TValue> */
+                        public function all(): array { return $this->items; }
+                    }
+                    /**
+                     * @template K of array-key
+                     * @template V
+                     * @param array<K, V> $items
+                     * @return Coll<K, V>
+                     */
+                    function collect(array $items = []): Coll { return new Coll($items); }
+
+                    /** @param Coll<int, string> $names */
+                    function take(Coll $names): void {}
+
+                    /** @return Coll<int, string> */
+                    function neverFilled(): Coll { return collect(); }
+
+                    /** @return Coll<int, string> */
+                    function filled(int $key, string $value): Coll {
+                        $names = collect();
+                        $names->put($key, $value);
+                        return $names;
+                    }
+
+                    take(collect());
+                    take(collect([]));
+                    $names = collect();
+                    take($names);
+                    $names->put(1, "a");',
+                'assertions' => [
+                    '$names===' => 'Coll<int, string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'openObjectOfACallFilledInALoop' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    final class Coll {
+                        /** @param array<TKey, TValue> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /**
+                         * @param TKey $key
+                         * @param TValue $value
+                         */
+                        public function put(int|string $key, mixed $value): void { $this->items[$key] = $value; }
+
+                        /** @return TValue|null */
+                        public function first(): mixed { return array_values($this->items)[0] ?? null; }
+
+                        /** @return array<TKey, TValue> */
+                        public function all(): array { return $this->items; }
+                    }
+                    /**
+                     * @template K of array-key
+                     * @template V
+                     * @param array<K, V> $items
+                     * @return Coll<K, V>
+                     */
+                    function collect(array $items = []): Coll { return new Coll($items); }
+
+                    /** @param Coll<int, string> $names */
+                    function take(Coll $names): void {}
+
+                    /** @param list<string> $values */
+                    function test(array $values): void {
+                        $names = collect();
+                        foreach ($values as $key => $value) {
+                            $names->put($key, $value);
+                        }
+                        take($names);
+
+                        foreach ($values as $value) {
+                            $each = collect();
+                            $each->put(1, $value);
+                            take($each);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'openObjectOfACallInALoopHasNoValueOfTheLastPass' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    final class Coll {
+                        /** @param array<TKey, TValue> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /**
+                         * @param TKey $key
+                         * @param TValue $value
+                         */
+                        public function put(int|string $key, mixed $value): void { $this->items[$key] = $value; }
+
+                        /** @return TValue|null */
+                        public function first(): mixed { return array_values($this->items)[0] ?? null; }
+
+                        /** @return array<TKey, TValue> */
+                        public function all(): array { return $this->items; }
+                    }
+                    /**
+                     * @template K of array-key
+                     * @template V
+                     * @param array<K, V> $items
+                     * @return Coll<K, V>
+                     */
+                    function collect(array $items = []): Coll { return new Coll($items); }
+
+                    function take(?int $value): void {}
+
+                    /** @param list<int> $values */
+                    function test(array $values): void {
+                        foreach ($values as $value) {
+                            $names = collect();
+                            $names->put(1, $value);
+                            take($names->first());
+                            $names->put(2, "a");
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'openObjectOfACallNeverFilledIsReadAsEmpty' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    final class Coll {
+                        /** @param array<TKey, TValue> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /**
+                         * @param TKey $key
+                         * @param TValue $value
+                         */
+                        public function put(int|string $key, mixed $value): void { $this->items[$key] = $value; }
+
+                        /** @return TValue|null */
+                        public function first(): mixed { return array_values($this->items)[0] ?? null; }
+
+                        /** @return array<TKey, TValue> */
+                        public function all(): array { return $this->items; }
+                    }
+                    /**
+                     * @template K of array-key
+                     * @template V
+                     * @param array<K, V> $items
+                     * @return Coll<K, V>
+                     */
+                    function collect(array $items = []): Coll { return new Coll($items); }
+
+                    $names = collect();
+                    $first = $names->first();
+                    $all = $names->all();',
+                'assertions' => [
+                    '$first===' => 'null',
+                    '$all===' => 'array<never, never>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'openObjectOfACallWithABoundedTemplate' => [
+                'code' => '<?php
+                    interface Model {}
+                    final class User implements Model {}
+                    final class Post implements Model {}
+
+                    /** @template T */
+                    final class Query {
+                        /** @param T $item */
+                        public function add(mixed $item): void {}
+                    }
+
+                    /**
+                     * @template T of Model
+                     * @param array<int, T> $models
+                     * @return Query<T>
+                     */
+                    function query(array $models = []): Query { return new Query(); }
+
+                    /**
+                     * @template T of Model
+                     * @param class-string<T>|null $class
+                     * @return Query<T>
+                     */
+                    function queryOf(?string $class = null): Query { return new Query(); }
+
+                    $query = query();
+                    $query->add(new User());
+                    $query->add(new Post());
+                    $of_class = queryOf();
+                    $of_class->add(new User());',
+                'assertions' => [
+                    '$query===' => 'Query<`_0:Post|User>',
+                    '$of_class===' => 'Query<`_1:User>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'openObjectOfACallWithACovariantTemplate' => [
+                'code' => '<?php
+                    /** @template-covariant T */
+                    final class Stream {
+                        /** @param T $item */
+                        public function push(mixed $item): void {}
+
+                        /** @return T|null */
+                        public function first(): mixed { return null; }
+                    }
+
+                    /**
+                     * @template T
+                     * @param iterable<T>|null $items
+                     * @return Stream<T>
+                     */
+                    function stream(?iterable $items = null): Stream { return new Stream(); }
+
+                    $stream = stream();
+                    $stream->push(1);
+                    $first = $stream->first();',
+                'assertions' => [
+                    '$stream===' => 'Stream<`_0:1>',
+                    '$first===' => '1|null',
+                ],
+                'ignored_issues' => ['InvalidTemplateParam'],
                 'php_version' => '8.1',
             ],
             'callResultOfAMethodReturningStaticIsWidenedToTheDeclaredType' => [
@@ -8934,6 +9745,258 @@ final class TypeVariableTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'typeArgumentThatAMethodTakesFromANewObjectIsNotAnotherType' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    class Deck {
+                        /** @param array<TKey, TValue> $cards */
+                        final public function __construct(private array $cards) {}
+
+                        /**
+                         * @template TResult
+                         * @param callable(TValue): TResult $convert
+                         * @return self<TKey, TResult>
+                         */
+                        public function convert(callable $convert): self {
+                            return new self(array_map($convert, $this->cards));
+                        }
+
+                        /** @return array<TKey, TValue> */
+                        public function cards(): array {
+                            return $this->cards;
+                        }
+                    }
+
+                    /** @param Deck<string, string> $deck */
+                    function display(Deck $deck): void {
+                        echo implode(", ", $deck->cards());
+                    }
+
+                    $suits = new Deck(["spade", "heart"]);
+                    display($suits->convert(static fn (string $suit): string => $suit . "!"));',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'typeArgumentThatAMethodTakesFromADeclaredObjectIsNotWidened' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    class Deck {
+                        /** @param array<TKey, TValue> $cards */
+                        final public function __construct(private array $cards) {}
+
+                        /**
+                         * @template TResult
+                         * @param callable(TValue): TResult $convert
+                         * @return self<TKey, TResult>
+                         */
+                        public function convert(callable $convert): self {
+                            return new self(array_map($convert, $this->cards));
+                        }
+
+                        /** @return array<TKey, TValue> */
+                        public function cards(): array {
+                            return $this->cards;
+                        }
+                    }
+
+                    /** @param Deck<int, string> $deck */
+                    function display(Deck $deck): void {
+                        echo implode(", ", $deck->cards());
+                    }
+
+                    /** @param Deck<int<0, 1>, string> $suits */
+                    function displayLabels(Deck $suits): void {
+                        display($suits->convert(static fn (string $suit): string => $suit . "!"));
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'newObjectIsNotNarrowedAfterTheObjectItsMethodReturnsWasWidened' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    class Deck {
+                        /** @param array<TKey, TValue> $cards */
+                        final public function __construct(private array $cards) {}
+
+                        /**
+                         * @template TResult
+                         * @param callable(TValue): TResult $convert
+                         * @return self<TKey, TResult>
+                         */
+                        public function convert(callable $convert): self {
+                            return new self(array_map($convert, $this->cards));
+                        }
+
+                        /** @return array<TKey, TValue> */
+                        public function cards(): array {
+                            return $this->cards;
+                        }
+                    }
+
+                    /** @param Deck<int, string> $deck */
+                    function display(Deck $deck): void {
+                        echo implode(", ", $deck->cards());
+                    }
+
+                    /** @param Deck<int<0, 1>, string> $deck */
+                    function displayPair(Deck $deck): void {
+                        echo implode(", ", $deck->cards());
+                    }
+
+                    function displayLabels(): void {
+                        $suits = new Deck(["spade", "heart"]);
+                        display($suits->convert(static fn (string $suit): string => $suit . "!"));
+                        displayPair($suits);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'newObjectIsWidenedInTheNextPassOverALoop' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /** @template T */
+                    final class Holder {
+                        /** @var Box<T> */
+                        private readonly Box $box;
+
+                        /** @param T $value */
+                        public function __construct(mixed $value) {
+                            $this->box = new Box($value);
+                        }
+
+                        /** @return Box<T> */
+                        public function box(): Box {
+                            return $this->box;
+                        }
+
+                        /** @return T */
+                        public function value(): mixed {
+                            return $this->box->value;
+                        }
+                    }
+
+                    /** @param Box<string> $box */
+                    function clearBox(Box $box): void {
+                        $box->value = "";
+                    }
+
+                    /** @param non-empty-string $name */
+                    function display(string $name): void {
+                        echo $name;
+                    }
+
+                    /** @param non-empty-string $name */
+                    function displayOften(string $name, int $times): void {
+                        $holder = new Holder($name);
+
+                        for ($i = 0; $i < $times; $i++) {
+                            $box = $holder->box();
+                            display($holder->value());
+                            clearBox($box);
+                        }
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'newObjectInAnArrayIsNotWidenedWithTheObjectItsMethodReturns' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /** @template T */
+                    final class Holder {
+                        /** @var Box<T> */
+                        private readonly Box $box;
+
+                        /** @param T $value */
+                        public function __construct(mixed $value) {
+                            $this->box = new Box($value);
+                        }
+
+                        /** @return Box<T> */
+                        public function box(): Box {
+                            return $this->box;
+                        }
+                    }
+
+                    /** @param Box<string> $box */
+                    function clear(Box $box): void {
+                        $box->value = "";
+                    }
+
+                    /** @param non-empty-string $name */
+                    function clearHeld(string $name): void {
+                        $holders = ["a" => new Holder($name)];
+                        clear($holders["a"]->box());
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'newObjectInAPropertyIsNotWidenedWithTheObjectItsMethodReturns' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /** @template T */
+                    final class Holder {
+                        /** @var Box<T> */
+                        private readonly Box $box;
+
+                        /** @param T $value */
+                        public function __construct(mixed $value) {
+                            $this->box = new Box($value);
+                        }
+
+                        /** @return Box<T> */
+                        public function box(): Box {
+                            return $this->box;
+                        }
+                    }
+
+                    /** @param Box<string> $box */
+                    function clear(Box $box): void {
+                        $box->value = "";
+                    }
+
+                    final class Names {
+                        /** @var Holder<non-empty-string>|null */
+                        private ?Holder $holder = null;
+
+                        /** @param non-empty-string $name */
+                        public function clear(string $name): void {
+                            $this->holder = new Holder($name);
+                            clear($this->holder->box());
+                        }
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'newObjectGivenAnInvariantArgumentIsNotWidened' => [
                 'code' => '<?php
                     /** @template T */
@@ -9124,6 +10187,178 @@ final class TypeVariableTest extends TestCase
                         takeDogs($box);
                     }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:38:30 - Argument 1 of edit expects Editor<Animal>, but Editor<Dog> provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'templateNamedByNoParameterStaysNever' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    final class Coll {
+                        /** @param array<TKey, TValue> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /**
+                         * @param TKey $key
+                         * @param TValue $value
+                         */
+                        public function put(int|string $key, mixed $value): void { $this->items[$key] = $value; }
+
+                        /** @return TValue|null */
+                        public function first(): mixed { return array_values($this->items)[0] ?? null; }
+
+                        /** @return array<TKey, TValue> */
+                        public function all(): array { return $this->items; }
+                    }
+                    /**
+                     * @template V
+                     * @return Coll<int, V>
+                     */
+                    function collect(): Coll { return new Coll(); }
+
+                    collect()->put(1, "a");',
+                'error_message' => "Argument 2 of Coll::put expects never, but 'a' provided",
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'openObjectOfACallTakesNoValueOutsideTheBound' => [
+                'code' => '<?php
+                    interface Model {}
+
+                    /** @template T */
+                    final class Query {
+                        /** @param T $item */
+                        public function add(mixed $item): void {}
+                    }
+
+                    /**
+                     * @template T of Model
+                     * @param array<int, T> $models
+                     * @return Query<T>
+                     */
+                    function query(array $models = []): Query { return new Query(); }
+
+                    query()->add("a");',
+                'error_message' => 'IncompatibleTypeParameters',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'openObjectOfAStaticCallTakesNoValueOutsideTheBoundOfTheSubclass' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Coll {
+                        /** @param T $item */
+                        public function add(mixed $item): void {}
+
+                        /**
+                         * @template V
+                         * @param array<V> $items
+                         * @return static<V>
+                         */
+                        public static function make(array $items = []): static { throw new Exception(); }
+                    }
+
+                    interface Model {}
+
+                    /**
+                     * @template TItem
+                     * @extends Coll<TItem>
+                     */
+                    abstract class SortedColl extends Coll {}
+
+                    /**
+                     * @template TModel of Model
+                     * @extends SortedColl<TModel>
+                     */
+                    final class Models extends SortedColl {}
+
+                    Models::make()->add("a");',
+                'error_message' => 'IncompatibleTypeParameters',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'openObjectOfACallFilledWithAnotherTypeThanItIsPassedAs' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    final class Coll {
+                        /** @param array<TKey, TValue> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /**
+                         * @param TKey $key
+                         * @param TValue $value
+                         */
+                        public function put(int|string $key, mixed $value): void { $this->items[$key] = $value; }
+
+                        /** @return TValue|null */
+                        public function first(): mixed { return array_values($this->items)[0] ?? null; }
+
+                        /** @return array<TKey, TValue> */
+                        public function all(): array { return $this->items; }
+                    }
+                    /**
+                     * @template K of array-key
+                     * @template V
+                     * @param array<K, V> $items
+                     * @return Coll<K, V>
+                     */
+                    function collect(array $items = []): Coll { return new Coll($items); }
+
+                    /** @param Coll<int, string> $names */
+                    function take(Coll $names): void {}
+
+                    $names = collect();
+                    $names->put(1, 2);
+                    take($names);',
+                'error_message' => 'IncompatibleTypeParameters',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'openObjectOfACallFilledWithAnotherTypeThanItWasPassedAs' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    final class Coll {
+                        /** @param array<TKey, TValue> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /**
+                         * @param TKey $key
+                         * @param TValue $value
+                         */
+                        public function put(int|string $key, mixed $value): void { $this->items[$key] = $value; }
+
+                        /** @return TValue|null */
+                        public function first(): mixed { return array_values($this->items)[0] ?? null; }
+
+                        /** @return array<TKey, TValue> */
+                        public function all(): array { return $this->items; }
+                    }
+                    /**
+                     * @template K of array-key
+                     * @template V
+                     * @param array<K, V> $items
+                     * @return Coll<K, V>
+                     */
+                    function collect(array $items = []): Coll { return new Coll($items); }
+
+                    /** @param Coll<int, string> $names */
+                    function take(Coll $names): void {}
+
+                    function test(): void {
+                        $names = collect();
+                        $names->put(1, "a");
+                        take($names);
+                        $names->put(1, 2);
+                    }',
+                'error_message' => 'IncompatibleTypeParameters',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
@@ -10189,6 +11424,47 @@ final class TypeVariableTest extends TestCase
                     . 'somefile.php:39:25 - Incompatible types found for T (must have only one of non-empty-string',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'callResultsHoldingEachOtherGivenForTheSameTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var list<T> */
+                        private array $items = [];
+
+                        /** @param T ...$items */
+                        public function __construct(mixed ...$items) { $this->items = array_values($items); }
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return list<T> */
+                        public function all(): array { return $this->items; }
+                    }
+
+                    /**
+                     * @template V
+                     * @param V $item
+                     * @return Box<V>
+                     */
+                    function make(mixed $item): Box { return new Box($item); }
+
+                    /**
+                     * @template T
+                     * @param Box<T> $a
+                     * @param Box<T> $b
+                     */
+                    function pair(Box $a, Box $b): void { $a->all(); $b->all(); }
+
+                    $a = make(1);
+                    $b = make(2);
+                    $a->add($b);
+                    $b->add($a);
+                    pair($a, $b);',
+                'error_message' => 'Incompatible types found for T (must have only one of'
+                    . ' 1|Box<2|Box<1|Box<mixed>>>, 2|Box<1|Box<2|Box<mixed',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'valueThatDoesNotFitADeclaredTypeGivenWithACallResult' => [
                 'code' => '<?php

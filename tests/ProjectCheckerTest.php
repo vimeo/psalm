@@ -891,12 +891,10 @@ function checkDirRegression(): int
             public static bool $called = false;
 
             /**
-             * @return void
-             * @phpcsSuppress SlevomatCodingStandard.TypeHints.ReturnTypeHint
              * @psalm-capabilities write-globals
              */
             #[Override]
-            public static function afterCodebasePopulated(AfterCodebasePopulatedEvent $event)
+            public static function afterCodebasePopulated(AfterCodebasePopulatedEvent $event): void
             {
                 self::$called = true;
             }

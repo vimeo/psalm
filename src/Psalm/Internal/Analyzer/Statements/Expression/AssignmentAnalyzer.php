@@ -1654,7 +1654,7 @@ final class AssignmentAnalyzer
         } else {
             IssueBuffer::maybeAdd(
                 new UnnecessaryVarAnnotation(
-                    'The @var ' . $var_comment_type . ' annotation for ' . $var_id . ' is unnecessary',
+                    'The @var ' . (string) $var_comment_type . ' annotation for ' . $var_id . ' is unnecessary',
                     $type_location,
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -1754,7 +1754,10 @@ final class AssignmentAnalyzer
             $context->removeDescendents($var_id, $existing_var_type, $var_comment_type);
         }
 
-        $context->vars_in_scope[$var_id] = $var_comment_type->setParentNodes($existing_var_type->parent_nodes ?? []);
+        $context->vars_in_scope[$var_id] = $var_comment_type->setProperties([
+            'parent_nodes' => $existing_var_type->parent_nodes ?? [],
+            'from_global_state' => $existing_var_type->from_global_state ?? false,
+        ]);
 
         if ($var_id === '$this') {
             self::scopeToDocblockThis($statements_analyzer, $var_comment_type, $context);
@@ -3347,8 +3350,8 @@ final class AssignmentAnalyzer
                         && $prevent_null
                         && !$by_ref_type->isMixed()
                         && !$by_ref_type->isNullable()
-                        && !strpos($var_id, '->')
-                        && !strpos($var_id, '::')
+                        && !str_contains($var_id, '->')
+                        && !str_contains($var_id, '::')
                     ) {
                         IssueBuffer::maybeAdd(
                             $null_is_a_type_error
@@ -3904,7 +3907,7 @@ final class AssignmentAnalyzer
         $suppress_mixed_assignment = ($item_type === null || !$reports_mixed)
             && !isset($statements_analyzer->getSuppressedIssues()['MixedAssignment']);
 
-        $item_type ??= Type::getMixed();
+        $item_type = GlobalStateAnalyzer::propagateToItem($item_type ?? Type::getMixed(), $array_type);
 
         if ($adds_null) {
             $item_type = $item_type->getBuilder()->addType(new TNull)->freeze();

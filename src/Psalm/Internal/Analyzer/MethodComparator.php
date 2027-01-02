@@ -301,7 +301,9 @@ final class MethodComparator
                 || $this->implementer_method_storage->signature_return_type
                     !== $this->implementer_method_storage->return_type)
             && $this->implementer_classlike_storage->user_defined
-            && (!$this->guide_classlike_storage->stubbed || $this->guide_classlike_storage->template_types)
+            && (!$this->guide_classlike_storage->stubbed
+                || ($this->guide_classlike_storage->template_types ?? []) !== []
+            )
         ) {
             $this->compareMethodDocblockReturnTypes(
                 $this->guide_method_storage->return_type,
@@ -2035,7 +2037,7 @@ final class MethodComparator
      *
      * @psalm-capabilities read-props
      */
-    private static function getClassUsingTrait(
+    public static function getClassUsingTrait(
         Codebase $codebase,
         ClassLikeStorage $implementer,
         ClassLikeStorage $guide,
