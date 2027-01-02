@@ -331,6 +331,18 @@ final class AssignmentAnalyzer
     }
 
     /**
+     * @psalm-mutation-free
+     */
+    private static function isPropertyOrItemOfOne(Expr $expr): bool
+    {
+        while ($expr instanceof ArrayDimFetch) {
+            $expr = $expr->var;
+        }
+
+        return $expr instanceof PropertyFetch || $expr instanceof PhpParser\Node\Expr\StaticPropertyFetch;
+    }
+
+    /**
      * An array or an object that can't be tracked holds a reference to the variable: what is assigned later to it, or
      * to a variable bound to it, is read there
      */
@@ -2480,14 +2492,17 @@ final class AssignmentAnalyzer
             return true;
         }
 
+        // `$array[] = &$variable`, or a property that may be read anywhere
+        if ($rhs_var_id !== null
+            && $stmt->expr instanceof PhpParser\Node\Expr\Variable
+            && ($lhs_var_id === null || self::isPropertyOrItemOfOne($stmt->var))
+        ) {
+            self::markReadThroughReference($statements_analyzer, $context, $rhs_var_id);
+        }
+
         if ($lhs_var_id === null || $rhs_var_id === null) {
             if ($stmt->expr instanceof ArrayDimFetch) {
                 ArrayAssignmentAnalyzer::taintReferencedArrayKeys($statements_analyzer, $stmt->expr, $context);
-            }
-
-            // `$array[] = &$variable`
-            if ($rhs_var_id !== null && $stmt->expr instanceof PhpParser\Node\Expr\Variable) {
-                self::markReadThroughReference($statements_analyzer, $context, $rhs_var_id);
             }
 
             return false;

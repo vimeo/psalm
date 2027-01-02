@@ -4521,6 +4521,41 @@ final class UnusedVariableTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['UnsupportedReferenceUsage'],
             ],
+            'assignmentAfterAPropertyWasBoundToTheVariableIsUsed' => [
+                'code' => '<?php
+                    final class Holder {
+                        public int $value = 0;
+                        /** @var array<string, int> */
+                        public array $items = [];
+                        public static int $shared = 0;
+
+                        public function ofThis(): void {
+                            $x = 1;
+                            $this->value = &$x;
+                            $x = 2;
+                        }
+                    }
+
+                    function ofAnObject(Holder $holder): Holder {
+                        $x = 1;
+                        $holder->value = &$x;
+                        $x = 2;
+                        return $holder;
+                    }
+
+                    function itemOfAProperty(Holder $holder): Holder {
+                        $x = 1;
+                        $holder->items["k"] = &$x;
+                        $x = 2;
+                        return $holder;
+                    }
+
+                    function ofAClass(): void {
+                        $x = 1;
+                        Holder::$shared = &$x;
+                        $x = 2;
+                    }',
+            ],
             'usedPlusInAddition' => [
                 'code' => '<?php
                     function takesAnInt(): void {
