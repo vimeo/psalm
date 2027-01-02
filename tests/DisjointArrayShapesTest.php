@@ -1140,6 +1140,19 @@ final class DisjointArrayShapesTest extends TestCase
                     '$t===' => 'float|int',
                 ],
             ],
+            'closureInAnArrayMatchesTheTemplateOfTheShapeItFits' => [
+                'code' => '<?php
+                    /**
+                     * @template T of string|int
+                     * @param T $t
+                     * @param array{w: T, cb: callable(T): void}|array{w: null, cb: callable(float): void} $o
+                     */
+                    function tq($t, array $o): void {}
+
+                    tq("a", ["w" => "a", "cb" => function (string $x): void { echo $x; }]);
+                    tq(1, ["w" => 1, "cb" => function (int $x): void { echo $x; }]);
+                    tq("a", ["w" => null, "cb" => function (float $x): void { echo $x; }]);',
+            ],
             'nullableUnionOfShapesIsNarrowedPerShape' => [
                 'code' => '<?php
                     /** @param array{a: int}|array{b: string}|null $x */
@@ -2849,6 +2862,18 @@ final class DisjointArrayShapesTest extends TestCase
                     run(5, "takesInt");
                     run(5, "takesString");',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:21',
+            ],
+            'closureInAnArrayOfAnotherTypeThanTheTemplateOfTheShapeItFits' => [
+                'code' => '<?php
+                    /**
+                     * @template T of string|int
+                     * @param T $t
+                     * @param array{w: T, cb: callable(T): void}|array{w: null, cb: callable(float): void} $o
+                     */
+                    function tq($t, array $o): void {}
+
+                    tq("a", ["w" => "a", "cb" => function (int $x): void { echo $x; }]);',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:21',
             ],
             'combinedShapeIsACoercionToTheShapesItCombines' => [
                 'code' => '<?php
