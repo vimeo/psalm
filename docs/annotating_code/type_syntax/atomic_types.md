@@ -22,6 +22,7 @@ Atomic types are the basic building block of all type information used in Psalm.
     * [array-key](scalar_types.md#array-key)
     * [numeric](scalar_types.md#numeric)
     * [scalar](scalar_types.md#scalar)
+    * [number and callback](scalar_types.md#number-callback)
 * [Object types](object_types.md)
     * [object](object_types.md#unnamed-objects)
     * [object{foo: string}](object_types.md#object-properties)

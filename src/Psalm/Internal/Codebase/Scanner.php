@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Codebase;
 
+use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\IssueData;
@@ -97,6 +98,7 @@ use const SORT_STRING;
  *     deletion_ranges:array<string, array<int, array{int, int}>>,
  *     errors:array<string, bool>,
  *     classlike_storage:array<string, ClassLikeStorage>,
+ *     duplicate_classlikes: array<string, array<string, array{string, CodeLocation}>>,
  *     file_storage:array<lowercase-string, FileStorage>,
  *     taint_data: ?TaintFlowGraph,
  *     global_constants: array<string, Union>,
@@ -693,6 +695,8 @@ final class Scanner
             }
         }
 
+        $this->codebase->classlike_storage_provider->reportDuplicates();
+
         $this->file_reference_provider->addClassLikeFiles($this->classlike_files);
 
         $classlike_aliases = [];
@@ -816,6 +820,8 @@ final class Scanner
             $earlier_classlike_storages,
             $this->codebase->analysis_php_version_id,
         );
+
+        $this->codebase->classlike_storage_provider->addDuplicates($pool_data['duplicate_classlikes']);
 
         $this->codebase->classlikes->addThreadData($pool_data['classlikes_data']);
 

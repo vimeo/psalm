@@ -84,7 +84,8 @@ final class TypeVariableTracker
     private array $minted_variables = [];
 
     /**
-     * The expression and the template each type variable of a `new` was minted for, by its name
+     * The expression and the template each type variable of a `new`, or of a call given nothing, was minted for, by its
+     * name
      *
      * @var array<string, string>
      */
@@ -124,7 +125,8 @@ final class TypeVariableTracker
      * `$items[$id] = new ArrayIterator($items[$id])`).
      *
      * Null if there is none, or if later code gives the objects of the `new` values its arguments didn't
-     * (`$box->set('a')`), which the new one doesn't have yet. The result of a call keeps its variable.
+     * (`$box->set('a')`), which the new one doesn't have yet. The result of a call keeps its variable, unless the call
+     * was given nothing for the template (`collect()`).
      *
      * @param string $template the expression and the template
      * @param string $types what the arguments gave the template
@@ -151,7 +153,10 @@ final class TypeVariableTracker
         $type_variable = new TTypeVariable($this->addVariable($bounds), $bounds);
         $this->minted_variables[$template][$types] = $type_variable;
 
-        if (!$bounds->from_call) {
+        // `collect()` makes an object from nothing, as `new Collection()` does
+        if (!$bounds->from_call
+            || array_all($bounds->lower_bounds, static fn(TemplateBound $bound): bool => $bound->type->isNever())
+        ) {
             $this->templates_of_new[$type_variable->name] = $template;
         }
 
@@ -461,7 +466,9 @@ final class TypeVariableTracker
         // collection is an empty list, and the surrounding analysis can
         // only see that once the variable has become `never`. Variables
         // bound to something stay live in there for later constraints.
-        $nested_resolver = new TypeVariableResolver($codebase, true);
+        // The object a call made from no value can still be given some: only
+        // what an array holds of it is `never` (below).
+        $nested_resolver = new TypeVariableResolver($codebase, true, from_call: false);
         $nested_resolver->traverse($resolved);
 
         // An array is a copy: adding to it doesn't add to the collection it
