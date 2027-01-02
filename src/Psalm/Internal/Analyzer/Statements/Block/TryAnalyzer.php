@@ -40,6 +40,7 @@ use function array_diff;
 use function array_diff_assoc;
 use function array_diff_key;
 use function array_fill_keys;
+use function array_filter;
 use function array_intersect_assoc;
 use function array_intersect_key;
 use function array_keys;
@@ -59,6 +60,7 @@ use function str_contains;
 use function str_ends_with;
 use function strtolower;
 
+use const ARRAY_FILTER_USE_BOTH;
 use const PHP_INT_MAX;
 
 /**
@@ -1245,6 +1247,8 @@ final class TryAnalyzer
             $case_scope->break_vars = null;
         }
 
+        $vars_at_finally_start = $finally_context->vars_in_scope;
+
         $statements_analyzer->analyze($finally->stmts, $finally_context);
 
         // the code after the try is not reached from where a throw or a return left it: only what the finally
@@ -1265,9 +1269,27 @@ final class TryAnalyzer
         $finally_assigned_var_ids = $finally_context->assigned_var_ids
             + $finally_context->possibly_assigned_var_ids;
 
+        // a variable the finally only narrows or proves set, by a check that leaves the block where it fails, is so
+        // after the try too, and so is a property or an item only the finally reads, or only the try and the finally
+        // (the finally does not start from what the try knows of it); a plain variable only the finally knows is one a
+        // catch that leaves defines
+        $finally_narrowed_var_ids = array_filter(
+            $finally_context->vars_in_scope,
+            static fn(Union $type, string $var_id): bool => !isset($finally_assigned_var_ids[$var_id])
+                && (isset($vars_at_finally_start[$var_id])
+                    ? isset($context->vars_in_scope[$var_id])
+                        && ($vars_at_finally_start[$var_id]->getId() !== $type->getId()
+                            || ($vars_at_finally_start[$var_id]->possibly_undefined && !$type->possibly_undefined))
+                    : !ExpressionIdentifier::isPlainVarId($var_id)
+                        && (!isset($context->vars_in_scope[$var_id])
+                            || $context->vars_in_scope[$var_id]->getId() !== $type->getId())),
+            ARRAY_FILTER_USE_BOTH,
+        );
+
         // the finally does not know, and so does not mark as changed, a property only narrowed in the try: a call that
         // may write it leaves another mark, unless it is static
         if ($finally_assigned_var_ids !== []
+            || $finally_narrowed_var_ids !== []
             || array_any(
                 $context->vars_in_scope,
                 static fn(Union $_, string $var_id): bool => isset($finally_context->parent_remove_vars[$var_id])
@@ -1371,6 +1393,8 @@ final class TryAnalyzer
             $post_try_context->parent_remove_vars,
             $context->parent_remove_vars,
         );
+
+        $finally_changed_var_ids += $finally_narrowed_var_ids;
 
         foreach ($finally_assigned_var_ids
             + array_intersect_key($finally_changed_var_ids, $post_try_context->vars_in_scope) as $var_id => $_) {

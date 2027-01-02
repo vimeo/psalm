@@ -1616,6 +1616,195 @@ final class TryCatchTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'variableNarrowedInFinallyIsNarrowedAfterTheTry' => [
+                'code' => '<?php
+                    function takesString(string $s): void {
+                        echo $s;
+                    }
+
+                    function narrowedByFinally(?string $v): void {
+                        try {
+                            echo "x";
+                        } finally {
+                            if ($v === null) {
+                                throw new Exception();
+                            }
+                        }
+                        takesString($v);
+                    }
+
+                    function provedSetByFinally(): void {
+                        if (rand(0, 1)) {
+                            $v = "a";
+                        }
+                        try {
+                            echo "x";
+                        } finally {
+                            if (!isset($v)) {
+                                throw new Exception();
+                            }
+                        }
+                        takesString($v);
+                    }
+
+                    function narrowedAfterACatch(?string $v): void {
+                        try {
+                            $v = rand(0, 1) ? "a" : $v;
+                        } catch (RuntimeException) {
+                            $v = null;
+                        } finally {
+                            assert($v !== null);
+                        }
+                        takesString($v);
+                    }
+
+                    function narrowedByTheFinallyOfAnInnerTry(?string $v, ?int $i): void {
+                        try {
+                            try {
+                                echo "x";
+                            } finally {
+                                if ($v === null) {
+                                    throw new Exception();
+                                }
+                            }
+                            takesString($v);
+                        } finally {
+                            if ($i === null) {
+                                throw new Exception();
+                            }
+                        }
+                        takesString($v);
+                        echo $i + 1;
+                    }
+
+                    final class A {
+                        public ?string $p = null;
+
+                        public function propertyNarrowedByFinally(): void {
+                            try {
+                                echo "x";
+                            } finally {
+                                if ($this->p === null) {
+                                    throw new Exception();
+                                }
+                            }
+                            takesString($this->p);
+                        }
+                    }
+
+                    final class B {
+                        public ?string $p = null;
+                        public static ?string $s = null;
+                    }
+
+                    final class HoldsB {
+                        public function __construct(public B $o) {}
+
+                        public function propertyOfAPropertyNarrowedByFinally(): void {
+                            try {
+                                echo "x";
+                            } finally {
+                                if ($this->o->p === null) {
+                                    throw new Exception();
+                                }
+                            }
+                            takesString($this->o->p);
+                        }
+                    }
+
+                    function propertyOfAParamNarrowedByFinally(B $o): void {
+                        try {
+                            echo "x";
+                        } finally {
+                            if ($o->p === null) {
+                                throw new Exception();
+                            }
+                        }
+                        takesString($o->p);
+                    }
+
+                    function propertyOfAParamAssertedByFinally(B $o): void {
+                        try {
+                            echo "x";
+                        } finally {
+                            assert($o->p !== null);
+                        }
+                        takesString($o->p);
+                    }
+
+                    function staticPropertyNarrowedByFinally(): void {
+                        try {
+                            echo "x";
+                        } finally {
+                            if (B::$s === null) {
+                                throw new Exception();
+                            }
+                        }
+                        takesString(B::$s);
+                    }
+
+                    function propertyAssignedInTheTryNarrowedByFinally(B $o): void {
+                        try {
+                            $o->p = rand(0, 1) ? "a" : null;
+                        } finally {
+                            if ($o->p === null) {
+                                throw new Exception();
+                            }
+                        }
+                        takesString($o->p);
+                    }
+
+                    function propertyReadInTheTryNarrowedByFinally(B $o): void {
+                        try {
+                            echo $o->p ?? "";
+                        } finally {
+                            if ($o->p === null) {
+                                throw new Exception();
+                            }
+                        }
+                        takesString($o->p);
+                    }
+
+                    function staticPropertyReadInTheTryNarrowedByFinally(): void {
+                        try {
+                            echo B::$s ?? "";
+                        } finally {
+                            if (B::$s === null) {
+                                throw new Exception();
+                            }
+                        }
+                        takesString(B::$s);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'variableNarrowedOnlyInsideAnIfOfTheFinallyKeepsItsTypeAfterTheTry' => [
+                'code' => '<?php
+                    function f(?string $v): void {
+                        try {
+                            echo "x";
+                        } finally {
+                            if ($v !== null) {
+                                echo $v;
+                            }
+                        }
+                        /** @psalm-check-type-exact $v = null|string */;
+                    }
+
+                    function g(?string $v): void {
+                        try {
+                            echo "x";
+                        } finally {
+                            assert($v !== null);
+                            $v = rand(0, 1) ? $v : null;
+                        }
+                        /** @psalm-check-type-exact $v = null|string */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'loopVariableStaysDefinedInCatchOfTryNestedInTheBodyOfATryWithFinally' => [
                 'code' => '<?php
                     /** @param list<string> $stores */
@@ -5790,6 +5979,46 @@ final class TryCatchTest extends TestCase
                         return $h;
                     }',
                 'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:32',
+            ],
+            'propertyAssignedInTheTryAndOnlyReadByTheFinallyKeepsItsTypeAfterTheTry' => [
+                'code' => '<?php
+                    final class B {
+                        public ?string $p = null;
+                    }
+
+                    function takesString(string $s): void {
+                        echo $s;
+                    }
+
+                    function assignedInTheTry(B $o): void {
+                        try {
+                            $o->p = rand(0, 1) ? "a" : null;
+                        } finally {
+                            echo $o->p ?? "";
+                        }
+                        takesString($o->p);
+                    }',
+                'error_message' => 'PossiblyNullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:37',
+            ],
+            'propertyOnlyReadInTheFinallyKeepsItsTypeAfterTheTry' => [
+                'code' => '<?php
+                    final class B {
+                        public ?string $p = null;
+                    }
+
+                    function takesString(string $s): void {
+                        echo $s;
+                    }
+
+                    function readInFinally(B $o): void {
+                        try {
+                            echo "x";
+                        } finally {
+                            echo $o->p ?? "";
+                        }
+                        takesString($o->p);
+                    }',
+                'error_message' => 'PossiblyNullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:37',
             ],
             'variableATryInACatchAssignsIsPossiblyUndefinedAfterTheOuterTry' => [
                 'code' => '<?php

@@ -120,6 +120,7 @@ final class ConstantTypeResolver
 
         // PHP resolves `A\SOME` of any file before the global `SOME`
         foreach (self::getConstantNames($c) as $name) {
+            $name = ConstFetchAnalyzer::getDeclaredName($codebase, $name);
             // files may define the constant with different values
             $types = [];
 
