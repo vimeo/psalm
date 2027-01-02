@@ -6259,6 +6259,76 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'callResultWithACovariantTemplateAMethodConstrainsWidensLikeANew' => [
+                'code' => '<?php
+                    /** @template-covariant T */
+                    final class Stream {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /**
+                         * @template U
+                         * @param list<U> $items
+                         * @return Stream<U>
+                         */
+                        public static function of(array $items): self { return new self($items); }
+
+                        /** @param T ...$items */
+                        public function push(mixed ...$items): void {
+                            foreach ($items as $item) {
+                                $this->items[] = $item;
+                            }
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param list<T> $items
+                     * @return Stream<T>
+                     */
+                    function stream(array $items): Stream { return new Stream($items); }
+
+                    $new = new Stream([1]);
+                    $new->push("a");
+
+                    $call = stream([1]);
+                    $call->push("a");
+
+                    $static_call = Stream::of([1]);
+                    $static_call->push("a", 2.5);',
+                'assertions' => [
+                    '$new===' => 'Stream<`_0:\'a\'|1>',
+                    '$call===' => 'Stream<`_1:\'a\'|1>',
+                    '$static_call===' => 'Stream<`_2:\'a\'|1|float(2.5)>',
+                ],
+                'ignored_issues' => ['InvalidTemplateParam'],
+                'php_version' => '8.1',
+            ],
+            'callResultWithACovariantTemplateNothingConstrainsKeepsTheValuesGiven' => [
+                'code' => '<?php
+                    /** @template-covariant T */
+                    final class Reader {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /** @return list<T> */
+                        public function all(): array { return $this->items; }
+                    }
+
+                    /**
+                     * @template T
+                     * @param list<T> $items
+                     * @return Reader<T>
+                     */
+                    function reader(array $items): Reader { return new Reader($items); }
+
+                    $reader = reader([1]);',
+                'assertions' => [
+                    '$reader===' => 'Reader<1>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'openObjectOfACallWithACovariantTemplate' => [
                 'code' => '<?php
                     /** @template-covariant T */
@@ -9635,6 +9705,37 @@ final class TypeVariableTest extends TestCase
                     $names = collect();
                     $names->put(1, 2);
                     take($names);',
+                'error_message' => 'IncompatibleTypeParameters',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultWithACovariantTemplateFilledWithAnotherTypeThanItIsPassedAs' => [
+                'code' => '<?php
+                    /** @template-covariant T */
+                    final class Stream {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /**
+                         * @param T $item
+                         * @psalm-suppress InvalidTemplateParam
+                         */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+                    }
+
+                    /**
+                     * @template T
+                     * @param list<T> $items
+                     * @return Stream<T>
+                     */
+                    function stream(array $items): Stream { return new Stream($items); }
+
+                    /** @param Stream<int> $ints */
+                    function take(Stream $ints): void {}
+
+                    $ints = stream([1]);
+                    $ints->push("a");
+                    take($ints);',
                 'error_message' => 'IncompatibleTypeParameters',
                 'error_levels' => [],
                 'php_version' => '8.1',
