@@ -45,6 +45,7 @@ use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\Internal\TypeVisitor\ConditionTypeCollector;
+use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Internal\TypeVisitor\TypeChecker;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\ImplicitToStringCast;
@@ -70,6 +71,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
 use function array_any;
@@ -1658,7 +1660,9 @@ final class ReturnTypeAnalyzer
 
     /**
      * The type with the templates a method takes from the docblock of the methods it overrides replaced by their
-     * bounds: the docblock written on it doesn't declare them
+     * bounds: the docblock written on it doesn't declare them. A template it declares again has the method as its
+     * defining class. `key-of<T>`, `value-of<T>`, `properties-of<T>` and `T[K]` have their template replaced too, and a
+     * bound may name another inherited template (`T of Box<K>`).
      */
     private static function replaceInheritedTemplates(
         Union $type,
@@ -1669,25 +1673,40 @@ final class ReturnTypeAnalyzer
             return $type;
         }
 
-        $inherited_templates = [];
+        $template_types = $storage->template_types ?? [];
+        $replaced_type = $type;
 
-        foreach ($type->getTemplateTypes() as $template_type) {
-            $name = $template_type->param_name;
+        for ($depth = 0; $depth <= count($template_types); $depth++) {
+            $collector = new TemplateTypeCollector(with_derived: true);
+            $collector->traverse($replaced_type);
+            $inherited_templates = [];
 
-            if (isset($storage->template_types[$name][$template_type->defining_class])
-                && !isset($storage->own_signature->template_types[$name][$template_type->defining_class])
-            ) {
-                $inherited_templates[$name][$template_type->defining_class] = Type::combineUnionTypes(
-                    $inherited_templates[$name][$template_type->defining_class] ?? null,
-                    $template_type->as,
-                    $codebase,
-                );
+            foreach ($collector->getTemplateTypes() as $template_type) {
+                $name = $template_type->param_name;
+                $bound = $template_types[$name][$template_type->defining_class] ?? null;
+
+                if ($bound !== null
+                    && !isset($storage->own_signature->template_types[$name][$template_type->defining_class])
+                ) {
+                    $inherited_templates[] = new TTemplateParam($name, $bound, $template_type->defining_class);
+                }
             }
+
+            if ($inherited_templates === []) {
+                break;
+            }
+
+            $replaced_type = TemplateInferredTypeReplacer::replaceWithBounds(
+                $replaced_type,
+                $inherited_templates,
+                $codebase,
+            );
         }
 
-        return $inherited_templates === []
+        // `key-of<T>` is now the `key-of` of the bound, which names its keys
+        return $replaced_type === $type
             ? $type
-            : TemplateInferredTypeReplacer::replace($type, new TemplateResult([], $inherited_templates), $codebase);
+            : TypeExpander::expandUnion($codebase, $replaced_type, null, null, null);
     }
 
     /**
