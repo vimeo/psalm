@@ -104,6 +104,12 @@ final class Clause implements Stringable
     public string $hash;
 
     /**
+     * Whether the clause is one of the assertions a call declares for its result. Several assertions of one call on
+     * a variable are one guard, so none of them is reported as redundant on its own.
+     */
+    public bool $from_call_assertions = false;
+
+    /**
      * @param array<string, non-empty-array<string, Assertion>>  $possibilities
      * @param array<string, bool> $redefined_vars
      */
@@ -115,6 +121,7 @@ final class Clause implements Stringable
         bool $reconcilable = true,
         public bool $generated = false,
         public array $redefined_vars = [],
+        bool $from_call_assertions = false,
     ) {
         if ($wedge) {
             $this->hash = 'w' . $creating_object_id;
@@ -143,6 +150,7 @@ final class Clause implements Stringable
         $this->wedge = $wedge;
         $this->reconcilable = $reconcilable;
         $this->creating_object_id = $creating_object_id;
+        $this->from_call_assertions = $from_call_assertions;
     }
 
     /**
@@ -409,6 +417,7 @@ final class Clause implements Stringable
             $this->reconcilable,
             true,
             $this->redefined_vars,
+            $this->from_call_assertions,
         );
     }
 
@@ -448,6 +457,7 @@ final class Clause implements Stringable
             $this->reconcilable,
             $this->generated,
             $this->redefined_vars,
+            $this->from_call_assertions,
         );
     }
 
@@ -494,7 +504,23 @@ final class Clause implements Stringable
             $this->reconcilable,
             $this->generated,
             $this->redefined_vars,
+            $this->from_call_assertions,
         );
+    }
+
+    /**
+     * The clause as one of the assertions a call declares for its result
+     */
+    public function asCallAssertion(): self
+    {
+        if ($this->from_call_assertions) {
+            return $this;
+        }
+
+        $clause = clone $this;
+        $clause->from_call_assertions = true;
+
+        return $clause;
     }
 
     public function calculateNegation(): self
