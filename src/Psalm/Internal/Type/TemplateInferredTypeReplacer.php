@@ -1529,6 +1529,15 @@ final class TemplateInferredTypeReplacer
         TConditional $atomic_type,
         array $inferred_lower_bounds,
     ): array {
+        // `T is never` asks whether the call binds the template
+        if ($atomic_type->subject_type === null
+            && $atomic_type->conditional_type->isNever()
+            && isset($inferred_lower_bounds[$atomic_type->param_name][$atomic_type->defining_class])
+            && TemplateDefaults::isUninferred($template_result, $atomic_type->param_name, $atomic_type->defining_class)
+        ) {
+            return [Type::getNever(), null, false];
+        }
+
         $template_type = isset($inferred_lower_bounds[$atomic_type->param_name][$atomic_type->defining_class])
             ? TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds(
                 $inferred_lower_bounds[$atomic_type->param_name][$atomic_type->defining_class],

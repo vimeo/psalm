@@ -6441,7 +6441,7 @@ final class ArgumentsAnalyzer
                         );
                     }
 
-                    // as if the default was passed, but for the purities: an omitted callback has no effect
+                    // as if the default was passed, except for a purity: an omitted callback has no effect
                     ArgumentAnalyzer::addConstraintFallbacks(
                         $codebase,
                         $template_result,
@@ -6453,6 +6453,7 @@ final class ArgumentsAnalyzer
                         )),
                         $param->type,
                         $default_type,
+                        is_omitted: true,
                     );
                 }
             }
