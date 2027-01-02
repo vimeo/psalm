@@ -166,8 +166,8 @@ final class ProjectAnalyzer
     public bool $only_replace_php_types_with_non_docblock_types = false;
 
     /**
-     * Whether Psalter replaces the loose comparisons of docblock types too: a wrong docblock changes their result
-     * without an error, unlike a wrong native type
+     * Whether Psalter replaces the loose comparisons of docblock types, and removes their casts, too: a wrong docblock
+     * changes their result without an error, unlike a wrong native type
      */
     public bool $replace_loose_comparisons_of_docblock_types = false;
 
