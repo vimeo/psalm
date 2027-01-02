@@ -136,6 +136,7 @@ use Psalm\Type\Union;
 use UnexpectedValueException;
 
 use function array_all;
+use function array_any;
 use function array_diff_key;
 use function array_filter;
 use function array_map;
@@ -3614,26 +3615,78 @@ final class AssignmentAnalyzer
     }
 
     /**
-     * The type of an item destructured from an ArrayAccess object, which offsetGet() gives: the return type of its
-     * offsetGet(), else the values of its ArrayAccess parameters
+     * The object destructuring reads items of, as `$object[$key]` does, when the type is one: an ArrayAccess, a DOM
+     * collection, a ResourceBundle, a SimpleXMLElement, or an object of a class Psalm doesn't know, which may be any
+     * of them. A template the object is intersected with is replaced by the objects bounding it, and the parts of the
+     * intersection that aren't named objects are left out, as an object shape can't make it one.
+     */
+    private static function getDestructurableObject(Codebase $codebase, Atomic $type): ?TNamedObject
+    {
+        if (!$type instanceof TNamedObject) {
+            return null;
+        }
+
+        $parts = [];
+
+        foreach ($type->getIntersectionTypes() as $part) {
+            foreach ($part instanceof TTemplateParam ? $part->as->getAtomicTypes() : [$part] as $object) {
+                if ($object instanceof TNamedObject) {
+                    $parts[$object->getKey()] = $object->setIntersectionTypes([]);
+                }
+            }
+        }
+
+        $object = $type->setIntersectionTypes($parts);
+
+        return ArrayFetchAnalyzer::isIndexableObject($codebase, $object, true) ? $object : null;
+    }
+
+    private static function hasDestructurableObject(Codebase $codebase, Union $type): bool
+    {
+        return array_any(
+            $type->getAtomicTypes(),
+            static fn(Atomic $atomic_type): bool => self::getDestructurableObject($codebase, $atomic_type) !== null,
+        );
+    }
+
+    /**
+     * The type of an item destructured from an object getDestructurableObject() gives, which `$object[$key]` gives:
+     * for an ArrayAccess object, the return type of its offsetGet(), else the values of its ArrayAccess parameters
      */
     private static function getArrayAccessItemType(
         StatementsAnalyzer $statements_analyzer,
-        Atomic $atomic_type,
+        TNamedObject $object,
         Codebase $codebase,
     ): Union {
-        if (!$atomic_type instanceof TNamedObject) {
-            return Type::getMixed();
+        $native_item_type = ArrayFetchAnalyzer::getDeclaredNativeOffsetType($codebase, $object);
+
+        if ($native_item_type !== null) {
+            return $native_item_type;
+        }
+
+        $parts = [$object->setIntersectionTypes([])];
+
+        // getDestructurableObject() leaves only named objects in the intersection
+        foreach ($object->getIntersectionTypes() as $part) {
+            if ($part instanceof TNamedObject) {
+                $parts[] = $part;
+            }
+        }
+
+        // an item of a SimpleXMLElement is an element or an attribute, or null when there is none
+        foreach ($parts as $part) {
+            if (strtolower($part->value) === 'simplexmlelement'
+                || ($codebase->classExists($part->value)
+                    && $codebase->classExtendsOrImplements($part->value, 'SimpleXMLElement'))
+            ) {
+                return new Union([new TNull(), $part]);
+            }
         }
 
         $array_access_value_type = null;
 
         // of the part of an intersection that has offsetGet()
-        foreach ([$atomic_type, ...$atomic_type->getIntersectionTypes()] as $part) {
-            if (!$part instanceof TNamedObject) {
-                continue;
-            }
-
+        foreach ($parts as $part) {
             $array_access_value_type = ForeachAnalyzer::getArrayAccessValueType($part, $codebase)
                 ?? $array_access_value_type;
 
@@ -3874,9 +3927,11 @@ final class AssignmentAnalyzer
         } elseif (!$assign_value_type->isNever()
             && !$assign_value_atomic_type instanceof TArray
             && !$assign_value_atomic_type instanceof TKeyedArray
-            && !$assign_value_type->hasArrayAccessInterface($statements_analyzer->codebase)
+            && self::getDestructurableObject($statements_analyzer->codebase, $assign_value_atomic_type) === null
         ) {
-            $is_possibly_array = $assign_value_type->hasArray() || $assign_value_type->hasMixed();
+            $is_possibly_array = $assign_value_type->hasArray()
+                || $assign_value_type->hasMixed()
+                || self::hasDestructurableObject($statements_analyzer->codebase, $assign_value_type);
 
             if ($is_possibly_array
                 && $assign_value_atomic_type instanceof TFalse
@@ -4165,8 +4220,8 @@ final class AssignmentAnalyzer
                 $offset_value,
                 $can_be_empty,
             );
-        } elseif ($assign_value_atomic_type->hasArrayAccessInterface($codebase)) {
-            $item_type = self::getArrayAccessItemType($statements_analyzer, $assign_value_atomic_type, $codebase);
+        } elseif (($object = self::getDestructurableObject($codebase, $assign_value_atomic_type)) !== null) {
+            $item_type = self::getArrayAccessItemType($statements_analyzer, $object, $codebase);
         } else {
             $item_type = null;
         }
@@ -4218,8 +4273,8 @@ final class AssignmentAnalyzer
             return $atomic_type->type_params[1];
         }
 
-        if ($atomic_type->hasArrayAccessInterface($codebase)) {
-            return self::getArrayAccessItemType($statements_analyzer, $atomic_type, $codebase);
+        if (($object = self::getDestructurableObject($codebase, $atomic_type)) !== null) {
+            return self::getArrayAccessItemType($statements_analyzer, $object, $codebase);
         }
 
         if ($atomic_type instanceof TNull || $atomic_type instanceof Scalar) {
@@ -4263,7 +4318,7 @@ final class AssignmentAnalyzer
             ExpressionAnalyzer::reportNoValue($statements_analyzer, $assign_value_type, $assign_var, 'destructuring');
         } elseif (!$assign_value_type->hasArray()
             && !$assign_value_type->hasMixed()
-            && !$assign_value_type->hasArrayAccessInterface($codebase)
+            && !self::hasDestructurableObject($codebase, $assign_value_type)
         ) {
             IssueBuffer::maybeAdd(
                 new InvalidArrayOffset(

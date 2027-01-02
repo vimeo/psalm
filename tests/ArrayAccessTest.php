@@ -6325,6 +6325,107 @@ final class ArrayAccessTest extends TestCase
                         return $v;
                     }',
             ],
+            'destructureADomCollectionOrASimpleXmlElementGivesWhatTheirOffsetGives' => [
+                'code' => '<?php
+                    /** @param DOMNodeList<DOMNode> $nodes */
+                    function first(DOMNodeList $nodes): ?DOMNode {
+                        [$first] = $nodes;
+                        return $first;
+                    }
+
+                    /** @param DOMNamedNodeMap<DOMAttr> $attributes */
+                    function attribute(DOMNamedNodeMap $attributes): ?DOMAttr {
+                        ["x" => $x] = $attributes;
+                        return $x;
+                    }
+
+                    function element(SimpleXMLElement $element): ?SimpleXMLElement {
+                        [$first] = $element;
+                        return $first;
+                    }
+
+                    /** @param DOMNodeList<DOMNode>|list{int} $nodes */
+                    function firstOfEither($nodes): DOMNode|int|null {
+                        [$first] = $nodes;
+                        return $first;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'destructureAnIterableIntersectedWithATemplateOfAnArrayAccess' => [
+                'code' => '<?php
+                    /**
+                     * @template T of ArrayAccess<int, string>
+                     * @param iterable<int, string>&T $value
+                     */
+                    function first($value): ?string {
+                        [$first] = $value;
+                        return $first;
+                    }',
+            ],
+            'destructureATemplateBoundToADomCollectionOrASimpleXmlElement' => [
+                'code' => '<?php
+                    /**
+                     * @template T of DOMNodeList<DOMNode>
+                     * @param Countable&T $nodes
+                     */
+                    function first($nodes): ?DOMNode {
+                        [$first] = $nodes;
+                        return $first;
+                    }
+
+                    /**
+                     * @template T of SimpleXMLElement
+                     * @param Countable&T $element
+                     */
+                    function element($element): ?SimpleXMLElement {
+                        [$first] = $element;
+                        return $first;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'destructureAResourceBundleGivesWhatItsOffsetGives' => [
+                'code' => '<?php
+                    function read(ResourceBundle $bundle): void {
+                        ["Currencies" => $currencies, 0 => $first] = $bundle;
+                        /** @psalm-check-type-exact $currencies = ResourceBundle|array<array-key, mixed>|int|string|null */
+                        /** @psalm-check-type-exact $first = ResourceBundle|array<array-key, mixed>|int|string|null */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'destructureAnObjectOfAClassWithAnUnknownParentAsItsOffsetIsRead' => [
+                'code' => '<?php
+                    /** @psalm-suppress UndefinedClass */
+                    final class Container extends Vendor\Container {}
+
+                    function unknownParent(): mixed {
+                        /** @psalm-suppress MissingDependency */
+                        $c = new Container();
+                        /** @psalm-suppress MixedAssignment */
+                        ["a" => $x] = $c;
+                        return $x;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'destructureAnObjectOfAnUnknownClassAsItsOffsetIsRead' => [
+                'code' => '<?php
+                    /** @psalm-suppress UndefinedClass */
+                    function unknownClassDestructuring(Vendor\Unknown $u): mixed {
+                        /** @psalm-suppress MixedAssignment */
+                        ["a" => $x] = $u;
+                        return $x;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'destructureArrayAccessObjectGivesTheReturnTypeOfItsOffsetGet' => [
                 'code' => '<?php
                     /** @implements ArrayAccess<string, int|string> */
@@ -8565,6 +8666,36 @@ final class ArrayAccessTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'destructureAnObjectIntersectedWithAnObjectShape' => [
+                'code' => '<?php
+                    final class Plain { public int $a = 1; }
+
+                    /** @param Plain&object{b: int} $p */
+                    function withProperties($p): void {
+                        [$a] = $p;
+                    }',
+                'error_message' => 'InvalidArrayOffset',
+            ],
+            'destructureFalseNextToADomCollectionIsPossiblyInvalid' => [
+                'code' => '<?php
+                    /** @param DOMNodeList<DOMNode>|false $list */
+                    function f(DOMNodeList|false $list): void {
+                        [$node] = $list;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:26',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'destructureAnIntNextToAnArrayAccessIsPossiblyInvalid' => [
+                'code' => '<?php
+                    /** @param ArrayAccess<int, string>|int $list */
+                    function f(ArrayAccess|int $list): void {
+                        [$item] = $list;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:26',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'offsetOfSeveralLiteralKeysOnAShapeOrArrayAccessIsPossiblyUndefinedWhereIssetIsFalse' => [
                 'code' => '<?php
                     /**
