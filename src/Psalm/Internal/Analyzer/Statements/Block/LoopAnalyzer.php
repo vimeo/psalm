@@ -73,9 +73,11 @@ use function array_keys;
 use function array_map;
 use function array_merge;
 use function array_pop;
+use function array_push;
 use function array_slice;
 use function array_values;
 use function count;
+use function explode;
 use function in_array;
 use function is_array;
 use function is_numeric;
@@ -95,8 +97,6 @@ use function substr;
 
 use const ARRAY_FILTER_USE_BOTH;
 use const ARRAY_FILTER_USE_KEY;
-use const PHP_INT_MAX;
-use const PHP_INT_MIN;
 
 /**
  * @internal
@@ -385,7 +385,8 @@ final class LoopAnalyzer
                 && !isset(($carried_vars->writes + $carried_vars->given)[substr($var_id, 1)]);
 
             $clamps = self::getClamps($loop_nodes);
-            $flag_var_ids = self::getFlagVarIds($loop_nodes);
+            $flag_var_ids = $carried_vars?->getFlagVarIds() ?? [];
+            $uncalculated_var_ids = $carried_vars?->getUncalculatedVarIds() ?? [];
 
             // record all the vars that existed before we did the first pass through the loop
             $pre_loop_context = clone $loop_context;
@@ -846,6 +847,7 @@ final class LoopAnalyzer
                     $carried_vars->tested ?? [],
                     // one of another variable may stop this one too early
                     $i === 0 ? $clamps : null,
+                    $i === 0 ? $uncalculated_var_ids : [],
                     $flag_var_ids,
                     $type_variable_tracker,
                     $i > 0,
@@ -951,6 +953,7 @@ final class LoopAnalyzer
                         [],
                         [],
                         null,
+                        [],
                         $flag_var_ids,
                         $type_variable_tracker,
                         $i > 0,
@@ -2696,7 +2699,8 @@ final class LoopAnalyzer
      * @param array<string, array<string, true>> $copies the variables each variable is a copy of
      * @param array<string, true> $tested the variables a condition may narrow before they are copied
      * @param list<int>|null $clamps the ints the loop keeps others below or above
-     * @param array<string, true> $flag_var_ids see getFlagVarIds()
+     * @param array<string, true> $bounded_var_ids those whose int ranges aren't widened
+     * @param array<string, true> $flag_var_ids
      * @param bool $widens_literals whether the values of a second pass were new too (`$flags = $flags | $flag`)
      * @param bool $widens_nested_arrays false when a pass can still nest them once more (`$node = ['next' => $node]`)
      */
@@ -2707,6 +2711,7 @@ final class LoopAnalyzer
         array $copies,
         array $tested,
         ?array $clamps,
+        array $bounded_var_ids,
         array $flag_var_ids,
         TypeVariableTracker $type_variable_tracker,
         bool $widens_literals,
@@ -2765,7 +2770,11 @@ final class LoopAnalyzer
             $not_carried_var_ids,
         );
         $widened = LoopTypeWidener::getWidenedIntRanges(
-            $vars_at_start,
+            $bounded_var_ids === [] ? $vars_at_start : array_filter(
+                $vars_at_start,
+                static fn(string $var_id): bool => !isset($bounded_var_ids[explode('[', $var_id, 2)[0]]),
+                ARRAY_FILTER_USE_KEY,
+            ),
             $context->vars_in_scope,
             $clamps,
             $type_variable_tracker,
@@ -2803,49 +2812,6 @@ final class LoopAnalyzer
     }
 
     /**
-     * The variables and properties holding flags the loop sets or clears (`$a['b'] |= 1`, `$a = $a | 1`)
-     *
-     * @param array<PhpParser\Node> $nodes
-     * @return array<string, true>
-     */
-    private static function getFlagVarIds(array $nodes): array
-    {
-        $var_ids = [];
-        $assignments = (new PhpParser\NodeFinder())->find(
-            $nodes,
-            static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\AssignOp\BitwiseOr
-                || $node instanceof PhpParser\Node\Expr\AssignOp\BitwiseXor
-                || $node instanceof PhpParser\Node\Expr\AssignOp\BitwiseAnd
-                || ($node instanceof PhpParser\Node\Expr\Assign
-                    && ($node->expr instanceof PhpParser\Node\Expr\BinaryOp\BitwiseOr
-                        || $node->expr instanceof PhpParser\Node\Expr\BinaryOp\BitwiseXor
-                        || $node->expr instanceof PhpParser\Node\Expr\BinaryOp\BitwiseAnd)),
-        );
-
-        foreach ($assignments as $assignment) {
-            if (!$assignment instanceof PhpParser\Node\Expr\Assign
-                && !$assignment instanceof PhpParser\Node\Expr\AssignOp
-            ) {
-                continue;
-            }
-
-            $target = $assignment->var;
-
-            while ($target instanceof PhpParser\Node\Expr\ArrayDimFetch) {
-                $target = $target->var;
-            }
-
-            $var_id = ExpressionIdentifier::getVarId($target, null);
-
-            if ($var_id !== null) {
-                $var_ids[$var_id] = true;
-            }
-        }
-
-        return $var_ids;
-    }
-
-    /**
      * The ints a range that grows is widened to before it is unbounded (`min($i + 1, 10)`, `if ($i > 10) break;`),
      * sorted
      *
@@ -2856,55 +2822,35 @@ final class LoopAnalyzer
     {
         $clamps = [];
 
-        foreach ((new PhpParser\NodeFinder())->findInstanceOf($nodes, PhpParser\Node\Expr\FuncCall::class) as $call) {
-            if (!$call->name instanceof PhpParser\Node\Name
-                || !in_array($call->name->toLowerString(), ['min', 'max'], true)
-                || $call->isFirstClassCallable()
+        foreach ((new PhpParser\NodeFinder())->findInstanceOf($nodes, PhpParser\Node\Expr::class) as $expr) {
+            if ($expr instanceof PhpParser\Node\Expr\BinaryOp) {
+                $sigil = $expr->getOperatorSigil();
+                $right = LoopCarriedVars::getInt($expr->right);
+                $int = $right ?? LoopCarriedVars::getInt($expr->left);
+
+                if ($int !== null && in_array($sigil, ['<', '<=', '>', '>='], true)) {
+                    // and the one on the other side of what it is compared with
+                    $is_after = in_array($sigil, $right !== null ? ['>', '<='] : ['<', '>='], true);
+                    array_push($clamps, $int, $is_after ? $int + 1 : $int - 1);
+                }
+            } elseif ($expr instanceof PhpParser\Node\Expr\FuncCall
+                && $expr->name instanceof PhpParser\Node\Name
+                && in_array($expr->name->toLowerString(), ['min', 'max'], true)
+                && !$expr->isFirstClassCallable()
             ) {
-                continue;
-            }
+                foreach ($expr->getArgs() as $arg) {
+                    $int = LoopCarriedVars::getInt($arg->value);
 
-            foreach ($call->getArgs() as $arg) {
-                $clamps[] = self::getLiteralInt($arg->value);
-            }
-        }
-
-        $clamps = array_filter($clamps, static fn(?int $clamp): bool => $clamp !== null);
-
-        $operations = (new PhpParser\NodeFinder())->findInstanceOf($nodes, PhpParser\Node\Expr\BinaryOp::class);
-
-        foreach ($operations as $comparison) {
-            $sigil = $comparison->getOperatorSigil();
-
-            if (!in_array($sigil, ['<', '<=', '>', '>='], true)) {
-                continue;
-            }
-
-            $right = self::getLiteralInt($comparison->right);
-            $int = $right ?? self::getLiteralInt($comparison->left);
-
-            if ($int !== null && $int > PHP_INT_MIN && $int < PHP_INT_MAX) {
-                $clamps[] = $int;
-                // the int on the other side of the one compared with
-                $clamps[] = in_array($sigil, $right !== null ? ['>', '<='] : ['<', '>='], true) ? $int + 1 : $int - 1;
+                    if ($int !== null) {
+                        $clamps[] = $int;
+                    }
+                }
             }
         }
 
         sort($clamps);
 
         return $clamps;
-    }
-
-    /**
-     * @psalm-mutation-free
-     */
-    private static function getLiteralInt(PhpParser\Node\Expr $expr): ?int
-    {
-        $int = $expr instanceof PhpParser\Node\Expr\UnaryMinus ? $expr->expr : $expr;
-
-        return $int instanceof PhpParser\Node\Scalar\Int_
-            ? ($int === $expr ? $int->value : -$int->value)
-            : null;
     }
 
     /**

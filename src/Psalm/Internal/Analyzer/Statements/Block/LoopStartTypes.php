@@ -6,6 +6,7 @@ namespace Psalm\Internal\Analyzer\Statements\Block;
 
 use PhpParser\Node;
 use PhpParser\Node\Expr;
+use PhpParser\NodeFinder;
 use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -244,11 +245,33 @@ final class LoopStartTypes
             return Type::combineUnionTypes($type, new Union([Type::getNonEmptyListAtomic($written)]));
         }
 
-        $key = $this->getTypeOf($offset);
+        $key = $this->mayBeAFewLiterals($offset) ? null : $this->getTypeOf($offset);
 
         return $key !== null && ($key->isInt() || $key->isString()) && !$key->hasLiteralValue()
             ? Type::combineUnionTypes($type, new Union([new TNonEmptyArray([$key, $written])]))
             : null;
+    }
+
+    /**
+     * Whether a string is made of variables only, each of which may hold a few literals: a pass finds which keys it
+     * gives (`foreach (['a', 'b'] as $k) $array["x_$k"] = 1;`)
+     */
+    private function mayBeAFewLiterals(Expr $expr): bool
+    {
+        if ($expr instanceof Expr\Variable && is_string($expr->name)) {
+            return array_any(
+                $this->writes[$expr->name] ?? [],
+                static fn(array $write): bool => $write[1] !== null && self::isMadeOfVariables($write[1]),
+            );
+        }
+
+        return self::isMadeOfVariables($expr);
+    }
+
+    private static function isMadeOfVariables(Expr $expr): bool
+    {
+        return ($expr instanceof Expr\BinaryOp\Concat || $expr instanceof Node\Scalar\InterpolatedString)
+            && (new NodeFinder())->findFirstInstanceOf([$expr], Expr\CallLike::class) === null;
     }
 
     /**
@@ -417,6 +440,7 @@ final class LoopStartTypes
      * writes to it.
      *
      * @return array{bool, int<0, 2>}
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private function getStringKind(Expr $expr): array
     {
@@ -477,6 +501,7 @@ final class LoopStartTypes
     /**
      * @param non-empty-list<string> $place
      * @return array{bool, int<0, 2>}
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private function getKindOfPlace(array $place, string $id): array
     {
@@ -537,7 +562,7 @@ final class LoopStartTypes
 
     /**
      * @return array{bool, int<0, 2>}
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function getKindOfStrings(Union $type): array
     {

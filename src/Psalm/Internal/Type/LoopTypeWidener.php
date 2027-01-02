@@ -402,31 +402,22 @@ final class LoopTypeWidener
         }
 
         $start_int = $start_type->isSingleAtomic() ? $start_type->getSingleAtomic() : null;
-        $end_int = $end_type->isSingleAtomic() ? $end_type->getSingleAtomic() : null;
+        $end_range = $end_type->isSingleAtomic() ? $end_type->getSingleAtomic() : null;
 
-        if ($start_int instanceof TLiteralInt
-            && $end_int instanceof TIntRange
-            && ($end_int->max_bound === null && $end_int->min_bound !== null
-                    && $end_int->min_bound >= $start_int->value
-                || $end_int->min_bound === null && $end_int->max_bound !== null
-                    && $end_int->max_bound <= $start_int->value)
-        ) {
-            // the next iterations stay there too
-            return $end_type;
-        }
+        if ($start_int instanceof TInt && $end_range instanceof TIntRange) {
+            $start_range = TIntRange::convertToIntRange($start_int);
 
-        $start_range = $start_int instanceof TInt ? TIntRange::convertToIntRange($start_int) : null;
-
-        // the next iterations go on from there the same way
-        if ($start_range?->min_bound !== null && $start_range->max_bound !== null
-            && $end_int instanceof TIntRange && $end_int->min_bound !== null && $end_int->max_bound !== null
-        ) {
-            if ($end_int->min_bound >= $start_range->min_bound && $end_int->max_bound > $start_range->max_bound) {
-                return $end_type->setTypes([new TIntRange($end_int->min_bound, null)]);
+            // the next iterations go on from there the same way
+            if ($start_range->min_bound !== null && $end_range->min_bound !== null
+                && $end_range->min_bound >= $start_range->min_bound
+            ) {
+                return $end_type->setTypes([new TIntRange($end_range->min_bound, null)]);
             }
 
-            if ($end_int->max_bound <= $start_range->max_bound && $end_int->min_bound < $start_range->min_bound) {
-                return $end_type->setTypes([new TIntRange(null, $end_int->max_bound)]);
+            if ($start_range->max_bound !== null && $end_range->max_bound !== null
+                && $end_range->max_bound <= $start_range->max_bound
+            ) {
+                return $end_type->setTypes([new TIntRange(null, $end_range->max_bound)]);
             }
         }
 

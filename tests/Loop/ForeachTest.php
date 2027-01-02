@@ -2099,6 +2099,65 @@ final class ForeachTest extends TestCase
                     }
                     PHP,
             ],
+            'counterChangingItsSignMayGoBothWays' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $i = $j = 1;
+                    $k = 2;
+                    foreach ([1, 2, 3] as $_) {
+                        $i *= rand(-3, -2);
+                        $j += rand(1, 3);
+                        $j *= -1;
+                        $k ^= rand(4, 5);
+                    }
+                    if ($i > 1 || $j > 1) {
+                        echo "positive";
+                    }
+                    if ($k < 3) {
+                        echo "back";
+                    }
+                    PHP,
+            ],
+            'intsOfACallStayInItsRange' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return int<0, 2> */
+                    function level(int $x): int {
+                        return $x > 5 ? 2 : ($x > 3 ? 1 : 0);
+                    }
+
+                    $lowest = 2;
+                    $last = $highest = 0;
+                    foreach ([1, 2, 3] as $x) {
+                        $lowest = min($lowest, level($x));
+                        $highest = rand(0, 1) ? level($x) : $highest;
+                        $last = level($last + $x);
+                    }
+                    PHP,
+                'assertions' => [
+                    '$lowest===' => 'int<0, 2>',
+                    '$highest===' => 'int<0, 2>',
+                    '$last===' => 'int<0, 2>',
+                ],
+            ],
+            'keysMadeOfLiteralsAreKnownAfterAContinue' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $direct = $through = [];
+                    foreach (["a", "b"] as $k) {
+                        if (rand(0, 1)) {
+                            continue;
+                        }
+                        $direct["x_$k"] = 1;
+                        $key = "x_" . $k;
+                        $through[$key] = 1;
+                    }
+                    PHP,
+                'assertions' => [
+                    '$direct===' => 'array{x_a?: 1, x_b?: 1}',
+                    '$through===' => 'array{x_a?: 1, x_b?: 1}',
+                ],
+            ],
             'flagsAnotherOperationChangesTooAreNotLimitedToTheirBits' => [
                 'code' => <<<'PHP'
                     <?php

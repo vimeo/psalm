@@ -9,6 +9,7 @@ use PhpParser\Node\Expr;
 use PhpParser\Node\Stmt;
 use PhpParser\NodeFinder;
 
+use function array_all;
 use function array_any;
 use function array_filter;
 use function array_intersect_key;
@@ -34,6 +35,15 @@ use const ARRAY_FILTER_USE_KEY;
  */
 final class LoopCarriedVars
 {
+    private const BITWISE_OPERATIONS = [
+        'Expr_AssignOp_BitwiseAnd',
+        'Expr_AssignOp_BitwiseOr',
+        'Expr_AssignOp_BitwiseXor',
+        'Expr_BinaryOp_BitwiseAnd',
+        'Expr_BinaryOp_BitwiseOr',
+        'Expr_BinaryOp_BitwiseXor',
+    ];
+
     /**
      * Whether each variable is read otherwise than to add to it (`$a[] = 1`, `$a .= "b"`, `$a++`)
      *
@@ -212,6 +222,71 @@ final class LoopCarriedVars
     }
 
     /**
+     * The variables and properties holding flags the loop sets or clears (`$a['b'] |= 1`, `$a = $a | 1`)
+     *
+     * @return array<string, true>
+     * @psalm-mutation-free
+     */
+    public function getFlagVarIds(): array
+    {
+        $var_ids = [];
+
+        foreach ($this->writes as $name => $writes) {
+            foreach ($writes as [, $value]) {
+                if (($value instanceof Expr\AssignOp || $value instanceof Expr\BinaryOp)
+                    && in_array($value->getType(), self::BITWISE_OPERATIONS, true)
+                ) {
+                    $var_ids['$' . $name] = true;
+                }
+            }
+        }
+
+        return $var_ids;
+    }
+
+    /**
+     * The variables and properties whose ints only come from literals and calls (`$a = min($a, $b)`): they don't grow
+     * with each iteration
+     *
+     * @return array<string, true>
+     */
+    public function getUncalculatedVarIds(): array
+    {
+        $var_ids = [];
+
+        foreach ($this->writes as $name => $writes) {
+            if (array_all($writes, static fn(array $write): bool => !self::mayGrow($write[1]))) {
+                $var_ids['$' . $name] = true;
+            }
+        }
+
+        return $var_ids;
+    }
+
+    private static function mayGrow(?Expr $value): bool
+    {
+        if ($value === null || $value instanceof Expr\Variable || $value instanceof Expr\PropertyFetch) {
+            return true;
+        }
+
+        if ($value instanceof Expr\CallLike
+            && !($value instanceof Expr\FuncCall && $value->name instanceof Node\Name
+                && in_array($value->name->toLowerString(), ['min', 'max'], true))
+        ) {
+            return false;
+        }
+
+        return (new NodeFinder())->findFirst(
+            [$value],
+            static fn(Node $node): bool => $node instanceof Expr\AssignOp
+                || $node instanceof Expr\PreInc || $node instanceof Expr\PreDec
+                || $node instanceof Expr\PostInc || $node instanceof Expr\PostDec
+                || ($node instanceof Expr\BinaryOp
+                    && in_array($node->getOperatorSigil(), ['+', '-', '*', '**', '/', '%', '<<', '>>'], true)),
+        ) !== null;
+    }
+
+    /**
      * @param array<int, array{Expr, Expr|null}> $writes
      * @psalm-pure
      */
@@ -296,28 +371,7 @@ final class LoopCarriedVars
         }
 
         if ($stmt instanceof Stmt\Foreach_) {
-            $state = $this->expr($stmt->expr, $state);
-            $in_body = $state;
-
-            foreach ([$stmt->keyVar, $stmt->valueVar] as $target) {
-                $in_body = $target !== null ? $this->assign($target, $in_body) : $in_body;
-            }
-
-            if ($stmt->byRef) {
-                $this->readAll($stmt->expr);
-                $this->readAll($stmt->valueVar);
-            }
-
-            [$at_end, $breaks, $has_continue] = $this->loopBody($stmt->stmts, $in_body);
-
-            // the body runs at least once
-            if (!$has_continue && $stmt->expr instanceof Expr\Array_
-                && array_any($stmt->expr->items, static fn(Node\ArrayItem $item): bool => !$item->unpack)
-            ) {
-                return $at_end;
-            }
-
-            return self::addWritesOf($state, [$in_body, $at_end, ...$breaks]);
+            return $this->foreachStmt($stmt, $state);
         }
 
         if ($stmt instanceof Stmt\While_) {
@@ -467,6 +521,36 @@ final class LoopCarriedVars
      * @param array<string, true> $state
      * @return array<string, true>|null
      */
+    private function foreachStmt(Stmt\Foreach_ $stmt, array $state): ?array
+    {
+        $state = $this->expr($stmt->expr, $state);
+        $in_body = $state;
+
+        foreach ([$stmt->keyVar, $stmt->valueVar] as $target) {
+            $in_body = $target !== null ? $this->assign($target, $in_body) : $in_body;
+        }
+
+        if ($stmt->byRef) {
+            $this->readAll($stmt->expr);
+            $this->readAll($stmt->valueVar);
+        }
+
+        [$at_end, $breaks, $has_continue] = $this->loopBody($stmt->stmts, $in_body);
+
+        // the body runs at least once
+        if (!$has_continue && $stmt->expr instanceof Expr\Array_
+            && array_any($stmt->expr->items, static fn(Node\ArrayItem $item): bool => !$item->unpack)
+        ) {
+            return $at_end;
+        }
+
+        return self::addWritesOf($state, [$in_body, $at_end, ...$breaks]);
+    }
+
+    /**
+     * @param array<string, true> $state
+     * @return array<string, true>|null
+     */
     private function switchStmt(Stmt\Switch_ $stmt, array $state): ?array
     {
         $this->addTested($stmt->cond);
@@ -570,11 +654,11 @@ final class LoopCarriedVars
     /**
      * @psalm-mutation-free
      */
-    private static function getInt(Expr $expr): ?int
+    public static function getInt(Expr $expr): ?int
     {
         $value = $expr instanceof Expr\UnaryMinus ? $expr->expr : $expr;
 
-        // far enough from the bounds of the ints for a step
+        // far enough from the bounds of the ints to add to it
         return $value instanceof Node\Scalar\Int_ && $value->value < 1 << 30
             ? ($value === $expr ? $value->value : -$value->value)
             : null;
@@ -741,12 +825,31 @@ final class LoopCarriedVars
     }
 
     /**
+     * Whether what an operation makes of a variable once tells which way the next ones move it: `$a *= -2` doesn't
+     *
+     * @psalm-mutation-free
+     */
+    private static function goesOnTheSameWay(Expr\AssignOp $expr): bool
+    {
+        return match (true) {
+            $expr instanceof Expr\AssignOp\Plus,
+            $expr instanceof Expr\AssignOp\Minus,
+            $expr instanceof Expr\AssignOp\Concat => true,
+            $expr instanceof Expr\AssignOp\Mul => (self::getInt($expr->expr) ?? 0) > 0,
+            $expr instanceof Expr\AssignOp\BitwiseOr,
+            $expr instanceof Expr\AssignOp\BitwiseAnd => (self::getInt($expr->expr) ?? -1) >= 0
+                || $expr->expr instanceof Expr\ConstFetch || $expr->expr instanceof Expr\ClassConstFetch,
+            default => false,
+        };
+    }
+
+    /**
      * @param array<string, true> $state
      * @return array<string, true>
      */
     private function statement(Expr $expr, array $state): array
     {
-        if (($expr instanceof Expr\AssignOp && !$expr instanceof Expr\AssignOp\Coalesce)
+        if (($expr instanceof Expr\AssignOp && self::goesOnTheSameWay($expr))
             || $expr instanceof Expr\PreInc || $expr instanceof Expr\PreDec
             || $expr instanceof Expr\PostInc || $expr instanceof Expr\PostDec
         ) {
