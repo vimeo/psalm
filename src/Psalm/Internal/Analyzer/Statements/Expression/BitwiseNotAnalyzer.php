@@ -88,7 +88,7 @@ final class BitwiseNotAnalyzer
             }
 
             if ($unacceptable_type || !$acceptable_types) {
-                $message = 'Cannot negate a non-numeric non-string type ' . $unacceptable_type;
+                $message = 'Cannot negate a non-numeric non-string type ' . (string) $unacceptable_type;
                 if ($acceptable_types !== []) {
                     IssueBuffer::maybeAdd(
                         new PossiblyInvalidOperand(

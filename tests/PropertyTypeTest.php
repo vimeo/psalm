@@ -8538,6 +8538,159 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.2',
             ],
+            'undeclaredPropertyOfAnObjectThatAllowsDynamicProperties' => [
+                'code' => '<?php
+                    #[AllowDynamicProperties]
+                    class Node {
+                        public function mark(): void {
+                            $this->marked = true;
+                            $this->tags["a"] = 1;
+                        }
+
+                        public function isMarked(): bool {
+                            return (bool) $this->marked;
+                        }
+                    }
+                    final class ChildNode extends Node {}
+
+                    function f(Node $node, ChildNode $child): void {
+                        $node->checked = true;
+                        $child->checked = true;
+                        unset($node->old);
+                    }
+
+                    function g(Node $node, ChildNode $child, Countable&Node $counted): void {
+                        $a = $node->checked;
+                        /** @psalm-check-type-exact $a = mixed */
+                        $b = $child->checked;
+                        /** @psalm-check-type-exact $b = mixed */
+                        $c = $counted->checked;
+                        /** @psalm-check-type-exact $c = mixed */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment', 'MixedArrayAssignment'],
+                'php_version' => '8.2',
+            ],
+            'undeclaredPropertyOfAnObjectThatAllowsDynamicPropertiesAndHasAMagicGetter' => [
+                'code' => '<?php
+                    #[AllowDynamicProperties]
+                    final class Lazy {
+                        public function __get(string $name): mixed {
+                            return $this->config = $name;
+                        }
+                    }
+
+                    function f(Lazy $lazy): string {
+                        return (string) $lazy->config;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'undeclaredPropertyOfAnObjectThatAllowsDynamicPropertiesAndHasAMagicSetter' => [
+                'code' => '<?php
+                    #[AllowDynamicProperties]
+                    final class Row {
+                        public function __set(string $name, mixed $value): void {
+                            $this->$name = $value;
+                        }
+                    }
+
+                    function f(Row $row): void {
+                        $row->id = 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'magicMethodsCalledForAnUndeclaredPropertyOfAnObjectThatAllowsDynamicProperties' => [
+                'code' => '<?php
+                    #[AllowDynamicProperties]
+                    final class Row {
+                        public function __get(string $name): mixed {
+                            return $name;
+                        }
+
+                        public function __set(string $name, mixed $value): void {
+                            $this->$name = $value;
+                        }
+                    }
+
+                    function f(Row $row): string {
+                        $row->__set("id", 1);
+
+                        return (string) $row->__get("id");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'immutableClassWritesADynamicPropertyOfAnObjectItBuilds' => [
+                'code' => '<?php
+                    /** @psalm-immutable */
+                    #[AllowDynamicProperties]
+                    final class Point {
+                        public function __construct() {
+                            $this->x = 1;
+                        }
+
+                        public function withX(): self {
+                            $copy = clone $this;
+                            $copy->x = 2;
+
+                            return $copy;
+                        }
+
+                        public static function create(): self {
+                            $point = new self();
+                            $point->x = 3;
+
+                            return $point;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'unsetOfADynamicPropertyOfAnImmutableObjectWithAMagicUnset' => [
+                'code' => '<?php
+                    /** @psalm-immutable */
+                    #[AllowDynamicProperties]
+                    final class Point {
+                        public function __unset(string $name): void {}
+                    }
+
+                    function f(Point $point): void {
+                        unset($point->x);
+
+                        if (isset($point->y)) {
+                            unset($point->y);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'privatePropertyOfAParentIsADynamicPropertyOfTheChildThatAllowsThem' => [
+                'code' => '<?php
+                    class Node {
+                        private int $id = 1;
+
+                        public function getId(): int {
+                            return $this->id;
+                        }
+                    }
+
+                    #[AllowDynamicProperties]
+                    final class ChildNode extends Node {
+                        public function mark(): void {
+                            $this->id = "a";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
             'variablePropertyAssignmentUnderMoreLiteralNamesThanAreChecked' => [
                 'code' => '<?php
                     final class A
@@ -16260,7 +16413,6 @@ final class PropertyTypeTest extends TestCase
             ],
             'undeclaredPropertyWrittenByAParentMethodIsNotDefinedInTheChild' => [
                 'code' => '<?php
-                    #[AllowDynamicProperties]
                     class Counter {
                         protected function start(): void {
                             /** @psalm-suppress UndefinedThisPropertyAssignment */
@@ -16862,6 +17014,75 @@ final class PropertyTypeTest extends TestCase
                         return $d->publicid;
                     }',
                 'error_message' => 'UndefinedPropertyFetch',
+            ],
+            'undefinedPropertyFetchOnASealedClassThatAllowsDynamicProperties' => [
+                'code' => '<?php
+                    /** @psalm-seal-properties */
+                    #[AllowDynamicProperties]
+                    final class A {}
+
+                    echo (new A())->foo;',
+                'error_message' => 'UndefinedPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'undefinedPropertyAssignmentOnAChildOfASealedClassThatAllowsDynamicProperties' => [
+                'code' => '<?php
+                    /** @psalm-seal-properties */
+                    #[AllowDynamicProperties]
+                    class A {}
+                    final class B extends A {}
+
+                    $b = new B();
+                    $b->foo = 1;',
+                'error_message' => 'UndefinedPropertyAssignment',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'undefinedPropertyFetchOnAClassThatAllowsDynamicPropertiesAndDocumentsThem' => [
+                'code' => '<?php
+                    /** @property string $bar */
+                    #[AllowDynamicProperties]
+                    final class A {}
+
+                    echo (new A())->foo;',
+                'error_message' => 'UndefinedPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'staticPropertyFetchedAsAnInstancePropertyOfAClassThatAllowsDynamicProperties' => [
+                'code' => '<?php
+                    #[AllowDynamicProperties]
+                    final class A {
+                        public static string $foo = "a";
+                    }
+
+                    echo (new A())->foo;',
+                'error_message' => 'UndefinedPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'undefinedStaticPropertyFetchOnAClassThatAllowsDynamicProperties' => [
+                'code' => '<?php
+                    #[AllowDynamicProperties]
+                    final class A {}
+
+                    echo A::$foo;',
+                'error_message' => 'UndefinedPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'propertyFetchOnAnIntOrAnObjectThatAllowsDynamicProperties' => [
+                'code' => '<?php
+                    #[AllowDynamicProperties]
+                    final class A {}
+
+                    function f(A|int $a): void {
+                        echo (string) $a->foo;
+                    }',
+                'error_message' => 'PossiblyInvalidPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.2',
             ],
             'undefinedThisPropertyAssignment' => [
                 'code' => '<?php

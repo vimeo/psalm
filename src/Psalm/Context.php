@@ -10,6 +10,7 @@ use PhpParser;
 use Psalm\Internal\Analyzer\AnalysedClosures;
 use Psalm\Internal\Analyzer\ConstructorExits;
 use Psalm\Internal\Analyzer\IncluderState;
+use Psalm\Internal\Analyzer\ReadsOfUnsetProperties;
 use Psalm\Internal\Analyzer\Statements\Block\BranchWrites;
 use Psalm\Internal\Analyzer\Statements\Block\IfElseAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
@@ -460,6 +461,13 @@ final class Context
      * @internal
      */
     public ?ConstructorExits $constructor_exits = null;
+
+    /**
+     * Set while Psalter checks which properties the constructor sets
+     *
+     * @internal
+     */
+    public ?ReadsOfUnsetProperties $reads_of_unset_properties = null;
 
     /**
      * @internal

@@ -661,6 +661,7 @@ class FileAnalyzer extends SourceAnalyzer
         $call_context->include_location = $this_context->include_location;
         $call_context->calling_method_id = $this_context->calling_method_id;
         $call_context->analysed_closures = $this_context->analysed_closures;
+        $call_context->reads_of_unset_properties = $this_context->reads_of_unset_properties;
 
         foreach ($this_context->vars_possibly_in_scope as $var => $_) {
             if (str_starts_with($var, '$this->')) {

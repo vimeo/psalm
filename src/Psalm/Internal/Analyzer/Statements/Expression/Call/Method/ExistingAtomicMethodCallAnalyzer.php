@@ -21,6 +21,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\OverloadSelector;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\MismatchReasonPrinter;
@@ -189,7 +190,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             $codebase->analyzer->addNodeReference(
                 $statements_analyzer->getFilePath(),
                 $stmt_name,
-                $method_id . '()',
+                (string) $method_id . '()',
             );
         }
 
@@ -906,7 +907,9 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         if ($pseudo_type === null) {
             // If `@psalm-seal-properties` is set, the property must be defined with
             // a `@property` annotation
-            if ($class_storage->hasSealedProperties($codebase->config)) {
+            if ($class_storage->hasSealedProperties($codebase->config)
+                && !PropertyAccessAnalyzer::allowsUndeclaredProperty($codebase, $property_id)
+            ) {
                 $message = 'Instance property ' . $property_id . ' is not defined';
 
                 IssueBuffer::maybeAdd(

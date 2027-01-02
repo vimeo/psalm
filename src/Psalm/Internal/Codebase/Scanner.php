@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Codebase;
 
+use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\IssueData;
@@ -36,6 +37,7 @@ use Throwable;
 use UnexpectedValueException;
 
 use function Amp\Future\await;
+use function array_diff_key;
 use function array_filter;
 use function array_keys;
 use function array_merge;
@@ -96,6 +98,7 @@ use const SORT_STRING;
  *     deletion_ranges:array<string, array<int, array{int, int}>>,
  *     errors:array<string, bool>,
  *     classlike_storage:array<string, ClassLikeStorage>,
+ *     duplicate_classlikes: array<string, array<string, array{string, CodeLocation}>>,
  *     file_storage:array<lowercase-string, FileStorage>,
  *     taint_data: ?TaintFlowGraph,
  *     global_constants: array<string, Union>,
@@ -692,6 +695,8 @@ final class Scanner
             }
         }
 
+        $this->codebase->classlike_storage_provider->reportDuplicates();
+
         $this->file_reference_provider->addClassLikeFiles($this->classlike_files);
 
         $classlike_aliases = [];
@@ -815,6 +820,8 @@ final class Scanner
             $earlier_classlike_storages,
             $this->codebase->analysis_php_version_id,
         );
+
+        $this->codebase->classlike_storage_provider->addDuplicates($pool_data['duplicate_classlikes']);
 
         $this->codebase->classlikes->addThreadData($pool_data['classlikes_data']);
 
@@ -970,10 +977,10 @@ final class Scanner
             }
 
             $file_storage = $this->file_storage_provider->create($file_path);
-        } elseif ($from_cache && !$will_analyze && $file_storage->has_function_like_constants) {
-            // the constants of the file are those of a scan that visited its functions and methods, which a shallow
-            // one doesn't: scan it shallowly, for every reader of the storage to see what a fresh scan gives, and
-            // keep the storages of the deep scan in the cache
+        } elseif ($from_cache && !$will_analyze && $file_storage->has_declarations_in_bodies) {
+            // the storage has what the functions and methods of the file declare, which a shallow scan doesn't
+            // visit: scan it shallowly, for every reader of the storage to see what a fresh scan gives, and keep the
+            // storages of the deep scan in the cache
             $from_cache = false;
             $this->doNotCacheCurrentFile();
 
@@ -1060,7 +1067,10 @@ final class Scanner
      */
     private function replayCachedScan(FileStorage $file_storage, bool $will_analyze): void
     {
-        foreach ($file_storage->required_file_paths as $required_file_path) {
+        // a shallow scan does not visit the functions
+        $skipped = $will_analyze ? [] : $file_storage->references_of_bodies;
+
+        foreach (array_diff_key($file_storage->required_file_paths, $skipped) as $required_file_path) {
             if ($will_analyze) {
                 $this->addFileToDeepScan($required_file_path);
             } else {
@@ -1068,15 +1078,15 @@ final class Scanner
             }
         }
 
-        foreach ($file_storage->required_classes as $fq_classlike_name) {
+        foreach (array_diff_key($file_storage->required_classes, $skipped) as $fq_classlike_name) {
             $this->queueClassLikeForScanning($fq_classlike_name, $will_analyze, false);
         }
 
-        foreach ($file_storage->required_interfaces as $fq_classlike_name) {
+        foreach (array_diff_key($file_storage->required_interfaces, $skipped) as $fq_classlike_name) {
             $this->queueClassLikeForScanning($fq_classlike_name, false, false);
         }
 
-        foreach ($file_storage->referenced_classlikes as $fq_classlike_name) {
+        foreach (array_diff_key($file_storage->referenced_classlikes, $skipped) as $fq_classlike_name) {
             $this->queueClassLikeForScanning($fq_classlike_name, false, false);
         }
 
