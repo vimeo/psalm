@@ -78,7 +78,6 @@ use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TResource;
-use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTraitString;
@@ -250,7 +249,9 @@ final class CastAnalyzer
             }
 
             // a cast of what is no object makes a new stdClass, which nothing else holds
-            if ($stmt_expr_type !== null && array_all($stmt_expr_type->getAtomicTypes(), self::isNoObject(...))) {
+            if ($stmt_expr_type !== null
+                && array_all(self::readTemplateBounds($stmt_expr_type->getAtomicTypes()), self::isNoObject(...))
+            ) {
                 $type = $type->setProperties(['reference_free' => true]);
             }
 
@@ -524,7 +525,7 @@ final class CastAnalyzer
         return $atomic_type instanceof TArray
             || $atomic_type instanceof TKeyedArray
             || $atomic_type instanceof TClassStringMap
-            || $atomic_type instanceof TScalar
+            || $atomic_type instanceof Scalar
             || $atomic_type instanceof TNull;
     }
 

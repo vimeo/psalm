@@ -211,6 +211,33 @@ final class PureAnnotationTest extends TestCase
                 'ignored_issues' => ['RedundantCast'],
                 'php_version' => '8.0',
             ],
+            'propertiesOfAnObjectCastFromAScalarOrATemplateOfOneAreFreeToAccess' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function fromInt(int $i): int {
+                        $o = (object) $i;
+                        return $o->scalar;
+                    }
+
+                    /** @psalm-pure */
+                    function fromStringOrNull(?string $s): bool {
+                        $o = (object) $s;
+                        return isset($o->scalar);
+                    }
+
+                    /**
+                     * @template T of int
+                     * @param T $t
+                     * @psalm-pure
+                     */
+                    function fromTemplate(int $t): int {
+                        $o = (object) $t;
+                        return $o->scalar;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'varDocblockOnAssignmentKeepsTheFreshnessOfANewObject' => [
                 'code' => '<?php
                     /**
@@ -2113,6 +2140,21 @@ final class PureAnnotationTest extends TestCase
                     function f(stdClass|array $p): mixed {
                         $o = (object) $p;
                         return $o->n;
+                    }',
+                'error_message' => 'ImpurePropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'fetchOfAPropertyOfAnObjectCastFromATemplateThatMayBeAnObjectIsNotPure' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int|stdClass
+                     * @param T $t
+                     * @psalm-pure
+                     */
+                    function f(int|stdClass $t): mixed {
+                        $o = (object) $t;
+                        return $o->scalar;
                     }',
                 'error_message' => 'ImpurePropertyFetch',
                 'error_levels' => [],
