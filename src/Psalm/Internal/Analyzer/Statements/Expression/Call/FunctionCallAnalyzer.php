@@ -2778,7 +2778,10 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 );
             }
 
-            $closure_capabilities &= ~Capabilities::RECEIVER_LOCAL;
+            // what it writes through its by-reference parameters is the cost of the arguments, see below
+            $closure_capabilities &= $closure->params !== null && $closure_capabilities !== Capabilities::ALL
+                ? ~(Capabilities::RECEIVER_LOCAL & ~Capabilities::WRITE_REFS)
+                : ~Capabilities::RECEIVER_LOCAL;
         }
 
         $closure_capabilities = ByRefArgumentAnalyzer::adjustCapabilities(

@@ -261,6 +261,7 @@ final class MethodCallPurityAnalyzer
             $statements_analyzer,
             $stmt->var,
             $callee_capabilities,
+            counts_by_ref_args: $callee_capabilities !== Capabilities::ALL,
         );
 
         $args = $stmt->isFirstClassCallable() ? [] : $stmt->getArgs();
@@ -424,6 +425,8 @@ final class MethodCallPurityAnalyzer
      * caller, given the receiver (see getMethodCapabilities())
      *
      * @param CapabilitySet $method_capabilities
+     * @param bool $counts_by_ref_args whether the caller replaces the write-refs of the method by the cost of the
+     *     arguments passed by reference (see ByRefArgumentAnalyzer::adjustCapabilities()): it is kept for it
      * @return CapabilitySet
      * @psalm-capabilities read-props
      */
@@ -432,13 +435,16 @@ final class MethodCallPurityAnalyzer
         Expr $var,
         int $method_capabilities,
         bool $receiver_is_fresh = false,
+        bool $counts_by_ref_args = false,
     ): int {
         $capabilities = $method_capabilities & ~Capabilities::READ_PROPS;
 
         if ($receiver_is_fresh || self::receiverAllowsInternalMutations($statements_analyzer, $var)) {
             // Nobody else sees the receiver's own state change, even when it holds global state (a clone of a
             // global object, an object whose constructor read global state): what else it writes may be that.
-            $capabilities &= ~Capabilities::RECEIVER_LOCAL;
+            $capabilities &= $counts_by_ref_args
+                ? ~(Capabilities::RECEIVER_LOCAL & ~Capabilities::WRITE_REFS)
+                : ~Capabilities::RECEIVER_LOCAL;
         }
 
         return self::getCapabilitiesForReceiver(
