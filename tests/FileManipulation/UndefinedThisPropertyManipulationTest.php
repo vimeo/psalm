@@ -335,6 +335,85 @@ final class UndefinedThisPropertyManipulationTest extends FileManipulationTestCa
                 'issues_to_fix' => ['UndefinedThisPropertyAssignment'],
                 'safe_types' => true,
             ],
+            'dontChangeAFileWhoseReadonlyPromotedPropertyIsAParseError' => [
+                'input' => '<?php
+                    final class Promoted {
+                        public function __construct(private readonly string $name) {}
+
+                        public function get(): string {
+                            return $this->name;
+                        }
+                    }',
+                'output' => '<?php
+                    final class Promoted {
+                        public function __construct(private readonly string $name) {}
+
+                        public function get(): string {
+                            return $this->name;
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['UndefinedThisPropertyFetch'],
+                'safe_types' => true,
+            ],
+            'dontChangeAFileWhoseReadonlyPropertyIsAParseError' => [
+                'input' => '<?php
+                    final class Promoted {
+                        private readonly string $name;
+
+                        public function __construct(string $name) {
+                            $this->name = $name;
+                        }
+
+                        public function get(): string {
+                            return $this->name;
+                        }
+                    }',
+                'output' => '<?php
+                    final class Promoted {
+                        private readonly string $name;
+
+                        public function __construct(string $name) {
+                            $this->name = $name;
+                        }
+
+                        public function get(): string {
+                            return $this->name;
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['UndefinedThisPropertyFetch'],
+                'safe_types' => true,
+            ],
+            'dontChangeAFileWhoseAsymmetricVisibilityIsAParseError' => [
+                'input' => '<?php
+                    final class Promoted {
+                        public private(set) string $name;
+
+                        public function __construct(string $name) {
+                            $this->name = $name;
+                        }
+
+                        public function get(): string {
+                            return $this->name;
+                        }
+                    }',
+                'output' => '<?php
+                    final class Promoted {
+                        public private(set) string $name;
+
+                        public function __construct(string $name) {
+                            $this->name = $name;
+                        }
+
+                        public function get(): string {
+                            return $this->name;
+                        }
+                    }',
+                'php_version' => '8.3',
+                'issues_to_fix' => ['UndefinedThisPropertyFetch'],
+                'safe_types' => true,
+            ],
             'dontDeclareAPropertyTheClassOrItsParentDeclaresStatic' => [
                 'input' => '<?php
                     class P {

@@ -51,6 +51,36 @@ final class UnchangedFileTest extends DeferredAnalyzerTestCase
         $this->assertSame($contents, $codebase->getFileContents($file_path));
     }
 
+    public function testOnlyTheFileWithAParseErrorIsLeftUnchanged(): void
+    {
+        $this->project_analyzer = new ProjectAnalyzer(
+            new TestConfig(),
+            new Providers($this->file_provider, new FakeParserCacheProvider()),
+        );
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->project_analyzer->setIssuesToFix(['MissingReturnType' => true]);
+        $this->project_analyzer->alterCodeAfterCompletion();
+        $codebase = $this->project_analyzer->getCodebase();
+
+        $broken_path = self::$src_dir_path . 'broken.php';
+        $broken_contents = '<?php
+            function one() { return 1; }
+            final class A { private readonly int $i; }';
+        $valid_path = self::$src_dir_path . 'valid.php';
+        $this->addFile($broken_path, $broken_contents);
+        $this->addFile($valid_path, '<?php
+            function two() { return 2; }');
+
+        $this->analyzeFile($broken_path, new Context());
+        $this->analyzeFile($valid_path, new Context());
+        $codebase->analyzer->updateFile($broken_path, false);
+        $codebase->analyzer->updateFile($valid_path, false);
+
+        $this->assertSame($broken_contents, $codebase->getFileContents($broken_path));
+        $this->assertSame('<?php
+            function two(): int { return 2; }', $codebase->getFileContents($valid_path));
+    }
+
     #[TestWith([
         'InvalidReturnType',
         '<?php

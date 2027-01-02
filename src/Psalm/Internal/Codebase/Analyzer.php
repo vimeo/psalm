@@ -1661,6 +1661,15 @@ final class Analyzer
             return;
         }
 
+        $project_analyzer = ProjectAnalyzer::getInstance();
+
+        // a refactoring has to change every reference
+        if (!$project_analyzer->isRefactoring()
+            && self::hasParseErrors($project_analyzer->getCodebase(), $file_path, $original_contents)
+        ) {
+            return;
+        }
+
         $relative_path = str_replace('\\', '/', $this->config->shortenFileName($file_path));
 
         $this->setChangedContents($file_path, $original_contents, $existing_contents, $dry_run);
@@ -1683,6 +1692,19 @@ final class Analyzer
         if (!$diff_renderer?->show_diff) {
             $this->progress->alterFileDone($relative_path);
         }
+    }
+
+    private static function hasParseErrors(Codebase $codebase, string $file_path, string $file_contents): bool
+    {
+        $parse_errors = [];
+        StatementsProvider::parseFile(
+            $file_contents,
+            $codebase->analysis_php_version_id,
+            $codebase->scanner->isStubFile($file_path) || $codebase->scanner->isLibraryFile($file_path),
+            $parse_errors,
+        );
+
+        return $parse_errors !== [];
     }
 
     /**
