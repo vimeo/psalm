@@ -14,6 +14,7 @@ use Psalm\Type\Union;
 
 use function array_keys;
 use function array_search;
+use function array_values;
 
 /**
  * @internal
@@ -91,6 +92,8 @@ final class ClosedInheritanceToUnion
     /**
      * The inheritors with each argument that is a template of the inherited type taking the projection of the argument
      * of $object, or a `*` when that is another one than the projection the list writes
+     *
+     * @psalm-capabilities read-props
      */
     private static function setProjectionsOfObject(
         Union $inheritors,
@@ -133,7 +136,7 @@ final class ClosedInheritanceToUnion
                     }
                 }
 
-                $inheritor = $inheritor->setHeldTypes($type_params)->setProjections($projections);
+                $inheritor = $inheritor->setHeldTypes(array_values($type_params))->setProjections($projections);
             }
 
             $new_types[] = $inheritor;
