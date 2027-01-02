@@ -72,6 +72,8 @@ use const PHP_EOL;
 use const SORT_STRING;
 
 /**
+ * Contains methods that aid in the scanning of Psalm's codebase
+ *
  * @psalm-type  ThreadData = array{
  *     array<string, string>,
  *     array<string, string>,
@@ -107,12 +109,7 @@ use const SORT_STRING;
  *     global_functions: array<lowercase-string, FunctionStorage>,
  *     perf?: WorkerPerf,
  * }
- */
-
-/**
  * @internal
- *
- * Contains methods that aid in the scanning of Psalm's codebase
  * @psalm-import-type ClassLikesThreadData from ClassLikes
  * @psalm-import-type WorkerPerf from Perf\Collector
  */

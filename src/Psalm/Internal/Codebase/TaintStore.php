@@ -70,7 +70,7 @@ use function substr;
  * - an exact read of X returns E(X), and P(p) for each start p of X;
  * - a read of a name starting with R returns U(R), and P(p) for each start p of R shorter than R.
  *
- * @psalm-type Name = array{bool, string}
+ * @psalm-type StoreName = array{bool, string}
  * @internal
  */
 final class TaintStore
@@ -344,7 +344,7 @@ final class TaintStore
     }
 
     /**
-     * @param list<Name> $names
+     * @param list<StoreName> $names
      * @psalm-capabilities read-props|write-props
      */
     public static function addWrite(
@@ -364,7 +364,7 @@ final class TaintStore
     }
 
     /**
-     * @param list<Name> $names
+     * @param list<StoreName> $names
      * @psalm-capabilities read-props|write-props
      */
     public static function addRead(
@@ -387,7 +387,7 @@ final class TaintStore
     /**
      * The names the expression can be: exact for a type of literals or class names, else the start the analysis knows
      *
-     * @return list<Name>
+     * @return list<StoreName>
      */
     public static function getNames(StatementsAnalyzer $statements_analyzer, ?Expr $expr): array
     {
@@ -630,7 +630,7 @@ final class TaintStore
 
     /**
      * @param array<int, list<Arg>> $args
-     * @return list<Name>
+     * @return list<StoreName>
      */
     private static function getKeyNames(
         StatementsAnalyzer $statements_analyzer,
@@ -674,7 +674,7 @@ final class TaintStore
     /**
      * The names the items of a list can be: those of the items of a literal one, else those its type allows
      *
-     * @return list<Name>
+     * @return list<StoreName>
      */
     private static function getItemNames(StatementsAnalyzer $statements_analyzer, Expr $list): array
     {

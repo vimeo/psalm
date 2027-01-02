@@ -1,0 +1,55 @@
+parameters:
+    level: 1
+
+    # the lowest supported version
+    phpVersion: 80200
+
+    paths:
+        - src
+
+    scanFiles:
+        - stubs/extensions/lz4.phpstub
+        - stubs/extensions/zstd.phpstub
+
+    ignoreErrors:
+        # defined at runtime by CliUtils
+        -
+            identifier: constant.notFound
+            message: '#^(Used c|C)onstant (PSALM_VERSION|PHP_PARSER_VERSION) not found\.$#'
+
+        # @psalm-immutable allows default values and a second write in the constructor
+        -
+            identifiers:
+                - property.readOnlyByPhpDocDefaultValue
+                - assign.readOnlyPropertyByPhpDoc
+
+        # PHPStan doesn't read the purity of a closure: Closure[_](): T
+        -
+            identifier: method.templateTypeNotInParameter
+
+        # Psalm reports a possible null there without the ??
+        -
+            identifier: nullCoalesce.variable
+            paths:
+                - src/Psalm/Internal/Analyzer/Statements/Expression/Call/NewAnalyzer.php
+                - src/Psalm/Internal/Analyzer/Statements/Expression/Call/StaticMethod/AtomicStaticCallAnalyzer.php
+                - src/Psalm/Internal/Provider/ReturnTypeProvider/ArrayFilterReturnTypeProvider.php
+                - src/Psalm/Internal/Type/AssertionReconciler.php
+
+        # left uninitialized on purpose in a cache kept only in memory
+        -
+            identifier: property.uninitializedReadonly
+            path: src/Psalm/Internal/Cache.php
+
+        # written by reference, for the code after the closure
+        -
+            identifier: closure.unusedUse
+            path: src/Psalm/Internal/Fork/PsalmRestarter.php
+
+        # the properties of the child classes: getChildNodeKeys() names them, static::class has them
+        -
+            identifier: property.notFound
+            path: src/Psalm/Type/Atomic.php
+        -
+            identifier: unset.offset
+            path: src/Psalm/Storage/UnserializeMemoryUsageSuppressionTrait.php

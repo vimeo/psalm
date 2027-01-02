@@ -158,8 +158,8 @@ final class TClassStringMap extends Atomic
                 $depth + 1,
             );
 
-            if ($offset === 1 && ($cloned || $this->value_param !== $value_param)) {
-                $cloned ??= clone $this;
+            if ($offset === 1 && $this->value_param !== $value_param) {
+                $cloned = clone $this;
                 $cloned->value_param = $value_param;
             }
         }
