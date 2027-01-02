@@ -57293,6 +57293,46 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintTheResultOfAPrivateMethodCalledOnThisNarrowedToASubclassWithAnotherOfItsName' => [
+                'code' => '<?php
+                    class A {
+                        public function run(): void {
+                            if ($this instanceof B) {
+                                echo $this->m();
+                            }
+                        }
+                        /** @psalm-impure */
+                        private function m(): string { return (string) $_GET["a"]; }
+                    }
+
+                    class B extends A {
+                        /** @psalm-impure */
+                        public function m(): string { return "safe"; }
+                    }
+
+                    (new B())->run();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheArgumentOfASelfCallWithThisNarrowedToASubclassOverridingTheMethod' => [
+                'code' => '<?php
+                    class A {
+                        public function run(): void {
+                            if ($this instanceof B) {
+                                self::put((string) $_GET["a"]);
+                            }
+                        }
+                        /** @psalm-impure */
+                        public function put(string $s): void { echo $s; }
+                    }
+
+                    class B extends A {
+                        /** @psalm-impure */
+                        public function put(string $s): void {}
+                    }
+
+                    (new B())->run();',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintTheResultOfAStaticCallOnStaticWithTheReturnOfAnOverride' => [
                 'code' => '<?php
                     class Named {

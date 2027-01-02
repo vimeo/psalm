@@ -1522,10 +1522,25 @@ final class Methods
         if ($old_method_name === $new_method_name
             && strtolower($old_fq_class_name) !== $old_fq_class_name
         ) {
-            return $old_fq_class_name . '::' . $storage->cased_name;
+            return $this->getDeclaredClassName($old_fq_class_name) . '::' . $storage->cased_name;
         }
 
         return $fq_class_name . '::' . $storage->cased_name;
+    }
+
+    /**
+     * $fq_class_name cased as the class is declared
+     *
+     * @psalm-mutation-free
+     */
+    public function getDeclaredClassName(string $fq_class_name): string
+    {
+        $declared_name = $this->classlikes->getStorageFor($fq_class_name)?->name;
+
+        // the storage of a class_alias() is that of another class
+        return $declared_name !== null && strtolower($declared_name) === strtolower($fq_class_name)
+            ? $declared_name
+            : $fq_class_name;
     }
 
     /**

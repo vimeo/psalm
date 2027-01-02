@@ -644,7 +644,6 @@ final class MethodCallReturnTypeFetcher
             $args,
             $method_id,
             $declaring_method_id,
-            $cased_method_id,
             $context,
             $template_result,
             $result_added_taints,
@@ -929,7 +928,6 @@ final class MethodCallReturnTypeFetcher
         array $args,
         MethodIdentifier $method_id,
         ?MethodIdentifier $declaring_method_id,
-        string $cased_method_id,
         Context $context,
         ?TemplateResult $template_result = null,
         int $result_added_taints = 0,
@@ -985,7 +983,8 @@ final class MethodCallReturnTypeFetcher
 
         // named after the method called, whatever the type of the receiver and the case the call is written in: the
         // node is that of every call of the method, and of its body
-        $cased_method_id = $method_id->fq_class_name . '::' . $codebase->methods->getCasedMethodName($method_id);
+        $cased_method_id = $codebase->methods->getDeclaredClassName($method_id->fq_class_name)
+            . '::' . $codebase->methods->getCasedMethodName($method_id);
 
         // only unspecialized calls take the body's own return node: it would connect every specialized call's result
         // to the taint returned by any call

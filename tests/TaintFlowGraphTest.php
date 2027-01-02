@@ -267,6 +267,41 @@ final class TaintFlowGraphTest extends TestCase
             'show.php' => '<?php
                 function show(Relation $relation): void { echo $relation->read(); }',
         ]];
+
+        yield 'classNamedInAnotherCase' => [[
+            'Cache.php' => '<?php
+                class ArrayCache {
+                    public string $value = "";
+                    /** @psalm-impure */
+                    public function set(string $value): void { $this->value = $value; echo $value; }
+                    /** @psalm-impure */
+                    public function get(): string { return $this->value; }
+                }',
+            'set.php' => '<?php
+                function setDirectly(ArrayCache $cache): void { $cache->set((string) $_GET["a"]); echo $cache->get(); }',
+            'show.php' => '<?php
+                function setThroughAnotherName(Arraycache $cache): void { $cache->set((string) $_GET["b"]); echo $cache->get(); }',
+        ]];
+
+        yield 'parameterOfAMethodOfATraitTypedByAnInterface' => [[
+            'Page.php' => '<?php
+                interface HasHeader {
+                    /**
+                     * @param string $header
+                     * @psalm-impure
+                     */
+                    public function header($header): void;
+                }
+                trait PrintsHeader {
+                    /** @psalm-impure */
+                    public function header($header): void { echo $header; }
+                }
+                class Page implements HasHeader { use PrintsHeader; }',
+            'interface.php' => '<?php
+                function onInterface(HasHeader $page): void { $page->header((string) $_GET["a"]); }',
+            'class.php' => '<?php
+                function onClass(Page $page): void { $page->header((string) $_GET["b"]); }',
+        ]];
     }
 
     /**

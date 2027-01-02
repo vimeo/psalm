@@ -1807,7 +1807,6 @@ final class CastAnalyzer
             [],
             $to_string_id,
             $declaring_method_id,
-            $to_string_id->fq_class_name . '::__toString',
             $context,
         );
 

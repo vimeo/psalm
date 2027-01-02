@@ -73,6 +73,42 @@ final class MethodCallTest extends TestCase
         );
     }
 
+    public function testAnIssueOfAnInheritedConstructorIsReportedOnceWhateverTheClassesInheritingIt(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                class Command {
+                    /** @var array<string> */
+                    private array $aliases = [];
+                    public function __construct() { $this->setAliases(json_decode("[]")); }
+                    /** @param array<string> $aliases */
+                    public function setAliases(array $aliases): void { $this->aliases = $aliases; }
+                }
+                class One extends Command {
+                    private int $a;
+                    public function __construct() { parent::__construct(); $this->a = 1; }
+                }
+                class Two extends Command {
+                    private int $b;
+                    public function __construct() { parent::__construct(); $this->b = 1; }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            ['Argument 1 of Command::setAliases cannot be mixed, expecting array<array-key, string>'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testAStaticCallOfAnInaccessibleMethodStopsAlsoInALoop(): void
     {
         $this->testConfig->throw_exception = false;
@@ -2840,6 +2876,45 @@ final class MethodCallTest extends TestCase
                         $result = $object::bar();
                         return $result;
                     }',
+            ],
+            'methodOfTheSubclassThisIsNarrowedTo' => [
+                'code' => '<?php
+                    class A {
+                        public function run(): string {
+                            return $this instanceof B ? $this->m("b", 1) : "";
+                        }
+                        public function m(string $s): string|int { return $s; }
+                    }
+
+                    class B extends A {
+                        public function m(string $s, int $i = 0): string { return $s . $i; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'selfCallOfAConstructorRunByASubclassWithAnotherConstructor' => [
+                'code' => '<?php
+                    class Client {
+                        public string $url = "";
+                        public function __construct(string $server, string $path = "") {
+                            $this->url = $server . $path;
+                        }
+                        public function client(string $server, string $path): void {
+                            self::__construct($server, $path);
+                        }
+                    }
+
+                    class MultiClient extends Client {
+                        private int $n;
+                        public function __construct(string $server) {
+                            parent::client($server, "/");
+                            $this->n = 1;
+                        }
+                        public function n(): int { return $this->n; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DirectConstructorCall'],
             ],
             'staticMethodOfATemplateNarrowedToAMissingClass' => [
                 'code' => '<?php
@@ -13247,6 +13322,40 @@ final class MethodCallTest extends TestCase
                 'error_message' => 'NonStaticSelfCall',
                 'error_levels' => [],
                 'php_version' => '8.3',
+            ],
+            'selfCallWithThisNarrowedToASubclassOverridingTheMethod' => [
+                'code' => '<?php
+                    class A {
+                        public function run(): string {
+                            return $this instanceof B ? self::m() : "";
+                        }
+                        public function m(): string|int { return 1; }
+                    }
+
+                    class B extends A {
+                        public function m(): string { return "b"; }
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'impureMethodOfTheSubclassThisIsNarrowedTo' => [
+                'code' => '<?php
+                    class A {
+                        /** @psalm-mutation-free */
+                        public function run(): string {
+                            return $this instanceof B ? $this->m() : "";
+                        }
+                        /** @psalm-mutation-free */
+                        public function m(): string { return "a"; }
+                    }
+
+                    class B extends A {
+                        /** @psalm-impure */
+                        public function m(): string { echo "b"; return "b"; }
+                    }',
+                'error_message' => 'ImpureMethodCall',
+                'error_levels' => ['ImmutableDependency', 'MutableDependency'],
             ],
             'selfNonStaticInvocation' => [
                 'code' => '<?php
