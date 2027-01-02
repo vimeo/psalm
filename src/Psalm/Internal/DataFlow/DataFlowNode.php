@@ -258,6 +258,10 @@ final class DataFlowNode implements Stringable
      * What the virtual calls of a method on a class give a parameter of it, which goes to the parameter of the
      * overrides of the classes extending it: shared by all those calls, so it has no location.
      *
+     * An override binds a named argument by its name (case-sensitive), unless the positional arguments before it
+     * (null: unknown) filled that parameter: those calls have a node per binding. So do the calls with an argument
+     * that may be any following parameter.
+     *
      * @psalm-pure
      */
     public static function getForDispatch(
@@ -265,14 +269,18 @@ final class DataFlowNode implements Stringable
         int $argument_offset,
         ?string $argument_name = null,
         bool $any_following = false,
+        ?int $positional_arguments = null,
     ): self {
         $label = 'dispatch of ' . $cased_method_id . '#' . ($argument_offset + 1);
-        // the names of arguments are case-sensitive
-        $arguments = $argument_name !== null
-            ? ' (' . $argument_name . ':)'
-            : ($any_following ? ' (...)' : '');
+        $binding = '';
 
-        return self::make(strtolower($label) . $arguments, $label . $arguments, null);
+        if ($argument_name !== null) {
+            $binding = ' (' . $argument_name . ': after ' . ($positional_arguments ?? 'unpack') . ')';
+        } elseif ($any_following) {
+            $binding = ' (...)';
+        }
+
+        return self::make(strtolower($label) . $binding, $label . $binding, null);
     }
 
     /**
@@ -760,6 +768,29 @@ final class DataFlowNode implements Stringable
         }
 
         return $fallback;
+    }
+
+    /**
+     * The declared index of the parameter of $storage that takes the named argument $name: the one of that name,
+     * else the variadic one, else none (the call throws).
+     *
+     * @psalm-mutation-free
+     */
+    public static function getParameterOffsetOfNamedArgument(FunctionLikeStorage $storage, string $name): ?int
+    {
+        $variadic_offset = null;
+
+        foreach ($storage->params as $i => $candidate) {
+            if ($candidate->name === $name) {
+                return $i;
+            }
+
+            if ($candidate->is_variadic) {
+                $variadic_offset = $i;
+            }
+        }
+
+        return $variadic_offset;
     }
 
     /**
