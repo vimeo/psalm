@@ -84,7 +84,10 @@ final class MethodCallTest extends TestCase
                 class Command {
                     /** @var array<string> */
                     private array $aliases = [];
-                    public function __construct() { $this->setAliases(json_decode("[]")); }
+                    public function __construct() {
+                        $this->setAliases(json_decode("[]"));
+                        array_map(fn(int $_) => $this->setAliases(json_decode("[]")), [1]);
+                    }
                     /** @param array<string> $aliases */
                     public function setAliases(array $aliases): void { $this->aliases = $aliases; }
                 }
@@ -101,7 +104,10 @@ final class MethodCallTest extends TestCase
         $this->analyzeFile($file_path, new Context(), false);
 
         self::assertSame(
-            ['Argument 1 of Command::setAliases cannot be mixed, expecting array<array-key, string>'],
+            [
+                'Argument 1 of Command::setAliases cannot be mixed, expecting array<array-key, string>',
+                'Argument 1 of Command::setAliases cannot be mixed, expecting array<array-key, string>',
+            ],
             array_map(
                 static fn(IssueData $issue): string => $issue->message,
                 IssueBuffer::getIssuesDataForFile($file_path),
