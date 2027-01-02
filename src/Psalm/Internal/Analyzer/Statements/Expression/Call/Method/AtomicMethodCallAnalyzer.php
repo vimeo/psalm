@@ -492,6 +492,9 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             if (!$calls_invoke) {
                 $result->has_mixed_method_call = true;
 
+                // the arguments are evaluated once, whatever the other types of the receiver are
+                self::analyzeArgumentsOnce($statements_analyzer, $stmt, $context, $result);
+
                 return;
             }
 

@@ -7600,6 +7600,43 @@ final class MethodCallTest extends TestCase
                 'ignored_issues' => ['MixedMethodCall', 'MixedFunctionCall', 'MixedAssignment'],
                 'php_version' => '8.0',
             ],
+            'argumentsOfAMethodOfACallableOrObjectReceiverAreEvaluatedOnce' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function foo(int $x, int $v): void {
+                            if ($x < 0) {
+                                echo $v;
+                            }
+                        }
+                    }
+
+                    /**
+                     * @param object $o
+                     * @param callable $c
+                     * @return 1
+                     */
+                    function objectOrCallable($o, $c): int {
+                        $i = 0;
+                        $r = rand(0, 1) ? $o : $c;
+                        $r->foo($i++, $v = 1);
+                        return $i + $v - 1;
+                    }
+
+                    /**
+                     * @param Foo $f
+                     * @param callable $c
+                     * @return 1
+                     */
+                    function fooOrCallable(Foo $f, $c): int {
+                        $j = 0;
+                        $s = rand(0, 1) ? $f : $c;
+                        $s->foo($j++, $w = 1);
+                        return $j + $w - 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedMethodCall', 'PossiblyInvalidMethodCall'],
+                'php_version' => '8.0',
+            ],
             'argumentsOfAMethodCallOnAClassThatMayExistAreEvaluatedOnce' => [
                 'code' => '<?php
                     /** @return 0|1 */
