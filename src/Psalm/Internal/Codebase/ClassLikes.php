@@ -1089,6 +1089,9 @@ final class ClassLikes
             ? $this->getUnusedMembers($methods, $code_use_graph, $dynamic_entry_nodes)
             : [];
         $removable_members = $this->getRemovableMembers($code_use_graph, $unused_members);
+        $overriding_method_ids = $find_unused_code && $codebase->find_unused_variables
+            ? $this->getOverridingMethodIds()
+            : [];
 
         foreach ($this->getProjectClassLikes() as $fq_class_name_lc => $classlike_storage) {
             if ($this->isReplacedByAlias($fq_class_name_lc)) {
@@ -1116,7 +1119,7 @@ final class ClassLikes
 
                     // the uses of the params are only recorded then
                     if ($codebase->find_unused_variables) {
-                        $this->checkMethodParamReferences($classlike_storage);
+                        $this->checkMethodParamReferences($classlike_storage, $overriding_method_ids);
                     }
                 }
 
@@ -3168,8 +3171,39 @@ final class ClassLikes
         return $visibility;
     }
 
-    private function checkMethodParamReferences(ClassLikeStorage $classlike_storage): void
+    /**
+     * The methods that override another one in some class of the project, which may only inherit them
+     *
+     * @return array<lowercase-string, true>
+     * @psalm-capabilities read-props
+     */
+    private function getOverridingMethodIds(): array
     {
+        $overriding_method_ids = [];
+
+        foreach ($this->getProjectClassLikes() as $classlike_storage) {
+            foreach ($classlike_storage->overridden_method_ids as $method_name => $overridden_method_ids) {
+                $declaring_method_id = $classlike_storage->declaring_method_ids[$method_name] ?? null;
+
+                // an inherited method is in the overridden ones too
+                if ($declaring_method_id !== null
+                    && array_diff_key($overridden_method_ids, [$declaring_method_id->fq_class_name => true]) !== []
+                ) {
+                    $overriding_method_ids[strtolower((string) $declaring_method_id)] = true;
+                }
+            }
+        }
+
+        return $overriding_method_ids;
+    }
+
+    /**
+     * @param array<lowercase-string, true> $overriding_method_ids
+     */
+    private function checkMethodParamReferences(
+        ClassLikeStorage $classlike_storage,
+        array $overriding_method_ids,
+    ): void {
         if ($classlike_storage->is_interface) {
             return;
         }
@@ -3180,6 +3214,7 @@ final class ClassLikes
             if ($method_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE
                 || $method_storage->stubbed
                 || ($classlike_storage->overridden_method_ids[$method_name] ?? []) !== []
+                || isset($overriding_method_ids[strtolower((string) $method_id)])
             ) {
                 continue;
             }
