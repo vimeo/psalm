@@ -7584,6 +7584,84 @@ final class AssertAnnotationTest extends TestCase
                         return hasValue($a) ? $a->maybe : "";
                     }',
             ],
+            'assertionOnAPropertyTheCallerCannotSeeIsDroppedWithoutAnIssue' => [
+                'code' => '<?php
+                    final class Token
+                    {
+                        private ?string $value = null;
+
+                        public function set(string $v): void { $this->value = $v; }
+
+                        /** @psalm-assert-if-true !null $t->value */
+                        public static function isFilled(Token $t): bool { return $t->value !== null; }
+
+                        /** @psalm-assert !null $t->value */
+                        public static function assertFilled(Token $t): void {
+                            if ($t->value === null) {
+                                throw new RuntimeException();
+                            }
+                        }
+
+                        public static function length(Token $t): int
+                        {
+                            return self::isFilled($t) ? strlen($t->value) : 0;
+                        }
+                    }
+
+                    function describe(Token $t): string
+                    {
+                        return Token::isFilled($t) ? "filled" : "empty";
+                    }
+
+                    function check(Token $t): void
+                    {
+                        Token::assertFilled($t);
+                    }
+
+                    final class WithGet
+                    {
+                        protected ?string $value = null;
+
+                        public function __get(string $name): ?string {
+                            return rand(0, 1) ? "a" : null;
+                        }
+
+                        /** @psalm-assert-if-true !null $t->value */
+                        public static function isFilled(WithGet $t): bool { return $t->value !== null; }
+                    }
+
+                    function describeWithGet(WithGet $t): string
+                    {
+                        return WithGet::isFilled($t) ? "filled" : "empty";
+                    }',
+            ],
+            'assertionOnAPropertyTheCallerSeesOrReadsThroughAMutationFreeGet' => [
+                'code' => '<?php
+                    /** @property ?string $maybe */
+                    class Bag {
+                        protected ?string $maybe = null;
+
+                        /** @psalm-capabilities read-props */
+                        public function __get(string $key): ?string { return null; }
+
+                        /** @psalm-assert-if-true !null $a->maybe */
+                        public static function hasValue(Bag $a): bool { return $a->maybe !== null; }
+
+                        public function readInside(Bag $a): string {
+                            return self::hasValue($a) ? $a->maybe : "";
+                        }
+                    }
+
+                    final class ChildBag extends Bag {
+                        public function readInChild(Bag $a): string {
+                            return self::hasValue($a) ? $a->maybe : "";
+                        }
+                    }
+
+                    function readOutside(Bag $a): string {
+                        return Bag::hasValue($a) ? $a->maybe : "";
+                    }',
+            ],
             'assertionOnMagicPropertyWithTraitMutationFreeGet' => [
                 'code' => '<?php
                     trait BagGetter {
@@ -12922,6 +13000,50 @@ final class AssertAnnotationTest extends TestCase
                 'error_message' => 'Getter::__get needs more than read-props, so the assertion cannot be applied',
                 'error_levels' => [],
                 'php_version' => '8.2',
+            ],
+            'assertionOnAProtectedPropertyReadThroughAnImpureGet' => [
+                'code' => '<?php
+                    /** @property ?string $p */
+                    final class Own {
+                        protected ?string $p = null;
+
+                        public function __get(string $name): ?string {
+                            return rand(0, 1) ? "a" : null;
+                        }
+                    }
+
+                    /** @psalm-assert-if-true !null $a->p */
+                    function has(Own $a): bool {
+                        return $a->p !== null;
+                    }
+
+                    function f(Own $a): string {
+                        return has($a) ? $a->p : "";
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'assertionOnAPrivatePropertyOfAParentReadFromAChildThroughAnImpureGet' => [
+                'code' => '<?php
+                    /** @property ?string $p */
+                    class Own {
+                        private ?string $p = null;
+
+                        public function __get(string $name): ?string {
+                            return rand(0, 1) ? "a" : null;
+                        }
+
+                        /** @psalm-assert-if-true !null $a->p */
+                        public static function has(Own $a): bool {
+                            return $a->p !== null;
+                        }
+                    }
+
+                    final class Child extends Own {
+                        public function read(Own $a): string {
+                            return self::has($a) ? $a->p : "";
+                        }
+                    }',
+                'error_message' => 'NullableReturnStatement',
             ],
             'assertionOnPhpDocPropertyWithoutGetterOrPermission' => [
                 'code' => '<?php

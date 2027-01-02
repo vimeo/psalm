@@ -105,6 +105,14 @@ final class MethodStorage extends FunctionLikeStorage
     public array $this_property_item_mutations = [];
 
     /**
+     * The methods the body calls on `$this` or `static`, by lowercase name: an override of the class it is called on
+     * runs instead, unlike for `self::method()`, which $called_function_like_ids gives the same id
+     *
+     * @var array<lowercase-string, true>
+     */
+    public array $virtual_calls = [];
+
+    /**
      * Whether the body changes nothing but properties of `$this` and local variables: it calls nothing (except to
      * build the exception it throws), so $this_property_mutations is all it writes outside of itself
      */

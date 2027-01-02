@@ -152,6 +152,14 @@ final class UnionTypeComparator
         return $previous;
     }
 
+    /**
+     * @psalm-capabilities read-globals
+     */
+    public static function isComparingRecursiveTypes(): bool
+    {
+        return self::$comparing_depth > 0;
+    }
+
     private static function isRecursiveContainedBy(
         Codebase $codebase,
         Union $input_type,

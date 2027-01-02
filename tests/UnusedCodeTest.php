@@ -1319,7 +1319,7 @@ final class UnusedCodeTest extends TestCase
         $calls = $codebase->classlikes->getPotentialDynamicMethodCalls($names);
         self::assertEqualsCanonicalizing(
             ['func c::own', 'func p::a', 'func t::b', 'func u::c'],
-            array_keys($calls['func p::run']['class c']),
+            self::getDynamicCallees($calls, 'func p::run', 'class c'),
         );
 
         $codebase->code_use_graph->addEdge('class c', 'class p');
@@ -1328,18 +1328,18 @@ final class UnusedCodeTest extends TestCase
 
         self::assertEqualsCanonicalizing(
             ['func p::a', 'func p::p', 'func t::b', 'func u::c'],
-            array_keys($calls['func p::run']['class p']),
+            self::getDynamicCallees($calls, 'func p::run', 'class p'),
         );
         // P has c() as protected
-        self::assertEqualsCanonicalizing(['func c::own', 'func u::c'], array_keys($calls['func p::run']['class c']));
+        self::assertEqualsCanonicalizing(['func c::own', 'func u::c'], self::getDynamicCallees($calls, 'func p::run', 'class c'));
         self::assertEqualsCanonicalizing(
             ['func d::a', 'func t::b', 'func u::c'],
-            array_keys($calls['func p::run']['class d']),
+            self::getDynamicCallees($calls, 'func p::run', 'class d'),
         );
         // C::run() calls methods on C only, the inherited ones included
         self::assertEqualsCanonicalizing(
             ['func c::own', 'func p::a', 'func p::p', 'func t::b', 'func u::c'],
-            array_keys($calls['func c::run']['class c']),
+            self::getDynamicCallees($calls, 'func c::run', 'class c'),
         );
     }
 
@@ -1367,9 +1367,143 @@ final class UnusedCodeTest extends TestCase
             'h::' => ['outside' => true],
         ]);
 
-        self::assertArrayHasKey('func o::__construct', $calls[CodeUseGraph::PUBLIC_API]['class c']);
-        self::assertArrayNotHasKey('class h', $calls[CodeUseGraph::PUBLIC_API]);
-        self::assertArrayHasKey('func g::__construct', $calls[CodeUseGraph::PUBLIC_API]['class i']);
+        self::assertContains(
+            'func o::__construct',
+            self::getDynamicCallees($calls, CodeUseGraph::PUBLIC_API, 'class c'),
+        );
+        self::assertSame([], self::getDynamicCallees($calls, CodeUseGraph::PUBLIC_API, 'class h'));
+        self::assertContains(
+            'func g::__construct',
+            self::getDynamicCallees($calls, CodeUseGraph::PUBLIC_API, 'class i'),
+        );
+    }
+
+    public function testPublicMethodsReachedByADynamicNameAreStoredOnceForAllTheCallers(): void
+    {
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            class P {
+                public function a(): void {}
+                protected function b(): void {}
+                private function c(): void {}
+            }
+            class C extends P { public function d(): void {} }');
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->scanFiles();
+
+        $calls = $codebase->classlikes->getPotentialDynamicMethodCalls([
+            'p::' => ['X::x' => true, 'Y::y' => true, 'P::run' => true, 'outside' => true, 'V::' => true],
+            'd' => ['X::x' => true],
+            'unknown' => ['X::x' => true],
+        ]);
+
+        $p_node = 'dynamic-name p::';
+        $d_node = 'dynamic-name d';
+
+        self::assertEquals(
+            [
+                $p_node => [
+                    'class p' => ['func p::a' => true],
+                    'class c' => ['func p::a' => true, 'func c::d' => true],
+                ],
+                $d_node => ['class c' => ['func c::d' => true]],
+                'func x::x' => [CodeUseGraph::PUBLIC_API => [$p_node => true, $d_node => true]],
+                'func y::y' => [CodeUseGraph::PUBLIC_API => [$p_node => true]],
+                'func p::run' => [
+                    'class p' => ['func p::b' => true, 'func p::c' => true],
+                    'class c' => ['func p::b' => true],
+                    CodeUseGraph::PUBLIC_API => [$p_node => true],
+                ],
+                CodeUseGraph::PUBLIC_API => [CodeUseGraph::PUBLIC_API => [$p_node => true]],
+                'class v' => [CodeUseGraph::PUBLIC_API => [$p_node => true]],
+            ],
+            $calls,
+        );
+    }
+
+    /**
+     * The methods of a class $caller may call by a dynamic name, whether they are stored for it or for the name
+     *
+     * @param array<string, array<string, array<string, true>>> $calls
+     * @return list<string>
+     * @psalm-pure
+     */
+    private static function getDynamicCallees(array $calls, string $caller, string $class_node): array
+    {
+        $callees = $calls[$caller][$class_node] ?? [];
+        foreach ($calls[$caller][CodeUseGraph::PUBLIC_API] ?? [] as $name_node => $_) {
+            $callees += $calls[$name_node][$class_node] ?? [];
+        }
+
+        return array_keys($callees);
+    }
+
+    public function testNumericMethodNameGivenAsACallable(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        // PHP makes the name an int key where it is recorded
+        $this->addFile($file_path, '<?php
+            final class A {
+                public function show(): void {}
+            }
+
+            /** @param callable $c */
+            function call($c): void { $c(); }
+
+            /** @param mixed $c */
+            function callNumeric($c): void { call([$c, "404"]); }
+
+            callNumeric(new A());');
+
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        self::assertContains(
+            'Cannot find any calls to method A::show',
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'message'),
+        );
+    }
+
+    public function testUnusedCallerWithADynamicNameDoesNotReachWhatAnotherOneCalls(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->getConfig()->setCustomErrorLevel('PossiblyUnusedMethod', Config::REPORT_INFO);
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile($file_path, '<?php
+            final class A {
+                private string $a = "a";
+                public function showA(): string { return $this->a; }
+            }
+            final class B {
+                private string $b = "b";
+                public function showB(): string { return $this->b; }
+            }
+            final class Callers {
+                public function first(A $a, string $name): void { $a->$name(); }
+                public function second(A $a, string $name): void { $a->$name(); }
+                public function unused(B $b, string $name): void { $b->$name(); }
+            }
+            new B();
+            (new Callers())->first(new A(), (string) getenv("ACTION"));
+            (new Callers())->second(new A(), (string) getenv("ACTION"));');
+
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $messages = array_column(IssueBuffer::getIssuesDataForFile($file_path), 'message');
+        sort($messages);
+        self::assertSame(
+            [
+                'Cannot find any calls to method Callers::unused',
+                'Cannot find any references to private property B::$b',
+                'Cannot find explicit calls to method A::showA (but did find some potential callers)',
+                'Cannot find explicit calls to method B::showB (but did find some potential callers)',
+            ],
+            $messages,
+        );
     }
 
     public function testInheritedMethodsKeepTheEdgesOfTheirSubclass(): void
@@ -2473,6 +2607,34 @@ final class UnusedCodeTest extends TestCase
                         return Math::addOne(Math::addOne(1));
                     }',
             ],
+            'pureMethodCallsInTheInitializerOfAStaticVariableAreUsed' => [
+                'code' => '<?php
+                    final class Box
+                    {
+                        /** @psalm-pure */
+                        public static function make(): int
+                        {
+                            return 1;
+                        }
+
+                        /** @psalm-pure */
+                        public function get(): int
+                        {
+                            return 2;
+                        }
+                    }
+
+                    function test(Box $box): void {
+                        static $made = Box::make();
+                        static $got = $box->get();
+
+                        echo $made + $got;
+                    }
+
+                    test(new Box());',
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'unusedResultOfAnImpureStaticMethodCallIsNotReported' => [
                 'code' => '<?php
                     final class Counter
@@ -3003,6 +3165,20 @@ final class UnusedCodeTest extends TestCase
                     $a = strlen("goodbye");
                     echo $a;',
             ],
+            'functionCallInTheInitializerOfAStaticVariableIsUsed' => [
+                'code' => '<?php
+                    function test(): void {
+                        static $s_len = strlen("asdf");
+                        static $lens = [strlen("a"), (string) strlen("b")];
+
+                        echo "work with $s_len";
+                        print_r($lens);
+                    }
+
+                    test();',
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'possiblyUnusedParamWithUnderscore' => [
                 'code' => '<?php
                     final class A {
@@ -3020,6 +3196,106 @@ final class UnusedCodeTest extends TestCase
 
                     A::foo();',
                 'ignored_issues' => ['DeprecatedSyntax'],
+            ],
+            'paramOfInheritedMethodRequiredByInterfaceOfChild' => [
+                'code' => '<?php
+                    interface Hook {
+                        public function run(string $name): void;
+                    }
+
+                    class Base {
+                        public function run(string $name): void {}
+                    }
+
+                    final class Child extends Base implements Hook {}
+
+                    function callRun(Hook $hook): void {
+                        $hook->run("a");
+                    }
+
+                    callRun(new Child());',
+            ],
+            'paramOfInheritedMethodRequiredByInterfaceOfGrandchild' => [
+                'code' => '<?php
+                    interface Hook {
+                        public function run(string $name): void;
+                    }
+
+                    class Base {
+                        public function run(string $name): void {}
+                    }
+
+                    class Child extends Base {}
+
+                    final class Grandchild extends Child implements Hook {}
+
+                    function callRun(Hook $hook): void {
+                        $hook->run("a");
+                    }
+
+                    callRun(new Grandchild());',
+            ],
+            'paramOfInheritedMethodRequiredByParentInterfaceOfChild' => [
+                'code' => '<?php
+                    interface Hook {
+                        public function run(string $name): void;
+                    }
+
+                    interface NamedHook extends Hook {}
+
+                    class Base {
+                        public function run(string $name): void {}
+                    }
+
+                    final class Child extends Base implements NamedHook {}
+
+                    function callRun(Hook $hook): void {
+                        $hook->run("a");
+                    }
+
+                    callRun(new Child());',
+            ],
+            'paramOfInheritedMethodRequiredByAbstractTraitMethodOfChild' => [
+                'code' => '<?php
+                    trait CallsRun {
+                        abstract public function run(string $name): void;
+
+                        public function callRun(): void {
+                            $this->run("a");
+                        }
+                    }
+
+                    class Base {
+                        public function run(string $name): void {}
+                    }
+
+                    final class Child extends Base {
+                        use CallsRun;
+                    }
+
+                    (new Child())->callRun();',
+            ],
+            'paramOfInheritedTraitMethodRequiredByInterfaceOfChild' => [
+                'code' => '<?php
+                    interface Hook {
+                        public function run(string $name): void;
+                    }
+
+                    trait Runs {
+                        public function run(string $name): void {}
+                    }
+
+                    class Base {
+                        use Runs;
+                    }
+
+                    final class Child extends Base implements Hook {}
+
+                    function callRun(Hook $hook): void {
+                        $hook->run("a");
+                    }
+
+                    callRun(new Child());',
             ],
             'usedClass' => [
                 'code' => '<?php
@@ -3806,6 +4082,28 @@ final class UnusedCodeTest extends TestCase
                     final class Foo extends FooBase {}
 
                     createFoo(Foo::class)->baz();',
+            ],
+            'methodsUsedInArgumentsThatAreNotEvaluated' => [
+                'code' => '<?php
+                    interface I {}
+
+                    final class NoParent {
+                        public function go(): void {
+                            parent::config($this->forParent());
+                            new I($this->forInterface());
+                        }
+
+                        private function forParent(): int {
+                            return 1;
+                        }
+
+                        private function forInterface(): int {
+                            return 2;
+                        }
+                    }
+
+                    (new NoParent())->go();',
+                'ignored_issues' => ['ParentNotFound', 'InterfaceInstantiation'],
             ],
             'usedInterfaceConstructorInstantiatedFromClassString' => [
                 'code' => '<?php
@@ -6419,6 +6717,29 @@ final class UnusedCodeTest extends TestCase
                     (new A)->foo(4);',
                 'error_message' => 'PossiblyUnusedParam - src' . DIRECTORY_SEPARATOR
                     . 'somefile.php:4:49 - Param #1 is never referenced in this method',
+            ],
+            'possiblyUnusedParamOfMethodInheritedByChildWithUnrelatedInterface' => [
+                'code' => '<?php
+                    interface Hook {
+                        public function stop(): void;
+                    }
+
+                    class Base {
+                        public function run(string $name): void {}
+                    }
+
+                    final class Child extends Base implements Hook {
+                        public function stop(): void {}
+                    }
+
+                    function callStop(Hook $hook): void {
+                        $hook->stop();
+                    }
+
+                    callStop(new Child());
+                    (new Child())->run("a");',
+                'error_message' => 'PossiblyUnusedParam - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:7:52 - Param #1 is never referenced in this method',
             ],
             'unusedParam' => [
                 'code' => '<?php

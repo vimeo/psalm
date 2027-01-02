@@ -101,6 +101,7 @@ use function preg_match;
 use function preg_quote;
 use function preg_replace;
 use function rtrim;
+use function sort;
 use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
@@ -115,6 +116,7 @@ use function trim;
 
 use const ARRAY_FILTER_USE_BOTH;
 use const PHP_EOL;
+use const SORT_STRING;
 use const T_ATTRIBUTE;
 use const T_CLASS;
 use const T_COMMENT;
@@ -1087,6 +1089,9 @@ final class ClassLikes
             ? $this->getUnusedMembers($methods, $code_use_graph, $dynamic_entry_nodes)
             : [];
         $removable_members = $this->getRemovableMembers($code_use_graph, $unused_members);
+        $overriding_method_ids = $find_unused_code && $codebase->find_unused_variables
+            ? $this->getOverridingMethodIds()
+            : [];
 
         foreach ($this->getProjectClassLikes() as $fq_class_name_lc => $classlike_storage) {
             if ($this->isReplacedByAlias($fq_class_name_lc)) {
@@ -1114,7 +1119,7 @@ final class ClassLikes
 
                     // the uses of the params are only recorded then
                     if ($codebase->find_unused_variables) {
-                        $this->checkMethodParamReferences($classlike_storage);
+                        $this->checkMethodParamReferences($classlike_storage, $overriding_method_ids);
                     }
                 }
 
@@ -1215,7 +1220,7 @@ final class ClassLikes
             $classlike_storage->suppressed_issues,
         );
 
-        foreach ($codebase->getStatementsForFile($classlike_storage->location->file_path) as $stmt) {
+        foreach ($project_analyzer->getStatementsForMutations($classlike_storage->location->file_path) as $stmt) {
             [$namespace, $stmts] = $stmt instanceof PhpParser\Node\Stmt\Namespace_
                 ? [(string) $stmt->name, $stmt->stmts]
                 : ['', [$stmt]];
@@ -2652,6 +2657,9 @@ final class ClassLikes
      * adding them as definite uses to the code-use graph. A target can only
      * be reached if both the call site and receiver class are reachable.
      *
+     * The public methods are the same for all the code calling a name: they are
+     * stored once, under a node for this name that each call site leads to.
+     *
      * @param array<string, array<string, bool>> $mixed_member_names
      * @param array<string, mixed>|null $method_nodes the only targets to collect calls of, if not all
      * @return array<string, array<string, array<string, true>>>
@@ -2664,6 +2672,7 @@ final class ClassLikes
         }
 
         $potential_calls = [];
+        $reaching_names = [];
         $code_use_graph = $this->file_reference_provider->code_use_graph;
 
         foreach ($this->getProjectClassLikes() as $fq_class_name_lc => $class_storage) {
@@ -2672,20 +2681,20 @@ final class ClassLikes
             }
 
             $class_node = CodeUseGraph::classNode($fq_class_name_lc);
-            $class_references = $mixed_member_names[$fq_class_name_lc . '::'] ?? [];
-            $inherited_references = self::getDynamicReferences($class_storage, $fq_class_name_lc, $mixed_member_names);
+            $class_names = array_intersect_key([$fq_class_name_lc . '::' => true], $mixed_member_names);
+            $inherited_names = self::getDynamicNames($class_storage, $fq_class_name_lc, $mixed_member_names);
 
             // A class using its parent makes the calls collected for the parent possible once it is reached.
             $parent_storage = $this->getProjectParent($class_storage, $fq_class_name_lc);
-            $added_references = [];
+            $added_names = [];
 
             if ($parent_storage !== null) {
                 $parent_class_lc = strtolower($parent_storage->name);
 
                 if ($code_use_graph->hasUse($class_node, CodeUseGraph::classNode($parent_class_lc))) {
-                    $added_references = array_diff_key(
-                        $inherited_references,
-                        self::getDynamicReferences($parent_storage, $parent_class_lc, $mixed_member_names),
+                    $added_names = array_diff_key(
+                        $inherited_names,
+                        self::getDynamicNames($parent_storage, $parent_class_lc, $mixed_member_names),
                     );
                 } else {
                     $parent_storage = null;
@@ -2693,7 +2702,8 @@ final class ClassLikes
             }
 
             foreach ($class_storage->appearing_method_ids as $method_name => $appearing_method_id) {
-                if ($inherited_references === [] && !isset($mixed_member_names[$method_name])) {
+                $method_names = isset($mixed_member_names[$method_name]) ? [$method_name => true] : [];
+                if ($inherited_names === [] && $method_names === []) {
                     continue;
                 }
 
@@ -2721,7 +2731,7 @@ final class ClassLikes
                     ?? $method_storage->visibility;
 
                 if ($visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE) {
-                    $references = ($mixed_member_names[$method_name] ?? []) + $class_references;
+                    $names = $method_names + $class_names;
                 } elseif ($parent_storage !== null
                     && self::isInherited($class_storage, $parent_storage, $method_name, $method_id)
                     // a method named like its class is a constructor, though the ids stay those of the inherited one
@@ -2730,18 +2740,32 @@ final class ClassLikes
                     && ($parent_storage->trait_visibility_map[$method_name] ?? null)
                         === ($class_storage->trait_visibility_map[$method_name] ?? null)
                 ) {
-                    $references = $added_references;
+                    $names = $added_names;
                 } else {
-                    $references = ($mixed_member_names[$method_name] ?? []) + $inherited_references;
+                    $names = $method_names + $inherited_names;
                 }
 
-                if ($references === []) {
+                if ($names === []) {
                     continue;
                 }
 
                 $method_node = CodeUseGraph::functionLikeNode(strtolower((string) $method_id));
                 if ($method_nodes !== null && !array_key_exists($method_node, $method_nodes)) {
                     continue;
+                }
+
+                if ($visibility === ClassLikeAnalyzer::VISIBILITY_PUBLIC) {
+                    foreach ($names as $name => $_) {
+                        $potential_calls[CodeUseGraph::dynamicNameNode($name)][$class_node][$method_node] = true;
+                        $reaching_names[$name] = true;
+                    }
+
+                    continue;
+                }
+
+                $references = [];
+                foreach ($names as $name => $_) {
+                    $references += $mixed_member_names[$name];
                 }
 
                 foreach ($references as $reference => $_) {
@@ -2785,18 +2809,17 @@ final class ClassLikes
                         }
                     }
 
-                    // Non-method references are file-level calls (or free functions,
-                    // which are roots for unused-code analysis). `A::` is a class that isn't analysed.
-                    $source_node = match (true) {
-                        !$is_method_caller => CodeUseGraph::PUBLIC_API,
-                        str_ends_with($reference, '::') => CodeUseGraph::classNode(
-                            strtolower(substr($reference, 0, -2)),
-                        ),
-                        default => CodeUseGraph::functionLikeNode(strtolower($reference)),
-                    };
-
-                    $potential_calls[$source_node][$class_node][$method_node] = true;
+                    $potential_calls[self::getDynamicCallerNode($reference)][$class_node][$method_node] = true;
                 }
+            }
+        }
+
+        foreach ($reaching_names as $name => $_) {
+            $name_node = CodeUseGraph::dynamicNameNode($name);
+
+            foreach ($mixed_member_names[$name] as $reference => $_true) {
+                // the node of a name has no class to wait for: PUBLIC_API is always reached
+                $potential_calls[self::getDynamicCallerNode($reference)][CodeUseGraph::PUBLIC_API][$name_node] = true;
             }
         }
 
@@ -2804,29 +2827,45 @@ final class ClassLikes
     }
 
     /**
-     * The code calling a method of the class, or of a class-like it inherits from, by a dynamic name
+     * Non-method references are file-level calls (or free functions, which are roots for unused-code analysis).
+     * `A::` is a class that isn't analysed.
+     *
+     * @psalm-pure
+     */
+    private static function getDynamicCallerNode(string $reference): string
+    {
+        return match (true) {
+            !str_contains($reference, '::') => CodeUseGraph::PUBLIC_API,
+            str_ends_with($reference, '::') => CodeUseGraph::classNode(strtolower(substr($reference, 0, -2))),
+            default => CodeUseGraph::functionLikeNode(strtolower($reference)),
+        };
+    }
+
+    /**
+     * The names, in $mixed_member_names, of the calls by a dynamic name of a method of the class or of a class-like it
+     * inherits from
      *
      * @param lowercase-string $fq_class_name_lc
      * @param array<string, array<string, bool>> $mixed_member_names
-     * @return array<string, bool>
+     * @return array<string, true>
      * @psalm-mutation-free
      */
-    private static function getDynamicReferences(
+    private static function getDynamicNames(
         ClassLikeStorage $class_storage,
         string $fq_class_name_lc,
         array $mixed_member_names,
     ): array {
-        $references = $mixed_member_names[$fq_class_name_lc . '::'] ?? [];
+        $names = [$fq_class_name_lc . '::' => true];
 
         foreach ($class_storage->parent_classes as $parent_class) {
-            $references += $mixed_member_names[strtolower($parent_class) . '::'] ?? [];
+            $names[strtolower($parent_class) . '::'] = true;
         }
 
         foreach ($class_storage->class_implements as $interface_name_lc => $_) {
-            $references += $mixed_member_names[$interface_name_lc . '::'] ?? [];
+            $names[$interface_name_lc . '::'] = true;
         }
 
-        return $references;
+        return array_intersect_key($names, $mixed_member_names);
     }
 
     /**
@@ -3132,8 +3171,39 @@ final class ClassLikes
         return $visibility;
     }
 
-    private function checkMethodParamReferences(ClassLikeStorage $classlike_storage): void
+    /**
+     * The methods that override another one in some class of the project, which may only inherit them
+     *
+     * @return array<lowercase-string, true>
+     * @psalm-capabilities read-props
+     */
+    private function getOverridingMethodIds(): array
     {
+        $overriding_method_ids = [];
+
+        foreach ($this->getProjectClassLikes() as $classlike_storage) {
+            foreach ($classlike_storage->overridden_method_ids as $method_name => $overridden_method_ids) {
+                $declaring_method_id = $classlike_storage->declaring_method_ids[$method_name] ?? null;
+
+                // an inherited method is in the overridden ones too
+                if ($declaring_method_id !== null
+                    && array_diff_key($overridden_method_ids, [$declaring_method_id->fq_class_name => true]) !== []
+                ) {
+                    $overriding_method_ids[strtolower((string) $declaring_method_id)] = true;
+                }
+            }
+        }
+
+        return $overriding_method_ids;
+    }
+
+    /**
+     * @param array<lowercase-string, true> $overriding_method_ids
+     */
+    private function checkMethodParamReferences(
+        ClassLikeStorage $classlike_storage,
+        array $overriding_method_ids,
+    ): void {
         if ($classlike_storage->is_interface) {
             return;
         }
@@ -3144,6 +3214,7 @@ final class ClassLikes
             if ($method_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE
                 || $method_storage->stubbed
                 || ($classlike_storage->overridden_method_ids[$method_name] ?? []) !== []
+                || isset($overriding_method_ids[strtolower((string) $method_id)])
             ) {
                 continue;
             }
@@ -3586,6 +3657,8 @@ final class ClassLikes
 
         // unshipped code may use the unshipped code of every other namespace
         $namespaces = array_values($namespaces);
+        // the storages are in the order the scanning processes finished in
+        sort($namespaces, SORT_STRING);
         foreach ($unshipped_classes as $storage) {
             $storage->internal = $namespaces;
         }

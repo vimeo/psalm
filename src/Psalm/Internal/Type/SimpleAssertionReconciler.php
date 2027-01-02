@@ -106,7 +106,6 @@ use function max;
 use function min;
 use function str_contains;
 use function str_ends_with;
-use function strpos;
 use function strtolower;
 
 /**
@@ -616,7 +615,7 @@ final class SimpleAssertionReconciler extends Reconciler
         $existing_var_type = $existing_var_type->getBuilder();
 
         // if key references an array offset
-        $redundant = !(($key && strpos($key, '['))
+        $redundant = !(($key !== null && str_contains($key, '['))
             || !$existing_var_type->initialized
             || $existing_var_type->possibly_undefined
             || $existing_var_type->possibly_undefined_from_try
@@ -1874,10 +1873,12 @@ final class SimpleAssertionReconciler extends Reconciler
             allow_float_int_equality: false,
         );
 
+        if (!$new_var_type->hasTemplate()) {
+            $intersection = self::keepTemplates($codebase, $existing_var_type, $new_var_type, $intersection);
+        }
+
         if ($intersection !== null) {
-            return $new_var_type->hasTemplate()
-                ? $intersection
-                : self::narrowTemplateBounds($codebase, $intersection, $new_var_type);
+            return $intersection;
         }
 
         // arrays that can both be empty are identical as the empty array, whatever their values are
@@ -1894,25 +1895,40 @@ final class SimpleAssertionReconciler extends Reconciler
     }
 
     /**
-     * The intersection of a template with other types is the template: what is left of its bound is narrowed here
+     * The intersection of a template with other types may be these types: each template of the existing type is kept
+     * here, with what is left of its bound
      */
-    private static function narrowTemplateBounds(Codebase $codebase, Union $type, Union $new_var_type): Union
-    {
-        $atomic_types = [];
+    private static function keepTemplates(
+        Codebase $codebase,
+        Union $existing_var_type,
+        Union $new_var_type,
+        ?Union $intersection,
+    ): ?Union {
+        $templates = [];
+        $other_types = [];
 
-        foreach ($type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TTemplateParam
-                && !$atomic_type->extra_types
-                && !$atomic_type->as->isMixed()
-                && ($as = self::getTypeInArray($codebase, $atomic_type->as, $new_var_type)) !== null
+        foreach ($existing_var_type->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type instanceof TTemplateParam || $atomic_type->extra_types) {
+                $other_types[] = $atomic_type;
+            } elseif (($as = self::getTypeInArray($codebase, $atomic_type->as, $new_var_type)) !== null
+                && !$as->isNever()
             ) {
-                $atomic_type = $atomic_type->replaceAs($as);
+                $templates[] = $atomic_type->replaceAs($as);
             }
-
-            $atomic_types[] = $atomic_type;
         }
 
-        return $type->setTypes($atomic_types);
+        if ($templates === []) {
+            return $intersection;
+        }
+
+        $other_intersection = $other_types === []
+            ? null
+            : self::getTypeInArray($codebase, $existing_var_type->setTypes($other_types), $new_var_type);
+
+        return ($intersection ?? $existing_var_type)->setTypes([
+            ...$templates,
+            ...array_values($other_intersection?->getAtomicTypes() ?? []),
+        ]);
     }
 
     /**
@@ -2728,10 +2744,7 @@ final class SimpleAssertionReconciler extends Reconciler
         }
 
         $invoke_member = CallableTypeComparator::getInvokeMember($codebase, $type);
-        if ($invoke_member !== null
-            && ($codebase->classExists($invoke_member->value)
-                || $codebase->classlikes->enumExists($invoke_member->value))
-        ) {
+        if ($invoke_member !== null && $codebase->classOrInterfaceOrEnumExists($invoke_member->value)) {
             return $type;
         }
 

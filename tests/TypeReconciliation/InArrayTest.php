@@ -406,6 +406,105 @@ final class InArrayTest extends TestCase
                         return in_array($field, $h, true) ? $field : null;
                     }',
             ],
+            'strictInArrayKeepsStringTemplateInLiteralValueList' => [
+                'code' => '<?php
+                    /**
+                     * @template T of string
+                     * @param T $a
+                     * @param list<"asc"|"desc"> $allowed
+                     * @return T
+                     */
+                    function f(string $a, array $allowed): string {
+                        if (!in_array($a, $allowed, true)) {
+                            throw new Exception();
+                        }
+
+                        return $a;
+                    }',
+            ],
+            'strictInArrayKeepsStringTemplateInOptionalShape' => [
+                'code' => '<?php
+                    /**
+                     * @template T of string
+                     * @param T $a
+                     * @param list{0?: "asc", 1?: "desc"} $allowed
+                     * @return T
+                     */
+                    function f(string $a, array $allowed): string {
+                        if (!in_array($a, $allowed, true)) {
+                            throw new Exception();
+                        }
+
+                        return $a;
+                    }',
+            ],
+            'strictInArrayKeepsUnboundedTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $a
+                     * @param list<"asc"|"desc"> $allowed
+                     * @return T
+                     */
+                    function f($a, array $allowed) {
+                        if (!in_array($a, $allowed, true)) {
+                            throw new Exception();
+                        }
+
+                        return $a;
+                    }',
+            ],
+            'strictInArrayKeepsNullableTemplateAndNull' => [
+                'code' => '<?php
+                    /**
+                     * @template T of string
+                     * @param T|null $a
+                     * @param T $fallback
+                     * @param list<"asc"|null> $allowed
+                     * @return T
+                     */
+                    function f(?string $a, string $fallback, array $allowed): string {
+                        if (!in_array($a, $allowed, true)) {
+                            throw new Exception();
+                        }
+
+                        return $a === null ? $fallback : $a;
+                    }',
+            ],
+            'strictInArrayKeepsStringTemplateAndMatchingInt' => [
+                'code' => '<?php
+                    /**
+                     * @template T of string
+                     * @param T|int $a
+                     * @param T $fallback
+                     * @param list<"asc"|1> $allowed
+                     * @return T
+                     */
+                    function f($a, string $fallback, array $allowed): string {
+                        if (!in_array($a, $allowed, true)) {
+                            throw new Exception();
+                        }
+
+                        return $a === 1 ? $fallback : $a;
+                    }',
+            ],
+            'strictInArrayKeepsTemplateInNonEmptyStringList' => [
+                'code' => '<?php
+                    /**
+                     * @template T of string
+                     * @param T $a
+                     * @param list<non-empty-string> $allowed
+                     * @return T
+                     */
+                    function f(string $a, array $allowed): string {
+                        if (!in_array($a, $allowed, true)) {
+                            throw new Exception();
+                        }
+
+                        /** @psalm-check-type $a = non-empty-string */;
+                        return $a;
+                    }',
+            ],
             'notInOneOfTwoLiteralListsWhoseCommonValueIsImpossible' => [
                 'code' => '<?php
                     /**
@@ -463,6 +562,37 @@ final class InArrayTest extends TestCase
                     function f(object $o, array $h): ?object {
                         return in_array($o, $h, true) ? $o : null;
                     }',
+            ],
+            'strictInArrayKeepsEnumTemplateAndBothCases' => [
+                'code' => '<?php
+                    enum E
+                    {
+                        case A;
+                        case B;
+                        case C;
+                    }
+
+                    /**
+                     * @template T of E
+                     * @param T $a
+                     * @param list<E::A|E::B> $allowed
+                     * @return T
+                     */
+                    function f(E $a, array $allowed): E {
+                        if (!in_array($a, $allowed, true)) {
+                            throw new Exception();
+                        }
+
+                        /** @psalm-check-type $a = E::A|E::B */;
+                        if ($a === E::A) {
+                            echo "A";
+                        }
+
+                        return $a;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'floatIsNotInAListOfInts' => [
                 'code' => '<?php
@@ -1585,6 +1715,20 @@ final class InArrayTest extends TestCase
                         throw new \Exception();
                     }',
                 'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29 - Operand of type true is always truthy',
+            ],
+            'strictInArrayWithDisjointTemplateBoundIsImpossible' => [
+                'code' => '<?php
+                    /**
+                     * @template T of "asc"
+                     * @param T $a
+                     * @param list<"zz"> $allowed
+                     */
+                    function f(string $a, array $allowed): void {
+                        if (in_array($a, $allowed, true)) {
+                            echo $a;
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29 - Operand of type false is always falsy',
             ],
             'assertInArrayOfNotIntersectingTypeTriggersDocblockTypeContradiction' => [
                 'code' => '<?php

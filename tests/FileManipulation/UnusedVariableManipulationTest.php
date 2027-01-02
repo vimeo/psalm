@@ -35,6 +35,23 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['UnusedVariable'],
                 'safe_types' => true,
             ],
+            'dontRemoveVariableReadByTheIncludingFile' => [
+                'input' => '<?php // common.php
+                    $title = "Home";
+                    $unused = 1;',
+                'output' => '<?php // common.php
+                    $title = "Home";
+                    ',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+                'allow_backwards_incompatible_changes' => true,
+                'other_files' => [
+                    'page.php' => '<?php
+                        require __DIR__ . "/somefile.php";
+                        echo $title;',
+                ],
+            ],
             'dontRemoveAnAssignmentWhoseValueIsStoredInAnUnusedArray' => [
                 'input' => '<?php
                     $array = [
@@ -70,6 +87,29 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                         }
                     }',
                 'php_version' => '7.1',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'dontRemoveAnAssignmentReadThroughTheReferenceOfAnArrayLiteral' => [
+                'input' => '<?php
+                    function add(array $post): string {
+                        $error = "";
+                        $response = ["error" => &$error];
+                        if (!isset($post["id"])) {
+                            $error = "Required fields are not set";
+                        }
+                        return (string) json_encode($response);
+                    }',
+                'output' => '<?php
+                    function add(array $post): string {
+                        $error = "";
+                        $response = ["error" => &$error];
+                        if (!isset($post["id"])) {
+                            $error = "Required fields are not set";
+                        }
+                        return (string) json_encode($response);
+                    }',
+                'php_version' => '7.4',
                 'issues_to_fix' => ['UnusedVariable'],
                 'safe_types' => true,
             ],
@@ -536,6 +576,31 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                         use RunsLater;
                         public function __construct(private Writes $o) { $this->run(); }
                     }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'keepTheVariableGivenToAParentCallOfATraitUsedByAClassWithoutParent' => [
+                'input' => '<?php
+                    trait Creator {
+                        public static function make(string $time): static|false {
+                            $zone = new DateTimeZone("Europe/Paris");
+
+                            return parent::createFromFormat("Y-m-d H:i", $time, $zone);
+                        }
+                    }
+                    final class Moment extends DateTime { use Creator; }
+                    final class Macros { use Creator; }',
+                'output' => '<?php
+                    trait Creator {
+                        public static function make(string $time): static|false {
+                            $zone = new DateTimeZone("Europe/Paris");
+
+                            return parent::createFromFormat("Y-m-d H:i", $time, $zone);
+                        }
+                    }
+                    final class Moment extends DateTime { use Creator; }
+                    final class Macros { use Creator; }',
                 'php_version' => '8.2',
                 'issues_to_fix' => ['UnusedVariable'],
                 'safe_types' => true,
@@ -1213,6 +1278,59 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                     function foo(int $i) : int {
                         $i++;
                         return $i;
+                    }',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'removeIncrementOfAnUnusedCounter' => [
+                'input' => '<?php
+                    function countTrue(array $xs): int
+                    {
+                        $n = 0;
+                        foreach ($xs as $x) {
+                            if ($x) {
+                                $n++;
+                            }
+                        }
+
+                        return count($xs);
+                    }',
+                'output' => '<?php
+                    function countTrue(array $xs): int
+                    {
+                        foreach ($xs as $x) {
+                            if ($x) {
+                            }
+                        }
+
+                        return count($xs);
+                    }',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'removeIncrementsAndDecrementsOfUnusedVariables' => [
+                'input' => '<?php
+                    function run(array $xs): int
+                    {
+                        $n = 0;
+                        ++$n;
+                        $m = 5;
+                        --$m;
+                        $k = 5;
+                        $k--;
+                        $i = 0;
+                        if ($xs) $i++;
+
+                        return count($xs);
+                    }',
+                'output' => '<?php
+                    function run(array $xs): int
+                    {
+                        if ($xs) {}
+
+                        return count($xs);
                     }',
                 'php_version' => '7.1',
                 'issues_to_fix' => ['UnusedVariable'],

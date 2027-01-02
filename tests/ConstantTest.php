@@ -8,11 +8,13 @@ use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
+use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use function array_map;
 use function defined;
 use function getcwd;
 use function str_repeat;
@@ -412,6 +414,52 @@ final class ConstantTest extends TestCase
         );
 
         $this->analyzeFile($file2, new Context());
+    }
+
+    public function testImpossibleClassOperandsInUnions(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class A {
+                    const FOO = 42;
+                }
+
+                /** @var int|A $operand */
+                $operand = rand(0, 1) ? 1 : new A();
+                $constant = $operand::FOO;
+                $class = $operand::class;
+
+                /** @param string|float|false|resource $other */
+                function fetch($other): mixed {
+                    return $other::class;
+                }
+
+                /** @param list<int>|int $other */
+                function fetchConstant($other): mixed {
+                    return $other::FOO;
+                }',
+        );
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        $this->assertSame([
+            'UndefinedClass: Type int cannot be used as a class',
+            'UndefinedClass: Type int cannot be used as a class',
+            'UndefinedClass: Type float cannot be used as a class',
+            'UndefinedClass: Type false cannot be used as a class',
+            'UndefinedClass: Type resource cannot be used as a class',
+            'UndefinedClass: Type list<int> cannot be used as a class',
+            'UndefinedClass: Type int cannot be used as a class',
+        ], array_map(
+            static fn(IssueData $issue): string => $issue->type . ': ' . $issue->message,
+            IssueBuffer::getIssuesDataForFile($file_path),
+        ));
+        $this->assertSame('42', $context->vars_in_scope['$constant']->getId());
+        $this->assertSame('class-string<A>', $context->vars_in_scope['$class']->getId());
     }
 
     #[DataProvider('providerUsesOfACircularGlobalConstant')]
@@ -1931,6 +1979,123 @@ final class ConstantTest extends TestCase
                 'assertions' => [
                     '$name===' => "''|'a'",
                 ],
+            ],
+            'classFetchesOfIgnoredFalseOrNullKeepTheClassType' => [
+                'code' => '<?php
+                    final class A {
+                        const FOO = 42;
+                    }
+
+                    /** @psalm-ignore-falsable-return */
+                    function maybeFalse(): A|false {
+                        return rand(0, 1) ? new A() : false;
+                    }
+
+                    /** @psalm-ignore-nullable-return */
+                    function maybeNull(): ?A {
+                        return rand(0, 1) ? new A() : null;
+                    }
+
+                    $falseConstant = maybeFalse()::FOO;
+                    $falseClass = maybeFalse()::class;
+                    $nullConstant = maybeNull()::FOO;
+                    $nullClass = maybeNull()::class;',
+                'assertions' => [
+                    '$falseConstant===' => '42',
+                    '$falseClass===' => 'class-string<A>',
+                    '$nullConstant===' => '42',
+                    '$nullClass===' => 'class-string<A>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'constantOfATemplateWithIgnoredNull' => [
+                'code' => '<?php
+                    final class A {
+                        const FOO = 42;
+                    }
+
+                    /** @template T as ?A */
+                    abstract class Box {
+                        /**
+                         * @return T
+                         * @psalm-ignore-nullable-return
+                         */
+                        abstract protected function get();
+
+                        public function fetch(): mixed {
+                            return $this->get()::FOO;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classNameOfATemplateWithIgnoredNull' => [
+                'code' => '<?php
+                    final class A {
+                        const FOO = 42;
+                    }
+
+                    /** @template T as ?A */
+                    abstract class Box {
+                        /**
+                         * @return T
+                         * @psalm-ignore-nullable-return
+                         */
+                        abstract protected function get();
+
+                        public function fetch(): mixed {
+                            return $this->get()::class;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'constantOfATemplateWithIgnoredFalse' => [
+                'code' => '<?php
+                    final class A {
+                        const FOO = 42;
+                    }
+
+                    /** @template T as A|false */
+                    abstract class Box {
+                        /**
+                         * @return T
+                         * @psalm-ignore-falsable-return
+                         */
+                        abstract protected function get();
+
+                        public function fetch(): mixed {
+                            return $this->get()::FOO;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classNameOfATemplateWithIgnoredFalse' => [
+                'code' => '<?php
+                    final class A {
+                        const FOO = 42;
+                    }
+
+                    /** @template T as A|false */
+                    abstract class Box {
+                        /**
+                         * @return T
+                         * @psalm-ignore-falsable-return
+                         */
+                        abstract protected function get();
+
+                        public function fetch(): mixed {
+                            return $this->get()::class;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'constantOfAnObjectOfSeveralClassesIsTheConstantOfEach' => [
                 'code' => '<?php
@@ -7190,6 +7355,30 @@ final class ConstantTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'classNameOfAnUnknownOperand' => [
+                'code' => '<?php
+                    /**
+                     * @param scalar $scalar
+                     * @param array-key $key
+                     * @param numeric $numeric
+                     */
+                    function fetch(string $name, mixed $unknown, $scalar, $key, $numeric, callable $callback, object $object): void {
+                        $name::class;
+                        $unknown::class;
+                        $scalar::class;
+                        $key::class;
+                        $numeric::class;
+                        $numeric::FOO;
+                        $callback::class;
+                        $object::class;
+                        $unknown::FOO;
+                        $callback::FOO;
+                        $object::FOO;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'classNameOfATemplateBoundedByAUnionMayBeAnyOfItsClasses' => [
                 'code' => '<?php
                     class A {}
@@ -7856,6 +8045,48 @@ final class ConstantTest extends TestCase
                         return find()::NAME;
                     }',
                 'error_message' => 'UndefinedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:32 - Type null cannot be used as a class',
+            ],
+            'constantOfAnIntIsAnUndefinedClass' => [
+                'code' => '<?php
+                    function fetch(int $operand): mixed {
+                        return $operand::FOO;
+                    }',
+                'error_message' => 'UndefinedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32 - Type int cannot be used as a class',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'classNameOfAnIntIsAnUndefinedClass' => [
+                'code' => '<?php
+                    function fetch(int $operand): mixed {
+                        return $operand::class;
+                    }',
+                'error_message' => 'UndefinedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32 - Type int cannot be used as a class',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'classNameOfATemplateBoundedByIntIsAnUndefinedClass' => [
+                'code' => '<?php
+                    /**
+                     * @template T as int
+                     * @param T $operand
+                     */
+                    function fetch(int $operand): mixed {
+                        return $operand::class;
+                    }',
+                'error_message' => 'UndefinedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32 - Type int cannot be used as a class',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'classNameOfAPossiblyNullObjectIsAnUndefinedClass' => [
+                'code' => '<?php
+                    class A {}
+
+                    function fetch(?A $operand): mixed {
+                        return $operand::class;
+                    }',
+                'error_message' => 'UndefinedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:32 - Type null cannot be used as a class',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'constantOfAPossiblyNullObjectIsAnUndefinedClass' => [
                 'code' => '<?php

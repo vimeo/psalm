@@ -889,7 +889,7 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'input' => '<?php
                     final class Form
                     {
-                        /** @var number */
+                        /** @var Missing */
                         private $id = 5;
 
                         /** @var The accepted types */
@@ -916,7 +916,7 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'output' => '<?php
                     final class Form
                     {
-                        /** @var number */
+                        /** @var Missing */
                         private $id = 5;
 
                         /** @var The accepted types */
@@ -975,7 +975,7 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'input' => '<?php
                     final class Form
                     {
-                        /** @var number */
+                        /** @var Missing */
                         private $id = 5;
 
                         /** @return string */
@@ -987,11 +987,11 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'output' => '<?php
                     final class Form
                     {
-                        /** @var number */
+                        /** @var Missing */
                         private $id = 5;
 
                         /**
-                         * @return number
+                         * @return Missing
                          */
                         public function getId()
                         {
@@ -2157,6 +2157,240 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'php_version' => '5.6',
                 'issues_to_fix' => ['LessSpecificReturnType'],
                 'safe_types' => false,
+            ],
+            'addMissingGetClassReturnTypeInNamespace' => [
+                'input' => '<?php
+                    namespace App\Mail;
+
+                    class Composer
+                    {
+                        public function getName()
+                        {
+                            return get_class($this);
+                        }
+                    }
+
+                    echo (new Composer())->getName();',
+                'output' => '<?php
+                    namespace App\Mail;
+
+                    class Composer
+                    {
+                        /**
+                         * @return class-string<static>
+                         */
+                        public function getName(): string
+                        {
+                            return get_class($this);
+                        }
+                    }
+
+                    echo (new Composer())->getName();',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingGetClassReturnTypeForForeignClass' => [
+                'input' => '<?php
+                    namespace External {
+                        class Foreign {}
+                    }
+
+                    namespace App\Mail {
+                        function foreignName(\External\Foreign $a) {
+                            return get_class($a);
+                        }
+                    }',
+                'output' => '<?php
+                    namespace External {
+                        class Foreign {}
+                    }
+
+                    namespace App\Mail {
+                        /**
+                         * @return class-string<\External\Foreign>
+                         */
+                        function foreignName(\External\Foreign $a): string {
+                            return get_class($a);
+                        }
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingGetClassReturnTypeForUnion' => [
+                'input' => '<?php
+                    namespace App\Mail;
+
+                    class Foo {}
+                    class Bar {}
+
+                    function unionName() {
+                        $a = rand(0, 1) ? new Foo() : new Bar();
+
+                        return get_class($a);
+                    }',
+                'output' => '<?php
+                    namespace App\Mail;
+
+                    class Foo {}
+                    class Bar {}
+
+                    /**
+                     * @return class-string<Bar|Foo>
+                     */
+                    function unionName(): string {
+                        $a = rand(0, 1) ? new Foo() : new Bar();
+
+                        return get_class($a);
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingGetClassReturnTypeForCallableObject' => [
+                'input' => '<?php
+                    namespace App\Mail;
+
+                    /**
+                     * @param callable-object $a
+                     */
+                    function callableName(object $a) {
+                        return get_class($a);
+                    }',
+                'output' => '<?php
+                    namespace App\Mail;
+
+                    /**
+                     * @param callable-object $a
+                     *
+                     * @return class-string<callable-object>
+                     */
+                    function callableName(object $a): string {
+                        return get_class($a);
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingGetClassReturnTypeInAnonymousClass' => [
+                'input' => '<?php
+                    namespace App\Mail;
+
+                    function create(): object {
+                        return new class {
+                            public function getName() {
+                                return get_class($this);
+                            }
+                        };
+                    }',
+                'output' => '<?php
+                    namespace App\Mail;
+
+                    function create(): object {
+                        return new class {
+                            /**
+                             * @return class-string<static>
+                             */
+                            public function getName(): string {
+                                return get_class($this);
+                            }
+                        };
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingGetClassReturnTypeInGenericClass' => [
+                'input' => '<?php
+                    namespace App\Mail;
+
+                    /** @template T */
+                    class Box
+                    {
+                        public function getName()
+                        {
+                            return get_class($this);
+                        }
+                    }',
+                'output' => '<?php
+                    namespace App\Mail;
+
+                    /** @template T */
+                    class Box
+                    {
+                        /**
+                         * @return class-string<static>
+                         *
+                         * @psalm-return class-string<static<T>>
+                         */
+                        public function getName(): string
+                        {
+                            return get_class($this);
+                        }
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingGetClassReturnTypeForGenericParameter' => [
+                'input' => '<?php
+                    namespace App\Mail;
+
+                    /** @template T */
+                    class Box {}
+
+                    /**
+                     * @param Box<int> $box
+                     */
+                    function boxName(Box $box) {
+                        return get_class($box);
+                    }',
+                'output' => '<?php
+                    namespace App\Mail;
+
+                    /** @template T */
+                    class Box {}
+
+                    /**
+                     * @param Box<int> $box
+                     *
+                     * @return class-string<Box>
+                     *
+                     * @psalm-return class-string<Box<int>>
+                     */
+                    function boxName(Box $box): string {
+                        return get_class($box);
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingGetClassReturnTypeForIntersection' => [
+                'input' => '<?php
+                    namespace App\Mail;
+
+                    interface A {}
+                    interface B {}
+
+                    function intersectionName(A&B $a) {
+                        return get_class($a);
+                    }',
+                'output' => '<?php
+                    namespace App\Mail;
+
+                    interface A {}
+                    interface B {}
+
+                    /**
+                     * @return class-string<A&B>
+                     */
+                    function intersectionName(A&B $a): string {
+                        return get_class($a);
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
             ],
             'fixInvalidReturnTypePreserveNotes' => [
                 'input' => '<?php
@@ -4122,7 +4356,7 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingClosureReturnType'],
                 'safe_types' => false,
             ],
-            'fixLessSpecificReturnTypeRemovesNativeTypeThatCoercesTemplate' => [
+            'keepNativeFloatThatConvertsTemplate' => [
                 'input' => '<?php
                     /**
                      * @template T of int
@@ -4134,18 +4368,351 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'output' => '<?php
                     /**
                      * @template T of int
-                     *
                      * @param T $i
-                     *
-                     * @return int
-                     *
-                     * @psalm-return T
                      */
-                    function foo(int $i) {
+                    function foo(int $i): float {
                         return $i;
                     }',
                 'php_version' => '8.0',
                 'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => false,
+            ],
+            'keepNativeFloatThatConvertsTemplateOfIntOrFloat' => [
+                'input' => '<?php
+                    /**
+                     * @template T of int|float
+                     * @param T $i
+                     */
+                    function foo(int|float $i): float {
+                        return $i;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @template T of int|float
+                     * @param T $i
+                     */
+                    function foo(int|float $i): float {
+                        return $i;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => false,
+            ],
+            'keepNativeFloatThatConvertsInt' => [
+                'input' => '<?php
+                    declare(strict_types=1);
+
+                    final class Backup
+                    {
+                        private ?int $size = null;
+
+                        public function size(): float
+                        {
+                            return $this->size ?? 13;
+                        }
+                    }',
+                'output' => '<?php
+                    declare(strict_types=1);
+
+                    final class Backup
+                    {
+                        private ?int $size = null;
+
+                        public function size(): float
+                        {
+                            return $this->size ?? 13;
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => false,
+            ],
+            'keepNativeFloatThatConvertsIntWithSafeTypes' => [
+                'input' => '<?php
+                    declare(strict_types=1);
+
+                    final class Backup
+                    {
+                        private ?int $size = null;
+
+                        public function size(): float
+                        {
+                            return $this->size ?? 13;
+                        }
+                    }',
+                'output' => '<?php
+                    declare(strict_types=1);
+
+                    final class Backup
+                    {
+                        private ?int $size = null;
+
+                        public function size(): float
+                        {
+                            return $this->size ?? 13;
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => true,
+            ],
+            'keepNativeFloatOfClosureThatConvertsInt' => [
+                'input' => '<?php
+                    $f = function (int $i): float {
+                        return $i;
+                    };
+                    $g = fn(int $i): float => $i;',
+                'output' => '<?php
+                    $f = function (int $i): float {
+                        return $i;
+                    };
+                    $g = fn(int $i): float => $i;',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => false,
+            ],
+            'fixLessSpecificNullableFloatThatConvertsInt' => [
+                'input' => '<?php
+                    function foo(int $i): ?float {
+                        return $i;
+                    }',
+                'output' => '<?php
+                    function foo(int $i): float {
+                        return $i;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => false,
+            ],
+            'fixOnlyDocblockOfNullableFloatThatConvertsDocblockIntWithSafeTypes' => [
+                'input' => '<?php
+                    /** @param int $i */
+                    function foo($i): ?float {
+                        return $i;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @param int $i
+                     *
+                     * @return float
+                     */
+                    function foo($i): ?float {
+                        return $i;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => true,
+            ],
+            'fixLessSpecificUnionWithFloatThatConvertsInt' => [
+                'input' => '<?php
+                    function foo(int $i): float|string {
+                        return $i;
+                    }',
+                'output' => '<?php
+                    function foo(int $i): float {
+                        return $i;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => false,
+            ],
+            'fixLessSpecificIntOrFloatThatConvertsNothing' => [
+                'input' => '<?php
+                    function foo(int $i): int|float {
+                        return $i;
+                    }',
+                'output' => '<?php
+                    function foo(int $i): int {
+                        return $i;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => false,
+            ],
+            'fixLessSpecificDocblockFloatThatConvertsNothing' => [
+                'input' => '<?php
+                    /** @return float */
+                    function foo(int $i) {
+                        return $i;
+                    }',
+                'output' => '<?php
+                    function foo(int $i): int {
+                        return $i;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => false,
+            ],
+            'fixInvalidNullableReturnTypeOfFloatThatConvertsInt' => [
+                'input' => '<?php
+                    function foo(?int $i): float {
+                        return $i;
+                    }',
+                'output' => '<?php
+                    function foo(?int $i): float|null {
+                        return $i;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['InvalidNullableReturnType'],
+                'safe_types' => false,
+            ],
+            'fixInvalidNullableReturnTypeOfFloatThatConvertsIntWithAnOverride' => [
+                'input' => '<?php
+                    class A {
+                        public function foo(?int $i): float {
+                            return $i;
+                        }
+                    }
+
+                    class B extends A {
+                        public function foo(?int $i): float {
+                            return 1.5;
+                        }
+                    }',
+                'output' => '<?php
+                    class A {
+                        public function foo(?int $i): float|null {
+                            return $i;
+                        }
+                    }
+
+                    class B extends A {
+                        public function foo(?int $i): float {
+                            return 1.5;
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['InvalidNullableReturnType'],
+                'safe_types' => false,
+            ],
+            'fixInvalidFalsableReturnTypeOfFloatThatConvertsInt' => [
+                'input' => '<?php
+                    function foo(int|false $i): float {
+                        return $i;
+                    }',
+                'output' => '<?php
+                    function foo(int|false $i): float|false {
+                        return $i;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['InvalidFalsableReturnType'],
+                'safe_types' => false,
+            ],
+            'fixInvalidReturnTypeOfFloatThatConvertsInt' => [
+                'input' => '<?php
+                    declare(strict_types=1);
+
+                    /** @param int|list<int> $i */
+                    function foo(int|array $i): float {
+                        return $i;
+                    }',
+                'output' => '<?php
+                    declare(strict_types=1);
+
+                    /**
+                     * @param int|list<int> $i
+                     *
+                     * @return float|int[]
+                     *
+                     * @psalm-return float|list<int>
+                     */
+                    function foo(int|array $i): array|float {
+                        return $i;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => false,
+            ],
+            'fixInvalidFalsableReturnTypeRemovesNativeFloatThatConvertsInt74' => [
+                'input' => '<?php
+                    /** @param int|false $i */
+                    function foo($i): float {
+                        return $i;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @param int|false $i
+                     *
+                     * @return false|int
+                     */
+                    function foo($i) {
+                        return $i;
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['InvalidFalsableReturnType'],
+                'safe_types' => false,
+            ],
+            'dontRemoveNativeFloatThatConvertsIntWhenAnOverrideReturnsAFloat74' => [
+                'input' => '<?php
+                    class A {
+                        /** @param int|false $i */
+                        public function foo($i): float {
+                            return $i;
+                        }
+                    }
+
+                    class B extends A {
+                        /** @param int|false $i */
+                        public function foo($i): float {
+                            return 1.5;
+                        }
+                    }',
+                'output' => '<?php
+                    class A {
+                        /** @param int|false $i */
+                        public function foo($i): float {
+                            return $i;
+                        }
+                    }
+
+                    class B extends A {
+                        /** @param int|false $i */
+                        public function foo($i): float {
+                            return 1.5;
+                        }
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['InvalidFalsableReturnType'],
+                'safe_types' => false,
+            ],
+            'fixInvalidReturnTypeRemovesNativeFloatThatConvertsInt74' => [
+                'input' => '<?php
+                    /** @param int|list<int> $i */
+                    function foo($i): float {
+                        return $i;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @param int|list<int> $i
+                     *
+                     * @return int|int[]
+                     *
+                     * @psalm-return int|list<int>
+                     */
+                    function foo($i) {
+                        return $i;
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => false,
+            ],
+            'fixInvalidReturnTypeRemovesNativeFloatThatConvertsIntForAResource' => [
+                'input' => '<?php
+                    /** @param int|resource $i */
+                    function foo($i): float {
+                        return $i;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @param int|resource $i
+                     *
+                     * @return int|resource
+                     */
+                    function foo($i) {
+                        return $i;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['InvalidReturnType'],
                 'safe_types' => false,
             ],
             'fixInvalidReturnTypeRemovesNativeStringThatRejectsStringableTemplate' => [

@@ -1962,6 +1962,43 @@ final class ArgTest extends TestCase
 
                     var_caller("foo");',
             ],
+            'nullGivenToANativeParamWithAMorePreciseDocblockIsRemoved' => [
+                'code' => '<?php
+                    /** @param class-string|stdClass $r */
+                    function withDocblock(string|object $r): void {}
+
+                    /** @param stdClass|class-string<stdClass>|null $to */
+                    function f(mixed $to): string|object {
+                        withDocblock($to);
+                        return $to;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullArgument'],
+                'php_version' => '8.0',
+            ],
+            'nullGivenToAParamWhoseNativeTypeTakesNullIsKept' => [
+                'code' => '<?php
+                    /** @param string $s */
+                    function nullableNative(?string $s): void {}
+
+                    /** @param string $s */
+                    function noNative($s): void {}
+
+                    /** @param string $s */
+                    function mixedNative(mixed $s): void {}
+
+                    function f(?string $a, ?string $b, ?string $c): void {
+                        nullableNative($a);
+                        /** @psalm-check-type-exact $a = null|string */;
+                        noNative($b);
+                        /** @psalm-check-type-exact $b = null|string */;
+                        mixedNative($c);
+                        /** @psalm-check-type-exact $c = null|string */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullArgument'],
+                'php_version' => '8.0',
+            ],
             'mixedNullable' => [
                 'code' => '<?php
                     class A {
@@ -4191,6 +4228,41 @@ final class ArgTest extends TestCase
                         foo(...$test);
                     }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:32 - Tried to unpack non-iterable',
+            ],
+            'nullRemovedFromADocblockRangeKeepsItFromTheDocblock' => [
+                'code' => '<?php
+                    /** @param int<1, 10> $i */
+                    function takesRange(int $i): void { echo $i; }
+
+                    /** @param int<1, 10>|null $i */
+                    function f(?int $i): void {
+                        takesRange($i);
+                        if ($i < 1) {
+                            throw new InvalidArgumentException("bad");
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29',
+                'error_levels' => ['PossiblyNullArgument'],
+                'php_version' => '8.0',
+            ],
+            'nullRemovedFromADocblockLiteralUnionKeepsItFromTheDocblock' => [
+                'code' => '<?php
+                    /** @param "a"|"b" $m */
+                    function takesMode(string $m): void { echo $m; }
+
+                    /** @param "a"|"b"|null $m */
+                    function f(?string $m): void {
+                        takesMode($m);
+                        if ($m === "a") {
+                            return;
+                        }
+                        if ($m === "b") {
+                            echo "b";
+                        }
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:29',
+                'error_levels' => ['PossiblyNullArgument'],
+                'php_version' => '8.0',
             ],
             'unpackIterableWhoseKeyTypeIsUnknown' => [
                 'code' => '<?php
