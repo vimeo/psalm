@@ -201,10 +201,9 @@ final class ClassLikeNodeScanner
                 $this->codebase->scanner->registerReflectedClassLikeStorage($fq_classlike_name);
             }
 
-            if ($this->codebase->classlike_storage_provider->has($fq_classlike_name_lc)) {
-                $duplicate_storage = $this->codebase->classlike_storage_provider->get(
-                    $fq_classlike_name_lc,
-                );
+            $duplicate_storage = $this->codebase->classlike_storage_provider->getDeclared($fq_classlike_name_lc);
+
+            if ($duplicate_storage !== null) {
                 $replaced_storage = $duplicate_storage;
 
                 // don't override data from files that are getting analyzed with data from stubs
@@ -250,8 +249,6 @@ final class ClassLikeNodeScanner
                             );
 
                             $this->file_storage->has_visitor_issues = true;
-
-                            $duplicate_storage->has_visitor_issues = true;
 
                             return false;
                         }

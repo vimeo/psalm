@@ -2084,7 +2084,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 true,
             );
 
-            if ($class_template_params) {
+            if ($class_template_params !== null && $class_template_params !== []) {
                 $this_object_type = self::getThisObjectType(
                     $storage,
                     $fq_class_name,
@@ -3910,7 +3910,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         string $original_fq_classlike_name,
         bool $is_static = false,
     ): TNamedObject {
-        if ($class_storage->template_types) {
+        if ($class_storage->template_types !== null && $class_storage->template_types !== []) {
             $template_params = [];
 
             foreach ($class_storage->template_types as $param_name => $template_map) {
@@ -4079,7 +4079,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $method_analyzer,
         );
 
-        if ($return_type && $class_storage->template_extended_params) {
+        if ($return_type
+            && $class_storage->template_extended_params !== null
+            && $class_storage->template_extended_params !== []
+        ) {
             $declaring_method_id = $codebase->methods->getDeclaringMethodId($analyzed_method_id);
 
             if ($declaring_method_id) {
@@ -4219,6 +4222,34 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 && IssueBuffer::accepts(
                     new UnimplementedAbstractMethod(
                         'Method ' . $method_name_lc . ' is not defined on class ' .
+                        $this->fq_class_name . ', defined abstract in ' . $declaring_class_name,
+                        new CodeLocation(
+                            $this,
+                            $class->name ?? $class,
+                            $class_context->include_location,
+                            true,
+                        ),
+                    ),
+                    $storage->suppressed_issues + $this->getSuppressedIssues(),
+                )
+            ) {
+                return;
+            }
+        }
+
+        foreach ($storage->declaring_property_ids as $property_name => $declaring_class_name) {
+            $property_storage = $codebase->properties->findStorage($storage->name . '::$' . $property_name);
+
+            if (!$property_storage?->is_abstract) {
+                continue;
+            }
+
+            $hook_ids = self::getHookIds($declaring_class_name, $property_name, $property_storage);
+
+            if ($hook_ids !== []
+                && IssueBuffer::accepts(
+                    new UnimplementedAbstractMethod(
+                        self::describeHookIds($hook_ids) . ' not defined on class ' .
                         $this->fq_class_name . ', defined abstract in ' . $declaring_class_name,
                         new CodeLocation(
                             $this,
@@ -4571,9 +4602,64 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     false,
                 );
             }
+
+            // the hooks of a property of the interface are abstract methods that a concrete class must implement
+            if (!$storage->abstract && !$storage->is_enum) {
+                foreach ($interface_storage->properties as $property_name => $interface_property_storage) {
+                    if (isset($storage->declaring_property_ids[$property_name])) {
+                        continue;
+                    }
+
+                    $hook_ids = self::getHookIds($interface_storage->name, $property_name, $interface_property_storage);
+
+                    if ($hook_ids !== []) {
+                        IssueBuffer::maybeAdd(
+                            new UnimplementedInterfaceMethod(
+                                self::describeHookIds($hook_ids) . ' not defined on class ' . $storage->name,
+                                $code_location,
+                            ),
+                            $suppressed_issues,
+                        );
+
+                        return true;
+                    }
+                }
+            }
         }
 
         return true;
+    }
+
+    /**
+     * The methods PHP names the abstract hooks of the property: `A::$name::get`
+     *
+     * @return list<string>
+     * @psalm-mutation-free
+     */
+    private static function getHookIds(string $class_name, string $property_name, PropertyStorage $storage): array
+    {
+        $hook_ids = [];
+
+        if ($storage->hook_get?->is_abstract) {
+            $hook_ids[] = $class_name . '::$' . $property_name . '::get';
+        }
+
+        if ($storage->hook_set?->is_abstract) {
+            $hook_ids[] = $class_name . '::$' . $property_name . '::set';
+        }
+
+        return $hook_ids;
+    }
+
+    /**
+     * @param non-empty-list<string> $hook_ids
+     * @psalm-pure
+     */
+    private static function describeHookIds(array $hook_ids): string
+    {
+        return count($hook_ids) === 1
+            ? 'Method ' . $hook_ids[0] . ' is'
+            : 'Methods ' . implode(', ', $hook_ids) . ' are';
     }
 
     private function checkParentClass(

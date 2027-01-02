@@ -32,7 +32,10 @@ trait IndexedAccessOperandTrait
         $keys = [];
 
         foreach ($type->getAtomicTypes() as $atomic_type) {
-            $key = $atomic_type instanceof TLiteralString ? $atomic_type->getKey() : $atomic_type->getId();
+            // a template is told apart by its name and scope, whatever a condition narrowed its bound to
+            $key = $atomic_type instanceof TLiteralString || $atomic_type instanceof TTemplateParam
+                ? $atomic_type->getKey()
+                : $atomic_type->getId();
             $keys[] = strlen($key) . ':' . $key;
         }
 

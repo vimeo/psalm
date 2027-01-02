@@ -15,6 +15,7 @@ use Psalm\Type\Atomic\TLiteralString;
 
 use function array_column;
 use function array_map;
+use function basename;
 use function mb_internal_encoding;
 use function sort;
 
@@ -111,6 +112,60 @@ final class ReturnTypeTest extends TestCase
         self::assertSame(
             ['InvalidReturnStatement', 'InvalidReturnStatement', 'InvalidReturnType', 'InvalidToString'],
             $types,
+        );
+    }
+
+    public function testStringReturnTypesShowTheTypeArgumentsOfANewObject(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $code = '
+            /** @template T */
+            final class Box {
+                /** @param T $item */
+                public function __construct(public mixed $item) {}
+            }
+
+            /** @template T */
+            final class Str {
+                /** @param T $item */
+                public function __construct(public mixed $item) {}
+                public function __toString(): string { return "a"; }
+            }
+
+            function str(): string { return new Str(1); }
+
+            final class ReturnsABox {
+                public function __toString(): string { return new Box(1); }
+            }
+
+            final class ReturnsAStr {
+                public function __toString(): string { return new Str(1); }
+            }';
+        $messages = [];
+
+        foreach (['weak.php' => '<?php', 'strict.php' => '<?php declare(strict_types=1);'] as $file_name => $open_tag) {
+            $file_path = self::$src_dir_path . $file_name;
+            $this->addFile($file_path, $open_tag . ' namespace ' . basename($file_name, '.php') . ';' . $code);
+            $this->analyzeFile($file_path, new Context());
+            $messages[$file_name] = array_column(IssueBuffer::getIssuesDataForFile($file_path), 'message');
+        }
+
+        self::assertContains(
+            'The declared return type for weak\str expects \'string\', \'weak\Str<1>\' provided with a __toString method',
+            $messages['weak.php'],
+        );
+        self::assertContains(
+            '__toString methods must return a string, weak\Box<1> returned',
+            $messages['weak.php'],
+        );
+        self::assertContains(
+            'The declared return type for weak\ReturnsAStr::__toString expects string, \'weak\Str<1>\' provided with'
+                . ' a __toString method',
+            $messages['weak.php'],
+        );
+        self::assertContains(
+            '__toString methods must return a string, strict\Str<1> returned',
+            $messages['strict.php'],
         );
     }
 
@@ -222,6 +277,47 @@ final class ReturnTypeTest extends TestCase
             [['LessSpecificReturnType', 16]],
             array_map(
                 static fn(IssueData $issue): array => [$issue->type, $issue->line_from],
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testNativeFloatThatConvertsAnIntIsNotLessSpecific(): void
+    {
+        $config = $this->project_analyzer->getConfig();
+        $config->throw_exception = false;
+        $config->restrict_return_types = true;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function converted(int $i): float {
+                    return $i;
+                }
+
+                function nullable(int $i): ?float {
+                    return $i;
+                }
+
+                /** @return float */
+                function notConverted(int $i) {
+                    return $i;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            [
+                'The inferred return type \'float\' for nullable is more specific than the declared return type'
+                    . ' \'float|null\'',
+                'The inferred return type \'int\' for notConverted is more specific than the declared return type'
+                    . ' \'float\'',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->message,
                 IssueBuffer::getIssuesDataForFile($file_path),
             ),
         );
@@ -5687,6 +5783,214 @@ final class ReturnTypeTest extends TestCase
                         return "x";
                     }',
                 'error_message' => 'MissingReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:30 - Method foo does not have a return type, expecting \'x',
+            ],
+            'missingReturnTypeShowsTheTypeArgumentsOfANewObject' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var list<T> */
+                        private array $items = [];
+
+                        /** @param T ...$items */
+                        public function __construct(mixed ...$items) { $this->items = array_values($items); }
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return list<T> */
+                        public function all(): array { return $this->items; }
+                    }
+
+                    function box() {
+                        return new Box(1);
+                    }',
+                'error_message' => 'Method box does not have a return type, expecting Box<1',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'missingReturnTypeShowsTheValuesAnObjectWasGivenLater' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var list<T> */
+                        private array $items = [];
+
+                        /** @param T ...$items */
+                        public function __construct(mixed ...$items) { $this->items = array_values($items); }
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return list<T> */
+                        public function all(): array { return $this->items; }
+                    }
+
+                    function box() {
+                        $box = new Box(1);
+                        $box->add("a");
+                        return $box;
+                    }',
+                'error_message' => 'Method box does not have a return type, expecting Box<\'a\'|1',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'missingReturnTypeShowsTheTypeArgumentsOfTheResultOfACall' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var list<T> */
+                        private array $items = [];
+
+                        /** @param T ...$items */
+                        public function __construct(mixed ...$items) { $this->items = array_values($items); }
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return list<T> */
+                        public function all(): array { return $this->items; }
+                    }
+
+                    /**
+                     * @template V
+                     * @param V $item
+                     * @return Box<V>
+                     */
+                    function make(mixed $item): Box { return new Box($item); }
+
+                    function box() {
+                        return make(1);
+                    }',
+                'error_message' => 'Method box does not have a return type, expecting Box<1',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'missingReturnTypeShowsTheTypeArgumentsOfAnObjectInAnArray' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var list<T> */
+                        private array $items = [];
+
+                        /** @param T ...$items */
+                        public function __construct(mixed ...$items) { $this->items = array_values($items); }
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return list<T> */
+                        public function all(): array { return $this->items; }
+                    }
+
+                    function box() {
+                        return ["box" => new Box(new Box(1))];
+                    }',
+                'error_message' => 'Method box does not have a return type, expecting array{box: Box<Box<1',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'lessSpecificReturnTypeShowsTheTypeArgumentsOfANewObject' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var list<T> */
+                        private array $items = [];
+
+                        /** @param T ...$items */
+                        public function __construct(mixed ...$items) { $this->items = array_values($items); }
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return list<T> */
+                        public function all(): array { return $this->items; }
+                    }
+
+                    function box(): ?object {
+                        return new Box(1);
+                    }',
+                'error_message' => 'The inferred return type \'Box<1>\' for box is more specific than the declared return type',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'lessSpecificReturnTypeOfAnObjectHoldingItself' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var list<T> */
+                        private array $items = [];
+
+                        /** @param T ...$items */
+                        public function __construct(mixed ...$items) { $this->items = array_values($items); }
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return list<T> */
+                        public function all(): array { return $this->items; }
+                    }
+
+                    function box(): ?object {
+                        $box = new Box(1);
+                        $box->add($box);
+                        return $box;
+                    }',
+                'error_message' => 'The inferred return type \'Box<1|Box<mixed>>\' for box is more specific than the declared return type',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'lessSpecificReturnTypeOfObjectsHoldingEachOther' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var list<T> */
+                        private array $items = [];
+
+                        /** @param T ...$items */
+                        public function __construct(mixed ...$items) { $this->items = array_values($items); }
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return list<T> */
+                        public function all(): array { return $this->items; }
+                    }
+
+                    function box(): ?object {
+                        $a = new Box(1);
+                        $b = new Box(2);
+                        $a->add($b);
+                        $b->add($a);
+                        return $a;
+                    }',
+                'error_message' => 'The inferred return type \'Box<1|Box<2|Box<mixed>>>\' for box is more specific than the declared return type',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'moreSpecificNeverReturnTypeShowsTheTypeArgumentsOfANewObject' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var list<T> */
+                        private array $items = [];
+
+                        /** @param T ...$items */
+                        public function __construct(mixed ...$items) { $this->items = array_values($items); }
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return list<T> */
+                        public function all(): array { return $this->items; }
+                    }
+
+                    /** @return Box<int>|never */
+                    function box(): Box {
+                        return new Box(1);
+                    }',
+                'error_message' => 'The declared return type \'Box<int>|never\' for box is more specific than the inferred return type \'Box<int',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'missingReturnTypeOfAGeneratorYieldingAfterACallThatMayNotReturn' => [
                 'code' => '<?php

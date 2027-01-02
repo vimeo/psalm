@@ -1065,10 +1065,11 @@ final class Context
     /**
      * The other variables bound to the variable, directly or through other references, or possibly bound to it
      *
+     * @internal
      * @return list<string>
      * @psalm-mutation-free
      */
-    private function getVarsPossiblyBoundWith(string $var_id): array
+    public function getVarsPossiblyBoundWith(string $var_id): array
     {
         $bound_var_ids = [$var_id => true];
 

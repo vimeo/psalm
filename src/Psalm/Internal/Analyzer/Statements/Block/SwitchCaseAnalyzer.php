@@ -2048,7 +2048,8 @@ final class SwitchCaseAnalyzer
             $label_atomic_type = $label_type && $label_type->isSingleAtomic() ? $label_type->getSingleAtomic() : null;
             $literal_key = $label_atomic_type ? self::getLiteralKey($label_atomic_type) : null;
 
-            if ($literal_key === null
+            if ($label_atomic_type === null
+                || $literal_key === null
                 || isset($seen_values[$literal_key])
                 || (!isset($possible_values[$literal_key])
                     && !isset($possible_types[match ($label_atomic_type::class) {

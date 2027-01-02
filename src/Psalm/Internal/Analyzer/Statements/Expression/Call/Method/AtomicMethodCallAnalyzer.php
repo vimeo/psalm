@@ -1133,6 +1133,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             $result->magic_call_classes += $intersection_result->magic_call_classes;
             // the object has one method, which does no more than any part of its type allows
             $result->target_may_have_effect = $intersection_result->target_may_have_effect;
+            $result->target_capabilities = $intersection_result->target_capabilities;
             $intersects_with_missing_class = $intersects_with_missing_class
                 || $intersection_result->has_missing_class;
 

@@ -65,6 +65,30 @@ final class UnanalyzedCodeReferences
     }
 
     /**
+     * PHP throws before it evaluates these arguments: what they write isn't written
+     *
+     * @param array<PhpParser\Node\Arg> $args
+     */
+    public static function addArguments(StatementsAnalyzer $statements_analyzer, array $args, Context $context): void
+    {
+        if ($args === []) {
+            return;
+        }
+
+        if ($statements_analyzer->variable_use_graph !== null) {
+            self::addVariables(
+                $statements_analyzer->variable_use_graph,
+                ReadVariablesVisitor::collect($args),
+                $context,
+            );
+        }
+
+        if ($statements_analyzer->codebase->find_unused_code && !$context->collect_initializations) {
+            self::add($statements_analyzer, $args, $context);
+        }
+    }
+
+    /**
      * @param array<PhpParser\Node> $nodes the code of a scope that isn't analysed
      */
     public static function add(StatementsAnalyzer $statements_analyzer, array $nodes, Context $context): void

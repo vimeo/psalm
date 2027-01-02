@@ -64,7 +64,7 @@ final class InitScannerTask implements Task
             'deprecated_constants' => $codebase->getAllDeprecatedGlobalConstants(),
         ];
         FileStorageProvider::deleteAll();
-        ClassLikeStorageProvider::deleteAll();
+        ClassLikeStorageProvider::startScanningProcess();
 
         $statements_provider->resetDiffs();
 

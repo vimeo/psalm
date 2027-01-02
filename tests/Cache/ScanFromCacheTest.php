@@ -30,6 +30,7 @@ use Psalm\Progress\Progress;
 use Psalm\Storage\FileStorage;
 use Psalm\Tests\Internal\Provider\HashRecordingFileProvider;
 use Psalm\Tests\Internal\Provider\ProjectCacheProvider;
+use Psalm\Tests\TemporaryDirectory;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\TestConfig;
 use Psalm\Tests\fixtures\ScanHookAndAutoloadFiles\ScanHookPlugin;
@@ -39,8 +40,15 @@ use function array_combine;
 use function array_fill_keys;
 use function array_slice;
 use function basename;
+use function define;
+use function dirname;
 use function file_put_contents;
+use function get_include_path;
+use function in_array;
 use function microtime;
+use function mkdir;
+use function rmdir;
+use function set_include_path;
 use function sprintf;
 use function str_contains;
 use function strtolower;
@@ -49,6 +57,7 @@ use function uniqid;
 use function unlink;
 
 use const DIRECTORY_SEPARATOR;
+use const PATH_SEPARATOR;
 
 final class ScanFromCacheTest extends TestCase
 {
@@ -479,6 +488,139 @@ final class ScanFromCacheTest extends TestCase
         self::assertSame([], $this->analyze($config, $providers));
     }
 
+    /**
+     * @param string $path of the include in main.php
+     * @param callable(string): void $select makes the path name the lib.php of the directory
+     */
+    #[DataProvider('provideIncludePathsOfTheProcess')]
+    public function testIncludePathThatTheProcessChangesSinceTheIncludeWasScanned(string $path, callable $select): void
+    {
+        $include_path = get_include_path();
+        $dir = TemporaryDirectory::create('psalm-include-path-');
+        mkdir($dir . '/first');
+        mkdir($dir . '/second');
+        file_put_contents($dir . '/first/lib.php', '<?php function greet(string $name): void {}');
+        file_put_contents($dir . '/second/lib.php', '<?php function greet(int $times): void {}');
+
+        [$config, $file_provider, $providers] = $this->createProviders();
+        $main = $this->srcPath('main.php');
+        $contents = '<?php require ' . $path . '; greet("Bob");';
+        $file_provider->registerFile($main, $contents);
+
+        try {
+            foreach (['first' => false, 'second' => true] as $name => $reported) {
+                $select($dir . '/' . $name);
+
+                foreach (['changed', 'unchanged'] as $run) {
+                    self::assertSame(
+                        $reported,
+                        in_array('main.php:InvalidScalarArgument', $this->analyze($config, $providers), true),
+                        $name . ' ' . $run,
+                    );
+                }
+
+                RuntimeCaches::clearAll();
+                self::assertTrue($providers->file_storage_provider->has($main, $contents));
+            }
+        } finally {
+            set_include_path($include_path);
+            unset($GLOBALS['psalm_test_lib_dir']);
+            self::removeLibDirectories($dir);
+        }
+    }
+
+    /**
+     * @return iterable<string, array{string, callable(string): void}>
+     */
+    public static function provideIncludePathsOfTheProcess(): iterable
+    {
+        $set_global = static function (string $dir): void {
+            $GLOBALS['psalm_test_lib_dir'] = $dir;
+        };
+
+        yield 'global' => ['$GLOBALS["psalm_test_lib_dir"] . "/lib.php"', $set_global];
+        yield 'dirname' => ['dirname($GLOBALS["psalm_test_lib_dir"] . "/file") . "/lib.php"', $set_global];
+        yield 'ternary' => ['rand(0, 1) ? __FILE__ : $GLOBALS["psalm_test_lib_dir"] . "/lib.php"', $set_global];
+        yield 'include_path' => [
+            '"lib.php"',
+            static function (string $dir): void {
+                set_include_path($dir);
+            },
+        ];
+    }
+
+    public function testFileCreatedEarlierInTheIncludePathSinceTheIncludeWasScanned(): void
+    {
+        $include_path = get_include_path();
+        $dir = TemporaryDirectory::create('psalm-include-path-');
+        mkdir($dir . '/first');
+        mkdir($dir . '/second');
+        file_put_contents($dir . '/second/lib.php', '<?php function greet(string $name): void {}');
+
+        [$config, $file_provider, $providers] = $this->createProviders();
+        $file_provider->registerFile($this->srcPath('main.php'), '<?php require "lib.php"; greet("Bob");');
+
+        try {
+            set_include_path($dir . '/first' . PATH_SEPARATOR . $dir . '/second');
+            self::assertSame([], $this->analyze($config, $providers));
+
+            file_put_contents($dir . '/first/lib.php', '<?php function greet(int $times): void {}');
+            self::assertSame(['main.php:InvalidScalarArgument'], $this->analyze($config, $providers));
+        } finally {
+            set_include_path($include_path);
+            self::removeLibDirectories($dir);
+        }
+    }
+
+    private static function removeLibDirectories(string $dir): void
+    {
+        foreach (['/first', '/second'] as $name) {
+            @unlink($dir . $name . '/lib.php');
+            rmdir($dir . $name);
+        }
+
+        rmdir($dir);
+    }
+
+    public function testConstantOfAnIncludePathDefinedSinceTheIncludeWasScanned(): void
+    {
+        [$config, $file_provider, $providers] = $this->createProviders();
+        $constant = 'PSALM_TEST_LATER_DEFINED_DIR';
+        $file_provider->registerFile($this->srcPath('main.php'), '<?php require ' . $constant . ' . "/lib.php"; greet();');
+        $file_provider->registerFile($this->srcPath('lib.php'), '<?php function greet(): void {}');
+        $this->analyze($config, $providers);
+
+        define($constant, dirname($this->srcPath('lib.php')));
+        $config->collectPredefinedConstants();
+        self::assertSame([], $this->analyze($config, $providers));
+    }
+
+    /**
+     * The first file includes the second, which only includes the file the global names
+     */
+    public function testOnlyIncludesFollowTheProcess(): void
+    {
+        [$config, $file_provider, $providers] = $this->createProviders();
+        $main = $this->srcPath('main.php');
+        $contents = '<?php require $GLOBALS["psalm_test_lib_dir"] . "/lib.php";';
+        $file_provider->registerFile($main, $contents);
+
+        try {
+            foreach (['first', 'second'] as $name) {
+                $dir = $this->srcPath($name);
+                $file_provider->registerFile($dir . DIRECTORY_SEPARATOR . 'lib.php', '<?php');
+                $GLOBALS['psalm_test_lib_dir'] = $dir;
+                $this->analyze($config, $providers);
+                self::assertSame(
+                    [$dir . DIRECTORY_SEPARATOR . 'lib.php'],
+                    $providers->file_storage_provider->get($main)->only_includes,
+                );
+            }
+        } finally {
+            unset($GLOBALS['psalm_test_lib_dir']);
+        }
+    }
+
     public function testClassDeclaredByAnotherFileSinceTheStorageWasCached(): void
     {
         [$config, $file_provider, $providers] = $this->createProviders();
@@ -488,6 +630,194 @@ final class ScanFromCacheTest extends TestCase
 
         $file_provider->registerFile($this->srcPath('A.php'), '<?php class Foo {}');
         self::assertSame(['B.php:DuplicateClass'], $this->analyze($config, $providers));
+    }
+
+    public function testGuardedClassWhoseOtherDeclarationIsGoneSinceTheGuardWasScanned(): void
+    {
+        [$config, $file_provider, $providers] = $this->createProviders();
+        $loader = new ClassLoader();
+        $loader->addClassMap(['Mailer' => $this->srcPath('Mailer.php')]);
+
+        $file_provider->registerFile($this->srcPath('Mailer.php'), '<?php class Mailer {}');
+        $file_provider->registerFile(
+            $this->srcPath('fallback.php'),
+            '<?php if (!class_exists(Mailer::class)) { class Mailer {} }',
+        );
+        $file_provider->registerFile($this->srcPath('usage.php'), '<?php new Mailer();');
+
+        $config->setComposerClassLoader([$loader]);
+        self::assertSame([], $this->analyze($config, $providers));
+
+        $file_provider->deleteFile($this->srcPath('Mailer.php'));
+        $config->setComposerClassLoader([new ClassLoader()]);
+        self::assertSame([], $this->analyze($config, $providers));
+    }
+
+    public function testGuardOnAClassConstantOfAFileThatChanges(): void
+    {
+        $path = sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid('psalm-cached-guard-', true) . '.php';
+        $loader = new ClassLoader();
+        $loader->addClassMap(['Mailer' => $path]);
+
+        [$config, $file_provider, $providers] = $this->createProviders();
+        $config->setComposerClassLoader([$loader]);
+        $file_provider->registerFile(
+            $this->srcPath('guard.php'),
+            '<?php
+            if (defined("Mailer::HTML")) {
+                class Message { public function html(): void {} }
+            } else {
+                class Message {}
+            }',
+        );
+        $file_provider->registerFile($this->srcPath('usage.php'), '<?php (new Message())->html();');
+
+        try {
+            file_put_contents($path, '<?php class Mailer { public const HTML = 1; }');
+            self::assertSame([], $this->analyze($config, $providers));
+
+            file_put_contents($path, '<?php class Mailer {}');
+            self::assertSame(['usage.php:UndefinedMethod'], $this->analyze($config, $providers));
+        } finally {
+            unlink($path);
+        }
+    }
+
+    public function testGuardOnAClassThatAppearsAndDisappears(): void
+    {
+        [$config, $file_provider, $providers] = $this->createProviders();
+        $loader = new ClassLoader();
+        $loader->addClassMap(['OptionalDependency' => $this->srcPath('OptionalDependency.php')]);
+
+        $file_provider->registerFile(
+            $this->srcPath('adapter.php'),
+            '<?php
+            if (class_exists(OptionalDependency::class)) {
+                class Adapter { public function send(): void {} }
+            } else {
+                class Adapter {}
+            }',
+        );
+        $file_provider->registerFile($this->srcPath('usage.php'), '<?php (new Adapter())->send();');
+
+        $config->setComposerClassLoader([new ClassLoader()]);
+        self::assertSame(['usage.php:UndefinedMethod'], $this->analyze($config, $providers));
+
+        $file_provider->registerFile($this->srcPath('OptionalDependency.php'), '<?php class OptionalDependency {}');
+        $config->setComposerClassLoader([$loader]);
+        self::assertSame([], $this->analyze($config, $providers));
+
+        $file_provider->deleteFile($this->srcPath('OptionalDependency.php'));
+        $config->setComposerClassLoader([new ClassLoader()]);
+        self::assertSame(['usage.php:UndefinedMethod'], $this->analyze($config, $providers));
+    }
+
+    public function testGuardedClassDeclaredInAnotherFileSinceTheGuardWasScanned(): void
+    {
+        [$config, $file_provider, $providers] = $this->createProviders();
+        $file_provider->registerFile(
+            $this->srcPath('Fallback.php'),
+            '<?php if (!class_exists(Mailer::class)) { class Mailer {} }',
+        );
+
+        $loader = new ClassLoader();
+        $loader->addClassMap(['Mailer' => $this->srcPath('Fallback.php')]);
+        $config->setComposerClassLoader([$loader]);
+        self::assertSame([], $this->analyze($config, $providers));
+
+        $file_provider->registerFile($this->srcPath('Mailer.php'), '<?php class Mailer {}');
+        $loader = new ClassLoader();
+        $loader->addClassMap(['Mailer' => $this->srcPath('Mailer.php')]);
+        $config->setComposerClassLoader([$loader]);
+        self::assertSame([], $this->analyze($config, $providers));
+    }
+
+    public function testGuardOnAClassConstantOfAFileThatAppearsAndDisappears(): void
+    {
+        $path = sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid('psalm-cached-guard-', true) . '.php';
+        $loader = new ClassLoader();
+        $loader->addClassMap(['Mailer' => $path]);
+
+        [$config, $file_provider, $providers] = $this->createProviders();
+        $file_provider->registerFile(
+            $this->srcPath('guard.php'),
+            '<?php if (defined("Mailer::HTML")) { class HtmlMessage {} }',
+        );
+        $file_provider->registerFile($this->srcPath('usage.php'), '<?php new HtmlMessage();');
+
+        try {
+            // without a file, whether Mailer has the constant is unknown
+            $config->setComposerClassLoader([new ClassLoader()]);
+            self::assertSame([], $this->analyze($config, $providers));
+
+            file_put_contents($path, '<?php class Mailer {}');
+            $config->setComposerClassLoader([$loader]);
+            self::assertSame(['usage.php:UndefinedClass'], $this->analyze($config, $providers));
+
+            $config->setComposerClassLoader([new ClassLoader()]);
+            self::assertSame([], $this->analyze($config, $providers));
+        } finally {
+            unlink($path);
+        }
+    }
+
+    public function testGuardedClassConstantDeclaredInAnotherFileSinceTheGuardWasScanned(): void
+    {
+        $path = sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid('psalm-cached-guard-', true) . '.php';
+
+        [$config, $file_provider, $providers] = $this->createProviders();
+        $file_provider->registerFile(
+            $this->srcPath('fallback.php'),
+            '<?php
+            if (!defined("Mailer::HTML")) {
+                class Mailer { public const HTML = 1; }
+                class Message {}
+            }',
+        );
+        $file_provider->registerFile($this->srcPath('usage.php'), '<?php new Message();');
+
+        $loader = new ClassLoader();
+        $loader->addClassMap(['Mailer' => $this->srcPath('fallback.php')]);
+        $config->setComposerClassLoader([$loader]);
+        self::assertSame([], $this->analyze($config, $providers));
+
+        try {
+            file_put_contents($path, '<?php class Mailer { public const HTML = 1; }');
+            $loader = new ClassLoader();
+            $loader->addClassMap(['Mailer' => $path]);
+            $config->setComposerClassLoader([$loader]);
+            self::assertSame(['usage.php:UndefinedClass'], $this->analyze($config, $providers));
+        } finally {
+            unlink($path);
+        }
+    }
+
+    #[DataProvider('provideGuards')]
+    public function testFileIsCachedWhenItsGuardAsksForNoClassOfAnotherFile(string $guard, bool $is_cached): void
+    {
+        [$config, $file_provider, $providers] = $this->createProviders();
+        $contents = '<?php if (' . $guard . ') { class Adapter {} }';
+        $file_provider->registerFile($this->srcPath('adapter.php'), $contents);
+
+        self::assertSame([], $this->analyze($config, $providers));
+        self::assertSame(
+            $is_cached,
+            $providers->file_storage_provider->cache?->hasEntry($this->srcPath('adapter.php'), $file_provider),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string, bool}>
+     * @psalm-pure
+     */
+    public static function provideGuards(): iterable
+    {
+        yield 'native class' => ['class_exists(ArrayObject::class)', true];
+        yield 'class of the project' => ['!class_exists(Foo::class)', false];
+        yield '&& decided by its left side' => ['PHP_VERSION_ID < 80000 && !class_exists(Foo::class)', true];
+        yield '&& decided by the class' => ['PHP_VERSION_ID >= 80000 && !class_exists(Foo::class)', false];
+        yield '|| decided by its left side' => ['PHP_VERSION_ID >= 80000 || class_exists(Foo::class)', true];
+        yield '|| decided by the class' => ['PHP_VERSION_ID < 80000 || class_exists(Foo::class)', false];
     }
 
     /**

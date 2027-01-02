@@ -380,7 +380,7 @@ final class Psalter
         $start_time = microtime(true);
 
         if ($paths_to_check === null || count($paths_to_check) > 1 || $find_unused_code) {
-            if ($paths_to_check) {
+            if ($paths_to_check !== null && $paths_to_check !== []) {
                 $files_to_update = [];
 
                 foreach ($paths_to_check as $path_to_check) {

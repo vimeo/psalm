@@ -770,8 +770,8 @@ final readonly class ConstantFlags
 
         if (!$class->user_defined
             || $class->stubbed
-            // a duplicate declaration is a visitor issue
             || $class->has_visitor_issues
+            || $this->codebase->classlike_storage_provider->isRedeclared($class->name)
             || $location === null
         ) {
             return null;

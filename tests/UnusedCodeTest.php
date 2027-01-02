@@ -3429,6 +3429,106 @@ final class UnusedCodeTest extends TestCase
                     A::foo();',
                 'ignored_issues' => ['DeprecatedSyntax'],
             ],
+            'paramOfInheritedMethodRequiredByInterfaceOfChild' => [
+                'code' => '<?php
+                    interface Hook {
+                        public function run(string $name): void;
+                    }
+
+                    class Base {
+                        public function run(string $name): void {}
+                    }
+
+                    final class Child extends Base implements Hook {}
+
+                    function callRun(Hook $hook): void {
+                        $hook->run("a");
+                    }
+
+                    callRun(new Child());',
+            ],
+            'paramOfInheritedMethodRequiredByInterfaceOfGrandchild' => [
+                'code' => '<?php
+                    interface Hook {
+                        public function run(string $name): void;
+                    }
+
+                    class Base {
+                        public function run(string $name): void {}
+                    }
+
+                    class Child extends Base {}
+
+                    final class Grandchild extends Child implements Hook {}
+
+                    function callRun(Hook $hook): void {
+                        $hook->run("a");
+                    }
+
+                    callRun(new Grandchild());',
+            ],
+            'paramOfInheritedMethodRequiredByParentInterfaceOfChild' => [
+                'code' => '<?php
+                    interface Hook {
+                        public function run(string $name): void;
+                    }
+
+                    interface NamedHook extends Hook {}
+
+                    class Base {
+                        public function run(string $name): void {}
+                    }
+
+                    final class Child extends Base implements NamedHook {}
+
+                    function callRun(Hook $hook): void {
+                        $hook->run("a");
+                    }
+
+                    callRun(new Child());',
+            ],
+            'paramOfInheritedMethodRequiredByAbstractTraitMethodOfChild' => [
+                'code' => '<?php
+                    trait CallsRun {
+                        abstract public function run(string $name): void;
+
+                        public function callRun(): void {
+                            $this->run("a");
+                        }
+                    }
+
+                    class Base {
+                        public function run(string $name): void {}
+                    }
+
+                    final class Child extends Base {
+                        use CallsRun;
+                    }
+
+                    (new Child())->callRun();',
+            ],
+            'paramOfInheritedTraitMethodRequiredByInterfaceOfChild' => [
+                'code' => '<?php
+                    interface Hook {
+                        public function run(string $name): void;
+                    }
+
+                    trait Runs {
+                        public function run(string $name): void {}
+                    }
+
+                    class Base {
+                        use Runs;
+                    }
+
+                    final class Child extends Base implements Hook {}
+
+                    function callRun(Hook $hook): void {
+                        $hook->run("a");
+                    }
+
+                    callRun(new Child());',
+            ],
             'usedClass' => [
                 'code' => '<?php
                     final class A { }
@@ -4214,6 +4314,28 @@ final class UnusedCodeTest extends TestCase
                     final class Foo extends FooBase {}
 
                     createFoo(Foo::class)->baz();',
+            ],
+            'methodsUsedInArgumentsThatAreNotEvaluated' => [
+                'code' => '<?php
+                    interface I {}
+
+                    final class NoParent {
+                        public function go(): void {
+                            parent::config($this->forParent());
+                            new I($this->forInterface());
+                        }
+
+                        private function forParent(): int {
+                            return 1;
+                        }
+
+                        private function forInterface(): int {
+                            return 2;
+                        }
+                    }
+
+                    (new NoParent())->go();',
+                'ignored_issues' => ['ParentNotFound', 'InterfaceInstantiation'],
             ],
             'usedInterfaceConstructorInstantiatedFromClassString' => [
                 'code' => '<?php
@@ -6827,6 +6949,29 @@ final class UnusedCodeTest extends TestCase
                     (new A)->foo(4);',
                 'error_message' => 'PossiblyUnusedParam - src' . DIRECTORY_SEPARATOR
                     . 'somefile.php:4:49 - Param #1 is never referenced in this method',
+            ],
+            'possiblyUnusedParamOfMethodInheritedByChildWithUnrelatedInterface' => [
+                'code' => '<?php
+                    interface Hook {
+                        public function stop(): void;
+                    }
+
+                    class Base {
+                        public function run(string $name): void {}
+                    }
+
+                    final class Child extends Base implements Hook {
+                        public function stop(): void {}
+                    }
+
+                    function callStop(Hook $hook): void {
+                        $hook->stop();
+                    }
+
+                    callStop(new Child());
+                    (new Child())->run("a");',
+                'error_message' => 'PossiblyUnusedParam - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:7:52 - Param #1 is never referenced in this method',
             ],
             'unusedParam' => [
                 'code' => '<?php

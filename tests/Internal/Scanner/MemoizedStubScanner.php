@@ -747,7 +747,7 @@ final class MemoizedStubScanner extends FileScanner
         }
         foreach ($scan['storage_order'] as $name_lc) {
             if (!isset($refined[$name_lc])) {
-                $provider->addMore([$name_lc => $classlike_storages[$name_lc]], [], $codebase->analysis_php_version_id);
+                $provider->addMore([$name_lc => $classlike_storages[$name_lc]], $codebase->analysis_php_version_id);
 
                 continue;
             }
