@@ -331,6 +331,32 @@ final class AssignmentAnalyzer
     }
 
     /**
+     * @psalm-mutation-free
+     */
+    private static function isPropertyOrItemOfOne(Expr $expr): bool
+    {
+        while ($expr instanceof ArrayDimFetch) {
+            $expr = $expr->var;
+        }
+
+        return $expr instanceof PropertyFetch || $expr instanceof PhpParser\Node\Expr\StaticPropertyFetch;
+    }
+
+    /**
+     * An array or an object that can't be tracked holds a reference to the variable: what is assigned later to it, or
+     * to a variable bound to it, is read there
+     */
+    public static function markReadThroughReference(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        string $var_id,
+    ): void {
+        foreach ([$var_id, ...$context->getVarsPossiblyBoundWith($var_id)] as $bound_var_id) {
+            $statements_analyzer->markCapturedByReference($bound_var_id, true);
+        }
+    }
+
+    /**
      * What is written through a reference to a property, or to an item of one, has to be of the type of the property
      */
     private static function constrainReferenceToProperty(
@@ -2466,6 +2492,14 @@ final class AssignmentAnalyzer
             return true;
         }
 
+        // `$array[] = &$variable`, or a property that may be read anywhere
+        if ($rhs_var_id !== null
+            && $stmt->expr instanceof PhpParser\Node\Expr\Variable
+            && ($lhs_var_id === null || self::isPropertyOrItemOfOne($stmt->var))
+        ) {
+            self::markReadThroughReference($statements_analyzer, $context, $rhs_var_id);
+        }
+
         if ($lhs_var_id === null || $rhs_var_id === null) {
             if ($stmt->expr instanceof ArrayDimFetch) {
                 ArrayAssignmentAnalyzer::taintReferencedArrayKeys($statements_analyzer, $stmt->expr, $context);
@@ -2593,14 +2627,22 @@ final class AssignmentAnalyzer
             self::bindItemToReference($statements_analyzer, $stmt->var, $lhs_var_id, $rhs_var_id, $context);
         }
 
-        // the variable is another value now: what was known of it before holds no more
+        // the variable is another value now: what was known of it before holds no more, unlike what is known of the
+        // variables it was bound to
+        unset($context->references_in_scope[$lhs_var_id]);
         $context->removeVarFromConflictingClauses($lhs_var_id);
+
+        // the variable the chain starts from, so no reference points to another reference: it may be out of scope
+        $referenced_var_id = $context->references_in_scope[$rhs_var_id] ?? $rhs_var_id;
 
         $context->vars_in_scope[$lhs_var_id] = &$context->vars_in_scope[$rhs_var_id];
         $context->hasVariable($lhs_var_id);
-        $context->references_in_scope[$lhs_var_id] = $rhs_var_id;
-        $context->referenced_counts[$rhs_var_id] = ($context->referenced_counts[$rhs_var_id] ?? 0) + 1;
+        $context->references_in_scope[$lhs_var_id] = $referenced_var_id;
+        $context->referenced_counts[$referenced_var_id] = ($context->referenced_counts[$referenced_var_id] ?? 0) + 1;
         $context->forgetReferencesReleasedFromBoundOnes($lhs_var_id);
+        if ($statements_analyzer->isReadThroughReference($rhs_var_id)) {
+            $statements_analyzer->markCapturedByReference($lhs_var_id, true);
+        }
         self::constrainReferenceToProperty(
             $statements_analyzer,
             $stmt,
@@ -4557,7 +4599,8 @@ final class AssignmentAnalyzer
                 if (($graph = $statements_analyzer->data_flow_graph)
                     && $assign_value_type->parent_nodes
                 ) {
-                    // a closure capturing the variable by reference reads what is assigned to it later
+                    // a closure capturing the variable by reference, or an array holding one to it, reads what is
+                    // assigned to it later
                     if ($statements_analyzer->isReadThroughReference($var_id)) {
                         $graph->addPath(
                             DataFlowNode::getForAssignment(

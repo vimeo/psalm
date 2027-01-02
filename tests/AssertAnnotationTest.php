@@ -8740,6 +8740,158 @@ final class AssertAnnotationTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['InheritorViolation'],
             ],
+            'negatedInstanceofClosedInheritanceKeepsTheProjectionsOfTheTypeArguments' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @psalm-inheritors W<T>|X
+                     */
+                    interface Wr {
+                        /** @param T $t */
+                        public function set($t): void;
+                    }
+                    /**
+                     * @template T
+                     * @implements Wr<T>
+                     */
+                    abstract class W implements Wr {}
+                    /**
+                     * @template T
+                     * @implements Wr<T>
+                     */
+                    abstract class X implements Wr {}
+
+                    /** @param Wr<covariant int> $n */
+                    function covariant(Wr $n): void {
+                        if (!$n instanceof X) {
+                            /** @psalm-check-type-exact $n = W<covariant int> */;
+                        }
+                    }
+
+                    /** @param Wr<contravariant int> $n */
+                    function contravariant(Wr $n): void {
+                        if (!$n instanceof X) {
+                            /** @psalm-check-type-exact $n = W<contravariant int> */;
+                        }
+                    }
+
+                    /** @param Wr<*> $n */
+                    function star(Wr $n): void {
+                        if (!$n instanceof X) {
+                            /** @psalm-check-type-exact $n = W<*> */;
+                        }
+                    }
+
+                    /** @param Wr<int> $n */
+                    function invariant(Wr $n): void {
+                        if (!$n instanceof X) {
+                            /** @psalm-check-type-exact $n = W<int> */;
+                        }
+                    }',
+            ],
+            'negatedInstanceofClosedInheritanceCombinesTheInheritorsOfOneClass' => [
+                'code' => '<?php
+                    /**
+                     * @template-covariant T
+                     * @psalm-inheritors W<T>|W<5>|X
+                     */
+                    interface Wr {
+                        /** @return T */
+                        public function get();
+                    }
+                    /**
+                     * @template-covariant T
+                     * @implements Wr<T>
+                     */
+                    abstract class W implements Wr {}
+                    /**
+                     * @template-covariant T
+                     * @implements Wr<T>
+                     */
+                    abstract class X implements Wr {}
+
+                    /** @param Wr<int> $n */
+                    function f(Wr $n): void {
+                        if (!$n instanceof X) {
+                            /** @psalm-check-type-exact $n = W<int> */;
+                            if ($n->get() === 6) {}
+                        }
+                    }',
+            ],
+            'negatedInstanceofClosedInheritanceMakesAStarOfAnotherProjectionThanTheListWrites' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @psalm-inheritors R<covariant T>|Y
+                     */
+                    interface Wr {
+                        /** @param T $t */
+                        public function set($t): void;
+                    }
+                    /**
+                     * @template T
+                     * @implements Wr<T>
+                     */
+                    abstract class R implements Wr {}
+                    /**
+                     * @template T
+                     * @implements Wr<T>
+                     */
+                    abstract class Y implements Wr {}
+
+                    /** @param Wr<contravariant int> $n */
+                    function contravariant(Wr $n): void {
+                        if (!$n instanceof Y) {
+                            /** @psalm-check-type-exact $n = R<*> */;
+                        }
+                    }
+
+                    /** @param Wr<covariant int> $n */
+                    function covariant(Wr $n): void {
+                        if (!$n instanceof Y) {
+                            /** @psalm-check-type-exact $n = R<covariant int> */;
+                        }
+                    }
+
+                    /** @param Wr<int> $n */
+                    function invariant(Wr $n): void {
+                        if (!$n instanceof Y) {
+                            /** @psalm-check-type-exact $n = R<covariant int> */;
+                        }
+                    }',
+            ],
+            'negatedInstanceofClosedInheritanceGivesAStarTheBoundOfTheTemplateOfTheInheritor' => [
+                'code' => '<?php
+                    interface Shape {}
+                    /**
+                     * @template T
+                     * @psalm-inheritors Sq<T>|Z
+                     */
+                    interface Wr {
+                        /** @return T */
+                        public function get();
+                    }
+                    /**
+                     * @template T of Shape
+                     * @implements Wr<T>
+                     */
+                    abstract class Sq implements Wr {}
+                    /**
+                     * @template T
+                     * @implements Wr<T>
+                     */
+                    abstract class Z implements Wr {}
+
+                    /** @param Wr<*> $n */
+                    function s(Wr $n): void {
+                        if (!$n instanceof Z) {
+                            $g = $n->get();
+                            /** @psalm-check-type-exact $g = Shape */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InheritorViolation'],
+            ],
             'negatedInstanceofClosedInheritanceOfAClassKeepsTheTypeArguments' => [
                 'code' => '<?php
                     /**
@@ -12281,6 +12433,64 @@ final class AssertAnnotationTest extends TestCase
                         }
                     }',
                 'error_message' => 'DocblockTypeContradiction',
+            ],
+            'negatedInstanceofClosedInheritanceKeepsACovariantArgumentFromBeingWritten' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @psalm-inheritors W<T>|X
+                     */
+                    interface Wr {
+                        /** @param T $t */
+                        public function set($t): void;
+                    }
+                    /**
+                     * @template T
+                     * @implements Wr<T>
+                     */
+                    abstract class W implements Wr {}
+                    /**
+                     * @template T
+                     * @implements Wr<T>
+                     */
+                    abstract class X implements Wr {}
+
+                    /** @param Wr<covariant int> $n */
+                    function h(Wr $n): void {
+                        if (!$n instanceof X) {
+                            $n->set(1);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'negatedInstanceofClosedInheritanceKeepsAStarOfAnotherProjectionThanTheListWritesFromBeingWritten' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @psalm-inheritors R<covariant T>|Y
+                     */
+                    interface Wr {
+                        /** @param T $t */
+                        public function set($t): void;
+                    }
+                    /**
+                     * @template T
+                     * @implements Wr<T>
+                     */
+                    abstract class R implements Wr {}
+                    /**
+                     * @template T
+                     * @implements Wr<T>
+                     */
+                    abstract class Y implements Wr {}
+
+                    /** @param Wr<contravariant int> $n */
+                    function g(Wr $n): void {
+                        if (!$n instanceof Y) {
+                            $n->set(1);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument',
             ],
             'assertArrayKeyExistsNeedsParametersForBothVariables' => [
                 'code' => '<?php

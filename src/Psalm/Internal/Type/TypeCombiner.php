@@ -94,6 +94,7 @@ use function implode;
 use function is_int;
 use function min;
 use function sort;
+use function spl_object_id;
 use function strcasecmp;
 use function strcspn;
 use function strlen;
@@ -172,6 +173,22 @@ final class TypeCombiner
     private const GATHERED_ENTRY_MIN_PARENT_NODES = 16;
 
     /**
+     * How many of these results are kept: a level of nested shapes combines its value again right after the first time
+     */
+    private const MAX_COMBINED_ARRAYS = 128;
+
+    private static int $combining_depth = 0;
+
+    /**
+     * What the arrays inside the types being combined combined to, by the ids of these arrays. The value of a key is
+     * combined for the shapes kept apart and for the entry of the key: doing the work each time would double it at
+     * each level of nested shapes.
+     *
+     * @var array<string, array{non-empty-list<Atomic>, Union}> with the arrays, as the id of a freed object is reused
+     */
+    private static array $combined_arrays = [];
+
+    /**
      * Combines the parts of a declared type. A type variable that stands for `never` until bound adds no value to a
      * union, and neither does the class-string of a template to a `scalar`, but what is passed for a param of that type
      * (`T|null`, `scalar|class-string<T>`) still binds it.
@@ -225,14 +242,25 @@ final class TypeCombiner
             return new Union([$types[0]]);
         }
 
-        $combined = self::combineUnrelated($types, $codebase, $literal_limit) ?? self::combineRelated(
-            $types,
-            $codebase,
-            $overwrite_empty_array,
-            $allow_mixed_union,
-            $literal_limit,
-            $overwrite_array_values,
-        );
+        $combined = self::combineUnrelated($types, $codebase, $literal_limit);
+
+        if ($combined === null) {
+            $is_plain = !$overwrite_empty_array && $allow_mixed_union && $literal_limit === self::LITERAL_LIMIT;
+
+            $combined = $is_plain && array_any(
+                $types,
+                static fn(Atomic $type): bool => $type instanceof TKeyedArray || $type instanceof TArray,
+            )
+                ? self::combineArraysOnce($types, $codebase)
+                : self::combineRelated(
+                    $types,
+                    $codebase,
+                    $overwrite_empty_array,
+                    $allow_mixed_union,
+                    $literal_limit,
+                    $overwrite_array_values,
+                );
+        }
 
         foreach ($types as $type) {
             // unset() removed the last items of one of the arrays
@@ -246,6 +274,58 @@ final class TypeCombiner
             if ($type->isFromTypeVariable()) {
                 return $combined->setFromTypeVariable(true);
             }
+        }
+
+        return $combined;
+    }
+
+    /**
+     * Combines types as combine() does by default, once for all the places they are at inside the types being combined.
+     * Keeping the result changes none, so it is typed as writing no more than references.
+     *
+     * @param non-empty-list<Atomic> $types
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     * @psalm-suppress ImpureStaticProperty Used only for caching
+     */
+    private static function combineArraysOnce(array $types, ?Codebase $codebase): Union
+    {
+        // the types combine to something else while the recursive types they may hold are unfolded or compared
+        /** @psalm-suppress ImpureMethodCall Used only for caching */
+        $is_inside = self::$combining_depth > 0
+            && !TypeExpander::isUnfoldingAny()
+            && !UnionTypeComparator::isComparingRecursiveTypes();
+        $key = '';
+
+        if ($is_inside) {
+            $key = $codebase === null ? '' : 'codebase';
+            foreach ($types as $type) {
+                $key .= ' ' . spl_object_id($type);
+            }
+
+            if (isset(self::$combined_arrays[$key])) {
+                // a copy, as the caller sets the flags of the type it gets
+                return self::$combined_arrays[$key][1]->getBuilder()->freeze();
+            }
+        }
+
+        self::$combining_depth++;
+
+        try {
+            $combined = self::combineRelated($types, $codebase, false, true, self::LITERAL_LIMIT, true);
+        } finally {
+            self::$combining_depth--;
+
+            if (self::$combining_depth === 0) {
+                self::$combined_arrays = [];
+            }
+        }
+
+        if ($is_inside) {
+            if (count(self::$combined_arrays) >= self::MAX_COMBINED_ARRAYS) {
+                unset(self::$combined_arrays[array_key_first(self::$combined_arrays)]);
+            }
+
+            self::$combined_arrays[$key] = [$types, $combined->getBuilder()->freeze()];
         }
 
         return $combined;

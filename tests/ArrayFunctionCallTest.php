@@ -6224,6 +6224,88 @@ final class ArrayFunctionCallTest extends TestCase
                         )
                     );',
             ],
+            'arrayMapWithAUnionOfClosuresHasTheReturnTypesOfEach' => [
+                'code' => '<?php
+                    function map(bool $flag): void {
+                        $cb = $flag ? (static fn(int $x): string => "a" . $x) : (static fn(int $x): int => $x);
+                        $r = array_map($cb, [1]);
+                        /** @psalm-check-type-exact $r = list{int|(lowercase-string&non-falsy-string)} */;
+
+                        $v = $flag ? (static function (int $_x): void {}) : (static fn(int $x): int => $x);
+                        $s = array_map($v, ["k" => 1]);
+                        /** @psalm-check-type-exact $s = array{k: int|null} */;
+                    }',
+            ],
+            'arrayMapWithAUnionOfAClosureAndAnotherCallbackHasTheReturnTypesOfBoth' => [
+                'code' => '<?php
+                    final class Halve {
+                        public function __invoke(int $x): float {
+                            return $x / 2;
+                        }
+
+                        public function isOdd(int $x): bool {
+                            return $x % 2 === 1;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $x
+                     * @return array{T}
+                     */
+                    function wrap($x): array {
+                        return [$x];
+                    }
+
+                    function ignore(int $_x): void {}
+
+                    /** @param list<int> $ints */
+                    function map(bool $flag, array $ints): void {
+                        $void = $flag ? (static fn(int $x): int => $x) : "ignore";
+                        $nulls = array_map($void, $ints);
+                        /** @psalm-check-type-exact $nulls = list<int|null> */;
+
+                        $string = $flag ? (static fn(int $x): int => $x) : "strval";
+                        $strings = array_map($string, $ints);
+                        /** @psalm-check-type-exact $strings = list<decimal-int-string|int> */;
+
+                        $invokable = $flag ? (static fn(int $x): int => $x) : new Halve();
+                        $floats = array_map($invokable, $ints);
+                        /** @psalm-check-type-exact $floats = list<float|int> */;
+
+                        $pair = $flag ? (static fn(int $x): int => $x) : [new Halve(), "isOdd"];
+                        $bools = array_map($pair, $ints);
+                        /** @psalm-check-type-exact $bools = list<bool|int> */;
+
+                        $generic = $flag ? (static fn(int $x): int => $x) : "wrap";
+                        $wrapped = array_map($generic, $ints);
+                        /** @psalm-check-type-exact $wrapped = list<array{int}|int> */;
+                    }',
+            ],
+            'arrayMapWithAUnionOfAClosureAndAnUnknownCallbackReturnsMixed' => [
+                'code' => '<?php
+                    /**
+                     * @param Closure(int): int|callable-string $callback
+                     * @param list<int> $ints
+                     */
+                    function map($callback, array $ints): void {
+                        $mapped = array_map($callback, $ints);
+                        /** @psalm-check-type-exact $mapped = list<mixed> */;
+                    }',
+            ],
+            'arrayMapWithAUnionOfAClosureAndACallableHasTheReturnTypesOfBoth' => [
+                'code' => '<?php
+                    /**
+                     * @param Closure(int): int|callable(int): string $callback
+                     * @param list<int> $ints
+                     * @return list<int|string>
+                     */
+                    function map($callback, array $ints): array {
+                        $mapped = array_map($callback, $ints);
+                        /** @psalm-check-type-exact $mapped = list<int|string> */;
+                        return $mapped;
+                    }',
+            ],
             'arrayMapUntypedCallable' => [
                 'code' => '<?php
                     /**

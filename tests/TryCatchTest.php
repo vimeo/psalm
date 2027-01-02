@@ -1823,6 +1823,186 @@ final class TryCatchTest extends TestCase
                         }
                     }',
             ],
+            'catchOfAClassSeesWhatABranchThatThrowsAnInterfaceAChildMayImplementAssigned' => [
+                'code' => '<?php
+                    interface HttpError extends Throwable {}
+
+                    function import(bool $missing, HttpError $error): void
+                    {
+                        $reason = null;
+
+                        try {
+                            if ($missing) {
+                                $reason = "missing file";
+                                throw $error;
+                            }
+                        } catch (RuntimeException $e) {
+                            /** @psalm-check-type-exact $reason = "missing file"|null */
+                            echo $e->getMessage();
+                        }
+                    }',
+            ],
+            'catchOfAnInterfaceSeesWhatABranchThatThrowsAClassAChildMayImplementItAssigned' => [
+                'code' => '<?php
+                    interface HttpError extends Throwable {}
+
+                    function import(bool $missing, RuntimeException $error): void
+                    {
+                        $reason = null;
+
+                        try {
+                            if ($missing) {
+                                $reason = "missing file";
+                                throw $error;
+                            }
+                        } catch (HttpError $e) {
+                            /** @psalm-check-type-exact $reason = "missing file"|null */
+                            echo $e->getMessage();
+                        }
+                    }',
+            ],
+            'catchOfAnInterfaceSeesWhatABranchThatThrowsAnUnrelatedInterfaceAssigned' => [
+                'code' => '<?php
+                    interface HttpError extends Throwable {}
+                    interface StorageError extends Throwable {}
+
+                    function import(bool $missing, StorageError $error): void
+                    {
+                        $reason = null;
+
+                        try {
+                            if ($missing) {
+                                $reason = "missing file";
+                                throw $error;
+                            }
+                        } catch (HttpError $e) {
+                            /** @psalm-check-type-exact $reason = "missing file"|null */
+                            echo $e->getMessage();
+                        }
+                    }',
+            ],
+            'catchOfAnInterfaceSeesWhatABranchThatThrowsNewStaticAssigned' => [
+                'code' => '<?php
+                    interface HttpError extends Throwable {}
+
+                    /** @psalm-consistent-constructor */
+                    class ImportError extends RuntimeException
+                    {
+                        public function import(bool $missing): void
+                        {
+                            $reason = null;
+
+                            try {
+                                if ($missing) {
+                                    $reason = "missing file";
+                                    throw new static();
+                                }
+                            } catch (HttpError $e) {
+                                /** @psalm-check-type-exact $reason = "missing file"|null */
+                                echo $e->getMessage();
+                            }
+                        }
+                    }',
+            ],
+            'catchDoesNotSeeWhatABranchThatThrowsWhatItCannotTakeAssigned' => [
+                'code' => '<?php
+                    interface HttpError extends Throwable {}
+                    final class ImportError extends RuntimeException {}
+
+                    function unrelatedClasses(bool $missing, RuntimeException $error): void
+                    {
+                        $reason = null;
+
+                        try {
+                            if ($missing) {
+                                $reason = "missing file";
+                                throw $error;
+                            }
+                        } catch (LogicException $e) {
+                            /** @psalm-check-type-exact $reason = null */
+                            echo $e->getMessage();
+                        }
+                    }
+
+                    function finalClassThrown(bool $missing, ImportError $error): void
+                    {
+                        $reason = null;
+
+                        try {
+                            if ($missing) {
+                                $reason = "missing file";
+                                throw $error;
+                            }
+                        } catch (HttpError $e) {
+                            /** @psalm-check-type-exact $reason = null */
+                            echo $e->getMessage();
+                        }
+                    }
+
+                    function finalClassCaught(bool $missing, HttpError $error): void
+                    {
+                        $reason = null;
+
+                        try {
+                            if ($missing) {
+                                $reason = "missing file";
+                                throw $error;
+                            }
+                        } catch (ImportError $e) {
+                            /** @psalm-check-type-exact $reason = null */
+                            echo $e->getMessage();
+                        }
+                    }
+
+                    function newObject(bool $missing): void
+                    {
+                        $reason = null;
+
+                        try {
+                            if ($missing) {
+                                $reason = "missing file";
+                                throw new RuntimeException();
+                            }
+                        } catch (HttpError $e) {
+                            /** @psalm-check-type-exact $reason = null */
+                            echo $e->getMessage();
+                        }
+                    }
+
+                    function newObjectOfAnAnonymousClass(bool $missing): void
+                    {
+                        $reason = null;
+                        $error = new class extends RuntimeException {};
+
+                        try {
+                            if ($missing) {
+                                $reason = "missing file";
+                                throw $error;
+                            }
+                        } catch (HttpError $e) {
+                            /** @psalm-check-type-exact $reason = null */
+                            echo $e->getMessage();
+                        }
+                    }
+
+                    /** @param Countable&RuntimeException $error */
+                    function intersectionAnEarlierCatchTakes(bool $missing, object $error): void
+                    {
+                        $reason = null;
+
+                        try {
+                            if ($missing) {
+                                $reason = "missing file";
+                                throw $error;
+                            }
+                        } catch (RuntimeException $e) {
+                            echo $e->getMessage();
+                        } catch (Exception $e) {
+                            /** @psalm-check-type-exact $reason = null */
+                            echo $e->getMessage();
+                        }
+                    }',
+            ],
             'catchSeesWhatABranchThatCallsANeverClosureAssigned' => [
                 'code' => '<?php
                     /** @param Closure(): never $fail */

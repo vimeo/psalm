@@ -90,6 +90,29 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['UnusedVariable'],
                 'safe_types' => true,
             ],
+            'dontRemoveAnAssignmentReadThroughTheReferenceOfAnArrayLiteral' => [
+                'input' => '<?php
+                    function add(array $post): string {
+                        $error = "";
+                        $response = ["error" => &$error];
+                        if (!isset($post["id"])) {
+                            $error = "Required fields are not set";
+                        }
+                        return (string) json_encode($response);
+                    }',
+                'output' => '<?php
+                    function add(array $post): string {
+                        $error = "";
+                        $response = ["error" => &$error];
+                        if (!isset($post["id"])) {
+                            $error = "Required fields are not set";
+                        }
+                        return (string) json_encode($response);
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
             'dontRemoveAssignmentReadAfterPossiblyUndefinedFix' => [
                 'input' => '<?php
                     function foo(int $i): void {
@@ -553,6 +576,31 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                         use RunsLater;
                         public function __construct(private Writes $o) { $this->run(); }
                     }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'keepTheVariableGivenToAParentCallOfATraitUsedByAClassWithoutParent' => [
+                'input' => '<?php
+                    trait Creator {
+                        public static function make(string $time): static|false {
+                            $zone = new DateTimeZone("Europe/Paris");
+
+                            return parent::createFromFormat("Y-m-d H:i", $time, $zone);
+                        }
+                    }
+                    final class Moment extends DateTime { use Creator; }
+                    final class Macros { use Creator; }',
+                'output' => '<?php
+                    trait Creator {
+                        public static function make(string $time): static|false {
+                            $zone = new DateTimeZone("Europe/Paris");
+
+                            return parent::createFromFormat("Y-m-d H:i", $time, $zone);
+                        }
+                    }
+                    final class Moment extends DateTime { use Creator; }
+                    final class Macros { use Creator; }',
                 'php_version' => '8.2',
                 'issues_to_fix' => ['UnusedVariable'],
                 'safe_types' => true,

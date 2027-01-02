@@ -130,6 +130,40 @@ final class IssueSuppressionTest extends TestCase
         $this->analyzeFile((string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'somefile.php', new Context());
     }
 
+    #[DataProvider('providerGuardedMagicProperties')]
+    public function testSuppressionOnAGuardedMagicPropertyIsUnused(string $statement, string $issue): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('UnusedPsalmSuppress');
+
+        $this->addFile(
+            (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php',
+            '<?php
+                class User {
+                    public function __get(string $name): string { return $name; }
+                    public function __set(string $name, string $value): void {}
+                }
+
+                $user = new User();
+                if (property_exists($user, "name")) {
+                    /** @psalm-suppress ' . $issue . ' */
+                    ' . $statement . '
+                }',
+        );
+
+        $this->analyzeFile((string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php', new Context());
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function providerGuardedMagicProperties(): iterable
+    {
+        yield 'readWithDefault' => ['echo $user->other ?? "";', 'UndefinedMagicPropertyFetch'];
+        yield 'write' => ['$user->name = "a";', 'UndefinedMagicPropertyAssignment'];
+    }
+
     public function testUnusedSuppressAllOnFunction(): void
     {
         $this->expectException(CodeException::class);
@@ -1729,7 +1763,7 @@ final class IssueSuppressionTest extends TestCase
                     final class A {
                         /**
                          * @psalm-suppress MissingTemplateParam, InvalidTemplateParam because reasons
-                         * @var ArrayObject<stdClass>|null
+                         * @var ArrayObject<stdClass|string>|null
                          */
                         public ?ArrayObject $items = null;
                     }',

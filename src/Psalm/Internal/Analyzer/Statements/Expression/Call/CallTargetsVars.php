@@ -91,22 +91,23 @@ final class CallTargetsVars
         );
     }
 
-    /**
-     * @param bool $arguments_analyzed whether an earlier target analysed the arguments, which this one skips
-     */
-    public function startTarget(Context $context, bool $arguments_analyzed = false): void
+    public function startTarget(Context $context): void
     {
         if ($this->target_count++ > 0) {
-            if ($arguments_analyzed && $this->arguments_target_vars !== null) {
-                $context->vars_in_scope = Context::copyVarsInScope($this->arguments_target_vars);
-                $context->byref_constraints = $this->arguments_target_byref_constraints
-                    ?? $this->call_byref_constraints;
-
-                return;
-            }
-
             $context->vars_in_scope = Context::copyVarsInScope($this->call_vars);
             $context->byref_constraints = $this->call_byref_constraints;
+        }
+    }
+
+    /**
+     * The target skips the arguments, which an earlier one analysed: what that one left in the variables is what this
+     * one goes on with
+     */
+    public function skipArguments(Context $context): void
+    {
+        if ($this->arguments_target_vars !== null) {
+            $context->vars_in_scope = Context::copyVarsInScope($this->arguments_target_vars);
+            $context->byref_constraints = $this->arguments_target_byref_constraints ?? $this->call_byref_constraints;
         }
     }
 

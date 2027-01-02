@@ -7,6 +7,7 @@ namespace Psalm\Tests\Internal\Provider;
 use InvalidArgumentException;
 use Override;
 use PHPUnit\Framework\TestCase;
+use Psalm\CodeLocation\Raw;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Storage\ClassLikeStorage;
@@ -31,6 +32,16 @@ final class ClassLikeStorageProviderTest extends TestCase
         $this->expectExceptionMessage('Could not get class storage for Missing\C3');
 
         (new ClassLikeStorageProvider())->get('Missing\C3');
+    }
+
+    public function testAScanningProcessTakesNoDeclarationFromTheCacheForANameItsParentHas(): void
+    {
+        $provider = new ClassLikeStorageProvider();
+        $provider->create('Foo')->stmt_location = new Raw('<?php', 'kept.php', 'kept.php', 0, 1);
+        ClassLikeStorageProvider::startScanningProcess();
+
+        self::assertNull($provider->exhume('Foo', 'dropped.php', '<?php'));
+        self::assertSame([], ClassLikeStorageProvider::getAll());
     }
 
     public function testGetAllWithMethodGivesTheClassesDeclaringOrInheritingIt(): void

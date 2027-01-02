@@ -21794,7 +21794,7 @@ final class PropertyTypeTest extends TestCase
                             return property_exists($this, "zz") ? $this->yy : null;
                         }
                     }',
-                'error_message' => 'UndefinedThisPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:67 - Instance property A::$yy is not defined',
+                'error_message' => 'UndefinedMagicPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:67 - Magic instance property A::$yy is not defined',
             ],
             'propertyExistsDoesNotGuardTheReadOnceAMethodOfAClassWithAMagicGetterUnsetsTheProperty' => [
                 'code' => '<?php
@@ -21809,7 +21809,7 @@ final class PropertyTypeTest extends TestCase
                         }
 
                         public function reset(): void {
-                            /** @psalm-suppress UndefinedThisPropertyFetch */
+                            /** @psalm-suppress UndefinedMagicPropertyFetch */
                             unset($this->zz);
                         }
 
@@ -21823,7 +21823,7 @@ final class PropertyTypeTest extends TestCase
                             return null;
                         }
                     }',
-                'error_message' => 'UndefinedThisPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:21:40 - Instance property A::$zz is not defined',
+                'error_message' => 'UndefinedMagicPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:21:40 - Magic instance property A::$zz is not defined',
             ],
             'propertyExistsDoesNotGuardTheAssignmentOnceItsValueUnsetsThePropertyInAClassWithAMagicSetter' => [
                 'code' => '<?php
@@ -21848,7 +21848,7 @@ final class PropertyTypeTest extends TestCase
                             }
                         }
                     }',
-                'error_message' => 'UndefinedThisPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:33 - Instance property A::$zz is not defined',
+                'error_message' => 'UndefinedMagicPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:33 - Magic instance property A::$zz is not defined',
             ],
             'propertyExistsDoesNotGuardTheAssignmentOnceAPropertyNamedByAVariableIsUnset' => [
                 'code' => '<?php

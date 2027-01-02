@@ -47,7 +47,7 @@ final class ClassLikesTest extends TestCase
         $classStorage = new ClassLikeStorage('Baz');
         $classStorage->class_implements['bar'] = 'Bar';
 
-        $this->storage_provider->addMore(['baz' => $classStorage], [], PHP_VERSION_ID);
+        $this->storage_provider->addMore(['baz' => $classStorage], PHP_VERSION_ID);
 
         self::assertTrue($this->classlikes->classImplements('Baz', 'Foo'));
     }

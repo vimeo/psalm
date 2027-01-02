@@ -637,10 +637,10 @@ final class FunctionDocblockManipulator extends DocblockManipulator
      */
     public function addThrowsDocblock(array $exceptions): void
     {
-        // each class using a trait may find other exceptions in its methods
-        if ($this->throwsExceptions !== []) {
+        // each class using a trait, or file including a function, may find other exceptions
+        if ($this->throwsExceptions !== [] && $this->throwsExceptions !== $exceptions) {
             $exceptions = array_values(array_unique([...$this->throwsExceptions, ...$exceptions]));
-            // the classes are analysed in any order
+            // the classes and the files are analysed in any order
             sort($exceptions);
         }
 

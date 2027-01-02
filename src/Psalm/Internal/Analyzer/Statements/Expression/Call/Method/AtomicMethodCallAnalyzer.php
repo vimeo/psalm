@@ -493,6 +493,9 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 $result->has_mixed_method_call = true;
                 $result->unresolved_target_capabilities = Capabilities::ALL;
 
+                // the arguments are evaluated once, whatever the other types of the receiver are
+                self::analyzeArgumentsOnce($statements_analyzer, $stmt, $context, $result);
+
                 return;
             }
 
@@ -1398,7 +1401,9 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         Context $context,
         AtomicMethodCallAnalysisResult $result,
     ): bool {
-        if (!$result->arguments_analyzed && !$stmt->isFirstClassCallable()) {
+        if ($result->arguments_analyzed) {
+            $result->targets_vars?->skipArguments($context);
+        } elseif (!$stmt->isFirstClassCallable()) {
             $result->arguments_analyzed = true;
 
             $result->arguments_analysis_failed = ArgumentsAnalyzer::analyze(

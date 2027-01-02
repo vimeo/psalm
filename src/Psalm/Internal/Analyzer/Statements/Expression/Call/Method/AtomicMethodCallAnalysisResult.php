@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Analyzer\Statements\Expression\Call\Method;
 
+use Psalm\Internal\Analyzer\Statements\Expression\Call\CallTargetsVars;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
@@ -46,6 +47,9 @@ final class AtomicMethodCallAnalysisResult
     public bool $arguments_analyzed = false;
 
     public bool $arguments_analysis_failed = false;
+
+    /** Set while the types of a receiver with several types are analysed */
+    public ?CallTargetsVars $targets_vars = null;
 
     /**
      * @var array<string>
