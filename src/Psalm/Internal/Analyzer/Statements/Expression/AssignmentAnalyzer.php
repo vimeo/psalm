@@ -263,9 +263,7 @@ final class AssignmentAnalyzer
 
         if ($context->references_to_external_scope[$var_id] ?? false) {
             // `global $x`, or a reference into another scope
-            return isset($context->vars_in_scope[$var_id]) && $context->vars_in_scope[$var_id]->from_global_state
-                ? Capabilities::WRITE_GLOBALS
-                : Capabilities::WRITE_REFS;
+            return $context->isReferenceToGlobal($var_id) ? Capabilities::WRITE_GLOBALS : Capabilities::WRITE_REFS;
         }
 
         return Capabilities::NONE;
@@ -535,7 +533,7 @@ final class AssignmentAnalyzer
                 $closure->signalling_by_ref_capture = false;
             }
         } elseif (isset($context->referenced_globals[$root_var_name])
-            || ($is_external_reference && $root_type?->from_global_state)
+            || ($is_external_reference && $context->isReferenceToGlobal($root_var_name))
         ) {
             $statements_analyzer->signalMutation(
                 Capabilities::WRITE_GLOBALS,

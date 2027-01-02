@@ -3598,6 +3598,52 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
             ],
+            'writingAGlobalVariableAfterAssigningItOnlyWritesGlobals' => [
+                'code' => '<?php
+                    /** @psalm-capabilities read-globals|write-globals */
+                    function reset_globals(): void {
+                        global $items, $count;
+                        $items = [];
+                        $items["n"] = 1;
+                        $items[] = 2;
+                        unset($items["n"]);
+                        $count = 1;
+                        $count = 2;
+                        $count++;
+                    }',
+            ],
+            'writingAGlobalVariableThroughAReferenceAfterAssigningItOnlyWritesGlobals' => [
+                'code' => '<?php
+                    /** @psalm-capabilities read-globals|write-globals */
+                    function reset_globals(): void {
+                        global $items;
+                        $alias = &$items;
+                        $items = [];
+                        $alias["n"] = 1;
+                    }',
+            ],
+            'writingAGlobalVariableAssignedInALoopOnlyWritesGlobals' => [
+                'code' => '<?php
+                    /** @psalm-capabilities read-globals|write-globals */
+                    function fill(int $n): void {
+                        global $items;
+                        for ($i = 0; $i < $n; $i++) {
+                            $items = [];
+                            $items["n"] = $i;
+                        }
+                    }',
+            ],
+            'globalVariableBoundToALocalOneIsLocal' => [
+                'code' => '<?php
+                    /** @psalm-capabilities read-globals */
+                    function f(): int {
+                        global $items;
+                        $local = [];
+                        $items = &$local;
+                        $items["n"] = 1;
+                        return $items["n"];
+                    }',
+            ],
             'writingAnotherItemOfALocalArrayWithAnItemBoundToAByRefParameterIsPure' => [
                 'code' => '<?php
                     /**
@@ -12875,6 +12921,17 @@ final class CapabilitiesTest extends TestCase
                         $g["a"] = 1;
                     }',
                 'error_message' => 'ImpureGlobalVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:',
+            ],
+            'writingAnItemOfAGlobalVariableAfterAssigningItWritesAGlobal' => [
+                'code' => '<?php
+                    /** @psalm-capabilities read-globals|write-refs */
+                    function f(): void {
+                        global $items;
+                        /** @psalm-suppress ImpureGlobalVariable */
+                        $items = [];
+                        $items["n"] = 1;
+                    }',
+                'error_message' => 'ImpureGlobalVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:',
             ],
             'unsettingAnElementOfAGlobalVariableWritesIt' => [
                 'code' => '<?php
