@@ -14,7 +14,6 @@ use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use Psalm\Tests\TestConfig;
 
 use function str_contains;
-use function strpos;
 
 abstract class FileManipulationTestCase extends DeferredAnalyzerTestCase
 {
@@ -31,7 +30,7 @@ abstract class FileManipulationTestCase extends DeferredAnalyzerTestCase
         string $output,
         string $php_version,
         array $issues_to_fix,
-        bool $safe_types,
+        ?bool $safe_types,
         bool $allow_backwards_incompatible_changes = true,
         array $other_files = [],
         ?callable $configure = null,
@@ -88,8 +87,9 @@ abstract class FileManipulationTestCase extends DeferredAnalyzerTestCase
         $this->project_analyzer->getCodebase()->allow_backwards_incompatible_changes = $allow_backwards_incompatible_changes;
         $this->project_analyzer->getConfig()->check_for_throws_docblock = true;
 
-        if (strpos(static::class, 'Unused') || strpos(static::class, 'Unnecessary')) {
+        if (str_contains(static::class, 'Unused') || str_contains(static::class, 'Unnecessary')) {
             $this->project_analyzer->getCodebase()->reportUnusedCode();
+            $this->project_analyzer->getCodebase()->addReportableFiles([$file_path]);
         }
 
         if (isset($keyed_issues_to_fix['UnusedPsalmSuppress'])) {
@@ -109,7 +109,7 @@ abstract class FileManipulationTestCase extends DeferredAnalyzerTestCase
     }
 
     /**
-     * @return array<string,array{input:string,output:string,php_version:string,issues_to_fix:array<string>,safe_types:bool,allow_backwards_incompatible_changes?:bool,other_files?:array<string, string>,configure?:callable(TestConfig):void}>
+     * @return array<string,array{input:string,output:string,php_version:string,issues_to_fix:array<string>,safe_types:bool|null,allow_backwards_incompatible_changes?:bool,other_files?:array<string, string>,configure?:callable(TestConfig):void}>
      */
     abstract public static function providerValidCodeParse(): array;
 }

@@ -15,6 +15,7 @@ use function file_get_contents;
 use function file_put_contents;
 use function json_decode;
 use function mkdir;
+use function preg_match_all;
 use function str_contains;
 use function str_replace;
 use function substr_count;
@@ -285,6 +286,41 @@ final class PsalmWarmCacheEndToEndTest extends PsalmEndToEndTestCase
         $result = $this->runPsalm(['--no-progress'], self::$tmpDir, true);
 
         $this->assertSame(0, substr_count($result['STDOUT'], 'ParseError'));
+    }
+
+    public function testAnIncludePathFollowsAConstantOfTheAutoloader(): void
+    {
+        $project_dir = TemporaryDirectory::create('PsalmEndToEndIncludeConstant_');
+
+        try {
+            mkdir($project_dir . '/src');
+            mkdir($project_dir . '/i1');
+            mkdir($project_dir . '/i2');
+            file_put_contents($project_dir . '/i1/inc.php', '<?php $fromInc = "a";');
+            file_put_contents($project_dir . '/i2/inc.php', '<?php $fromInc = [1];');
+            file_put_contents(
+                $project_dir . '/src/A.php',
+                '<?php require MY_DIR . "/inc.php"; echo $fromInc;',
+            );
+            file_put_contents(
+                $project_dir . '/psalm.xml',
+                '<?xml version="1.0"?><psalm errorLevel="1" autoloader="boot.php" cacheDirectory="cache"'
+                    . ' findUnusedVariablesAndParams="false"><projectFiles><directory name="src"/></projectFiles></psalm>',
+            );
+
+            $types = [];
+
+            foreach (['i1', 'i1', 'i2', 'i2', 'i1'] as $dir) {
+                file_put_contents($project_dir . '/boot.php', '<?php define("MY_DIR", __DIR__ . "/' . $dir . '");');
+                $result = $this->runPsalm(['--no-progress', '--monochrome'], $project_dir, $dir === 'i2');
+                preg_match_all('/^ERROR: (\w+)/m', $result['STDOUT'], $matches);
+                $types[] = $matches[1];
+            }
+        } finally {
+            self::recursiveRemoveDirectory($project_dir);
+        }
+
+        $this->assertSame([[], [], ['InvalidArgument'], ['InvalidArgument'], []], $types);
     }
 
     public function testAParameterAMethodStopsUsingIsReportedWithAWarmCache(): void

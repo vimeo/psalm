@@ -73,7 +73,7 @@ final class TClassStringMap extends Atomic
         return 'class-string-map'
             . '<'
             . $this->param_name
-            . ($this->as_type ? ' as ' . $this->as_type : '')
+            . ($this->as_type ? ' as ' . (string) $this->as_type : '')
             . ', '
             . $this->value_param->toNamespacedString(
                 $namespace,
@@ -180,7 +180,7 @@ final class TClassStringMap extends Atomic
         if ($value_param === $this->value_param) {
             return $this;
         }
-        return new static(
+        return new self(
             $this->param_name,
             $this->as_type,
             $value_param,

@@ -238,13 +238,15 @@ final class FunctionLikeNodeScanner
 
         if ($stmt instanceof PhpParser\Node\Stmt\ClassMethod
             && $storage instanceof MethodStorage
-            && $stmt->stmts
+            && $stmt->stmts !== null
+            && $stmt->stmts !== []
         ) {
             $this->inferFromMethodBody($stmt, $stmt->stmts, $storage, $classlike_storage);
         }
 
         if (($stmt instanceof PhpParser\Node\Stmt\Function_ || $stmt instanceof PhpParser\Node\Stmt\ClassMethod)
-            && $stmt->stmts
+            && $stmt->stmts !== null
+            && $stmt->stmts !== []
             && str_starts_with($stmt->name->name, 'assert')
         ) {
             $storage->assertions = $this->inferAssertions($stmt->stmts, $storage, $existing_params);
@@ -1364,7 +1366,7 @@ final class FunctionLikeNodeScanner
         MethodStorage $storage,
         ClassLikeStorage $classlike_storage,
     ): void {
-        if (!$stmt->stmts) {
+        if ($stmt->stmts === null || $stmt->stmts === []) {
             return;
         }
 
@@ -1612,7 +1614,8 @@ final class FunctionLikeNodeScanner
                 return $this->createMethodStorage($stmt);
             }
 
-            $storage = $this->storage = new MethodStorage();
+            $storage = new MethodStorage();
+            $this->storage = $storage;
             $storage->stubbed = $this->codebase->register_stub_files
                 && $this->codebase->scanner->isStubFile($this->file_path);
             $storage->defining_fqcln = '';
@@ -1761,7 +1764,8 @@ final class FunctionLikeNodeScanner
             }
         }
 
-        $storage = $this->storage = new FunctionStorage();
+        $storage = new FunctionStorage();
+        $this->storage = $storage;
 
         return [$cased_function_id, $storage, $function_id, false, null];
     }
@@ -1831,7 +1835,8 @@ final class FunctionLikeNodeScanner
                 }
             }
 
-            $storage = $this->storage = $declared_storage;
+            $storage = $declared_storage;
+            $this->storage = $declared_storage;
             MethodSignatureInheritor::resetMethod($storage);
 
             // the `$this` return and the overloads refine the return type, so a docblock declaring the result
@@ -1843,7 +1848,8 @@ final class FunctionLikeNodeScanner
                 $storage->overloads = [];
             }
         } else {
-            $storage = $this->storage = new MethodStorage();
+            $storage = new MethodStorage();
+            $this->storage = $storage;
         }
 
         // a real file can be scanned during stub registration (a stub extending one of its classes)

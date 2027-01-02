@@ -17,6 +17,23 @@ hash('xxh3', 'data'); // no issue: a fast hash for cache keys and checksums, not
 hash_hmac('md5', 'data', 'key'); // no issue: HMAC doesn't rely on collision resistance
 ```
 
+The value of any case of an enum is not reported when one of its cases is a strong algorithm:
+
+```php
+<?php
+
+enum Algorithm: string {
+    case Md5 = 'md5';
+    case Sha256 = 'sha256';
+}
+
+function digest(string $data, Algorithm $algorithm): string {
+    return hash($algorithm->value, $data); // no issue
+}
+
+hash(Algorithm::Md5->value, 'data'); // WeakHash
+```
+
 ## Why this is bad
 
 An attacker can make two inputs with the same MD5 or SHA-1 hash, so the hash can't prove that data wasn't changed, and it is fast enough to guess passwords from.

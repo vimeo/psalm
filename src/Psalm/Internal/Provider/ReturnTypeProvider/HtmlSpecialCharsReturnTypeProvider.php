@@ -61,7 +61,7 @@ final class HtmlSpecialCharsReturnTypeProvider implements FunctionReturnTypeProv
     }
 
     #[Override]
-    public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): ?Union
+    public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): Union
     {
         $statements_source = $event->getStatementsSource();
         $node_type_provider = $statements_source->getNodeTypeProvider();

@@ -48,7 +48,6 @@ use function str_replace;
 use function str_starts_with;
 use function strcasecmp;
 use function strlen;
-use function strpos;
 use function substr;
 use function trim;
 use function usort;
@@ -286,7 +285,8 @@ final class DocumentationTest extends TestCase
 
         $is_taint_test = str_contains($error_message, 'Tainted');
 
-        $is_array_offset_test = strpos($error_message, 'ArrayOffset') && str_contains($error_message, 'PossiblyUndefined');
+        $is_array_offset_test = str_contains($error_message, 'ArrayOffset')
+            && str_contains($error_message, 'PossiblyUndefined');
 
         $this->project_analyzer->getConfig()->ensure_array_string_offsets_exist = $is_array_offset_test;
         $this->project_analyzer->getConfig()->ensure_array_int_offsets_exist = $is_array_offset_test;

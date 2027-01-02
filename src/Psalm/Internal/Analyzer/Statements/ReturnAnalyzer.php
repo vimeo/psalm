@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Analyzer\Statements;
 
-use Override;
 use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
@@ -22,12 +21,15 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ReturnsThisAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\VariableOrigins;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\ReturnTypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\FileManipulation\PropertyWrites;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\PhpVisitor\ReturnVisitor;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
@@ -39,8 +41,6 @@ use Psalm\Issue\HiddenGeneratorReturn;
 use Psalm\Issue\InvalidReturnStatement;
 use Psalm\Issue\MagicReturnTypeMismatch;
 use Psalm\Issue\MixedReturnStatement;
-use Psalm\Issue\NoValue;
-use Psalm\Issue\NoValueGivenDocblockType;
 use Psalm\Issue\NonVariableReferenceReturn;
 use Psalm\IssueBuffer;
 use Psalm\Storage\FunctionLikeStorage;
@@ -70,6 +70,7 @@ use function array_map;
 use function array_pop;
 use function array_values;
 use function count;
+use function is_string;
 use function strtolower;
 
 /**
@@ -167,7 +168,13 @@ final class ReturnAnalyzer
         $source = $statements_analyzer->getSource();
 
         if (!$source instanceof FunctionLikeAnalyzer) {
+            $statements_analyzer->markVariablesLeftToIncludersUsed($context);
+
             return;
+        }
+
+        if ($stmt->expr !== null && $source->getFunctionLikeNode()->returnsByRef()) {
+            PropertyWrites::record($statements_analyzer, $context, $stmt->expr);
         }
 
         // a `finally` block may still write the properties
@@ -223,18 +230,7 @@ final class ReturnAnalyzer
         $type = self::getTypeWithSelfOut($statements_analyzer, $expr, $expr_type);
 
         if ($type->isNever()) {
-            IssueBuffer::maybeAdd(
-                $type->kind_from_docblock
-                    ? new NoValueGivenDocblockType(
-                        'The docblock types leave no possible value for this return',
-                        new CodeLocation($statements_analyzer, $stmt),
-                    )
-                    : new NoValue(
-                        'All possible types for this return were invalidated - This may be dead code',
-                        new CodeLocation($statements_analyzer, $stmt),
-                    ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
+            ExpressionAnalyzer::reportNoValue($statements_analyzer, $type, $stmt, 'return');
 
             return $type->isFromTypeVariable()
                 ? Type::getNever()->setParentNodes($type->parent_nodes)->setFromTypeVariable(true)
@@ -620,13 +616,22 @@ final class ReturnAnalyzer
             true,
         );
 
-        return $found_generic_params
-            ? TemplateInferredTypeReplacer::replace(
+        if ($found_generic_params === null || $found_generic_params === []) {
+            return $local_return_type;
+        }
+
+        // `key-of<T>`, `value-of<T>` and `properties-of<T>` can only be expanded once T is replaced
+        return TypeExpander::expandUnion(
+            $codebase,
+            TemplateInferredTypeReplacer::replace(
                 $local_return_type,
                 new TemplateResult([], $found_generic_params),
                 $codebase,
-            )
-            : $local_return_type;
+            ),
+            null,
+            null,
+            null,
+        );
     }
 
     /**
@@ -910,7 +915,10 @@ final class ReturnAnalyzer
         return match (true) {
             $expr instanceof PhpParser\Node\Expr\Ternary => [$expr->if ?? $expr->cond, $expr->else],
             $expr instanceof PhpParser\Node\Expr\BinaryOp\Coalesce => [$expr->left, $expr->right],
-            $expr instanceof PhpParser\Node\Expr\Match_ => array_map(static fn($arm) => $arm->body, $expr->arms),
+            $expr instanceof PhpParser\Node\Expr\Match_ => array_map(
+                static fn(PhpParser\Node\MatchArm $arm): PhpParser\Node\Expr => $arm->body,
+                $expr->arms,
+            ),
             default => null,
         };
     }
@@ -1100,10 +1108,17 @@ final class ReturnAnalyzer
                 );
 
                 if ($found_generic_params !== null) {
-                    $declared_type = TemplateInferredTypeReplacer::replace(
-                        $declared_type,
-                        new TemplateResult([], $found_generic_params),
+                    // `key-of<T>`, `value-of<T>` and `properties-of<T>` can only be expanded once T is replaced
+                    $declared_type = TypeExpander::expandUnion(
                         $codebase,
+                        TemplateInferredTypeReplacer::replace(
+                            $declared_type,
+                            new TemplateResult([], $found_generic_params),
+                            $codebase,
+                        ),
+                        null,
+                        null,
+                        null,
                     );
                 }
             }
@@ -1257,6 +1272,32 @@ final class ReturnAnalyzer
         return false;
     }
 
+    /**
+     * Whether the expression is a variable the method only assigns `$this` to, as in
+     * `$result = parent::save(); return $result;`
+     */
+    private static function isVariableHoldingThis(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+    ): bool {
+        $source = $statements_analyzer->getSource();
+
+        if (!$expr instanceof PhpParser\Node\Expr\Variable
+            || !is_string($expr->name)
+            || !$source instanceof FunctionLikeAnalyzer
+        ) {
+            return false;
+        }
+
+        $values = VariableOrigins::getAssignedValues(
+            $source->getFunctionLikeNode(),
+            '$' . $expr->name,
+            $statements_analyzer->node_data,
+        );
+
+        return $values !== null && array_all($values, ReturnsThisAnalyzer::isReceiverThis(...));
+    }
+
     private static function checkReturnsThis(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr $expr,
@@ -1276,7 +1317,7 @@ final class ReturnAnalyzer
             : self::returnsOtherThanThisMember($statements_analyzer, $expr, $storage, $method_id)
                 ?? self::returnsOtherThanThisBranch($statements_analyzer, $expr, $storage, $method_id);
 
-        if ($declared_type !== null) {
+        if ($declared_type !== null && !self::isVariableHoldingThis($statements_analyzer, $expr)) {
             IssueBuffer::maybeAdd(
                 new InvalidReturnStatement(
                     'The declared return type \'' . $declared_type . '\' for ' . $cased_method_id
@@ -1650,32 +1691,7 @@ final class ReturnAnalyzer
             return true;
         }
 
-        $visitor = new class extends PhpParser\NodeVisitorAbstract {
-            public bool $returns_a_value = false;
-
-            /**
-             * @psalm-external-mutation-free
-             */
-            #[Override]
-            public function enterNode(PhpParser\Node $node): ?int
-            {
-                if ($node instanceof PhpParser\Node\FunctionLike || $node instanceof PhpParser\Node\Stmt\ClassLike) {
-                    return self::DONT_TRAVERSE_CHILDREN;
-                }
-
-                if ($node instanceof PhpParser\Node\Stmt\Return_ && $node->expr !== null) {
-                    $this->returns_a_value = true;
-
-                    return self::STOP_TRAVERSAL;
-                }
-
-                return null;
-            }
-        };
-
-        (new PhpParser\NodeTraverser($visitor))->traverse($closure->getStmts() ?? []);
-
-        return $visitor->returns_a_value;
+        return ReturnVisitor::visit($closure->getStmts() ?? [])->returns_a_value;
     }
 
     /**

@@ -9,6 +9,7 @@ use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
+use Psalm\Type\Atomic\TNonFalsyLowercaseString;
 use Psalm\Type\Union;
 
 /**
@@ -56,6 +57,14 @@ final class MbStrtolowerReturnTypeProvider implements FunctionReturnTypeProvider
             if ($literals !== null) {
                 return $literals;
             }
+        }
+
+        if ($is_non_empty && UnionTypeComparator::isContainedBy(
+            $event->getStatementsSource()->getCodebase(),
+            $string_arg_type,
+            Type::getNonFalsyString(),
+        )) {
+            return new Union([new TNonFalsyLowercaseString()]);
         }
 
         return $is_non_empty ? Type::getNonEmptyLowercaseString() : Type::getLowercaseString();

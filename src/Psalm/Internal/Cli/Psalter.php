@@ -71,7 +71,7 @@ final class Psalter
 
     public const LONG_OPTIONS = [
         'help', 'debug', 'debug-by-line', 'debug-emitted-issues', 'config:', 'file:', 'root:', 'monochrome',
-        'plugin:', 'issues:', 'list-supported-issues', 'php-version:', 'dry-run', 'no-diff', 'safe-types',
+        'plugin:', 'issues:', 'list-supported-issues', 'php-version:', 'dry-run', 'no-diff', 'safe-types::',
         'find-unused-code', 'threads:', 'scan-threads:', 'codeowner:',
         'allow-backwards-incompatible-changes:',
         'add-newline-between-docblock-annotations:',
@@ -160,9 +160,11 @@ final class Psalter
                 --no-diff
                     Does not print the diff, only the list of changed files
 
-                --safe-types
+                --safe-types[=BOOL]
                     Only update PHP types when the new type information comes from other PHP types,
-                    as opposed to type information that just comes from docblocks
+                    as opposed to type information that just comes from docblocks.
+                    LooseEqualityComparison keeps the comparisons of docblock types by default: use
+                    --safe-types=false to replace them too.
 
                 --php-version=PHP_MAJOR_VERSION.PHP_MINOR_VERSION
 
@@ -359,7 +361,8 @@ final class Psalter
 
         $project_analyzer->alterCodeAfterCompletion(
             array_key_exists('dry-run', $options),
-            array_key_exists('safe-types', $options),
+            // without a value it means true
+            ($options['safe-types'] ?? null) === false ? true : self::parseBoolOption($options, 'safe-types'),
             !array_key_exists('no-diff', $options),
         );
 
@@ -377,7 +380,7 @@ final class Psalter
         $start_time = microtime(true);
 
         if ($paths_to_check === null || count($paths_to_check) > 1 || $find_unused_code) {
-            if ($paths_to_check) {
+            if ($paths_to_check !== null && $paths_to_check !== []) {
                 $files_to_update = [];
 
                 foreach ($paths_to_check as $path_to_check) {

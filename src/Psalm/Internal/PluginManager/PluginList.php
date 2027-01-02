@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\PluginManager;
 
 use InvalidArgumentException;
+use Psalm\Internal\ConfigEditor;
 use RuntimeException;
 
 use function array_any;
@@ -99,7 +100,7 @@ final class PluginList
     {
         return array_find(
             $this->getAll(),
-            static fn(string $_, string $plugin_class): bool => ConfigFile::isSameClass($plugin_class, $class),
+            static fn(string $_, string $plugin_class): bool => ConfigEditor::isSameClass($plugin_class, $class),
         );
     }
 
@@ -107,7 +108,7 @@ final class PluginList
     {
         return array_any(
             array_keys($this->getEnabled()),
-            static fn(string $enabled_class): bool => ConfigFile::isSameClass($enabled_class, $class),
+            static fn(string $enabled_class): bool => ConfigEditor::isSameClass($enabled_class, $class),
         );
     }
 

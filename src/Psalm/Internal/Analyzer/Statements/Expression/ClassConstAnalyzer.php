@@ -15,6 +15,7 @@ use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\AttributesAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\NewAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -25,6 +26,7 @@ use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\TypeVisitor\MixedToTypeVariableReplacer;
 use Psalm\Issue\AmbiguousConstantInheritance;
 use Psalm\Issue\CircularReference;
 use Psalm\Issue\DeprecatedConstant;
@@ -96,33 +98,51 @@ final class ClassConstAnalyzer
         }
 
         $codebase = $statements_analyzer->codebase;
-        $trait_lc = strtolower($trait_analyzer->getFQCLN());
+        $traits = [strtolower($trait_analyzer->getFQCLN())];
         $types = [];
         $all_declared = true;
 
-        foreach ($codebase->classlike_storage_provider->getAll() as $user_storage) {
-            if (!isset($user_storage->used_traits[$trait_lc])) {
-                continue;
+        for ($i = 0; isset($traits[$i]); $i++) {
+            foreach ($codebase->classlike_storage_provider->getAll() as $user_storage) {
+                if (!isset($user_storage->used_traits[$traits[$i]])) {
+                    continue;
+                }
+
+                // `self` is never a trait: it is a class using the trait that uses this one
+                if ($user_storage->is_trait) {
+                    $user_trait_lc = strtolower($user_storage->name);
+
+                    if (!in_array($user_trait_lc, $traits, true)) {
+                        $traits[] = $user_trait_lc;
+                    }
+
+                    continue;
+                }
+
+                $user_constant = $user_storage->constants[$constant_name] ?? null;
+                $binds_late = $late_static_binding && !$user_storage->final && !$user_constant?->final;
+
+                $type = $codebase->classlikes->getClassConstantType(
+                    $user_storage->name,
+                    $constant_name,
+                    ReflectionProperty::IS_PRIVATE,
+                    $statements_analyzer,
+                    [],
+                    $binds_late,
+                );
+
+                if ($type === null) {
+                    return null;
+                }
+
+                $all_declared = $all_declared && (!$binds_late || self::hasDeclaredType($user_constant));
+                $types[] = TypeExpander::expandClassConstantType(
+                    $codebase,
+                    $type,
+                    $user_storage->name,
+                    $constant_name,
+                );
             }
-
-            $user_constant = $user_storage->constants[$constant_name] ?? null;
-            $binds_late = $late_static_binding && !$user_storage->final && !$user_constant?->final;
-
-            $type = $codebase->classlikes->getClassConstantType(
-                $user_storage->name,
-                $constant_name,
-                ReflectionProperty::IS_PRIVATE,
-                $statements_analyzer,
-                [],
-                $binds_late,
-            );
-
-            if ($type === null) {
-                return null;
-            }
-
-            $all_declared = $all_declared && (!$binds_late || self::hasDeclaredType($user_constant));
-            $types[] = TypeExpander::expandClassConstantType($codebase, $type, $user_storage->name, $constant_name);
         }
 
         if ($types === []) {
@@ -505,6 +525,8 @@ final class ClassConstAnalyzer
         // Check all union members, not just the single-type variable case below.
         if (!$codebase->config->allow_string_standin_for_class) {
             foreach ($lhs_type->getAtomicTypes() as $lhs_atomic_type) {
+                $lhs_atomic_type = NewAnalyzer::getStringPart($lhs_atomic_type);
+
                 if ($lhs_atomic_type instanceof TString
                     && !$lhs_atomic_type instanceof TClassString
                     && !$lhs_atomic_type instanceof TDependentGetClass
@@ -884,6 +906,16 @@ final class ClassConstAnalyzer
             $const_name,
         );
 
+        if ($const_storage?->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE) {
+            ClassLikeAnalyzer::checkPrivateMemberThroughStatic(
+                $statements_analyzer,
+                $context,
+                $stmt->class,
+                'constant',
+                $const_name,
+            );
+        }
+
         $codebase->addReferenceToClassConstant(
             $fq_class_name_lc,
             $const_name,
@@ -1176,7 +1208,8 @@ final class ClassConstAnalyzer
                     && ($const_storage_type->from_docblock || $const_storage_type->from_property)
                     && !UnionTypeComparator::isContainedBy(
                         $statements_analyzer->codebase,
-                        $assigned_type,
+                        // a value of unknown type may have the declared type
+                        MixedToTypeVariableReplacer::replace($assigned_type),
                         self::expandDeclaredType(
                             $statements_analyzer->codebase,
                             $const_storage_type,
@@ -1280,6 +1313,14 @@ final class ClassConstAnalyzer
         $const_id = "{$class_storage->name}::{$const_name}";
         $parent_const_id = "{$parent_classlike_storage->name}::{$const_name}";
 
+        foreach ([$const_storage, $parent_const_storage] as $storage) {
+            try {
+                $codebase->classlikes->resolveConstant($storage);
+            } catch (CircularReferenceException) {
+                // reported on the constants themselves
+            }
+        }
+
         // without a docblock type, the type the parent constant declares natively is what overrides must keep
         $parent_signature_type = $parent_const_storage->signature_type;
         $parent_type = $parent_const_storage->type_location === null && $parent_signature_type !== null
@@ -1294,6 +1335,12 @@ final class ClassConstAnalyzer
                 $class_storage,
                 $const_name,
             );
+
+            if ($const_storage->unresolved_node !== null && !$const_storage->type->from_docblock) {
+                // a value of unknown type may have the type of the parent
+                $expanded_type = MixedToTypeVariableReplacer::replace($expanded_type);
+            }
+
             $expanded_parent_type = self::expandDeclaredType(
                 $codebase,
                 $parent_type,

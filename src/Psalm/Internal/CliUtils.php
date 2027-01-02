@@ -36,6 +36,7 @@ use Psalm\Progress\VoidProgress;
 use Psalm\Report;
 use Psalm\Report\ReportOptions;
 use RuntimeException;
+use Symfony\Component\Filesystem\Path;
 use UnexpectedValueException;
 
 use function array_diff_key;
@@ -57,11 +58,11 @@ use function define;
 use function dirname;
 use function error_clear_last;
 use function error_get_last;
+use function escapeshellarg;
 use function explode;
 use function extension_loaded;
 use function file_exists;
 use function file_get_contents;
-use function file_put_contents;
 use function fwrite;
 use function get_include_path;
 use function getcwd;
@@ -79,13 +80,14 @@ use function json_decode;
 use function min;
 use function preg_last_error_msg;
 use function preg_match;
-use function preg_replace;
 use function preg_split;
 use function realpath;
 use function restore_error_handler;
 use function set_error_handler;
 use function set_include_path;
+use function str_contains;
 use function str_ends_with;
+use function str_replace;
 use function str_starts_with;
 use function strcspn;
 use function stream_get_contents;
@@ -96,7 +98,6 @@ use function strlen;
 use function strpos;
 use function strtolower;
 use function substr;
-use function substr_replace;
 use function trim;
 
 use const ARRAY_FILTER_USE_BOTH;
@@ -155,7 +156,7 @@ final class CliUtils
 
         $psalm_dir = dirname(__DIR__, 3);
 
-        $in_phar = (extension_loaded('phar') && Phar::running()) || strpos(__NAMESPACE__, 'HumbugBox');
+        $in_phar = (extension_loaded('phar') && Phar::running()) || str_contains(__NAMESPACE__, 'HumbugBox');
 
         if ($in_phar) {
             require_once __DIR__ . '/../../../vendor/autoload.php';
@@ -729,6 +730,34 @@ final class CliUtils
     }
 
     /**
+     * The command that starts $script again, as a user in $cwd types it: the `psalm` of a project isn't in the PATH
+     *
+     * @param string $script how it was started, $argv[0]: a full path if the shell or Composer looked it up
+     */
+    public static function getCommand(string $script, string $cwd): string
+    {
+        if (Path::isBasePath($cwd, $script)) {
+            $script = Path::makeRelative($script, $cwd);
+        } elseif (in_array(dirname($script), explode(PATH_SEPARATOR, (string) getenv('PATH')), true)) {
+            return basename($script);
+        }
+
+        // a shell looks for a name without a directory only in the PATH
+        return (basename($script) === $script ? 'php ' : '')
+            . self::escapeArgument(str_replace('/', DIRECTORY_SEPARATOR, $script));
+    }
+
+    /**
+     * An argument for a POSIX shell or cmd.exe, in quotes only if it needs them
+     *
+     * @psalm-pure
+     */
+    public static function escapeArgument(string $argument): string
+    {
+        return preg_match('~^[\w=:,./-]+\z~', $argument) ? $argument : escapeshellarg($argument);
+    }
+
+    /**
      * The options given as --name= that don't require a value, like "--test=", which getOptions() leaves out
      *
      * @param list<string> $args the arguments, without the script name
@@ -1240,53 +1269,21 @@ final class CliUtils
             return;
         }
 
-        $config_file = $config_file_path;
+        $config_file = is_dir($config_file_path) ? Config::locateConfigFile($config_file_path) : $config_file_path;
 
-        if (is_dir($config_file_path)) {
-            $config_file = Config::locateConfigFile($config_file_path);
-        }
+        if ($config_file !== null) {
+            try {
+                $editor = ConfigEditor::open($config_file);
+                $editor->setAttribute('errorBaseline', $baseline_path);
+                $editor->save();
 
-        if (!$config_file) {
-            fwrite(STDERR, "Add errorBaseline=\"{$baseline_path}\" to the config to use it" . PHP_EOL);
-
-            return;
-        }
-
-        $config_file_contents = file_get_contents($config_file);
-        assert($config_file_contents !== false);
-
-        if ($config->error_baseline) {
-            $amended_config_file_contents = (string) preg_replace(
-                '/errorBaseline=".*?"/',
-                "errorBaseline=\"{$baseline_path}\"",
-                $config_file_contents,
-            );
-        } else {
-            $end_psalm_open_tag = strpos($config_file_contents, '>', (int)strpos($config_file_contents, '<psalm'));
-
-            if (!$end_psalm_open_tag) {
-                fwrite(STDERR, "Add errorBaseline=\"{$baseline_path}\" to the config to use it" . PHP_EOL);
                 return;
-            }
-
-            if ($config_file_contents[$end_psalm_open_tag - 1] === "\n") {
-                $amended_config_file_contents = substr_replace(
-                    $config_file_contents,
-                    "    errorBaseline=\"{$baseline_path}\"\n>",
-                    $end_psalm_open_tag,
-                    1,
-                );
-            } else {
-                $amended_config_file_contents = substr_replace(
-                    $config_file_contents,
-                    " errorBaseline=\"{$baseline_path}\">",
-                    $end_psalm_open_tag,
-                    1,
-                );
+            } catch (ConfigException $e) {
+                fwrite(STDERR, $e->getMessage() . PHP_EOL);
             }
         }
 
-        file_put_contents($config_file, $amended_config_file_contents);
+        fwrite(STDERR, "Add errorBaseline=\"{$baseline_path}\" to the config to use it" . PHP_EOL);
     }
 
     public static function rejectSeveralConfigs(array $options): void
@@ -1682,22 +1679,11 @@ final class CliUtils
         ];
         $issues = [];
 
-        $major_minor = PHP_VERSION_ID - (PHP_VERSION_ID % 100);
-        foreach ([
-            8_02_27 => '8.2.27',
-            8_03_16 => '8.3.16',
-            8_04_03 => '8.4.3',
-            8_05_00 => '8.5.0',
-            8_06_00 => '8.6.0',
-        ] as $version => $txt) {
-            $version_m = $version - ($version % 100);
-            if ($version_m === $major_minor) {
-                if (PHP_VERSION_ID < $version) {
-                    $issues[] = 'Psalm requires a PHP version ">= ' . $txt . '".'
-                        . ' You are running ' . PHP_VERSION . '.';
-                }
-                break;
-            }
+        // composer.json allows these releases, so that projects with an old config.platform.php can install Psalm
+        $fixed_php_version = self::getFixedPhpVersion();
+        if ($fixed_php_version !== null) {
+            $issues[] = 'Psalm does not run on PHP ' . PHP_VERSION . ', which has known bugs that affect it.'
+                . ' Update to PHP ' . $fixed_php_version . ' or later.';
         }
 
         $missing_extensions = array_filter(
@@ -1720,5 +1706,20 @@ final class CliUtils
             );
             exit(1);
         }
+    }
+
+    /**
+     * The first release Psalm runs on of the same minor version, if the given one is older
+     *
+     * @psalm-pure
+     */
+    public static function getFixedPhpVersion(int $php_version_id = PHP_VERSION_ID): ?string
+    {
+        return match (true) {
+            $php_version_id < 8_02_27 => '8.2.27',
+            $php_version_id >= 8_03_00 && $php_version_id < 8_03_16 => '8.3.16',
+            $php_version_id >= 8_04_00 && $php_version_id < 8_04_03 => '8.4.3',
+            default => null,
+        };
     }
 }

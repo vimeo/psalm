@@ -141,6 +141,7 @@ final class StatementsProvider
         ?Progress $progress = null,
         bool $is_stub_file = false,
         bool $is_library_file = false,
+        bool $is_user_stub = false,
     ): array {
         unset($this->errors[$file_path]);
 
@@ -196,7 +197,7 @@ final class StatementsProvider
                 Perf\Collector::parsed();
             }
 
-            self::reportParseErrors($parse_errors, $file_contents, $file_path);
+            self::reportParseErrors($parse_errors, $file_contents, $file_path, $is_user_stub);
 
             // most vendor files are only requested by the scanner, so they are kept from their second request on
             if ($parsed_from !== null && $parse_errors === []) {
@@ -214,7 +215,13 @@ final class StatementsProvider
         $cached = $this->loadCachedStatements($file_path, $file_contents, $analysis_php_version_id);
 
         if ($cached !== null) {
-            return $this->useCachedStatements($file_path, $file_contents, ...$cached);
+            return $this->useCachedStatements(
+                $file_path,
+                $file_contents,
+                $cached[0],
+                $cached[1],
+                $is_user_stub,
+            );
         }
 
         $progress->debug("Parsing $file_path because the cache is absent or outdated\n");
@@ -237,7 +244,13 @@ final class StatementsProvider
 
             // Race condition, another thread wrote the same data we already have
             if ($existing_file_contents === $file_contents && $existing !== null) {
-                return $this->useCachedStatements($file_path, $file_contents, ...$existing);
+                return $this->useCachedStatements(
+                    $file_path,
+                    $file_contents,
+                    $existing[0],
+                    $existing[1],
+                    $is_user_stub,
+                );
             }
 
             if ($existing_statements !== null && $existing_file_contents !== null) {
@@ -285,7 +298,7 @@ final class StatementsProvider
             Perf\Collector::parsed();
         }
 
-        self::reportParseErrors($parse_errors, $file_contents, $file_path);
+        self::reportParseErrors($parse_errors, $file_contents, $file_path, $is_user_stub);
 
         if ($existing_file_contents !== null && $existing_statements !== null && ($parse_errors === [] || $stmts)) {
             [, $unchanged_signature_members, $changed_members, $diff_map, $deletion_ranges]
@@ -472,7 +485,11 @@ final class StatementsProvider
 
         $error_handler = new Collecting();
 
-        if ($existing_statements && $file_changes) {
+        if ($existing_statements !== null
+            && $existing_statements !== []
+            && $file_changes !== null
+            && $file_changes !== []
+        ) {
             $clashing_traverser = new PhpParser\NodeTraverser;
             $offset_analyzer = new PartialParserVisitor(
                 $parser,
@@ -561,12 +578,13 @@ final class StatementsProvider
         string $file_contents,
         array $stmts,
         array $parse_errors,
+        bool $is_user_stub,
     ): array {
         if (Perf\Collector::$enabled) {
             Perf\Collector::parserCacheHit();
         }
 
-        self::reportParseErrors($parse_errors, $file_contents, $file_path);
+        self::reportParseErrors($parse_errors, $file_contents, $file_path, $is_user_stub);
 
         if ($parse_errors !== [] && !$stmts) {
             $this->errors[$file_path] = true;
@@ -582,8 +600,12 @@ final class StatementsProvider
      *
      * @param list<PhpParser\Error> $parse_errors
      */
-    private static function reportParseErrors(array $parse_errors, string $file_contents, string $file_path): void
-    {
+    private static function reportParseErrors(
+        array $parse_errors,
+        string $file_contents,
+        string $file_path,
+        bool $is_user_stub,
+    ): void {
         if ($parse_errors === []) {
             return;
         }
@@ -592,17 +614,20 @@ final class StatementsProvider
 
         foreach ($parse_errors as $error) {
             if ($error->hasColumnInfo()) {
-                IssueBuffer::maybeAdd(
-                    new ParseError(
-                        $error->getMessage(),
-                        new ParseErrorLocation(
-                            $error,
-                            $file_contents,
-                            $file_path,
-                            $config->shortenFileName($file_path),
-                        ),
+                $issue = new ParseError(
+                    $error->getMessage(),
+                    new ParseErrorLocation(
+                        $error,
+                        $file_contents,
+                        $file_path,
+                        $config->shortenFileName($file_path),
                     ),
                 );
+                if ($is_user_stub) {
+                    IssueBuffer::maybeAddStubIssue($issue);
+                } else {
+                    IssueBuffer::maybeAdd($issue);
+                }
             }
         }
     }

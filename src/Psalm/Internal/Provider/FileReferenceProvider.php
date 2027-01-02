@@ -929,7 +929,7 @@ final class FileReferenceProvider
      */
     public function isMethodParamUsed(string $method_id, int $offset): bool
     {
-        return !empty(self::$method_param_uses[$method_id][$offset]);
+        return (self::$method_param_uses[$method_id][$offset] ?? []) !== [];
     }
 
     /**
@@ -1011,7 +1011,7 @@ final class FileReferenceProvider
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals|write-globals
      */
     public function clearExistingIssuesForFile(string $file_path): void
     {

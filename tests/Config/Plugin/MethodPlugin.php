@@ -10,7 +10,6 @@ use Psalm\Plugin\RegistrationInterface;
 use Psalm\Tests\Config\Plugin\Hook\FooMethodProvider;
 use SimpleXMLElement;
 
-/** @psalm-suppress UnusedClass */
 final class MethodPlugin implements PluginEntryPointInterface
 {
     #[Override]

@@ -107,6 +107,13 @@ final class FunctionLikeParameter implements HasAttributesInterface, TypeNode
 
     public bool $is_variadic = false;
 
+    /**
+     * Whether the docblock describes the parameter of a method whose native signature has none
+     *
+     * @internal
+     */
+    public bool $is_docblock_only = false;
+
     public Union|UnresolvedConstantComponent|null $default_type = null;
 
     public ?Union $out_type = null;

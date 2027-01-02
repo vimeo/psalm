@@ -104,7 +104,7 @@ final class Methods
      *
      * If you pass true in $is_used argument the method return is considered used
      *
-     * @param lowercase-string|null $calling_method_id
+     * @param lowercase-string&non-falsy-string|null $calling_method_id
      */
     public function methodExists(
         Codebase $codebase,
@@ -400,7 +400,7 @@ final class Methods
 
                 if ($function_callables === null) {
                     throw new UnexpectedValueException(
-                        'Not expecting $function_callables to be null for ' . $callmap_id,
+                        'Not expecting $function_callables to be null for ' . (string) $callmap_id,
                     );
                 }
 
@@ -445,7 +445,7 @@ final class Methods
             return $storage->params;
         }
 
-        throw new UnexpectedValueException('Cannot get method params for ' . $method_id);
+        throw new UnexpectedValueException('Cannot get method params for ' . (string) $method_id);
     }
 
     public static function localizeType(
@@ -457,7 +457,7 @@ final class Methods
         $class_storage = $codebase->classlike_storage_provider->get($appearing_fq_class_name);
         $extends = $class_storage->template_extended_params;
 
-        if (!$extends) {
+        if ($extends === null || $extends === []) {
             return $type;
         }
 
@@ -826,7 +826,7 @@ final class Methods
                         true,
                     );
 
-                    if ($found_generic_params) {
+                    if ($found_generic_params !== null && $found_generic_params !== []) {
                         $passed_template_result = $template_result;
                         $template_result = new TemplateResult(
                             [],
@@ -1204,12 +1204,16 @@ final class Methods
     }
 
     /**
+     * @param-out ?MethodStorage $location_storage the storage of the method whose return type is at the location
+     *                                              returned, or at the one set in $defined_location
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public function getMethodReturnTypeLocation(
         MethodIdentifier $method_id,
         ?CodeLocation &$defined_location = null,
+        ?MethodStorage &$location_storage = null,
     ): ?CodeLocation {
+        $location_storage = null;
         $method_id = $this->getDeclaringMethodId($method_id);
 
         if ($method_id === null) {
@@ -1232,9 +1236,12 @@ final class Methods
 
                 if ($overridden_storage->return_type_location && !$overridden_storage->stubbed) {
                     $defined_location = $overridden_storage->return_type_location;
+                    $location_storage = $overridden_storage;
                     break;
                 }
             }
+        } else {
+            $location_storage = $storage;
         }
 
         return $storage->return_type_location;
@@ -1324,9 +1331,8 @@ final class Methods
         MethodIdentifier $method_id,
         bool $with_pseudo = false,
     ): ?MethodIdentifier {
-        $fq_class_name = $this->classlikes->getUnAliasedName($method_id->fq_class_name);
-
-        $class_storage = $this->classlike_storage_provider->get($fq_class_name);
+        $class_storage = $this->classlikes->getStorageFor($method_id->fq_class_name)
+            ?? throw new InvalidArgumentException('Could not get class storage for ' . $method_id->fq_class_name);
 
         $method_name = $method_id->method_name;
 
@@ -1419,9 +1425,8 @@ final class Methods
     public function getAppearingMethodId(
         MethodIdentifier $method_id,
     ): ?MethodIdentifier {
-        $fq_class_name = $this->classlikes->getUnAliasedName($method_id->fq_class_name);
-
-        $class_storage = $this->classlike_storage_provider->get($fq_class_name);
+        $class_storage = $this->classlikes->getStorageFor($method_id->fq_class_name)
+            ?? throw new InvalidArgumentException('Could not get class storage for ' . $method_id->fq_class_name);
 
         $method_name = $method_id->method_name;
 
@@ -1535,7 +1540,7 @@ final class Methods
                 return null;
             }
 
-            throw new UnexpectedValueException('$storage should not be null for ' . $method_id);
+            throw new UnexpectedValueException('$storage should not be null for ' . (string) $method_id);
         }
 
         $storage = $this->getStorage($declaring_method_id, true);
@@ -1569,7 +1574,7 @@ final class Methods
             if (InternalCallMapHandler::inCallMap((string) $method_id)) {
                 $declaring_method_id = $method_id;
             } else {
-                throw new UnexpectedValueException('$storage should not be null for ' . $method_id);
+                throw new UnexpectedValueException('$storage should not be null for ' . (string) $method_id);
             }
         }
 
@@ -1581,11 +1586,9 @@ final class Methods
     /** @psalm-mutation-free */
     public function getStorage(MethodIdentifier $method_id, bool $with_pseudo = false): MethodStorage
     {
-        try {
-            $class_storage = $this->classlike_storage_provider->get($method_id->fq_class_name);
-        } catch (InvalidArgumentException $e) {
-            throw new UnexpectedValueException($e->getMessage(), 0, $e);
-        }
+        /** @psalm-suppress ImpureStaticProperty Used only for caching */
+        $class_storage = ClassLikeStorageProvider::$storage[strtolower($method_id->fq_class_name)]
+            ?? throw new UnexpectedValueException('Could not get class storage for ' . $method_id->fq_class_name);
 
         $method_name = $method_id->method_name;
         $method_storage = $class_storage->methods[$method_name] ?? null;
@@ -1597,7 +1600,7 @@ final class Methods
 
         if ($method_storage === null) {
             throw new UnexpectedValueException(
-                '$storage should not be null for ' . $method_id,
+                '$storage should not be null for ' . (string) $method_id,
             );
         }
 

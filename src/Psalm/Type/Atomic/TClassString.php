@@ -95,14 +95,14 @@ class TClassString extends TString
     #[Override]
     public function getKey(bool $include_extra = true): string
     {
-        return $this->getKind() . ($this->as === 'object' ? '' : '<' . $this->as_type . '>');
+        return $this->getKind() . ($this->as === 'object' ? '' : '<' . (string) $this->as_type . '>');
     }
 
     #[Override]
     public function getId(bool $exact = true): string
     {
         return ($this->is_loaded ? 'loaded-' : '') . $this->getKind()
-            . ($this->as === 'object' ? '' : '<' . $this->as_type . '>');
+            . ($this->as === 'object' ? '' : '<' . (string) $this->as_type . '>');
     }
 
     /**

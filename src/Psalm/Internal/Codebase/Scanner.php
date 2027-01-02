@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Codebase;
 
+use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\IssueData;
@@ -36,6 +37,7 @@ use Throwable;
 use UnexpectedValueException;
 
 use function Amp\Future\await;
+use function array_diff_key;
 use function array_filter;
 use function array_keys;
 use function array_merge;
@@ -48,7 +50,9 @@ use function enum_exists;
 use function error_reporting;
 use function explode;
 use function file_exists;
+use function get_included_files;
 use function hash;
+use function in_array;
 use function interface_exists;
 use function is_numeric;
 use function ksort;
@@ -94,6 +98,7 @@ use const SORT_STRING;
  *     deletion_ranges:array<string, array<int, array{int, int}>>,
  *     errors:array<string, bool>,
  *     classlike_storage:array<string, ClassLikeStorage>,
+ *     duplicate_classlikes: array<string, array<string, array{string, CodeLocation}>>,
  *     file_storage:array<lowercase-string, FileStorage>,
  *     taint_data: ?TaintFlowGraph,
  *     global_constants: array<string, Union>,
@@ -690,6 +695,8 @@ final class Scanner
             }
         }
 
+        $this->codebase->classlike_storage_provider->reportDuplicates();
+
         $this->file_reference_provider->addClassLikeFiles($this->classlike_files);
 
         $classlike_aliases = [];
@@ -813,6 +820,8 @@ final class Scanner
             $earlier_classlike_storages,
             $this->codebase->analysis_php_version_id,
         );
+
+        $this->codebase->classlike_storage_provider->addDuplicates($pool_data['duplicate_classlikes']);
 
         $this->codebase->classlikes->addThreadData($pool_data['classlikes_data']);
 
@@ -968,10 +977,10 @@ final class Scanner
             }
 
             $file_storage = $this->file_storage_provider->create($file_path);
-        } elseif ($from_cache && !$will_analyze && $file_storage->has_function_like_constants) {
-            // the constants of the file are those of a scan that visited its functions and methods, which a shallow
-            // one doesn't: scan it shallowly, for every reader of the storage to see what a fresh scan gives, and
-            // keep the storages of the deep scan in the cache
+        } elseif ($from_cache && !$will_analyze && $file_storage->has_declarations_in_bodies) {
+            // the storage has what the functions and methods of the file declare, which a shallow scan doesn't
+            // visit: scan it shallowly, for every reader of the storage to see what a fresh scan gives, and keep the
+            // storages of the deep scan in the cache
             $from_cache = false;
             $this->doNotCacheCurrentFile();
 
@@ -1058,7 +1067,10 @@ final class Scanner
      */
     private function replayCachedScan(FileStorage $file_storage, bool $will_analyze): void
     {
-        foreach ($file_storage->required_file_paths as $required_file_path) {
+        // a shallow scan does not visit the functions
+        $skipped = $will_analyze ? [] : $file_storage->references_of_bodies;
+
+        foreach (array_diff_key($file_storage->required_file_paths, $skipped) as $required_file_path) {
             if ($will_analyze) {
                 $this->addFileToDeepScan($required_file_path);
             } else {
@@ -1066,15 +1078,15 @@ final class Scanner
             }
         }
 
-        foreach ($file_storage->required_classes as $fq_classlike_name) {
+        foreach (array_diff_key($file_storage->required_classes, $skipped) as $fq_classlike_name) {
             $this->queueClassLikeForScanning($fq_classlike_name, $will_analyze, false);
         }
 
-        foreach ($file_storage->required_interfaces as $fq_classlike_name) {
+        foreach (array_diff_key($file_storage->required_interfaces, $skipped) as $fq_classlike_name) {
             $this->queueClassLikeForScanning($fq_classlike_name, false, false);
         }
 
-        foreach ($file_storage->referenced_classlikes as $fq_classlike_name) {
+        foreach (array_diff_key($file_storage->referenced_classlikes, $skipped) as $fq_classlike_name) {
             $this->queueClassLikeForScanning($fq_classlike_name, false, false);
         }
 
@@ -1136,6 +1148,12 @@ final class Scanner
 
         foreach ($file_storage->never_declared_classlikes as $fq_classlike_name_lc => $_) {
             $this->codebase->classlikes->addNeverDeclaredClassLike($fq_classlike_name_lc);
+            $this->addRuntimeAliasOfNeverDeclaredClassLike(
+                $file_storage->file_path,
+                $this->codebase->classlike_storage_provider->has($fq_classlike_name_lc)
+                    ? $this->codebase->classlike_storage_provider->get($fq_classlike_name_lc)->name
+                    : $fq_classlike_name_lc,
+            );
         }
     }
 
@@ -1282,6 +1300,50 @@ final class Scanner
     }
 
     /**
+     * The class-like that the name is an alias of in this process, if the file that gave it the name has run
+     */
+    private static function getClassAliasedBy(string $file_path, string $name): ?string
+    {
+        if (!(class_exists($name, false) || interface_exists($name, false) || trait_exists($name, false))
+            || !in_array(self::getRealPath($file_path), get_included_files(), true)
+        ) {
+            return null;
+        }
+
+        $aliased_name = (new ReflectionClass($name))->getName();
+
+        return strtolower($aliased_name) === strtolower($name) ? null : $aliased_name;
+    }
+
+    /**
+     * A declaration under `if (false)` documents a name that the file may give with class_alias() in a way that a scan
+     * can't follow: if the autoloader of the project has run the file, the class-like it gave the name to is that name
+     */
+    public function addRuntimeAliasOfNeverDeclaredClassLike(string $file_path, string $name): void
+    {
+        $this->addRuntimeAlias($file_path, $name, false);
+    }
+
+    /**
+     * A file the autoloader of the project has run may give the name with class_alias() in a way that a scan can't
+     * follow: the class-like it gave the name to in this process is that name. An alias that the scan read wins, as it
+     * follows the analysed PHP version rather than the running one.
+     */
+    private function addRuntimeAlias(string $file_path, string $name, bool $deep_scan): void
+    {
+        if ($this->codebase->classlikes->isClassAlias($name)) {
+            return;
+        }
+
+        $aliased_name = self::getClassAliasedBy($file_path, $name);
+
+        if ($aliased_name !== null) {
+            $this->codebase->classlikes->addClassAlias($aliased_name, $name);
+            $this->queueClassLikeForScanning($aliased_name, $deep_scan);
+        }
+    }
+
+    /**
      * Records the file of a class-like. The class-like exists only once the scan of the file declares it: the file
      * may not parse in the analysed PHP version.
      *
@@ -1301,7 +1363,17 @@ final class Scanner
         if ($composer_file_path && file_exists($composer_file_path)) {
             $this->progress->debug('Using composer to locate file for ' . $fq_class_name . "\n");
 
-            $this->setClassLikeFilePath($fq_class_name_lc, self::getRealPath($composer_file_path));
+            $composer_file_path = self::getRealPath($composer_file_path);
+
+            // the file is still scanned when the process gives the name to another class-like, for what it declares of
+            // the name under `if (false)`, such as `@deprecated`, unless a `return` before ends the scan
+            $this->addRuntimeAlias(
+                $composer_file_path,
+                $fq_class_name,
+                isset($this->classes_to_deep_scan[$fq_class_name_lc]),
+            );
+
+            $this->setClassLikeFilePath($fq_class_name_lc, $composer_file_path);
 
             return $fq_class_name_lc;
         }
@@ -1416,12 +1488,17 @@ final class Scanner
         $this->classes_to_scan = array_merge($classes_to_scan, $this->classes_to_scan);
         $this->classes_to_deep_scan = array_merge($classes_to_deep_scan, $this->classes_to_deep_scan);
         $this->store_scan_failure = array_merge($store_scan_failure, $this->store_scan_failure);
-        // a class declared in several files belongs to the file whose declaration won
+        // a class declared in several files belongs to the file whose declaration won, and one that reflection gave
+        // (without a location) to none
         foreach ($classlike_files as $fq_classlike_name_lc => $file_path) {
-            if (isset($this->classlike_files[$fq_classlike_name_lc])
+            $storage = ClassLikeStorageProvider::getAll()[$fq_classlike_name_lc] ?? null;
+
+            if ($storage !== null && !$storage->location && !$storage->stmt_location) {
+                unset($classlike_files[$fq_classlike_name_lc]);
+            } elseif (isset($this->classlike_files[$fq_classlike_name_lc])
                 && $this->classlike_files[$fq_classlike_name_lc] !== $file_path
             ) {
-                $winner = ClassLikeStorageProvider::getAll()[$fq_classlike_name_lc]->location->file_path ?? null;
+                $winner = $storage->location->file_path ?? null;
 
                 if ($winner === $file_path) {
                     $this->classlike_files[$fq_classlike_name_lc] = $file_path;

@@ -53,7 +53,8 @@ final class IntegerRangeComparator
         $max_by_min = [];
         foreach ($container_atomic_types as $container_atomic_type) {
             if ($container_atomic_type instanceof TLiteralInt) {
-                $min = $max = $container_atomic_type->value;
+                $min = $container_atomic_type->value;
+                $max = $container_atomic_type->value;
             } elseif ($container_atomic_type instanceof TIntRange) {
                 $min = $container_atomic_type->min_bound ?? PHP_INT_MIN;
                 $max = $container_atomic_type->max_bound ?? PHP_INT_MAX;

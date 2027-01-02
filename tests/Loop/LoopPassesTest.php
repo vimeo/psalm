@@ -76,7 +76,7 @@ final class LoopPassesTest extends TestCase
                     }
                     return $catalog;
                 }',
-            3,
+            2,
         );
     }
 

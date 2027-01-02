@@ -130,7 +130,10 @@ function diffProfiles(array $base, array $head): array
  */
 function collectHotFiles(array $plan, string $inDir, array $projects): array
 {
-    $failures = $hot = $caps = $work = [];
+    $failures = [];
+    $hot = [];
+    $caps = [];
+    $work = [];
     foreach ($plan['jobs'] as $job) {
         $dir = "{$inDir}/perf-{$job['job']}";
         try {

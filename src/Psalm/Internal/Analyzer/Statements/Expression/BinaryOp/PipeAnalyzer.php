@@ -88,10 +88,6 @@ final class PipeAnalyzer
             $statements_analyzer->node_data->getType($call) ?? Type::getMixed(),
         );
 
-        if ($call->getAttribute('pure', false)) {
-            $stmt->setAttribute('pure', true);
-        }
-
         return true;
     }
 
@@ -131,7 +127,8 @@ final class PipeAnalyzer
 
                 $placeholders++;
             } elseif ($arg->name !== null) {
-                $has_named = $has_named_or_unpacked = true;
+                $has_named = true;
+                $has_named_or_unpacked = true;
 
                 if ($arg instanceof ArgPlaceholder) {
                     $placeholders++;

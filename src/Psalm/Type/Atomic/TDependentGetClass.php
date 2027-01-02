@@ -40,6 +40,28 @@ final class TDependentGetClass extends TString implements DependentType
             . '>';
     }
 
+    /**
+     * @param array<lowercase-string, string> $aliased_classes
+     */
+    #[Override]
+    public function toNamespacedString(
+        ?string $namespace,
+        array $aliased_classes,
+        ?string $this_class,
+        bool $use_phpdoc_format,
+    ): string {
+        if ($this->as_type->isMixed() || $this->as_type->hasObject()) {
+            return 'class-string';
+        }
+
+        return 'class-string<' . $this->as_type->toNamespacedString(
+            $namespace,
+            $aliased_classes,
+            $this_class,
+            $use_phpdoc_format,
+        ) . '>';
+    }
+
     #[Override]
     public function getVarId(): string
     {

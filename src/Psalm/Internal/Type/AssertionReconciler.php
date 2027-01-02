@@ -139,6 +139,11 @@ use const PHP_INT_MIN;
 
 /**
  * @internal
+ * @psalm-type TemplateKeyOrValueOfBounds = array<
+ *     string,
+ *     array{TTemplateKeyOf|TTemplateValueOf|TTemplateIndexedAccess|TKeyOf|TValueOf, Union},
+ * >
+ * @psalm-type TemplateParamKeyOrValueOfBound = array{TTemplateParam, Union, TemplateKeyOrValueOfBounds, Union}
  */
 final class AssertionReconciler extends Reconciler
 {
@@ -432,6 +437,32 @@ final class AssertionReconciler extends Reconciler
             );
         }
 
+        // a template bounded by key-of<T> or value-of<T> is reconciled with the bound they stand for
+        if ($existing_var_type !== null
+            && ($template_param_bounds = self::getTemplateParamKeyOrValueOfBounds(
+                $statements_analyzer->codebase,
+                $existing_var_type,
+            )) !== []
+        ) {
+            return self::restoreTemplateParamKeyOrValueOf(
+                $statements_analyzer->codebase,
+                $existing_var_type,
+                self::reconcile(
+                    $assertion,
+                    self::expandTemplateParams($existing_var_type, $template_param_bounds),
+                    $key,
+                    $statements_analyzer,
+                    $inside_loop,
+                    $template_type_map,
+                    $code_location,
+                    $suppressed_issues,
+                    $failed_reconciliation,
+                    $negated,
+                ),
+                $template_param_bounds,
+            );
+        }
+
         // `is_a($v, A::class, true)` narrows the objects and the class strings of `$v` each as it would on their own
         if ($assertion instanceof IsAClass
             && $assertion->allow_string
@@ -713,17 +744,7 @@ final class AssertionReconciler extends Reconciler
         $template_key_or_value_of_bounds = self::getTemplateKeyOrValueOfBounds($codebase, $existing_var_type);
 
         if ($template_key_or_value_of_bounds) {
-            $expanded_var_type = $existing_var_type->getBuilder();
-
-            foreach ($template_key_or_value_of_bounds as $atomic_key => [, $bound]) {
-                $expanded_var_type->removeType($atomic_key);
-
-                foreach ($bound->getAtomicTypes() as $bound_atomic) {
-                    $expanded_var_type->addType($bound_atomic);
-                }
-            }
-
-            $expanded_var_type = $expanded_var_type->freeze();
+            $expanded_var_type = self::expandBounds($existing_var_type, $template_key_or_value_of_bounds);
 
             $reconciled_type = self::reconcile(
                 $assertion,
@@ -1070,6 +1091,185 @@ final class AssertionReconciler extends Reconciler
         $failed_reconciliation = Reconciler::RECONCILIATION_EMPTY;
 
         return Type::getNever();
+    }
+
+    /**
+     * The templates of a type bounded by key-of<T>, value-of<T>, T[K], key-of or value-of properties-of<T> or another
+     * such template, with their bound where those stand for what they are bounded by
+     *
+     * @return array<string, TemplateParamKeyOrValueOfBound>
+     */
+    private static function getTemplateParamKeyOrValueOfBounds(Codebase $codebase, Union $existing_var_type): array
+    {
+        $template_param_bounds = [];
+
+        foreach ($existing_var_type->getAtomicTypes() as $atomic_key => $existing_atomic) {
+            if (!$existing_atomic instanceof TTemplateParam) {
+                continue;
+            }
+
+            $nested_bounds = self::getTemplateParamKeyOrValueOfBounds($codebase, $existing_atomic->as);
+            $as = self::expandTemplateParams($existing_atomic->as, $nested_bounds);
+            $bounds = self::getTemplateKeyOrValueOfBounds($codebase, $as);
+
+            if ($nested_bounds === [] && $bounds === []) {
+                continue;
+            }
+
+            $template_param_bounds[$atomic_key] = [$existing_atomic, $as, $bounds, self::expandBounds($as, $bounds)];
+        }
+
+        return $template_param_bounds;
+    }
+
+    /**
+     * The type with its key-of<T>, value-of<T>, T[K] and key-of or value-of properties-of<T> atomics replaced by the
+     * bound each stands for
+     *
+     * @param TemplateKeyOrValueOfBounds $bounds
+     * @psalm-pure
+     */
+    private static function expandBounds(Union $type, array $bounds): Union
+    {
+        if ($bounds === []) {
+            return $type;
+        }
+
+        $expanded_type = $type->getBuilder();
+
+        foreach ($bounds as $atomic_key => [, $bound]) {
+            $expanded_type->removeType($atomic_key);
+
+            foreach ($bound->getAtomicTypes() as $bound_atomic) {
+                $expanded_type->addType($bound_atomic);
+            }
+        }
+
+        return $expanded_type->freeze();
+    }
+
+    /**
+     * @param array<string, TemplateParamKeyOrValueOfBound> $template_param_bounds
+     * @psalm-capabilities read-props
+     */
+    private static function expandTemplateParams(Union $type, array $template_param_bounds): Union
+    {
+        if ($template_param_bounds === []) {
+            return $type;
+        }
+
+        $expanded_type = $type->getBuilder();
+
+        foreach ($template_param_bounds as $atomic_key => [$template, , , $expanded_as]) {
+            $expanded_type->removeType($atomic_key);
+            $expanded_type->addType($template->replaceAs($expanded_as));
+        }
+
+        return $expanded_type->freeze();
+    }
+
+    /**
+     * A template reconciled with its key-of<T> or value-of<T> bound expanded gets back the part of that bound within
+     * what is left of the expanded one
+     *
+     * @param non-empty-array<string, TemplateParamKeyOrValueOfBound> $template_param_bounds
+     */
+    private static function restoreTemplateParamKeyOrValueOf(
+        Codebase $codebase,
+        Union $existing_var_type,
+        Union $reconciled_type,
+        array $template_param_bounds,
+    ): Union {
+        if ($reconciled_type->isNever() || $reconciled_type->failed_reconciliation) {
+            return $reconciled_type;
+        }
+
+        $new_type = $reconciled_type->getBuilder();
+        $other_atomics = array_diff_key($existing_var_type->getAtomicTypes(), $template_param_bounds);
+
+        foreach ($template_param_bounds as [$template, $as, $bounds, $expanded_as]) {
+            $values = [];
+
+            foreach ($reconciled_type->getAtomicTypes() as $reconciled_key => $reconciled_atomic) {
+                if ($reconciled_atomic instanceof TTemplateParam) {
+                    if ($reconciled_atomic->param_name === $template->param_name
+                        && $reconciled_atomic->defining_class === $template->defining_class
+                    ) {
+                        // the reconciled template keeps what an assertion intersected it with
+                        $new_type->removeType($reconciled_key);
+                        $new_type->addType($reconciled_atomic->replaceAs(self::restoreTemplateParamBound(
+                            $codebase,
+                            $template,
+                            $as,
+                            $bounds,
+                            $expanded_as,
+                            $reconciled_atomic->as,
+                        )));
+                    }
+
+                    continue;
+                }
+
+                // a value of the bound, as the null `$v === null` leaves of `V of value-of<T>`, is still the template
+                if ($new_type->hasType($reconciled_key)
+                    && UnionTypeComparator::isContainedBy($codebase, new Union([$reconciled_atomic]), $expanded_as)
+                    && !array_any(
+                        $other_atomics,
+                        static fn(Atomic $other_atomic): bool => AtomicTypeComparator::isContainedBy(
+                            $codebase,
+                            $reconciled_atomic,
+                            $other_atomic,
+                        ),
+                    )
+                ) {
+                    $values[$reconciled_key] = $reconciled_atomic;
+                }
+            }
+
+            if ($values === []) {
+                continue;
+            }
+
+            foreach ($values as $value_key => $_) {
+                $new_type->removeType($value_key);
+            }
+
+            $new_type->addType($template->replaceAs(self::restoreTemplateParamBound(
+                $codebase,
+                $template,
+                $as,
+                $bounds,
+                $expanded_as,
+                new Union(array_values($values)),
+            )));
+        }
+
+        return $new_type->freeze();
+    }
+
+    /**
+     * The bound of a template bounded by key-of<T> or value-of<T>, narrowed to what the reconciliation left of it
+     *
+     * @param TemplateKeyOrValueOfBounds $bounds
+     */
+    private static function restoreTemplateParamBound(
+        Codebase $codebase,
+        TTemplateParam $template,
+        Union $as,
+        array $bounds,
+        Union $expanded_as,
+        Union $narrowed_as,
+    ): Union {
+        if ($bounds !== []) {
+            $narrowed_as = self::restoreTemplateKeyOrValueOf($codebase, $as, $expanded_as, $narrowed_as, $bounds);
+        }
+
+        // a template bounded by another one gets that one's bound back too
+        $nested_bounds = self::getTemplateParamKeyOrValueOfBounds($codebase, $template->as);
+
+        return $nested_bounds === []
+            ? $narrowed_as
+            : self::restoreTemplateParamKeyOrValueOf($codebase, $template->as, $narrowed_as, $nested_bounds);
     }
 
     /**
@@ -1644,7 +1844,7 @@ final class AssertionReconciler extends Reconciler
                                 'Cannot resolve types for '
                                     . CoalesceAnalyzer::getDisplayName($key, $code_location)
                                     . ' - docblock-defined type '
-                                    . $existing_var_type . ' does not contain null',
+                                    . (string) $existing_var_type . ' does not contain null',
                                 $code_location,
                                 $existing_var_type->getId() . ' null',
                             ),
@@ -1655,7 +1855,7 @@ final class AssertionReconciler extends Reconciler
                             new TypeDoesNotContainNull(
                                 'Cannot resolve types for '
                                     . CoalesceAnalyzer::getDisplayName($key, $code_location)
-                                    . ' - ' . $existing_var_type
+                                    . ' - ' . (string) $existing_var_type
                                     . ' does not contain null',
                                 $code_location,
                                 $existing_var_type->getId(),
@@ -2284,9 +2484,12 @@ final class AssertionReconciler extends Reconciler
 
                     $projection = $parent->getProjection($offset);
 
-                    if ($projection?->isUnknown()) {
+                    if ($projection !== null) {
                         $projections[count($type_params)] = $projection;
-                    } elseif ($check_bounds
+                    }
+
+                    if ($check_bounds
+                        && !$projection?->isUnknown()
                         && !UnionTypeComparator::isContainedBy($codebase, $inferred, reset($type_map))
                     ) {
                         // an argument outside the child's bound: no such child has it

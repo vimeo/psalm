@@ -136,13 +136,13 @@ final class CodebaseTest extends TestCase
 
         $this->assertTrue(
             $expected_key_type->equals($actual[0]),
-            'Expected ' . $input->getId() . ' to have ' . $expected_key_type
+            'Expected ' . $input->getId() . ' to have ' . (string) $expected_key_type
             . ' but got ' . $actual[0]->getId(),
         );
 
         $this->assertTrue(
             $expected_value_type->equals($actual[1]),
-            'Expected ' . $input->getId() . ' to have ' . $expected_value_type
+            'Expected ' . $input->getId() . ' to have ' . (string) $expected_value_type
             . ' but got ' . $actual[1]->getId(),
         );
     }
@@ -741,12 +741,8 @@ final class CodebaseTest extends TestCase
             ',
         );
         $hook = new class implements AfterClassLikeVisitInterface {
-            /**
-             * @return void
-             * @phpcsSuppress SlevomatCodingStandard.TypeHints.ReturnTypeHint
-             */
             #[Override]
-            public static function afterClassLikeVisit(AfterClassLikeVisitEvent $event)
+            public static function afterClassLikeVisit(AfterClassLikeVisitEvent $event): void
             {
                 $stmt = $event->getStmt();
                 $storage = $event->getStorage();
@@ -1011,7 +1007,9 @@ final class CodebaseTest extends TestCase
                 }
                 if ($issue instanceof InvalidReturnStatement && $event->isFixable() === false) {
                     return false;
-                } elseif ($issue instanceof InvalidReturnType && $event->isFixable() === true) {
+                }
+
+                if ($issue instanceof InvalidReturnType && $event->isFixable() === true) {
                     return false;
                 }
                 return null;
@@ -1098,7 +1096,9 @@ final class CodebaseTest extends TestCase
                 }
                 if ($issue instanceof InvalidReturnStatement && $event->isFixable() === false) {
                     return false;
-                } elseif ($issue instanceof InvalidReturnType && $event->isFixable() === true) {
+                }
+
+                if ($issue instanceof InvalidReturnType && $event->isFixable() === true) {
                     return false;
                 }
                 return null;

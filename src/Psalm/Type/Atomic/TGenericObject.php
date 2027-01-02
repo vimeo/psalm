@@ -399,7 +399,7 @@ final class TGenericObject extends TNamedObject
         if (!$types && !$intersection) {
             return $this;
         }
-        return (new static(
+        return (new self(
             $this->value,
             $types ?? $this->type_params,
             $this->remapped_params,
@@ -446,7 +446,7 @@ final class TGenericObject extends TNamedObject
             }
         }
 
-        return (new static(
+        return (new self(
             $this->value,
             array_values($type_params),
             true,

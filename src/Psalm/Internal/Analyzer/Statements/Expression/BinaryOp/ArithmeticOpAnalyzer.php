@@ -9,7 +9,9 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\IncDecExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\Perf;
@@ -83,6 +85,9 @@ use const PHP_INT_MIN;
  */
 final class ArithmeticOpAnalyzer
 {
+    /** Set on the 0 that stands for the null `$list[] += $value` takes */
+    public const NULL_AS_ZERO = 'nullAsZero';
+
     /** @var array<lowercase-string, string> classes whose instances overload the arithmetic operators */
     private const OPERATOR_OVERLOADING_CLASSES = [
         'decimal\\decimal' => 'Decimal\\Decimal',
@@ -113,7 +118,53 @@ final class ArithmeticOpAnalyzer
     ): void {
         $codebase ??= $statements_source?->getCodebase();
 
-        [$left_type, $right_type] = self::getOperandTypes($codebase, $nodes->getType($left), $nodes->getType($right));
+        $left_type = $nodes->getType($left);
+        $right_type = $nodes->getType($right);
+
+        if ($codebase) {
+            $left_type = $left_type ? TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $left_type) : null;
+            $right_type = $right_type ? TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $right_type) : null;
+        }
+
+        $never_operand = CastAnalyzer::cantExist($left_type) ? $left_type : null;
+        if (CastAnalyzer::cantExist($right_type) && ($never_operand === null || $never_operand->kind_from_docblock)) {
+            $never_operand = $right_type;
+        }
+
+        // Keep checking operands even when the expression can't produce a value.
+        self::analyzeOperation(
+            $statements_source,
+            $codebase,
+            $left,
+            $right,
+            $parent,
+            $left_type,
+            $right_type,
+            $result_type,
+            $context,
+        );
+
+        // `++` and `--` are left out, so that a loop that is never entered is analyzed as before
+        if ($never_operand !== null && !$parent->hasAttribute(IncDecExpressionAnalyzer::INC_DEC_ATTRIBUTE)) {
+            // an operation that always throws has no value, whatever a docblock says of the operands
+            $result_type = $right_type !== null && self::alwaysThrows($parent, $right_type)
+                ? Type::getNever()
+                : CastAnalyzer::getNeverFrom($never_operand);
+        }
+    }
+
+    private static function analyzeOperation(
+        ?StatementsSource $statements_source,
+        ?Codebase $codebase,
+        PhpParser\Node\Expr $left,
+        PhpParser\Node\Expr $right,
+        PhpParser\Node $parent,
+        ?Union $left_type,
+        ?Union $right_type,
+        ?Union &$result_type,
+        ?Context $context,
+    ): void {
+        [$left_type, $right_type] = self::getOperandTypes($left_type, $right_type);
 
         if ($left_type && $right_type) {
             if (self::reportNullOperand($statements_source, $left, $left_type, 'Left')
@@ -221,15 +272,11 @@ final class ArithmeticOpAnalyzer
     /**
      * The types the operation is computed with: an operand that is never takes the type of the other one
      *
+     * @psalm-pure
      * @return array{?Union, ?Union}
      */
-    private static function getOperandTypes(?Codebase $codebase, ?Union $left_type, ?Union $right_type): array
+    private static function getOperandTypes(?Union $left_type, ?Union $right_type): array
     {
-        if ($codebase) {
-            $left_type = $left_type ? TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $left_type) : null;
-            $right_type = $right_type ? TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $right_type) : null;
-        }
-
         if ($left_type && $left_type->isNever()) {
             return [$right_type, $right_type];
         }
@@ -292,6 +339,18 @@ final class ArithmeticOpAnalyzer
     }
 
     /**
+     * @psalm-pure
+     */
+    private static function isIncrementOrDecrement(PhpParser\Node $operation): bool
+    {
+        return $operation instanceof PhpParser\Node\Expr\PostInc
+            || $operation instanceof PhpParser\Node\Expr\PreInc
+            || $operation instanceof PhpParser\Node\Expr\PostDec
+            || $operation instanceof PhpParser\Node\Expr\PreDec
+            || $operation->getAttribute(IncDecExpressionAnalyzer::INC_DEC_ATTRIBUTE) === true;
+    }
+
+    /**
      * Whether the type is the one of an array key: an `array-key`, or an int other than a literal and a string
      *
      * @psalm-pure
@@ -302,7 +361,8 @@ final class ArithmeticOpAnalyzer
             return true;
         }
 
-        $has_int = $has_string = false;
+        $has_int = false;
+        $has_string = false;
 
         foreach ($type->getAtomicTypes() as $part) {
             $has_int = $has_int || ($part instanceof TInt && !$part instanceof TLiteralInt);
@@ -543,7 +603,8 @@ final class ArithmeticOpAnalyzer
             return $parts;
         }
 
-        $min = $max = null;
+        $min = null;
+        $max = null;
         foreach ($ints as $i => $int) {
             $range = TIntRange::convertToIntRange($int);
             $min = $i === 0 ? $range->min_bound : TIntRange::getNewLowestBound($min, $range->min_bound);
@@ -721,6 +782,14 @@ final class ArithmeticOpAnalyzer
         ?bool &$computes_literal_pairs,
         ?Union &$result_type,
     ): bool {
+        // null counts as 0.0 when the other operand is a float
+        if ($right_type_part instanceof TFloat
+            && $left->getAttribute(self::NULL_AS_ZERO) === true
+            && !self::isIntegerOperator($parent)
+        ) {
+            $left_type_part = new TLiteralFloat(0.0);
+        }
+
         $are_bitwise_strings = $left_type_part instanceof TString
             && $right_type_part instanceof TString
             && self::isBitwiseOperator($parent);
@@ -797,7 +866,18 @@ final class ArithmeticOpAnalyzer
             || $left_type_part instanceof TFalse
             || $right_type_part instanceof TFalse
         ) {
-            // null and false are handled above
+            // null and false are handled above, but the result with a bool is still an int
+            $other_type_part = $left_type_part instanceof TNull || $left_type_part instanceof TFalse
+                ? $right_type_part
+                : $left_type_part;
+
+            if ($other_type_part instanceof TBool && !$other_type_part instanceof TFalse) {
+                $result_type = Type::combineUnionTypes(
+                    self::getResultOfInts($context, $left, $right, $parent, new TInt(), new TInt()),
+                    $result_type,
+                );
+            }
+
             return false;
         }
 
@@ -941,12 +1021,12 @@ final class ArithmeticOpAnalyzer
                 return false;
             }
         } elseif ($left_is_array) {
-            $invalid_right_message ??= 'Cannot add an array to a non-array ' . $right_type_part;
+            $invalid_right_message ??= 'Cannot add an array to a non-array ' . (string) $right_type_part;
             $has_valid_left_operand = true;
 
             return false;
         } elseif ($right_is_array) {
-            $invalid_left_message ??= 'Cannot add an array to a non-array ' . $left_type_part;
+            $invalid_left_message ??= 'Cannot add an array to a non-array ' . (string) $left_type_part;
             $has_valid_right_operand = true;
 
             return false;
@@ -1072,10 +1152,14 @@ final class ArithmeticOpAnalyzer
             return false;
         }
 
-        // a string that may be numeric gives a number too. The string of an array key is left out: PHP turns the
-        // integer-like keys into ints
-        if (($left_type_part->isNumericType() || (!$is_left_key && self::mayBeNumericString($left_type_part)))
-            && ($right_type_part->isNumericType() || (!$is_right_key && self::mayBeNumericString($right_type_part)))
+        // a bool, which `++` and `--` leave as it is, and a string that may be numeric give a number too. The string of
+        // an array key is left out: PHP turns the integer-like keys into ints
+        if (($left_type_part->isNumericType()
+                || ($left_type_part instanceof TBool && !self::isIncrementOrDecrement($parent))
+                || (!$is_left_key && self::mayBeNumericString($left_type_part)))
+            && ($right_type_part->isNumericType()
+                || $right_type_part instanceof TBool
+                || (!$is_right_key && self::mayBeNumericString($right_type_part)))
         ) {
             $result_type = Type::combineUnionTypes(
                 self::getResultOfNumbers(
@@ -1091,17 +1175,20 @@ final class ArithmeticOpAnalyzer
         }
 
         if (!$left_type_part->isNumericType() && !$right_type_part->isNumericType()) {
-            $invalid_left_message ??= 'Cannot perform a numeric operation with non-numeric types ' . $left_type_part
-                . ' and ' . $right_type_part;
+            $invalid_left_message ??= 'Cannot perform a numeric operation with non-numeric types '
+                . (string) $left_type_part
+                . ' and ' . (string) $right_type_part;
 
             return false;
         }
 
         if ($right_type_part->isNumericType()) {
-            $invalid_left_message ??= 'Cannot perform a numeric operation with a non-numeric type ' . $left_type_part;
+            $invalid_left_message ??= 'Cannot perform a numeric operation with a non-numeric type '
+                . (string) $left_type_part;
             $has_valid_right_operand = true;
         } else {
-            $invalid_right_message ??= 'Cannot perform a numeric operation with a non-numeric type ' . $right_type_part;
+            $invalid_right_message ??= 'Cannot perform a numeric operation with a non-numeric type '
+                . (string) $right_type_part;
             $has_valid_left_operand = true;
         }
 
@@ -1238,7 +1325,8 @@ final class ArithmeticOpAnalyzer
     }
 
     /**
-     * The result for two numbers that are not both ints: at least one is a float or a string that may be numeric
+     * The result for two numbers that are not both ints: at least one is a float, a string that may be numeric or a
+     * bool, which PHP converts to an int
      */
     private static function getResultOfNumbers(
         ?Context $context,
@@ -1250,14 +1338,17 @@ final class ArithmeticOpAnalyzer
     ): Union {
         return match (true) {
             self::isBitwiseOperator($parent) => Type::getInt(),
-            self::isIntegerOperator($parent) => self::getResultOfInts(
-                $context,
-                $left,
-                $right,
-                $parent,
-                $left_type_part instanceof TInt ? $left_type_part : new TInt(),
-                $right_type_part instanceof TInt ? $right_type_part : new TInt(),
-            ),
+            self::isIntegerOperator($parent)
+                || (($left_type_part instanceof TInt || $left_type_part instanceof TBool)
+                    && ($right_type_part instanceof TInt || $right_type_part instanceof TBool))
+                => self::getResultOfInts(
+                    $context,
+                    $left,
+                    $right,
+                    $parent,
+                    $left_type_part instanceof TInt ? $left_type_part : new TInt(),
+                    $right_type_part instanceof TInt ? $right_type_part : new TInt(),
+                ),
             $left_type_part instanceof TFloat || $right_type_part instanceof TFloat => Type::getFloat(),
             default => new Union([new TInt(), new TFloat()]),
         };
@@ -1438,7 +1529,7 @@ final class ArithmeticOpAnalyzer
     ): Union {
         $is_bitwise = $operation !== null && self::isBitwiseOperator($operation);
 
-        if (!$is_bitwise && $operation !== null && self::isIntegerOperator($operation)) {
+        if ($result_type->isNever() || (!$is_bitwise && $operation !== null && self::isIntegerOperator($operation))) {
             return $result_type;
         }
 
@@ -1448,11 +1539,6 @@ final class ArithmeticOpAnalyzer
             $operand_type = $nodes->getType($operand);
 
             if ($operand_type === null) {
-                continue;
-            }
-
-            // a division by zero never gives a value, whatever a docblock says of the operands
-            if ($result_type->isNever() && !$operand_type->isNever()) {
                 continue;
             }
 

@@ -115,7 +115,7 @@ final class CommentAnalyzer
     }
 
     /**
-     * @param list<array{0: string, 1: int, 2?: string, 3?: string}> $tokens
+     * @param list<array{0: string, 1: int, 2?: string, 3?: string, 4?: string}> $tokens
      * @psalm-pure
      */
     private static function isFollowedByIs(array $tokens, int $offset): bool
@@ -133,8 +133,8 @@ final class CommentAnalyzer
      * The tokens with a reference to a param of the function the comment is in (`$f` in `($f is null ? T : int)`)
      * replaced with the template its conditional return type made of the param, as in the `@return` of the function
      *
-     * @param list<array{0: string, 1: int, 2?: string, 3?: string}> $tokens
-     * @return list<array{0: string, 1: int, 2?: string, 3?: string}>
+     * @param list<array{0: string, 1: int, 2?: string, 3?: string, 4?: string}> $tokens
+     * @return list<array{0: string, 1: int, 2?: string, 3?: string, 4?: string}>
      */
     private static function replaceParamReferences(array $tokens, FileSource $source): array
     {
@@ -763,7 +763,7 @@ final class CommentAnalyzer
         $aliases = $statements_analyzer->getAliases();
         $template_type_map = $statements_analyzer->getTemplateTypeMap() ?? [];
         // the type aliases of the file the docblock is in, which an inherited method is not analysed as part of
-        $type_aliases = $codebase->file_storage_provider->get($statements_analyzer->getFilePath())->type_aliases;
+        $type_aliases = $statements_analyzer->getTypeAliases();
 
         // the unknown tags of the docblock of the statement are already reported
         $parsed_docblock = $statements_analyzer->getParsedDocblock($doc_comment);
