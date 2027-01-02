@@ -7530,6 +7530,22 @@ final class ArrayAccessTest extends TestCase
                         }
                     }',
             ],
+            'issetUnderANestedOffsetIsKeptWhenTheKeyDiffers' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param array<string, string> $names
+                     * @param array<string, int|null> $counts
+                     */
+                    function f(array $names, array $counts, string $key): int {
+                        if ($key !== 'removed' && isset($counts[$names[$key]])) {
+                            unset($names['removed']);
+                            return $counts[$names[$key]];
+                        }
+                        return 0;
+                    }
+                PHP,
+            ],
             'nestedUnsetKeepsIssetFactForTheParent' => [
                 'code' => '<?php
                     /**
@@ -10429,6 +10445,34 @@ final class ArrayAccessTest extends TestCase
                     function printPresent(array $a, string $key): void {
                         if (isset($a[$key])) {
                             unset($a["x"]);
+                            echo $a[$key];
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:34',
+            ],
+            'unsetStillInvalidatesAnOffsetWhenAnOrGuardAllowsTheKey' => [
+                'code' => '<?php
+                    /**
+                     * @param array{x?: string, y?: string} $a
+                     * @param "x"|"y" $key
+                     */
+                    function printPresent(array $a, string $key, bool $force): void {
+                        if (($key !== "x" || $force) && isset($a[$key])) {
+                            unset($a["x"]);
+                            echo $a[$key];
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:34',
+            ],
+            'unsetStillInvalidatesAnOffsetWhenANumericStringIsNotIdenticalToItsKey' => [
+                'code' => '<?php
+                    /**
+                     * @param array{0?: string, 1?: string} $a
+                     * @param 0|"0"|1 $key
+                     */
+                    function printPresent(array $a, $key): void {
+                        if ($key !== "0" && isset($a[$key])) {
+                            unset($a[0]);
                             echo $a[$key];
                         }
                     }',

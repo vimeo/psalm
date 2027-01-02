@@ -1608,8 +1608,11 @@ final class Context
         $this->released_references = array_intersect_key($this->released_references, $branch->released_references);
     }
 
-    public function remove(string $remove_var_id, bool $removeDescendents = true): void
-    {
+    public function remove(
+        string $remove_var_id,
+        bool $removeDescendents = true,
+        bool $keep_references_possibly_bound = false,
+    ): void {
         $existing_type = null;
 
         if (isset($this->vars_in_scope[$remove_var_id])) {
@@ -1619,8 +1622,11 @@ final class Context
         }
 
         // detached first: what the variable was bound to by reference keeps its value
-        $this->removePossibleReference($remove_var_id);
-        $this->forgetReferencesPossiblyBoundUnder($remove_var_id);
+        $this->removePossibleReference($remove_var_id, $keep_references_possibly_bound);
+
+        if (!$keep_references_possibly_bound) {
+            $this->forgetReferencesPossiblyBoundUnder($remove_var_id);
+        }
 
         if ($existing_type && $removeDescendents) {
             $this->removeDescendents($remove_var_id, $existing_type);
@@ -1659,15 +1665,24 @@ final class Context
      *
      * @psalm-external-mutation-free
      */
-    public function removePossibleReference(string $remove_var_id): void
+    public function removePossibleReference(string $remove_var_id, bool $keep_references_possibly_bound = false): void
     {
         $had_references = $this->references_in_scope !== [];
+
+        if ($keep_references_possibly_bound) {
+            foreach ($this->getVarsBoundTo($remove_var_id) as $bound_var_id) {
+                $this->references_possibly_bound_to[$remove_var_id][$bound_var_id] = true;
+                $this->references_possibly_bound_to[$bound_var_id][$remove_var_id] = true;
+            }
+        }
 
         $this->detachReferencesTo($remove_var_id);
         if (isset($this->references_in_scope[$remove_var_id])) {
             $this->decrementReferenceCount($remove_var_id);
         }
-        $this->forgetReferencesPossiblyBound($remove_var_id);
+        if (!$keep_references_possibly_bound) {
+            $this->forgetReferencesPossiblyBound($remove_var_id);
+        }
         unset(
             $this->vars_in_scope[$remove_var_id],
             $this->cond_referenced_var_ids[$remove_var_id],
