@@ -142,6 +142,8 @@ final class IfElseAnalyzer
             // this is the context for stuff that happens within the `if` block
             $if_context = $if_conditional_scope->if_context;
 
+            $if_context->condition_read_var_ids += $if_conditional_scope->cond_referenced_var_ids;
+
             // this is the context for stuff that happens after the `if` block
             $post_if_context = $if_conditional_scope->post_if_context;
             $assigned_in_conditional_var_ids = $if_conditional_scope->assigned_in_conditional_var_ids;

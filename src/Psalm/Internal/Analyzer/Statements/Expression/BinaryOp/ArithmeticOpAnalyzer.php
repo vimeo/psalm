@@ -126,6 +126,16 @@ final class ArithmeticOpAnalyzer
             $right_type = $right_type ? TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $right_type) : null;
         }
 
+        // PHP reads a missing item of an array as null, which counts as 0 next to a number, and is a TypeError next to
+        // an array, as the array it would be
+        if ($left_type?->isNever() && self::isMissingItem($statements_source, $nodes, $left, $context)) {
+            $left_type = $right_type?->hasArray() ? $right_type : Type::getInt(false, 0);
+        }
+
+        if ($right_type?->isNever() && self::isMissingItem($statements_source, $nodes, $right, $context)) {
+            $right_type = $left_type?->hasArray() ? $left_type : Type::getInt(false, 0);
+        }
+
         $never_operand = CastAnalyzer::cantExist($left_type) ? $left_type : null;
         if (CastAnalyzer::cantExist($right_type) && ($never_operand === null || $never_operand->kind_from_docblock)) {
             $never_operand = $right_type;
@@ -288,6 +298,31 @@ final class ArithmeticOpAnalyzer
         }
 
         return [$left_type, $right_type];
+    }
+
+    /**
+     * Whether the expression reads an item that an array doesn't have, which PHP reads as null. An item of an array
+     * that a condition around it reads may be never only because the condition can't hold, as on the first pass over
+     * a loop
+     */
+    public static function isMissingItem(
+        ?StatementsSource $statements_source,
+        NodeDataProvider $nodes,
+        PhpParser\Node\Expr $expr,
+        ?Context $context,
+    ): bool {
+        if (!$expr instanceof PhpParser\Node\Expr\ArrayDimFetch
+            || ($array_type = $nodes->getType($expr->var)) === null
+            || $array_type->isNever()
+        ) {
+            return false;
+        }
+
+        $array_id = $context !== null
+            ? ExpressionIdentifier::getExtendedVarId($expr->var, $context->self, $statements_source)
+            : null;
+
+        return $array_id === null || !isset($context->condition_read_var_ids[$array_id]);
     }
 
     private static function reportStringIncrement(

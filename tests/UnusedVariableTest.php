@@ -262,6 +262,15 @@ final class UnusedVariableTest extends TestCase
                         return $c();
                     }',
             ],
+            'nullDecrementedAndReturnedIsUsed' => [
+                'code' => '<?php
+                    function f(): ?int {
+                        $x = null;
+                        /** @psalm-suppress NullOperand */
+                        $x--;
+                        return $x;
+                    }',
+            ],
             'assignmentAfterAClosureReadingTheVariableByReferenceInAnOperationIsUsed' => [
                 'code' => '<?php
                     function f(): string {

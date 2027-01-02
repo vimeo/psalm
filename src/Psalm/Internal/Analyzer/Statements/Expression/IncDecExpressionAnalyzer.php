@@ -102,11 +102,64 @@ final class IncDecExpressionAnalyzer
 
         $stmt_var_type = $statements_analyzer->node_data->getType($stmt->var);
 
+        // the missing item of an array is never, but PHP creates it as null; decrementing null leaves it null
+        $is_missing_item = $stmt_var_type?->isNever()
+            && ArithmeticOpAnalyzer::isMissingItem(
+                $statements_analyzer,
+                $statements_analyzer->node_data,
+                $stmt->var,
+                $context,
+            );
+
         if ($stmt instanceof PostInc || $stmt instanceof PostDec) {
-            $statements_analyzer->node_data->setType($stmt, $stmt_var_type ?? Type::getMixed());
+            $statements_analyzer->node_data->setType(
+                $stmt,
+                $is_missing_item ? Type::getNull() : $stmt_var_type ?? Type::getMixed(),
+            );
         }
 
-        if (($stmt_var_type = $statements_analyzer->node_data->getType($stmt->var))
+        if (($stmt instanceof PreDec || $stmt instanceof PostDec)
+            && ($is_missing_item || $stmt_var_type?->isNull())
+        ) {
+            if (!$is_missing_item) {
+                ArithmeticOpAnalyzer::reportNullOperand($statements_analyzer, $stmt->var, $stmt_var_type, 'Left');
+            }
+
+            $fake_right_expr = new VirtualInt(1, $stmt->getAttributes());
+            $statements_analyzer->node_data->setType($fake_right_expr, Type::getInt());
+            $statements_analyzer->node_data->setType($stmt, Type::getNull());
+
+            BinaryOpAnalyzer::addDataFlow($statements_analyzer, $stmt, $stmt->var, $fake_right_expr, 'dec');
+
+            // addDataFlow() set the type with its parent nodes on $stmt
+            $result_type = $statements_analyzer->node_data->getType($stmt) ?? Type::getNull();
+
+            if ($stmt instanceof PostDec) {
+                $statements_analyzer->node_data->setType(
+                    $stmt,
+                    $is_missing_item ? Type::getNull() : $stmt_var_type,
+                );
+            }
+
+            $assigned_type = AssignmentAnalyzer::analyze(
+                $statements_analyzer,
+                $stmt->var,
+                null,
+                $result_type,
+                $context,
+                null,
+                null,
+                $stmt,
+            );
+
+            if ($assigned_type === null) {
+                return false;
+            }
+
+            if ($stmt instanceof PreDec) {
+                $statements_analyzer->node_data->setType($stmt, $assigned_type);
+            }
+        } elseif (($stmt_var_type = $statements_analyzer->node_data->getType($stmt->var))
             && $stmt_var_type->hasString()
             && ($stmt instanceof PostInc || $stmt instanceof PreInc || self::mayBeNonNumericString($stmt_var_type))
         ) {
