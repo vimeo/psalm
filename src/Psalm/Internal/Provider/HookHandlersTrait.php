@@ -12,7 +12,8 @@ use function strtolower;
 use function substr;
 
 /**
- * The handlers of a provider hook, by the lowercase name of the function or class they are registered for
+ * The handlers of a provider hook, by the lowercase name of the function or class they are registered for: the answer
+ * of a plugin comes before Psalm's own, and that one before an override of `.phpstorm.meta.php`
  *
  * @internal
  * @template TEvent of object
@@ -20,17 +21,75 @@ use function substr;
  */
 trait HookHandlersTrait
 {
-    /** @var array<lowercase-string, list<Closure(TEvent): TResult>> */
+    /** @var array<lowercase-string, list<Closure(TEvent): TResult>> those of plugins */
     private array $handlers = [];
+
+    /** @var array<lowercase-string, list<Closure(TEvent): TResult>> */
+    private array $own_handlers = [];
+
+    /** @var array<lowercase-string, list<Closure(TEvent): TResult>> */
+    private array $meta_handlers = [];
 
     /**
      * @param Closure(TEvent): TResult $handler
      */
     public function registerClosure(string $name, Closure $handler): void
     {
-        $hook = substr(self::class, strlen(__NAMESPACE__) + 1, -strlen('Provider'));
+        $this->handlers[strtolower($name)][] = self::wrapHandler($handler);
+    }
 
-        $this->handlers[strtolower($name)][] = Perf\Collector::wrap($handler, $hook);
+    /**
+     * Registers an override of `.phpstorm.meta.php`
+     *
+     * @param Closure(TEvent): TResult $handler
+     */
+    public function registerMetaClosure(string $name, Closure $handler): void
+    {
+        $this->meta_handlers[strtolower($name)][] = self::wrapHandler($handler);
+    }
+
+    /**
+     * @param Closure(TEvent): TResult $handler
+     * @return Closure(TEvent): TResult
+     */
+    private static function wrapHandler(Closure $handler): Closure
+    {
+        return Perf\Collector::wrap(
+            $handler,
+            substr(self::class, strlen(__NAMESPACE__) + 1, -strlen('Provider')),
+        );
+    }
+
+    /**
+     * Called at the end of the constructor: the handlers registered so far are Psalm's own
+     *
+     * @psalm-capabilities read-props|write-this-props
+     */
+    private function markHandlersAsOwn(): void
+    {
+        $this->own_handlers = $this->handlers;
+        $this->handlers = [];
+    }
+
+    /**
+     * The first answer of the handlers that isn't null
+     *
+     * @param list<Closure[_](TEvent): TResult> $handlers
+     * @param TEvent $event
+     * @return TResult|null
+     * @psalm-pure
+     */
+    private function ask(array $handlers, object $event): mixed
+    {
+        foreach ($handlers as $handler) {
+            $answer = $handler($event);
+
+            if ($answer !== null) {
+                return $answer;
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -38,7 +97,9 @@ trait HookHandlersTrait
      */
     public function has(string $name): bool
     {
-        return isset($this->handlers[strtolower($name)]);
+        $name = strtolower($name);
+
+        return isset($this->handlers[$name]) || isset($this->own_handlers[$name]) || isset($this->meta_handlers[$name]);
     }
 
     /**

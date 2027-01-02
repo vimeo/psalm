@@ -173,6 +173,8 @@ final class FunctionReturnTypeProvider
         $this->registerClass(HashReturnTypeProvider::class);
         $this->registerClass(MbStrtolowerReturnTypeProvider::class);
         $this->registerClass(IniGetReturnTypeProvider::class);
+
+        $this->markHandlersAsOwn();
     }
 
     /**
@@ -192,7 +194,10 @@ final class FunctionReturnTypeProvider
     {
         $function_id = strtolower($function_id);
 
-        return isset($this->handlers[$function_id]) || LiteralCallEvaluator::has($function_id);
+        return isset($this->handlers[$function_id])
+            || isset($this->own_handlers[$function_id])
+            || isset($this->meta_handlers[$function_id])
+            || LiteralCallEvaluator::has($function_id);
     }
 
     /**
@@ -215,12 +220,15 @@ final class FunctionReturnTypeProvider
             $code_location,
         );
 
-        foreach ($this->handlers[$function_id] ?? [] as $function_handler) {
-            $return_type = $function_handler($event);
+        // Psalm's own provider also checks the call and adds its data flow, whoever gives the type
+        $own_type = $this->ask($this->own_handlers[$function_id] ?? [], $event);
+        $return_type = $this->ask($this->handlers[$function_id] ?? [], $event)
+            ?->addParentNodes($own_type->parent_nodes ?? [])
+            ?? $own_type
+            ?? $this->ask($this->meta_handlers[$function_id] ?? [], $event);
 
-            if ($return_type) {
-                return self::markProvidedType($statements_source, $stmt, $return_type);
-            }
+        if ($return_type) {
+            return self::markProvidedType($statements_source, $stmt, $return_type);
         }
 
         // after the plugins, which can give these functions another return type

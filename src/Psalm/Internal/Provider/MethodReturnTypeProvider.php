@@ -43,6 +43,8 @@ final class MethodReturnTypeProvider
         $this->registerClass(DateTimeModifyReturnTypeProvider::class);
         $this->registerClass(ReflectionReferenceReturnTypeProvider::class);
         $this->registerClass(GeneratorGetReturnReturnTypeProvider::class);
+
+        $this->markHandlersAsOwn();
     }
 
     /**
@@ -69,25 +71,25 @@ final class MethodReturnTypeProvider
         ?string $called_fq_classlike_name = null,
         ?string $called_method_name = null,
     ): ?Union {
-        foreach ($this->handlers[strtolower($fq_classlike_name)] ?? [] as $class_handler) {
-            $event = new MethodReturnTypeProviderEvent(
-                $statements_source,
-                $fq_classlike_name,
-                strtolower($method_name),
-                $stmt,
-                $context,
-                $code_location,
-                $template_type_parameters,
-                $called_fq_classlike_name,
-                $called_method_name ? strtolower($called_method_name) : null,
-            );
-            $result = $class_handler($event);
+        $class_name = strtolower($fq_classlike_name);
+        $event = new MethodReturnTypeProviderEvent(
+            $statements_source,
+            $fq_classlike_name,
+            strtolower($method_name),
+            $stmt,
+            $context,
+            $code_location,
+            $template_type_parameters,
+            $called_fq_classlike_name,
+            $called_method_name ? strtolower($called_method_name) : null,
+        );
 
-            if ($result) {
-                return $result;
-            }
-        }
+        // Psalm's own provider also gives the data flow of the call, whoever gives the type
+        $own_type = $this->ask($this->own_handlers[$class_name] ?? [], $event);
 
-        return null;
+        return $this->ask($this->handlers[$class_name] ?? [], $event)
+            ?->addParentNodes($own_type->parent_nodes ?? [])
+            ?? $own_type
+            ?? $this->ask($this->meta_handlers[$class_name] ?? [], $event);
     }
 }

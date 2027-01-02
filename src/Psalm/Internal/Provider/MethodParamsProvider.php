@@ -30,6 +30,8 @@ final class MethodParamsProvider
     {
         $this->registerClass(PdoStatementSetFetchMode::class);
         $this->registerClass(FfiPreferRefParamsProvider::class);
+
+        $this->markHandlersAsOwn();
     }
 
     /**
@@ -54,22 +56,24 @@ final class MethodParamsProvider
         ?Context $context = null,
         ?CodeLocation $code_location = null,
     ): ?array {
-        foreach ($this->handlers[strtolower($fq_classlike_name)] ?? [] as $class_handler) {
-            $event = new MethodParamsProviderEvent(
-                $fq_classlike_name,
-                $method_name_lowercase,
-                $call_args,
-                $statements_source,
-                $context,
-                $code_location,
-            );
-            $result = $class_handler($event);
-
-            if ($result !== null) {
-                return array_values($result);
-            }
+        if (!$this->has($fq_classlike_name)) {
+            return null;
         }
 
-        return null;
+        $class_name = strtolower($fq_classlike_name);
+        $event = new MethodParamsProviderEvent(
+            $fq_classlike_name,
+            $method_name_lowercase,
+            $call_args,
+            $statements_source,
+            $context,
+            $code_location,
+        );
+
+        $params = $this->ask($this->handlers[$class_name] ?? [], $event)
+            ?? $this->ask($this->own_handlers[$class_name] ?? [], $event)
+            ?? $this->ask($this->meta_handlers[$class_name] ?? [], $event);
+
+        return $params === null ? null : array_values($params);
     }
 }
