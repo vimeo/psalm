@@ -37,6 +37,7 @@ use WeakMap;
 use function array_intersect_key;
 use function array_map;
 use function array_pop;
+use function count;
 use function explode;
 use function in_array;
 use function is_string;
@@ -144,10 +145,21 @@ final class GlobalAnalyzer
                 ExpressionAnalyzer::analyze($statements_analyzer, $var->name, $context);
                 $context->inside_general_use = $was_inside_general_use;
 
-                continue;
+                $name_type = $statements_analyzer->node_data->getType($var->name);
+                $names = $name_type ? ExpressionIdentifier::getLiteralPropertyNames($name_type) : [];
+
+                // a name of one literal binds the variable it names; another may bind any variable
+                if (count($names) !== 1) {
+                    $context->any_variable_may_be_defined = true;
+
+                    continue;
+                }
+
+                $var_name = $names[0];
+            } else {
+                $var_name = $var->name;
             }
 
-            $var_name = $var->name;
             $var_id = '$' . $var_name;
 
             if ($var_id === '$this' && IssueBuffer::acceptsOrRecords(

@@ -363,6 +363,12 @@ final class Context
 
     public bool $check_variables = true;
 
+    /**
+     * Whether a write to a variable variable (`$$name = ...`, `global $$name`) may have defined a variable that isn't
+     * in scope. Unlike a false check_variables, it only stops the reports of undefined variables.
+     */
+    public bool $any_variable_may_be_defined = false;
+
     public bool $check_methods = true;
 
     public bool $check_consts = true;
@@ -3434,6 +3440,8 @@ final class Context
     {
         $this->check_classes = $this->check_classes && $op_context->check_classes;
         $this->check_variables = $this->check_variables && $op_context->check_variables;
+        $this->any_variable_may_be_defined = $this->any_variable_may_be_defined
+            || $op_context->any_variable_may_be_defined;
         $this->check_methods = $this->check_methods && $op_context->check_methods;
         $this->check_functions = $this->check_functions && $op_context->check_functions;
         $this->check_consts = $this->check_consts && $op_context->check_consts;
@@ -3622,13 +3630,26 @@ final class Context
     }
 
     /**
-     * A variable an `extract()` or an include of the branch may have defined can be read after it
+     * A variable an `extract()`, an include or a `$$name` write of the branch may have defined can be read after it
      *
      * @psalm-external-mutation-free
      */
     public function mergeVariableChecks(Context $branch_context): void
     {
         $this->check_variables = $this->check_variables && $branch_context->check_variables;
+        $this->any_variable_may_be_defined = $this->any_variable_may_be_defined
+            || $branch_context->any_variable_may_be_defined;
+    }
+
+    /**
+     * Whether a variable that isn't in scope may hold a value from elsewhere: an `extract()`, an include or a `$$name`
+     * write may have defined it
+     *
+     * @psalm-mutation-free
+     */
+    public function mayHoldUndefinedVariables(): bool
+    {
+        return !$this->check_variables || $this->any_variable_may_be_defined;
     }
 
     /**

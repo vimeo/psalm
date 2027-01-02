@@ -639,6 +639,9 @@ final class TryAnalyzer
         Context $context,
         Context $old_context,
     ): array {
+        // a `$$name` write or an extract() of the body may have defined any variable
+        $try_context->mergeVariableChecks($context);
+
         $checks_of_try = [];
 
         foreach ($context->vars_in_scope as $var_id => $type) {

@@ -695,7 +695,7 @@ final class ArrayAnalyzer
                 ? Type::getMixed()
                 : Type::getNull();
         } elseif ($type->possibly_undefined || $type->possibly_undefined_from_try) {
-            $context->vars_in_scope[$var_id] = $context->check_variables
+            $context->vars_in_scope[$var_id] = !$context->mayHoldUndefinedVariables()
                 ? Type::combineUnionTypes($type->setPossiblyUndefined(false, false), Type::getNull())
                 // extract() or the including scope may have defined it
                 : Type::getMixed()->setParentNodes($type->parent_nodes);

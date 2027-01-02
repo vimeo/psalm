@@ -568,7 +568,7 @@ final class ArrayFunctionArgumentsAnalyzer
         $var_id = '$' . $array_arg->name;
 
         // a superglobal is always defined, and the variables that aren't checked may come from elsewhere (extract())
-        if (!$context->check_variables || VariableFetchAnalyzer::isSuperGlobal($var_id)) {
+        if ($context->mayHoldUndefinedVariables() || VariableFetchAnalyzer::isSuperGlobal($var_id)) {
             return null;
         }
 

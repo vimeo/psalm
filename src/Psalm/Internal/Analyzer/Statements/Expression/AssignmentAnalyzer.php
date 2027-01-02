@@ -146,6 +146,7 @@ use function array_values;
 use function count;
 use function end;
 use function implode;
+use function in_array;
 use function is_int;
 use function is_string;
 use function preg_match;
@@ -1413,6 +1414,8 @@ final class AssignmentAnalyzer
                 $assign_value,
                 $assign_value_type,
             );
+
+            self::analyzeWriteToVariableVariable($statements_analyzer, $context, $assign_var);
         } elseif ($assign_var instanceof PhpParser\Node\Expr\PropertyFetch) {
             self::analyzePropertyAssignment(
                 $statements_analyzer,
@@ -2191,6 +2194,57 @@ final class AssignmentAnalyzer
     }
 
     /**
+     * A write to a variable variable (`$$name = ...`, `$$name[] = ...`, `f($$name)` by reference) may define any
+     * variable, so a variable read later that isn't in scope may be defined. A name that is one of a few literals
+     * defines only the variables it names.
+     *
+     * @param ?Union $value_type what `$$name = ...` assigns
+     */
+    public static function analyzeWriteToVariableVariable(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr $target,
+        ?Union $value_type = null,
+    ): void {
+        $writes_whole_variable = true;
+
+        while ($target instanceof ArrayDimFetch) {
+            $target = $target->var;
+            $writes_whole_variable = false;
+        }
+
+        if (!$target instanceof PhpParser\Node\Expr\Variable || is_string($target->name)) {
+            return;
+        }
+
+        self::markAllCapturedByRefWritten($statements_analyzer, $context);
+
+        $name_type = $statements_analyzer->node_data->getType($target->name);
+        $names = $name_type ? ExpressionIdentifier::getLiteralPropertyNames($name_type) : [];
+
+        if ($names === [] || in_array('this', $names, true)) {
+            $context->any_variable_may_be_defined = true;
+
+            return;
+        }
+
+        $written_type = ($writes_whole_variable ? $value_type : null) ?? Type::getMixed();
+
+        foreach ($names as $name) {
+            $var_id = '$' . $name;
+
+            // with several names, each variable may keep what it held, or stay undefined
+            $context->vars_in_scope[$var_id] = count($names) === 1
+                ? $written_type
+                : Type::combineUnionTypes(
+                    $context->vars_in_scope[$var_id] ?? null,
+                    $written_type->setPossiblyUndefined(!$context->hasVariable($var_id)),
+                );
+            $context->vars_possibly_in_scope[$var_id] = true;
+        }
+    }
+
+    /**
      * A write the closure can't tie to a variable (`$$name = ...`, `extract()`) may change each variable it captured
      * by reference
      */
@@ -2365,6 +2419,8 @@ final class AssignmentAnalyzer
         ExpressionAnalyzer::analyze($statements_analyzer, $stmt->expr, $context, false, null, null, true);
         $context->inside_by_ref_offset = $was_inside_by_ref_offset;
         $context->inside_general_use = $was_inside_general_use;
+        // `$x = &$$name` defines the variable it names too, once its name is read
+        self::analyzeWriteToVariableVariable($statements_analyzer, $context, $stmt->expr);
 
         PropertyWrites::record($statements_analyzer, $context, $stmt->expr);
         PropertyWrites::record($statements_analyzer, $context, $stmt->var);
@@ -3026,7 +3082,7 @@ final class AssignmentAnalyzer
             $root_type = $context->vars_in_scope[$root_id] ?? null;
 
             // the binding creates the array where the variable is not defined, unless extract() may have defined it
-            if ($context->check_variables
+            if (!$context->mayHoldUndefinedVariables()
                 && ($root_type?->possibly_undefined || $root_type?->possibly_undefined_from_try)
             ) {
                 $root_type = $root_type->setPossiblyUndefined(false, false);
@@ -3181,6 +3237,7 @@ final class AssignmentAnalyzer
         // a condition holding the call is then known to assign the argument (see FormulaGenerator::getAssignedVarIds())
         $statements_analyzer->node_data->markWrittenByReference($stmt);
         self::markCapturedByRefWrite($statements_analyzer, $context, $stmt);
+        self::analyzeWriteToVariableVariable($statements_analyzer, $context, $stmt);
 
         if ($may_keep_reference) {
             PropertyWrites::record($statements_analyzer, $context, $stmt);
@@ -4657,8 +4714,7 @@ final class AssignmentAnalyzer
                 }
             }
 
-            // `$$name = ...` may write any variable
-            self::markAllCapturedByRefWritten($statements_analyzer, $context);
+            self::analyzeWriteToVariableVariable($statements_analyzer, $context, $assign_var, $assign_value_type);
         }
     }
 
