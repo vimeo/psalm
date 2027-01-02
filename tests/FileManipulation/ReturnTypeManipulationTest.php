@@ -4474,6 +4474,65 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['InvalidReturnType'],
                 'safe_types' => false,
             ],
+            'fixInvalidFalsableReturnTypeRemovesNativeFloatThatConvertsInt74' => [
+                'input' => '<?php
+                    /** @param int|false $i */
+                    function foo($i): float {
+                        return $i;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @param int|false $i
+                     *
+                     * @return false|int
+                     */
+                    function foo($i) {
+                        return $i;
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['InvalidFalsableReturnType'],
+                'safe_types' => false,
+            ],
+            'fixInvalidReturnTypeRemovesNativeFloatThatConvertsInt74' => [
+                'input' => '<?php
+                    /** @param int|list<int> $i */
+                    function foo($i): float {
+                        return $i;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @param int|list<int> $i
+                     *
+                     * @return int|int[]
+                     *
+                     * @psalm-return int|list<int>
+                     */
+                    function foo($i) {
+                        return $i;
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => false,
+            ],
+            'fixInvalidReturnTypeRemovesNativeFloatThatConvertsIntForAResource' => [
+                'input' => '<?php
+                    /** @param int|resource $i */
+                    function foo($i): float {
+                        return $i;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @param int|resource $i
+                     *
+                     * @return int|resource
+                     */
+                    function foo($i) {
+                        return $i;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => false,
+            ],
             'fixInvalidReturnTypeRemovesNativeStringThatRejectsStringableTemplate' => [
                 'input' => '<?php
                     declare(strict_types=1);

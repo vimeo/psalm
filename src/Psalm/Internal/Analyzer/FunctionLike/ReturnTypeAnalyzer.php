@@ -894,7 +894,7 @@ final class ReturnTypeAnalyzer
                             $suppressed_issues,
                         )
                         && self::containsOverrideReturnTypes($codebase, $function_like_storage, $converted_return_type)
-                        && $write_return_type($converted_return_type)
+                        && $write_return_type($inferred_return_type)
                     ) {
                         return;
                     }
@@ -932,7 +932,7 @@ final class ReturnTypeAnalyzer
                     )
                     && self::isMoreSpecificThanDeclared($codebase, $converted_return_type, $declared_return_type)
                 ) {
-                    $write_return_type($converted_return_type, $compatible_method_ids !== []);
+                    $write_return_type($inferred_return_type, $compatible_method_ids !== []);
                 }
             } elseif (self::checksForLessSpecificType(
                 $codebase,
@@ -995,7 +995,7 @@ final class ReturnTypeAnalyzer
                     )
                     && self::containsOverrideReturnTypes($codebase, $function_like_storage, $converted_return_type)
                     && !$inferred_return_type->isNull()
-                    && $write_return_type($converted_return_type)
+                    && $write_return_type($inferred_return_type)
                 ) {
                     return;
                 }
@@ -1029,7 +1029,7 @@ final class ReturnTypeAnalyzer
                         $suppressed_issues,
                     )
                     && self::containsOverrideReturnTypes($codebase, $function_like_storage, $converted_return_type)
-                    && $write_return_type($converted_return_type)
+                    && $write_return_type($inferred_return_type)
                 ) {
                     return;
                 }
@@ -1611,6 +1611,13 @@ final class ReturnTypeAnalyzer
 
         $signature_return_type ??= $function_like_storage?->signature_return_type;
 
+        $unconverted_return_type = $inferred_return_type;
+        $inferred_return_type = self::getTypeConvertedToFloat(
+            $codebase,
+            $inferred_return_type,
+            $signature_return_type,
+        );
+
         $is_final = true;
         $fqcln = $source->getFQCLN();
 
@@ -1677,6 +1684,11 @@ final class ReturnTypeAnalyzer
                 )
             ) {
                 return false;
+            }
+
+            if ($php_type === '') {
+                // without the native type, nothing converts the value
+                $inferred_return_type = $unconverted_return_type;
             }
         }
 
