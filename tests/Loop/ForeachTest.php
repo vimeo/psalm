@@ -2139,6 +2139,32 @@ final class ForeachTest extends TestCase
                     }
                     PHP,
             ],
+            'counterWithBitsSetOnSomeIterationsIsNotBounded' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $i = 7;
+                    $a = ["n" => 7, "f" => 0];
+                    while (rand(0, 1)) {
+                        $i += rand(1, 3);
+                        if ($i > 100) {
+                            $i |= 1;
+                        }
+                        $a["n"] += rand(1, 3);
+                        if ($a["n"] > 100) {
+                            $a["f"] |= 1;
+                        }
+                    }
+                    if ($i > 50) {
+                        echo "far";
+                    }
+                    if ($a["n"] > 50) {
+                        echo "far";
+                    }
+                    if ($a["f"] === 1) {
+                        echo "set";
+                    }
+                    PHP,
+            ],
             'firstItemsOfAListPushedToStayKnown' => [
                 'code' => <<<'PHP'
                     <?php

@@ -2788,7 +2788,7 @@ final class LoopAnalyzer
         $widened += LoopTypeWidener::getWidenedStrings($vars_at_start, $context->vars_in_scope, true);
 
         foreach (array_intersect_key($vars_at_start, $flag_var_ids) as $var_id => $start_type) {
-            $type = $context->vars_in_scope[$var_id] ?? null;
+            $type = $widened[$var_id] ?? $context->vars_in_scope[$var_id] ?? null;
 
             if ($type !== null) {
                 $widened[$var_id] = LoopTypeWidener::widenFlags($start_type, $type);
