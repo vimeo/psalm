@@ -46,7 +46,7 @@ final readonly class ClassConstantByWildcardResolver
 
         $types = [];
         foreach ($constants as $class_constant_storage) {
-            if (! $class_constant_storage->type) {
+            if (!$class_constant_storage->type) {
                 $types[] = [new TMixed()];
                 continue;
             }

@@ -259,7 +259,7 @@ final class FilterUtils
             return null;
         }
 
-        if (! $filter_arg_type->isInt()) {
+        if (!$filter_arg_type->isInt()) {
             if (self::canBeInt($filter_arg_type, $codebase)) {
                 // may be a valid filter
                 return null;
@@ -269,14 +269,14 @@ final class FilterUtils
             return self::getInvalidArgType($codebase);
         }
 
-        if (! $filter_arg_type->isSingleIntLiteral()) {
+        if (!$filter_arg_type->isSingleIntLiteral()) {
             // too complex for now
             return null;
         }
 
         $all_filters = self::getFilters($codebase);
         $filter_int_used = $filter_arg_type->getSingleIntLiteral()->value;
-        if (! isset($all_filters[ $filter_int_used ])) {
+        if (!isset($all_filters[ $filter_int_used ])) {
             // inconsistently, this will always return false, even when FILTER_NULL_ON_FAILURE
             // or a default option is set
             // and will also not use any default set
@@ -375,7 +375,7 @@ final class FilterUtils
                     } elseif ($options_type->possibly_undefined && $options_type->isArray()) {
                         // the key may be absent, cannot infer a 100% correct specific return type
                         $return_null = true;
-                    } elseif (! $options_type->isArray()) {
+                    } elseif (!$options_type->isArray()) {
                         // silently ignored by the function, but this usually indicates a bug
                         IssueBuffer::maybeAdd(
                             new InvalidArgument(
@@ -2070,9 +2070,7 @@ final class FilterUtils
         }
 
         if ($codebase->analysis_php_version_id < 8_00_00) {
-            // phpcs:ignore SlevomatCodingStandard.Numbers.RequireNumericLiteralSeparator.RequiredNumericLiteralSeparator
             $validate_filters[FILTER_VALIDATE_URL]['flags'][] = 65536; // FILTER_FLAG_SCHEME_REQUIRED
-            // phpcs:ignore SlevomatCodingStandard.Numbers.RequireNumericLiteralSeparator.RequiredNumericLiteralSeparator
             $validate_filters[FILTER_VALIDATE_URL]['flags'][] = 131072; // FILTER_FLAG_HOST_REQUIRED
         }
 

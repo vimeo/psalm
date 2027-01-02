@@ -3018,7 +3018,7 @@ final class Config
         ErrorHandler::runProjectCode(
             'loading the plugin file ' . $path,
             /** @psalm-suppress UnresolvableInclude */
-            static fn(): mixed => require_once($path),
+            static fn(): mixed => require_once $path,
         );
     }
 

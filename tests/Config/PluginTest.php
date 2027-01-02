@@ -4807,8 +4807,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
             StringInterpreterInterface,
             AfterClassLikeExistenceCheckInterface,
             AfterFunctionCallAnalysisInterface,
-            AfterEveryFunctionCallAnalysisInterface
-        {
+            AfterEveryFunctionCallAnalysisInterface {
             /** @var array<string, true> */
             public static array $hooks = [];
 
@@ -4951,8 +4950,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
             AddTaintsInterface,
             RemoveTaintsInterface,
             AddCallTaintsInterface,
-            RemoveCallTaintsInterface
-        {
+            RemoveCallTaintsInterface {
             /** @var array<string, true> */
             public static array $hooks = [];
 

@@ -209,7 +209,7 @@ final class ReconcilerTest extends TestCase
             'nullIsNotLooselyEqualToAPositiveInt' => ['bool', new IsLooselyEqual(new TIntRange(1, null)), 'bool|null'],
             'nullIsLooselyEqualToANonNegativeInt' => ['bool|null', new IsLooselyEqual(new TIntRange(0, null)), 'bool|null'],
             'intLooselyEqualToAPositiveIntIsNarrowed' => ['float|int<1, max>', new IsLooselyEqual(new TIntRange(1, null)), 'float|int'],
-            'filterKeyedArrayWithIterable' => ['array{some: string}',new IsType(new TIterable([Type::getMixed(), Type::getString()])), 'array{some: mixed}'],
+            'filterKeyedArrayWithIterable' => ['array{some: string}', new IsType(new TIterable([Type::getMixed(), Type::getString()])), 'array{some: mixed}'],
             'SimpleXMLElementNotAlwaysTruthy' => ['SimpleXMLElement', new Truthy(), 'SimpleXMLElement'],
             'SimpleXMLElementNotAlwaysTruthy2' => ['SimpleXMLElement', new Falsy(), 'SimpleXMLElement'],
             'SimpleXMLIteratorNotAlwaysTruthy' => ['SimpleXMLIterator', new Truthy(), 'SimpleXMLIterator'],

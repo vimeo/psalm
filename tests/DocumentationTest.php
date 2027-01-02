@@ -538,8 +538,7 @@ final class DocumentationTest extends TestCase
      */
     public function conciseExpected(Constraint $inner): Constraint
     {
-        return new class ($inner) extends Constraint
-        {
+        return new class ($inner) extends Constraint {
             private readonly Constraint $inner;
 
             /**

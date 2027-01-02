@@ -567,7 +567,7 @@ final class LanguageServer extends Dispatcher
          * valid inside an identifier (for example `.` in JavaScript) list them in
          * `triggerCharacters`.
          */
-        $serverCapabilities->completionProvider->triggerCharacters = ['$', '>', ':',"[", "(", ",", " "];
+        $serverCapabilities->completionProvider->triggerCharacters = ['$', '>', ':', "[", "(", ",", " "];
         /**
          * The server does not support documentHighlight-ing
          * Ref: https://github.com/vimeo/psalm/issues/10397

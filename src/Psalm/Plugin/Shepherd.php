@@ -142,7 +142,7 @@ final class Shepherd implements AfterAnalysisInterface
         $build_info = $event->getBuildInfo();
 
         $is_ci_env = array_key_exists('CI_NAME', $build_info); // 'git' key always presents
-        if (! $is_ci_env) {
+        if (!$is_ci_env) {
             return null;
         }
 

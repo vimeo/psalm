@@ -219,9 +219,6 @@ final class FunctionLikeParameter implements HasAttributesInterface, TypeNode
         return true;
     }
 
-    /**
-     * @phpcsSuppress SlevomatCodingStandard.TypeHints.ParameterTypeHint.MissingAnyTypeHint
-     */
     #[Override]
     public static function visitMutable(MutableTypeVisitor $visitor, &$node, bool $cloned): bool
     {

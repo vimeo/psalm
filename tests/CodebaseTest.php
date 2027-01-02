@@ -993,8 +993,7 @@ final class CodebaseTest extends TestCase
             ',
         );
 
-        $eventHandler = new class implements BeforeAddIssueInterface
-        {
+        $eventHandler = new class implements BeforeAddIssueInterface {
             /**
              * @psalm-mutation-free
              */
@@ -1025,8 +1024,7 @@ final class CodebaseTest extends TestCase
     #[Test]
     public function acceptsOrRecordsIsFalseForASuppressedIssueWhenAnotherIsRecorded(): void
     {
-        $eventHandler = new class implements BeforeAddIssueInterface
-        {
+        $eventHandler = new class implements BeforeAddIssueInterface {
             #[Override]
             public static function beforeAddIssue(BeforeAddIssueEvent $event): ?bool
             {
@@ -1085,8 +1083,7 @@ final class CodebaseTest extends TestCase
                 echo invalidReturnType(123);
             ',
         );
-        $eventHandler = new class implements BeforeAddIssueInterface
-        {
+        $eventHandler = new class implements BeforeAddIssueInterface {
             #[Override]
             public static function beforeAddIssue(BeforeAddIssueEvent $event): ?bool
             {

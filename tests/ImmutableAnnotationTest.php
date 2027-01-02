@@ -1284,7 +1284,7 @@ final class ImmutableAnnotationTest extends TestCase
                         }
                     }',
                 'error_message' => 'ImpureMethodCall',
-            ],/*
+            ], /*
             'mustBeImmutableInferred' => [
                 'code' => '<?php
                     interface SomethingThatCouldBeImmutable {

@@ -37,8 +37,6 @@ use const LC_CTYPE;
 use const PHP_BINARY;
 use const PHP_EOL;
 
-// phpcs:disable PSR1.Files.SideEffects
-
 require_once __DIR__ . '/../ErrorHandler.php';
 require_once __DIR__ . '/../CliUtils.php';
 require_once __DIR__ . '/../Composer.php';

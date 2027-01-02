@@ -163,7 +163,6 @@ final class PsalmRestarter extends XdebugHandler
      * No type hint to allow xdebug-handler v1 and v2 usage
      *
      * @param bool $default
-     * @phpcsSuppress SlevomatCodingStandard.TypeHints.ParameterTypeHint.MissingNativeTypeHint
      * @psalm-capabilities read-props|write-this-props|read-globals|write-refs
      */
     #[Override]
@@ -229,7 +228,6 @@ final class PsalmRestarter extends XdebugHandler
      * No type hint to allow xdebug-handler v1 and v2 usage
      *
      * @param non-empty-list<string> $command
-     * @phpcsSuppress SlevomatCodingStandard.TypeHints.ParameterTypeHint.MissingNativeTypeHint
      */
     #[Override]
     protected function restart($command): void

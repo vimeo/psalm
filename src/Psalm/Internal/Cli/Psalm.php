@@ -106,8 +106,6 @@ use const PHP_VERSION;
 use const STDERR;
 use const STDOUT;
 
-// phpcs:disable PSR1.Files.SideEffects
-
 require_once __DIR__ . '/../ErrorHandler.php';
 require_once __DIR__ . '/../CliUtils.php';
 require_once __DIR__ . '/../Composer.php';
@@ -1838,7 +1836,7 @@ final class Psalm
     public static function configureShepherd(Config $config, array $options): void
     {
         $is_shepherd_enabled = isset($options['shepherd']) || getenv('PSALM_SHEPHERD');
-        if (! $is_shepherd_enabled) {
+        if (!$is_shepherd_enabled) {
             return;
         }
 
@@ -1881,7 +1879,6 @@ final class Psalm
         sort($reports);
         $reportFormats = wordwrap('"' . implode('", "', $reports) . '"', 75, "\n        ");
 
-        // phpcs:disable Generic.Files.LineLength.TooLong
         return <<<HELP
         Usage:
             psalm [options] [file...]
@@ -2153,6 +2150,5 @@ final class Psalm
                 Run the MCP server for AI agents (see psalm-mcp --help)
 
         HELP;
-        // phpcs:enable
     }
 }
