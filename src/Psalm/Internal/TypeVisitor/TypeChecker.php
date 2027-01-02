@@ -41,6 +41,7 @@ use Psalm\Storage\MethodStorage;
 use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClassConstant;
 use Psalm\Type\Atomic\TClosure;
@@ -297,6 +298,8 @@ final class TypeChecker extends TypeVisitor
             $this->checkKeyOrValueOfAlias($type);
         } elseif ($type instanceof TTypeAlias && $type->type_params !== []) {
             $this->checkTypeAliasParams($type);
+        } elseif ($type instanceof TArray) {
+            $this->checkArrayKeyConstants($type);
         }
 
         $this->markChecked($type);
@@ -884,12 +887,18 @@ final class TypeChecker extends TypeVisitor
     }
 
     /**
-     * An imported type alias is only known once the class is populated, so what the parser accepted of it is
-     * checked here, as it is for a type the parser could resolve itself
+     * An imported type alias is only known once the class is populated, and a global constant once the codebase is
+     * scanned, so what the parser accepted of them is checked here, as it is for a type the parser could resolve itself
      */
     private function checkKeyOrValueOfAlias(TKeyOf|TValueOf $atomic): void
     {
-        if (!$atomic->type->hasTypeAlias()) {
+        if (!$atomic->type->hasTypeAlias()
+            && !($atomic instanceof TKeyOf
+                && array_any(
+                    $atomic->type->getAtomicTypes(),
+                    static fn(Atomic $part): bool => $part instanceof TNamedObject,
+                ))
+        ) {
             return;
         }
 
@@ -917,6 +926,33 @@ final class TypeChecker extends TypeVisitor
         );
 
         $this->has_errors = true;
+    }
+
+    /**
+     * A name the parser accepted as an array key must be a global constant, as an object is no array key
+     */
+    private function checkArrayKeyConstants(TArray $atomic): void
+    {
+        $codebase = $this->source->getCodebase();
+
+        foreach ($atomic->type_params[0]->getAtomicTypes() as $key_type) {
+            if (!$key_type instanceof TNamedObject
+                || $key_type->offset_start === null
+                || ConstFetchAnalyzer::getDocblockConstant($codebase, $key_type) !== null
+            ) {
+                continue;
+            }
+
+            IssueBuffer::maybeAdd(
+                new InvalidDocblock(
+                    'Invalid array key type ' . $key_type->getId(),
+                    $this->code_location,
+                ),
+                $this->getSuppressedIssues(),
+            );
+
+            $this->has_errors = true;
+        }
     }
 
     /**
