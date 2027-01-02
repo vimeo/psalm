@@ -1261,6 +1261,81 @@ final class TryCatchTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'propertyCheckedInTryStaysNarrowedAfterACatchThatReturns' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class B {
+                        public ?string $p = null;
+                    }
+
+                    function f(B $o): string {
+                        try {
+                            if ($o->p === null) {
+                                throw new Exception();
+                            }
+                        } catch (Exception $_) {
+                            return "";
+                        }
+
+                        /** @psalm-check-type-exact $o->p = string */
+
+                        return $o->p;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyCheckedInTryAndAssignedInACatchThatGoesOnKeepsTheTypesOfBoth' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class B {
+                        public ?string $p = null;
+                    }
+
+                    function f(B $o): string {
+                        try {
+                            if ($o->p === null) {
+                                throw new Exception();
+                            }
+                        } catch (Exception $_) {
+                            $o->p = "default";
+                        }
+
+                        /** @psalm-check-type-exact $o->p = string */
+
+                        return $o->p;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyAssignedInTryKeepsItsTypeAfterACatchThatGoesOn' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function mt(): void { if (rand(0, 1)) { throw new Exception(); } }
+
+                    final class P {
+                        public ?string $v = null;
+                    }
+
+                    function m(P $o): string {
+                        try {
+                            $o->v = "a";
+                            mt();
+                        } catch (Exception $_) {
+                        }
+
+                        /** @psalm-check-type-exact $o->v = "a" */
+
+                        return $o->v;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'propertyFetchedInTryIsNotPossiblyUndefinedInArrayShape' => [
                 'code' => '<?php
                     /**
@@ -6642,6 +6717,52 @@ final class TryCatchTest extends TestCase
                         echo $u;
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'propertyCheckedInATryIsNotKnownAfterACatchThatGoesOn' => [
+                'code' => '<?php
+                    function takesString(string $s): void { echo $s; }
+
+                    final class B { public ?string $p = null; }
+
+                    function f(B $o): void {
+                        try {
+                            if ($o->p === null) { throw new Exception(); }
+                        } catch (Exception $e) { echo $e->getLine(); }
+                        takesString($o->p);
+                    }',
+                'error_message' => 'PossiblyNullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:37',
+            ],
+            'staticPropertyCheckedInATryIsNotKnownAfterACatchThatGoesOn' => [
+                'code' => '<?php
+                    function takesString(string $s): void { echo $s; }
+
+                    final class B { public static ?string $p = null; }
+
+                    function f(): void {
+                        try {
+                            if (B::$p === null) { throw new Exception(); }
+                        } catch (Exception $e) { echo $e->getLine(); }
+                        takesString(B::$p);
+                    }',
+                'error_message' => 'PossiblyNullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:37',
+            ],
+            'propertyCheckedInATryWithAFinallyIsNotKnownAfterACatchThatGoesOn' => [
+                'code' => '<?php
+                    function takesString(string $s): void { echo $s; }
+
+                    final class B { public ?string $p = null; }
+
+                    function f(B $o): void {
+                        try {
+                            if ($o->p === null) { throw new Exception(); }
+                        } catch (Exception $e) {
+                            echo $e->getLine();
+                        } finally {
+                            echo "done";
+                        }
+                        takesString($o->p);
+                    }',
+                'error_message' => 'PossiblyNullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:37',
             ],
             'propertyAFunctionCalledInAFinallyWritesIsForgottenAfterTheTry' => [
                 'code' => '<?php
