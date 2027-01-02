@@ -2240,6 +2240,18 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             && (!class_exists($storage->name, false) || !(new ReflectionClass($storage->name))->isInternal());
     }
 
+    /**
+     * The stub of the class leaves out the method, which keeps the body of the class the stub describes
+     *
+     * @psalm-mutation-free
+     */
+    public static function keepsTheRealMethod(ClassLikeStorage $storage, string $method_name_lc): bool
+    {
+        $method = $storage->methods[$method_name_lc] ?? null;
+
+        return $storage->stubbed && $method !== null && !$method->stubbed && $method->location !== null;
+    }
+
     private function checkPropertyInitialization(
         Codebase $codebase,
         Config $config,
@@ -2431,7 +2443,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             // ignore oldstyle constructors and classes without any declared properties
             if (isset($constructor_class_storage->methods['__construct'])
                 && (($constructor_class_storage->user_defined && !$constructor_class_storage->stubbed)
-                    || (self::hasStubbedUserlandConstructor($constructor_class_storage, $config)
+                    || ((self::hasStubbedUserlandConstructor($constructor_class_storage, $config)
+                            || self::keepsTheRealMethod($constructor_class_storage, '__construct'))
                         // Initializer plugins (e.g. PHPUnit setUp) opt classes out of the missing
                         // constructor check. Preserve that behavior only for plugin-added entries.
                         && !in_array(
@@ -2639,19 +2652,14 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         }
 
         if (!$storage->abstract && $uninitialized_typed_properties) {
-            // a stub that leaves out the constructor keeps the real one, whose body isn't analysed: what it
+            // a stub that leaves out the constructor keeps the real one: when it isn't analysed above, what it
             // initializes is unknown
             if (isset($storage->declaring_method_ids['__construct'])) {
                 $constructor_class_storage = $classlike_storage_provider->get(
                     $storage->declaring_method_ids['__construct']->fq_class_name,
                 );
-                $constructor_storage = $constructor_class_storage->methods['__construct'] ?? null;
 
-                if ($constructor_class_storage->stubbed
-                    && $constructor_storage !== null
-                    && !$constructor_storage->stubbed
-                    && $constructor_storage->location !== null
-                ) {
+                if (self::keepsTheRealMethod($constructor_class_storage, '__construct')) {
                     return;
                 }
             }

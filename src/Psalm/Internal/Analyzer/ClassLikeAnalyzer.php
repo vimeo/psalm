@@ -322,6 +322,64 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * The declaration of a trait in the file of its method at $method_location, with the names the `use` statements
+     * before it give
+     *
+     * @return array{PhpParser\Node\Stmt\Trait_, FileAnalyzer, Aliases}|null
+     */
+    private static function getRealTraitDeclaration(
+        ProjectAnalyzer $project_analyzer,
+        string $fq_trait_name,
+        CodeLocation $method_location,
+    ): ?array {
+        $file_path = $method_location->file_path;
+        $file_analyzer = new FileAnalyzer(
+            $project_analyzer,
+            $file_path,
+            $project_analyzer->getConfig()->shortenFileName($file_path),
+        );
+        $stmts = $project_analyzer->getCodebase()->getStatementsForFile($file_path);
+        $position = $method_location->raw_file_start;
+
+        $trait_node = (new NodeFinder())->findFirst(
+            $stmts,
+            static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Stmt\Trait_
+                && strtolower((string) $node->getAttribute('resolvedName')) === strtolower($fq_trait_name)
+                && (int) $node->getAttribute('startFilePos') <= $position
+                && (int) $node->getAttribute('endFilePos') >= $position,
+        );
+
+        if (!$trait_node instanceof PhpParser\Node\Stmt\Trait_) {
+            return null;
+        }
+
+        $alias_source = $file_analyzer;
+        $scope_stmts = $stmts;
+
+        foreach ($stmts as $stmt) {
+            if ($stmt instanceof PhpParser\Node\Stmt\Namespace_
+                && (int) $stmt->getAttribute('startFilePos') <= $position
+                && (int) $stmt->getAttribute('endFilePos') >= $position
+            ) {
+                $alias_source = new NamespaceAnalyzer($stmt, $file_analyzer);
+                $scope_stmts = $stmt->stmts;
+            }
+        }
+
+        foreach ($scope_stmts as $stmt) {
+            if ((int) $stmt->getAttribute('startFilePos') > $position) {
+                break;
+            }
+
+            if ($stmt instanceof PhpParser\Node\Stmt\Use_ || $stmt instanceof PhpParser\Node\Stmt\GroupUse) {
+                $alias_source->visitUse($stmt, $scope_stmts);
+            }
+        }
+
+        return [$trait_node, $file_analyzer, $alias_source->getAliases()];
+    }
+
+    /**
      * Collects the mutations of a method defined by a trait used in the class, or by a trait that trait uses
      *
      * @param array<lowercase-string, true> $using_traits the traits whose `use` statements led to this one
@@ -351,10 +409,25 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                 continue;
             }
 
-            $trait_file_analyzer = $project_analyzer->getFileAnalyzerForClassLike($fq_trait_name);
-            $trait_node = $codebase->classlikes->getTraitNode($fq_trait_name);
             $trait_storage = $codebase->classlike_storage_provider->get($fq_trait_name);
-            $trait_aliases = $trait_storage->aliases;
+            $method_location = $trait_storage->methods[strtolower($method_name)]->location ?? null;
+
+            // a stub that leaves out the method keeps the one of the trait it describes, declared in another file
+            if ($method_location !== null
+                && ClassAnalyzer::keepsTheRealMethod($trait_storage, strtolower($method_name))
+            ) {
+                $real_declaration = self::getRealTraitDeclaration($project_analyzer, $fq_trait_name, $method_location);
+
+                if ($real_declaration === null) {
+                    continue;
+                }
+
+                [$trait_node, $trait_file_analyzer, $trait_aliases] = $real_declaration;
+            } else {
+                $trait_file_analyzer = $project_analyzer->getFileAnalyzerForClassLike($fq_trait_name);
+                $trait_node = $codebase->classlikes->getTraitNode($fq_trait_name);
+                $trait_aliases = $trait_storage->aliases;
+            }
 
             if ($trait_aliases === null) {
                 continue;
@@ -580,9 +653,29 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     ): bool {
         $stmt_location = $storage->stmt_location;
 
-        return $stmt_location === null
+        if ($stmt_location === null
             || ($stmt_location->file_path === $file_path
-                && $stmt_location->raw_file_start === (int) $stmt->getAttribute('startFilePos'));
+                && $stmt_location->raw_file_start === (int) $stmt->getAttribute('startFilePos'))
+        ) {
+            return true;
+        }
+
+        // a stub keeps the methods it leaves out from the declaration of the class it describes
+        if ($storage->stubbed) {
+            foreach ($storage->methods as $method_storage) {
+                $location = $method_storage->location;
+                if (!$method_storage->stubbed
+                    && $location !== null
+                    && $location->file_path === $file_path
+                    && $location->raw_file_start >= (int) $stmt->getAttribute('startFilePos')
+                    && $location->raw_file_end <= (int) $stmt->getAttribute('endFilePos')
+                ) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**

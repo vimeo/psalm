@@ -2187,7 +2187,12 @@ final class ProjectAnalyzer
 
         $appearing_class_storage = $this->classlike_storage_provider->get($appearing_fq_class_name);
 
-        if (!$appearing_class_storage->user_defined) {
+        // the body of a method a stub leaves out is in the file of the class the stub describes
+        $method_file_path = null;
+        if (ClassAnalyzer::keepsTheRealMethod($appearing_class_storage, $appearing_method_id->method_name)) {
+            $method_file_path = $appearing_class_storage->methods[$appearing_method_id->method_name]->location
+                ?->file_path;
+        } elseif (!$appearing_class_storage->user_defined) {
             return;
         }
 
@@ -2198,7 +2203,7 @@ final class ProjectAnalyzer
         }
 
         $this->analyzeInFileOfClassLike(
-            $appearing_fq_class_name,
+            $method_file_path ?? $this->codebase->scanner->getClassLikeFilePath(strtolower($appearing_fq_class_name)),
             $root_file_path,
             $root_file_name,
             static function (FileAnalyzer $file_analyzer) use ($appearing_method_id, $this_context): void {
@@ -2209,19 +2214,19 @@ final class ProjectAnalyzer
     }
 
     /**
-     * Runs $analyze on an analyzer of the file declaring $fq_class_name, with the checkers of that file, as part of
-     * the analysis of $root_file_path
+     * Runs $analyze on an analyzer of the file of a class-like, with the checkers of that file, as part of the analysis
+     * of $root_file_path
      *
      * @param callable(FileAnalyzer): void $analyze
      */
     public function analyzeInFileOfClassLike(
-        string $fq_class_name,
+        string $file_path,
         string $root_file_path,
         string $root_file_name,
         callable $analyze,
         ?FileAnalyzer $calling_file_analyzer = null,
     ): void {
-        $file_analyzer = $this->getFileAnalyzerForClassLike($fq_class_name);
+        $file_analyzer = new FileAnalyzer($this, $file_path, $this->config->shortenFileName($file_path));
         $file_analyzer->setRootFilePath($root_file_path, $root_file_name);
 
         // the files being analysed when the method is called: what the method's file includes of them is not

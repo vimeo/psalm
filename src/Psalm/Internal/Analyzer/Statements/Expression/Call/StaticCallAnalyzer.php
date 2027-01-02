@@ -713,8 +713,8 @@ final class StaticCallAnalyzer extends CallAnalyzer
             }
         }
 
-        // the constructor of a stubbed class isn't analysed (a stub has no body, and the real constructor is in
-        // another file): the properties of its class, and of the stubbed classes it extends, the traits they use
+        // a constructor a stub declares has no body to analyse (collectInitializations() analyses the real one a stub
+        // leaves out): the properties of its class, and of the stubbed classes it extends, the traits they use
         // included, are taken as initialized by it. A stubbed userland constructor may also initialize properties of
         // non-stubbed ancestors.
         if (!$construct_class_storage->stubbed) {

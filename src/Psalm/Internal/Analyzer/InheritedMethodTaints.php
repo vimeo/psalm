@@ -113,7 +113,7 @@ final class InheritedMethodTaints
         $declaring_class = $declaring_class_storage->name;
 
         ProjectAnalyzer::getInstance()->analyzeInFileOfClassLike(
-            $declaring_class,
+            $statements_analyzer->codebase->scanner->getClassLikeFilePath(strtolower($declaring_class)),
             $statements_analyzer->getRootFilePath(),
             $statements_analyzer->getRootFileName(),
             static function (FileAnalyzer $file_analyzer) use (
