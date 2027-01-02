@@ -37,6 +37,11 @@ final class ThrowAnalyzer
         PhpParser\Node\Expr\Throw_ $stmt,
         Context $context,
     ): bool {
+        // where a match without a default arm throws, all its conditions have failed (see MatchAnalyzer)
+        if ($stmt->hasAttribute(MatchAnalyzer::VARS_WHERE_UNHANDLED)) {
+            $stmt->setAttribute(MatchAnalyzer::VARS_WHERE_UNHANDLED, $context->vars_in_scope);
+        }
+
         $context->inside_throw = true;
         // the null of a variable that may be undefined is reported where the variable is read
         $variable_type = $stmt->expr instanceof PhpParser\Node\Expr\Variable && is_string($stmt->expr->name)

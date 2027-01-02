@@ -95,11 +95,7 @@ final class IssueCweTest extends TestCase
             self::createIssueData('InvalidArgument', 'An issue without weakness', []),
         ];
 
-        $report = match ($report_class) {
-            CompactReport::class => new CompactReport($issues_data, [], $options),
-            ConsoleReport::class => new ConsoleReport($issues_data, [], $options),
-            TextReport::class => new TextReport($issues_data, [], $options),
-        };
+        $report = new $report_class($issues_data, [], $options);
 
         $output = $report->create();
 

@@ -1298,7 +1298,7 @@ final class EnumTest extends TestCase
                     }
                 ',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['PossiblyUnhandledMatchCondition'],
                 'php_version' => '8.1',
             ],
             'namePropertyFromOutside' => [
