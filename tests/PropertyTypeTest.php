@@ -831,6 +831,40 @@ final class PropertyTypeTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testRememberPrivateReadonlyPropertyOfCurrentClassOnChildInstanceAfterCall(): void
+    {
+        Config::getInstance()->remember_property_assignments_after_call = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Box {
+                    public int $v = 0;
+                }
+
+                function poke(Box $b): void {
+                    $b->v = 1;
+                }
+
+                class A {
+                    public function __construct(private readonly ?int $n) {}
+
+                    public function read(B $child, Box $b): int {
+                        if ($child->n === null) {
+                            return 0;
+                        }
+                        poke($b);
+                        return $child->n;
+                    }
+                }
+
+                final class B extends A {}',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testRememberReadonlyPropertyWithAPropertyTagAfterCall(): void
     {
         Config::getInstance()->remember_property_assignments_after_call = false;
@@ -9105,6 +9139,148 @@ final class PropertyTypeTest extends TestCase
                         }
                     }
 
+                    class B extends A {}',
+            ],
+            'privatePropertyOfTheParentComparedToNullInAMethodItsConstructorCalls' => [
+                'code' => '<?php
+                    class A {
+                        public string $name;
+
+                        /** @var DateTime|null */
+                        private $cache = null;
+
+                        public function __construct() {
+                            $this->init();
+                            $this->name = "a";
+                        }
+
+                        private function init(): void {
+                            echo $this->getCache()->format("Y");
+                        }
+
+                        private function getCache(): DateTime {
+                            if ($this->cache === null) {
+                                return new DateTime();
+                            }
+
+                            return $this->cache;
+                        }
+                    }
+
+                    class B extends A {}',
+            ],
+            'privatePropertyOfTheGrandparentComparedToNullInAMethodItsConstructorCalls' => [
+                'code' => '<?php
+                    abstract class A {
+                        public string $name;
+
+                        private ?DateTime $cache = null;
+
+                        public function __construct() {
+                            echo $this->getCache()->format("Y");
+                            $this->name = "a";
+                        }
+
+                        private function getCache(): DateTime {
+                            if ($this->cache === null) {
+                                return new DateTime();
+                            }
+
+                            return $this->cache;
+                        }
+                    }
+
+                    abstract class B extends A {}
+
+                    class C extends B {}',
+            ],
+            'privatePropertyOfAGenericParentComparedToNullInAMethodItsConstructorCalls' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    class A {
+                        public string $name;
+
+                        /** @var T */
+                        private $default;
+
+                        /** @var T|null */
+                        private $cache = null;
+
+                        /** @param T $default */
+                        public function __construct($default) {
+                            $this->default = $default;
+                            echo get_class($this->getCache());
+                            $this->name = "a";
+                        }
+
+                        /** @return T */
+                        private function getCache() {
+                            if ($this->cache === null) {
+                                return $this->default;
+                            }
+
+                            return $this->cache;
+                        }
+                    }
+
+                    /** @extends A<DateTime> */
+                    class B extends A {}',
+            ],
+            'privatePropertyOfCurrentClassComparedToNullOnChildInstance' => [
+                'code' => '<?php
+                    class A {
+                        private ?DateTime $date = null;
+
+                        public function read(B $b): DateTime {
+                            if ($b->date === null) {
+                                return new DateTime();
+                            }
+
+                            return $b->date;
+                        }
+                    }
+
+                    class B extends A {}',
+            ],
+            'privatePropertyOfCurrentClassComparedToNullOnChildInstanceRedeclaringIt' => [
+                'code' => '<?php
+                    class A {
+                        private ?DateTime $date = null;
+
+                        public function read(B $b): DateTime {
+                            if ($b->date === null) {
+                                return new DateTime();
+                            }
+
+                            return $b->date;
+                        }
+                    }
+
+                    class B extends A {
+                        private ?int $date = null;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InaccessibleProperty'],
+            ],
+            'privatePropertyOfCurrentClassComparedToNullOnChildInstanceWithAPropertyTag' => [
+                'code' => '<?php
+                    class A {
+                        private ?DateTime $date = null;
+
+                        public function __get(string $name): int {
+                            return strlen($name);
+                        }
+
+                        public function read(B $b): DateTime {
+                            if ($b->date === null) {
+                                return new DateTime();
+                            }
+
+                            return $b->date;
+                        }
+                    }
+
+                    /** @property int $date */
                     class B extends A {}',
             ],
             'protectedPropertyRedeclaredInASubclassAccessedFromASibling' => [
