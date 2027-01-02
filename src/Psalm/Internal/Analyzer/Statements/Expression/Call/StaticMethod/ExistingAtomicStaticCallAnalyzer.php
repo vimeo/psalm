@@ -215,6 +215,15 @@ final class ExistingAtomicStaticCallAnalyzer
 
         AttributesAnalyzer::analyzeStaticGetAttributesCall($statements_analyzer, $method_id, $stmt);
 
+        // `parent::__construct()`, `self::__construct()` and `A::__construct()` run the constructor they name
+        if ($declaring_method_id !== null
+            && strtolower($stmt_name->name) === '__construct'
+            && $stmt->class instanceof PhpParser\Node\Name
+            && strtolower($stmt->class->name) !== 'static'
+        ) {
+            NewAnalyzer::checkLiteralDateArgument($statements_analyzer, $codebase, $args, $declaring_method_id);
+        }
+
         // the arguments are evaluated before the body runs: `parent::__construct($this->name)` reads the property
         // before the constructor of the parent sets it
         if ($context->collect_initializations && $context->self !== null) {
@@ -455,7 +464,7 @@ final class ExistingAtomicStaticCallAnalyzer
             $codebase->analyzer->addNodeReference(
                 $statements_analyzer->getFilePath(),
                 $stmt->name,
-                $method_id . '()',
+                (string) $method_id . '()',
             );
 
             $codebase->analyzer->addNodeType(
@@ -558,6 +567,7 @@ final class ExistingAtomicStaticCallAnalyzer
             if ($context->self !== null) {
                 MethodCallPurityAnalyzer::forgetWhatAncestorMethodWrites(
                     $statements_analyzer,
+                    $stmt,
                     $codebase,
                     $context,
                     $method_id,
@@ -704,6 +714,7 @@ final class ExistingAtomicStaticCallAnalyzer
             $statements_analyzer,
             $context,
             $args,
+            $method_storage->params,
             $call_capabilities,
             ImpureMethodCall::class,
             'method ' . $cased_method_id,
@@ -1022,7 +1033,7 @@ final class ExistingAtomicStaticCallAnalyzer
             IssueBuffer::maybeAdd(
                 new AbstractMethodCall(
                     'Cannot call an abstract ' . ($method_storage->is_static ? 'static ' : '')
-                        . 'method ' . $method_id . ' directly',
+                        . 'method ' . (string) $method_id . ' directly',
                     $code_location,
                 ),
                 $statements_analyzer->getSuppressedIssues(),

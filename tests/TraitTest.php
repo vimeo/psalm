@@ -2078,6 +2078,117 @@ final class TraitTest extends TestCase
                         use Runs;
                     }',
             ],
+            'instanceofAnotherClassUsingTheTraitIsCheckedForThatClass' => [
+                'code' => '<?php
+                    trait Lines {
+                        public function add(int $quantity): string {
+                            $suffix = "";
+                            if ($this instanceof Invoice) {
+                                $suffix = $this->addLine($quantity, "invoice");
+                                $f = function () use ($quantity): string {
+                                    return $this->addLine($quantity, "closure");
+                                };
+                                $suffix .= $f();
+                            }
+
+                            return $suffix;
+                        }
+
+                        public function child(int $quantity): string {
+                            if ($this instanceof Bill) {
+                                return $this->addLine($quantity, "bill");
+                            }
+
+                            return $this->name();
+                        }
+                    }
+
+                    class Invoice {
+                        use Lines;
+
+                        public function addLine(int $quantity, string $kind): string {
+                            return $quantity . $kind;
+                        }
+
+                        public function name(): string {
+                            return "invoice";
+                        }
+                    }
+
+                    class Bill {
+                        public function addLine(int $quantity, string $kind): string {
+                            return $quantity . $kind;
+                        }
+                    }
+
+                    final class SpecialBill extends Bill {
+                        use Lines;
+
+                        public function name(): string {
+                            return "bill";
+                        }
+                    }
+
+                    class Order {
+                        use Lines;
+
+                        public function addLine(int $quantity): string {
+                            return (string) $quantity;
+                        }
+
+                        public function name(): string {
+                            return "order";
+                        }
+                    }',
+            ],
+            'everyFormOfAnInstanceofAnotherClassUsingTheTraitIsCheckedForThatClass' => [
+                'code' => '<?php
+                    trait Forms {
+                        public function guard(int $quantity): string {
+                            if (!$this instanceof FormInvoice) {
+                                return "";
+                            }
+
+                            return $this->addLine($quantity, "guard");
+                        }
+
+                        public function ternary(int $quantity): string {
+                            return $this instanceof FormInvoice ? $this->addLine($quantity, "ternary") : "";
+                        }
+
+                        public function both(int $quantity): bool {
+                            return $this instanceof FormInvoice && $this->addLine($quantity, "and") !== "";
+                        }
+
+                        public function notOrder(): void {
+                            if (!$this instanceof FormOrder) {
+                                $this->invoiceOnly();
+                            }
+                        }
+                    }
+
+                    trait InvoiceForms {
+                        use Forms;
+                    }
+
+                    class FormInvoice {
+                        use InvoiceForms;
+
+                        public function addLine(int $quantity, string $kind): string {
+                            return $quantity . $kind;
+                        }
+
+                        public function invoiceOnly(): void {}
+                    }
+
+                    final class FormOrder {
+                        use Forms;
+
+                        public function addLine(int $quantity): string {
+                            return (string) $quantity;
+                        }
+                    }',
+            ],
             'traitPropertiesTypedSelf' => [
                 'code' => '<?php
                     trait MyTrait {
@@ -4782,6 +4893,77 @@ final class TraitTest extends TestCase
                     }',
                 'error_message' => 'MissingPropertyType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32 - Property T::$foo does not have a ' .
                     'declared type - consider int|null',
+            ],
+            'codeOfATraitForAnotherClassUsingItIsCheckedForThatClass' => [
+                'code' => '<?php
+                    trait Lines {
+                        public function wrong(): string {
+                            if ($this instanceof Invoice) {
+                                return $this->addLine("x", "invoice");
+                            }
+
+                            return "";
+                        }
+                    }
+
+                    class Invoice {
+                        use Lines;
+
+                        public function addLine(int $quantity, string $kind): string {
+                            return $quantity . $kind;
+                        }
+                    }
+
+                    class Order {
+                        use Lines;
+
+                        public function addLine(int $quantity): string {
+                            return (string) $quantity;
+                        }
+                    }',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:55 - Argument 1 of Invoice::addLine expects int',
+            ],
+            'codeOfATraitForAClassNotUsingItIsCheckedForTheClassUsingIt' => [
+                'code' => '<?php
+                    trait Lines {
+                        public function add(): string {
+                            if ($this instanceof Unrelated) {
+                                return $this->unrelatedOnly(1);
+                            }
+
+                            return "";
+                        }
+                    }
+
+                    class Order {
+                        use Lines;
+                    }
+
+                    class Unrelated {
+                        public function unrelatedOnly(): string {
+                            return "";
+                        }
+                    }',
+                'error_message' => 'TooManyArguments - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:47',
+            ],
+            'instanceofAClassWithAMissingParentInATraitIsReported' => [
+                'code' => '<?php
+                    trait Lines {
+                        public function add(): string {
+                            if ($this instanceof Invoice) {
+                                return "invoice";
+                            }
+
+                            return "";
+                        }
+                    }
+
+                    class Invoice extends MissingBase {}
+
+                    final class Order {
+                        use Lines;
+                    }',
+                'error_message' => 'UndefinedClass',
             ],
             'redefinedTraitMethodInSubclass' => [
                 'code' => '<?php

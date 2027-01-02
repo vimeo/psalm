@@ -917,7 +917,7 @@ final class KeyedArrayComparator
                     MismatchKind::NotContained,
                     $key,
                     $named_shape,
-                    $container_part,
+                    TypeVariableResolver::resolveForMessage($container_part, $codebase, from_call: null),
                     TypeVariableResolver::resolveForMessage($input_part, $codebase),
                     $part_comparison->mismatch_reasons === [] ? null : $part_comparison->mismatch_reasons,
                 );

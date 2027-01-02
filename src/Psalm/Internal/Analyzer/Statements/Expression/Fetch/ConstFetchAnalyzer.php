@@ -735,6 +735,7 @@ final class ConstFetchAnalyzer
                 case 'PGSQL_LIBPQ_VERSION':
                 case 'PGSQL_LIBPQ_VERSION_STR':
                 case 'PHP_BUILD_DATE':
+                case 'PHP_SAPI':
                 case 'PHP_SHLIB_SUFFIX':
                 case 'PHP_VERSION':
                 case 'READLINE_LIB':
@@ -762,7 +763,6 @@ final class ConstFetchAnalyzer
                 case 'PHP_MANDIR':
                 case 'PHP_OS':
                 case 'PHP_PREFIX':
-                case 'PHP_SAPI':
                 case 'PHP_SBINDIR':
                 case 'PHP_SYSCONFDIR':
                     return Type::getString();
@@ -921,7 +921,7 @@ final class ConstFetchAnalyzer
             || $type instanceof TGlobalConstant
             || ($type instanceof TNamedObject
                 && (self::getDocblockConstant($codebase, $type) !== null
-                    || TypeExpander::getScalarOfDocblockName($codebase, $type) !== null));
+                    || TypeExpander::getTypesOfDocblockName($codebase, $type) !== null));
     }
 
     /**

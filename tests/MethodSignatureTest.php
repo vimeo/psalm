@@ -127,6 +127,64 @@ final class MethodSignatureTest extends TestCase
         );
     }
 
+    public function testLibraryDocblockVariadicParamDoesNotRequireAnOverrideParam(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $library_dir = (string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $library_dir . 'library-interface.php',
+            '<?php
+                interface Query
+                {
+                    /** @param string ...$tags */
+                    public function hasAllTags(): bool;
+                }',
+        );
+
+        $this->addFile(
+            $library_dir . 'library-class.php',
+            '<?php
+                class BaseQuery implements Query
+                {
+                    public function hasAllTags(): bool
+                    {
+                        return func_get_args() !== [];
+                    }
+                }',
+        );
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class MyQuery extends BaseQuery
+                {
+                    public function useQuery(): bool
+                    {
+                        return $this->hasAllTags("a", "b");
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $codebase = $this->project_analyzer->getCodebase();
+        self::assertTrue($codebase->classExists('BaseQuery'));
+        self::assertCount(
+            1,
+            $codebase->classlike_storage_provider->get('Query')->methods['hasalltags']->params,
+        );
+
+        self::assertSame(
+            [],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testCallmapOnlyNativeReturnRequiresSignature(): void
     {
         $this->project_analyzer->setPhpVersion('8.1', 'tests');

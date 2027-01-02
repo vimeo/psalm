@@ -5247,6 +5247,40 @@ final class MethodCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'protectedPropertyReadOnAnotherObjectInASubclassStillHoldsTheSameObjectAfterACallWritesWhatItHolds' => [
+                'code' => '<?php
+                    class Item {}
+
+                    final class TitledItem extends Item {
+                        public string $title = "";
+                    }
+
+                    abstract class Control {
+                        protected Item $item;
+
+                        public function __construct() {
+                            $this->item = new Item();
+                        }
+
+                        public function retitle(): void {
+                            if ($this->item instanceof TitledItem) {
+                                $this->item->title = "Hello";
+                            }
+                        }
+                    }
+
+                    final class Presenter extends Control {
+                        public function copyTitle(Control $other): string {
+                            if (!$other->item instanceof TitledItem) {
+                                return "";
+                            }
+
+                            $other->retitle();
+
+                            return $other->item->title;
+                        }
+                    }',
+            ],
             'nullsafeCallOnAReceiverOfSeveralTypesKeepsWhatAPropertyMayHold' => [
                 'code' => '<?php
                     final class RA {
@@ -10823,6 +10857,29 @@ final class MethodCallTest extends TestCase
                 'assertions' => ['$s===' => 'int|string'],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'intlParseTakesAnUndefinedOrNullOffset' => [
+                'code' => '<?php
+                    $number = new NumberFormatter("en", NumberFormatter::DECIMAL);
+                    $number->parse("1", NumberFormatter::TYPE_DOUBLE, $parse);
+                    $number->parseCurrency("$1", $currency, $parseCurrency);
+
+                    $date = new IntlDateFormatter("en");
+                    $date->parse("1/1/26", $dateParse);
+                    $date->localtime("1/1/26", $localtime);
+
+                    $null = null;
+                    $number->parse("1", NumberFormatter::TYPE_DOUBLE, $null);
+                    $dateNull = null;
+                    $date->parse("1/1/26", $dateNull);',
+                'assertions' => [
+                    '$parse===' => 'int',
+                    '$parseCurrency===' => 'int',
+                    '$dateParse===' => 'int',
+                    '$localtime===' => 'int',
+                    '$null===' => 'int',
+                    '$dateNull===' => 'int',
+                ],
             ],
         ];
     }

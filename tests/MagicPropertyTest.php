@@ -736,6 +736,31 @@ final class MagicPropertyTest extends TestCase
         ];
     }
 
+    public function testWriteOnlyPropertyWithoutMagicSetterIsReadAsWritten(): void
+    {
+        Config::getInstance()->use_phpdoc_property_without_magic_or_parent = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Prop {}
+
+                /** @property-write string $start */
+                final class Event {
+                    public function __get(string $name): ?Prop {
+                        return $name === "" ? null : new Prop();
+                    }
+                }
+
+                $event = new Event();
+                $event->start = "a";
+                $start = $event->start;
+                /** @psalm-check-type-exact $start = \'a\' */',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testPhpDocPropertyAssignmentWithoutSetInheritedFromParent(): void
     {
         Config::getInstance()->use_phpdoc_property_without_magic_or_parent = true;
@@ -2395,6 +2420,17 @@ final class MagicPropertyTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'propertyTagOfAChildOfAnUnsealedClassDoesNotSealIt' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    class OpenParent {
+                        public function __get(string $name): string { return $name; }
+                    }
+                    /** @property int $known */
+                    class Child extends OpenParent {}
+
+                    echo (new Child())->anything;',
+            ],
             /**
              * With a magic setter and no annotations specifying properties or types, we can
              * set anything we want on any variable name. The magic setter is trusted to figure
@@ -2420,6 +2456,342 @@ final class MagicPropertyTest extends TestCase
                             $this->__set("foo", new stdClass());
                         }
                     }',
+            ],
+            'undeclaredPropertyWrittenThroughSetIsReadThroughGet' => [
+                'code' => '<?php
+                    final class Prop {
+                        public function __construct(public string $value) {}
+                    }
+
+                    final class Event {
+                        /** @var array<string, Prop> */
+                        private array $props = [];
+
+                        public function __get(string $name): ?Prop {
+                            return $this->props[$name] ?? null;
+                        }
+
+                        public function __set(string $name, ?string $value): void {
+                            $this->props[$name] = new Prop((string) $value);
+                        }
+                    }
+
+                    final class Bag {
+                        /** @var array<string, int|string> */
+                        private array $items = [];
+
+                        public function __get(string $name): int|string|null {
+                            return $this->items[$name] ?? null;
+                        }
+
+                        public function __set(string $name, int|string $value): void {
+                            $this->items[$name] = $value;
+                        }
+                    }
+
+                    final class Transfer {
+                        private ?Prop $connection = null;
+
+                        /** @return string|bool */
+                        public function __get(string $name) {
+                            return $name;
+                        }
+
+                        public function __set(string $name, Prop|false $value): void {
+                            $this->connection = $value ?: null;
+                        }
+                    }
+
+                    class Node {}
+
+                    class Element extends Node {
+                        public function __get(string $name): parent {
+                            echo $name;
+                            return new Node();
+                        }
+
+                        public function __set(string $name, string $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    final class Link extends Element {}
+
+                    $event = new Event();
+                    $written = $event->start = "2020-01-01";
+                    $read = $event->start;
+                    $event->end = rand(0, 1) ? "2020-01-02" : null;
+                    $end = $event->end;
+
+                    $transfer = new Transfer();
+                    $transfer->link = rand(0, 1) ? new Prop("a") : false;
+                    $link = $transfer->link;
+
+                    $link_element = new Link();
+                    $link_element->owner = "a";
+                    $owner = $link_element->owner;
+
+                    $bag = new Bag();
+                    $bag->item = "a";
+                    $item = $bag->item;',
+                'assertions' => [
+                    '$written===' => "'2020-01-01'",
+                    '$read===' => 'Prop|null',
+                    '$end===' => 'Prop|null',
+                    '$link' => 'Prop|false',
+                    '$owner===' => 'Node',
+                    '$item===' => "'a'",
+                ],
+                'ignored_issues' => ['UndefinedMagicPropertyAssignment', 'UndefinedMagicPropertyFetch'],
+                'php_version' => '8.0',
+            ],
+            'writeOnlyPropertyWrittenThroughSetIsReadThroughGet' => [
+                'code' => '<?php
+                    final class Prop {}
+
+                    /**
+                     * @property-write string $start
+                     * @property-write string|Prop $end
+                     */
+                    final class Event {
+                        public function __get(string $name): ?Prop {
+                            return $name === "" ? null : new Prop();
+                        }
+
+                        public function __set(string $name, string|Prop $value): void {
+                            echo $name, is_string($value) ? $value : "";
+                        }
+                    }
+
+                    $event = new Event();
+                    $event->start = "a";
+                    $start = $event->start;
+
+                    $event->end = new Prop();
+                    $end = $event->end;',
+                'assertions' => [
+                    '$start===' => 'Prop|null',
+                    '$end===' => 'Prop',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'writeOnlyPropertyOfAMixinIsReadThroughTheGetOfTheClass' => [
+                'code' => '<?php
+                    final class Prop {}
+
+                    /** @property-write string $start */
+                    final class Doc {
+                        public function __get(string $name): Prop {
+                            echo $name;
+                            return new Prop();
+                        }
+
+                        public function __set(string $name, string $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    /** @property-write string $start */
+                    final class DocWithoutGet {}
+
+                    /** @mixin Doc */
+                    final class Wrapper {
+                        public function __get(string $name): string {
+                            return $name;
+                        }
+
+                        public function __set(string $name, string $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    /** @mixin DocWithoutGet */
+                    final class PropWrapper {
+                        public function __get(string $name): ?Prop {
+                            return $name === "" ? null : new Prop();
+                        }
+
+                        public function __set(string $name, string $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    $wrapper = new Wrapper();
+                    $wrapper->start = "a";
+                    $start = $wrapper->start;
+
+                    $prop_wrapper = new PropWrapper();
+                    $prop_wrapper->start = "a";
+                    $prop = $prop_wrapper->start;',
+                'assertions' => [
+                    '$start===' => "'a'",
+                    '$prop===' => 'Prop|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'assignmentToAUnionGivesTheValueEachClassStores' => [
+                'code' => '<?php
+                    final class Prop {}
+
+                    final class Event {
+                        public function __get(string $name): ?Prop {
+                            return $name === "" ? null : new Prop();
+                        }
+
+                        public function __set(string $name, int $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    final class Declared {
+                        public float $start = 0.0;
+                    }
+
+                    final class Bag {
+                        public function __get(string $name): int {
+                            return strlen($name);
+                        }
+
+                        public function __set(string $name, int $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    $object = rand(0, 1) ? new Event() : new Declared();
+                    $written = $object->start = 1;
+
+                    $bag = rand(0, 1) ? new Bag() : new Declared();
+                    $put = $bag->start = 1;
+                    $taken = $bag->start;
+
+                    $event = new Event();
+                    $given = $event->start = 1;',
+                'assertions' => [
+                    '$written===' => '1|float(1)',
+                    '$put===' => '1|float(1)',
+                    '$taken===' => '1|float(1)',
+                    '$given===' => '1',
+                ],
+                'ignored_issues' => ['UndefinedMagicPropertyAssignment'],
+                'php_version' => '8.0',
+            ],
+            'undeclaredPropertyIsReadAsWrittenWhenTheReturnOfGetIsNotKnown' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Box {
+                        /** @return list<T> */
+                        public function __get(string $name): array {
+                            echo $name;
+                            return [];
+                        }
+
+                        public function __set(string $name, string $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    /** @extends Box<int> */
+                    final class IntBox extends Box {}
+
+                    /** @template T of array<int, string> */
+                    final class Row {
+                        /**
+                         * @param T $cells
+                         * @param key-of<T> $first
+                         */
+                        public function __construct(public array $cells, private int $first) {}
+
+                        /** @return key-of<T> */
+                        public function __get(string $name): int {
+                            echo $name;
+                            return $this->first;
+                        }
+
+                        public function __set(string $name, string $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    final class Choice {
+                        /** @return ($name is "count" ? int : bool) */
+                        public function __get(string $name) {
+                            return $name === "count" ? 1 : true;
+                        }
+
+                        public function __set(string $name, string $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    #[AllowDynamicProperties]
+                    final class Dynamic {
+                        public function __get(string $name): int {
+                            return strlen($name);
+                        }
+
+                        public function __set(string $name, string $value): void {
+                            $this->$name = $value;
+                        }
+                    }
+
+                    $box = new IntBox();
+                    $box->start = "a";
+                    $boxed = $box->start;
+
+                    $row = new Row([1 => "b"], 1);
+                    $row->start = "a";
+                    $key = $row->start;
+
+                    $choice = new Choice();
+                    $choice->count = "a";
+                    $chosen = $choice->count;
+
+                    $dynamic = new Dynamic();
+                    $dynamic->start = "a";
+                    $created = $dynamic->start;',
+                'assertions' => [
+                    '$boxed===' => "'a'",
+                    '$key===' => "'a'",
+                    '$chosen===' => "'a'",
+                    '$created===' => "'a'",
+                ],
+                'ignored_issues' => ['UndefinedMagicPropertyAssignment', 'UndefinedMagicPropertyFetch'],
+                'php_version' => '8.2',
+            ],
+            'undeclaredPropertyOfAUnionIsReadAsEachClassGivesIt' => [
+                'code' => '<?php
+                    final class Prop {}
+
+                    final class Event {
+                        public function __get(string $name): ?Prop {
+                            return $name === "" ? null : new Prop();
+                        }
+
+                        public function __set(string $name, string $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    final class Bag {
+                        public function __get(string $name): string {
+                            return $name;
+                        }
+
+                        public function __set(string $name, string $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    function write(Event|Bag $object): void {
+                        $object->start = "a";
+                        $read = $object->start;
+                        /** @psalm-check-type-exact $read = \'a\'|Prop|null */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedMagicPropertyAssignment', 'UndefinedMagicPropertyFetch', 'UnusedVariable'],
+                'php_version' => '8.0',
             ],
             /**
              * With a magic getter and no annotations specifying properties or types, we can
@@ -2960,6 +3332,395 @@ final class MagicPropertyTest extends TestCase
                     foreach ($a->items as $item) {
                         takesInt($item);
                     }',
+            ],
+            'magicPropertyKeepsItsDocblockTypeAfterAParentMethodWritesAPrivatePropertyOfTheSameName' => [
+                'code' => '<?php
+                    interface Template {}
+
+                    final class DefaultTemplate implements Template {
+                        public string $title = "";
+                    }
+
+                    /**
+                     * @property-read DefaultTemplate $template
+                     */
+                    abstract class Control {
+                        private Template $template;
+
+                        public function __construct() {
+                            $this->template = new DefaultTemplate();
+                        }
+
+                        public function __get(string $name): Template {
+                            return $this->template;
+                        }
+
+                        public function flashMessage(): void {
+                            $this->template = new DefaultTemplate();
+                        }
+                    }
+
+                    final class Presenter extends Control {
+                        public function render(): void {
+                            $this->flashMessage();
+                            $this->template->title = "Hello";
+                        }
+                    }
+
+                    $presenter = new Presenter();
+                    $presenter->flashMessage();
+                    $template = $presenter->template;',
+                'assertions' => [
+                    '$template===' => 'DefaultTemplate',
+                ],
+            ],
+            'magicPropertyKeepsItsDocblockTypeAfterAParentMethodWritesInWhatAPrivatePropertyOfTheSameNameHolds' => [
+                'code' => '<?php
+                    final class Bag {
+                        /** @var array<mixed> */
+                        public array $items = [];
+                    }
+
+                    final class Labels {
+                        /** @var list<string> */
+                        public array $items = [];
+                    }
+
+                    /**
+                     * @property-read Labels $box
+                     */
+                    abstract class Base {
+                        private Bag $box;
+
+                        public function __construct() {
+                            $this->box = new Bag();
+                        }
+
+                        public function __get(string $name): Labels {
+                            return new Labels();
+                        }
+
+                        public function clear(): void {
+                            $this->box->items = [];
+                        }
+                    }
+
+                    /** @param list<string> $_labels */
+                    function takesLabels(array $_labels): void {}
+
+                    final class Child extends Base {
+                        public function render(): void {
+                            $this->clear();
+                            takesLabels($this->box->items);
+                        }
+                    }',
+            ],
+            'magicPropertyOfAReceiverOfSeveralTypesKeepsItsDocblockTypeAfterAParentMethodWritesAPrivatePropertyOfTheSameName' => [
+                'code' => '<?php
+                    interface Template {}
+
+                    final class DefaultTemplate implements Template {
+                        public string $title = "";
+                    }
+
+                    /**
+                     * @property-read DefaultTemplate $template
+                     */
+                    abstract class Control {
+                        private Template $template;
+
+                        public function __construct() {
+                            $this->template = new DefaultTemplate();
+                        }
+
+                        public function __get(string $name): Template {
+                            return $this->template;
+                        }
+
+                        public function flashMessage(): void {
+                            $this->template = new DefaultTemplate();
+                        }
+                    }
+
+                    final class Presenter extends Control {}
+
+                    /**
+                     * @property-read DefaultTemplate $template
+                     */
+                    final class Widget {
+                        public function __get(string $name): DefaultTemplate {
+                            return new DefaultTemplate();
+                        }
+
+                        public function flashMessage(): void {}
+                    }
+
+                    /** @param Presenter|Widget $component */
+                    function render(object $component): void {
+                        $component->flashMessage();
+                        $component->template->title = "Hello";
+                    }',
+            ],
+            'magicPropertyKeepsItsDocblockTypeAfterAMethodWritesAPrivatePropertyOfTheSameName' => [
+                'code' => '<?php
+                    interface Template {}
+
+                    final class DefaultTemplate implements Template {
+                        public string $title = "";
+                    }
+
+                    /**
+                     * @property-read DefaultTemplate $template
+                     */
+                    final class Control {
+                        private Template $template;
+
+                        public function __construct() {
+                            $this->template = new DefaultTemplate();
+                        }
+
+                        public function __get(string $name): Template {
+                            return $this->template;
+                        }
+
+                        public function flashMessage(): void {
+                            $this->template = new DefaultTemplate();
+                        }
+                    }
+
+                    $control = new Control();
+                    $control->flashMessage();
+                    $control->template->title = "Hello";
+                    $template = $control->template;',
+                'assertions' => [
+                    '$template===' => 'DefaultTemplate',
+                ],
+            ],
+            'magicPropertyKeepsItsDocblockTypeAfterAMethodWritesAProtectedPropertyOfTheSameName' => [
+                'code' => '<?php
+                    interface Template {}
+
+                    final class DefaultTemplate implements Template {
+                        public string $title = "";
+                    }
+
+                    /**
+                     * @property-read DefaultTemplate $template
+                     */
+                    abstract class Control {
+                        protected Template $template;
+
+                        public function __construct() {
+                            $this->template = new DefaultTemplate();
+                        }
+
+                        public function __get(string $name): Template {
+                            return $this->template;
+                        }
+
+                        public function flashMessage(): void {
+                            $this->template = new DefaultTemplate();
+                        }
+                    }
+
+                    final class Presenter extends Control {}
+
+                    $presenter = new Presenter();
+                    $presenter->flashMessage();
+                    $presenter->template->title = "Hello";
+                    $template = $presenter->template;',
+                'assertions' => [
+                    '$template===' => 'DefaultTemplate',
+                ],
+            ],
+            'magicPropertyWithoutADocblockIsReadThroughTheGetterAfterAParentMethodWritesAPrivatePropertyOfTheSameName' => [
+                'code' => '<?php
+                    interface Template {}
+
+                    final class DefaultTemplate implements Template {
+                        public string $title = "";
+                    }
+
+                    /** @psalm-no-seal-properties */
+                    abstract class Control {
+                        private Template $template;
+
+                        public function __construct() {
+                            $this->template = new DefaultTemplate();
+                        }
+
+                        public function __get(string $name): DefaultTemplate {
+                            return new DefaultTemplate();
+                        }
+
+                        public function flashMessage(): void {
+                            $this->template = new DefaultTemplate();
+                        }
+                    }
+
+                    final class Presenter extends Control {
+                        public function render(): void {
+                            $this->flashMessage();
+                            $this->template->title = "Hello";
+                        }
+                    }
+
+                    $presenter = new Presenter();
+                    $presenter->flashMessage();
+                    $template = $presenter->template;',
+                'assertions' => [
+                    '$template===' => 'DefaultTemplate',
+                ],
+            ],
+            'magicPropertyOfAReceiverOfSeveralTypesIsReadThroughTheGetterAfterAnotherTypeWritesAPropertyOfTheSameName' => [
+                'code' => '<?php
+                    interface Template {}
+
+                    final class DefaultTemplate implements Template {
+                        public string $title = "";
+                    }
+
+                    /** @psalm-no-seal-properties */
+                    abstract class Control {
+                        private Template $template;
+
+                        public function __construct() {
+                            $this->template = new DefaultTemplate();
+                        }
+
+                        public function __get(string $name): DefaultTemplate {
+                            return new DefaultTemplate();
+                        }
+
+                        public function flashMessage(): void {
+                            $this->template = new DefaultTemplate();
+                        }
+                    }
+
+                    final class Presenter extends Control {}
+
+                    final class Page {
+                        public DefaultTemplate $template;
+
+                        public function __construct() {
+                            $this->template = new DefaultTemplate();
+                        }
+
+                        public function flashMessage(): void {
+                            $this->template = new DefaultTemplate();
+                        }
+                    }
+
+                    /** @param Presenter|Page $component */
+                    function render(object $component): void {
+                        $component->flashMessage();
+                        $component->template->title = "Hello";
+                    }
+
+                    /** @param Page|Presenter $component */
+                    function renderPage(object $component): void {
+                        $component->flashMessage();
+                        $component->template->title = "Hello";
+                    }',
+            ],
+            'narrowedMagicPropertyOfAReceiverOfSeveralTypesIsReadAgainAfterAMethodWritesAPrivatePropertyOfTheSameName' => [
+                'code' => '<?php
+                    interface Template {}
+
+                    final class A implements Template {}
+
+                    final class B implements Template {}
+
+                    /** @psalm-no-seal-properties */
+                    final class Control {
+                        private Template $template;
+
+                        public function __construct() {
+                            $this->template = new A();
+                        }
+
+                        public function __get(string $name): Template {
+                            return $this->template;
+                        }
+
+                        public function flashMessage(): void {
+                            $this->template = new B();
+                        }
+                    }
+
+                    final class Page {
+                        public A $template;
+
+                        public function __construct() {
+                            $this->template = new A();
+                        }
+
+                        public function flashMessage(): void {
+                            $this->template = new A();
+                        }
+                    }
+
+                    /** @param Page|Control $component */
+                    function render(object $component): void {
+                        if (!$component->template instanceof A) {
+                            return;
+                        }
+
+                        $component->flashMessage();
+
+                        if ($component->template instanceof B) {
+                            echo "b";
+                        }
+                    }
+
+                    /** @param Control|Page $component */
+                    function renderControl(object $component): void {
+                        if ($component->template instanceof A) {
+                            $component->flashMessage();
+
+                            if ($component->template instanceof B) {
+                                echo "b";
+                            }
+                        }
+                    }',
+            ],
+            'magicPropertyOfAGenericReceiverKeepsItsDocblockTypeAfterAMethodWritesAPrivatePropertyOfTheSameName' => [
+                'code' => '<?php
+                    interface Template {}
+
+                    final class DefaultTemplate implements Template {
+                        public string $title = "";
+                    }
+
+                    /**
+                     * @template T
+                     * @property-read DefaultTemplate $template
+                     */
+                    final class Control {
+                        private Template $template;
+
+                        /** @param T $model */
+                        public function __construct(public mixed $model) {
+                            $this->template = new DefaultTemplate();
+                        }
+
+                        public function __get(string $name): Template {
+                            return $this->template;
+                        }
+
+                        public function flashMessage(): void {
+                            $this->template = new DefaultTemplate();
+                        }
+                    }
+
+                    /** @param Control<int> $control */
+                    function render(Control $control): void {
+                        $control->flashMessage();
+                        $control->template->title = "Hello";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'removeAssertionsAfterCall' => [
                 'code' => '<?php
@@ -3573,6 +4334,27 @@ final class MagicPropertyTest extends TestCase
                     }',
                 'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:33 - Argument 2 of S::__set expects int, but string provided',
                 'error_levels' => [],
+            ],
+            'declaredPropertyAmongPossibleNamesWithMagicSet' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+
+                        public function __get(string $name): int {
+                            return strlen($name);
+                        }
+
+                        public function __set(string $name, string $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    /** @param "count"|"label" $name */
+                    function write(Counter $counter, string $name): void {
+                        $counter->$name = "a";
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+                'error_levels' => ['UndefinedMagicPropertyAssignment'],
             ],
             'propertyAnnotationWithATemplateRejectsAnotherTypeThroughAGenericObject' => [
                 'code' => '<?php
@@ -4454,6 +5236,22 @@ final class MagicPropertyTest extends TestCase
                     }
 
                     echo (new OrganizationObject)->errors;',
+                'error_message' => 'UndefinedMagicPropertyFetch',
+            ],
+            'sealPropertiesOfAClassWinsOverItsUnsealedParent' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    class Proxy {
+                        public function __get(string $_name): string
+                        {
+                            return "";
+                        }
+                    }
+
+                    /** @psalm-seal-properties */
+                    final class Strict extends Proxy {}
+
+                    echo (new Strict())->typo;',
                 'error_message' => 'UndefinedMagicPropertyFetch',
             ],
             'invalidPropertyFetchWithNullCoalesce' => [

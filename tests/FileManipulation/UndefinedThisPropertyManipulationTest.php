@@ -244,6 +244,80 @@ final class UndefinedThisPropertyManipulationTest extends FileManipulationTestCa
                 'issues_to_fix' => ['UndefinedThisPropertyAssignment'],
                 'safe_types' => true,
             ],
+            'dontDeclareThePropertyOfATraitConstructorOfAClassWithAnUninitializedProperty' => [
+                'input' => '<?php
+                    trait Setup
+                    {
+                        public function __construct()
+                        {
+                            $this->title = "a";
+                        }
+                    }
+
+                    final class Child
+                    {
+                        use Setup;
+
+                        public int $size;
+                    }',
+                'output' => '<?php
+                    trait Setup
+                    {
+                        public function __construct()
+                        {
+                            $this->title = "a";
+                        }
+                    }
+
+                    final class Child
+                    {
+                        use Setup;
+
+                        public int $size;
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['UndefinedThisPropertyAssignment'],
+                'safe_types' => true,
+            ],
+            'dontDeclareThePropertyReadByAClosureOfTheConstructorOfANestedTrait' => [
+                'input' => '<?php
+                    trait Inner
+                    {
+                        public function __construct()
+                        {
+                            (fn() => $this->title)();
+                        }
+                    }
+
+                    trait Outer { use Inner; }
+
+                    final class Child
+                    {
+                        use Outer;
+
+                        public int $size;
+                    }',
+                'output' => '<?php
+                    trait Inner
+                    {
+                        public function __construct()
+                        {
+                            (fn() => $this->title)();
+                        }
+                    }
+
+                    trait Outer { use Inner; }
+
+                    final class Child
+                    {
+                        use Outer;
+
+                        public int $size;
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['UndefinedThisPropertyFetch'],
+                'safe_types' => true,
+            ],
             'dontDeclareThePropertyOfAReadonlyClass' => [
                 'input' => '<?php
                     final readonly class A {
@@ -340,9 +414,25 @@ final class UndefinedThisPropertyManipulationTest extends FileManipulationTestCa
                 'issues_to_fix' => ['UndefinedThisPropertyAssignment'],
                 'safe_types' => true,
             ],
-            'dontDeclareAPropertyOfAClassWithOnlyAMagicGetter' => [
+            'dontDeclareAPropertyOfAClassThatAllowsDynamicProperties' => [
                 'input' => '<?php
                     #[\AllowDynamicProperties]
+                    final class Node
+                    {
+                        public function mark(): void { $this->marked = true; }
+                    }',
+                'output' => '<?php
+                    #[\AllowDynamicProperties]
+                    final class Node
+                    {
+                        public function mark(): void { $this->marked = true; }
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['UndefinedThisPropertyAssignment'],
+                'safe_types' => true,
+            ],
+            'dontDeclareAPropertyOfAClassWithOnlyAMagicGetter' => [
+                'input' => '<?php
                     final class Lazy
                     {
                         public function __get(string $name): mixed
@@ -351,7 +441,6 @@ final class UndefinedThisPropertyManipulationTest extends FileManipulationTestCa
                         }
                     }',
                 'output' => '<?php
-                    #[\AllowDynamicProperties]
                     final class Lazy
                     {
                         public function __get(string $name): mixed
@@ -365,7 +454,6 @@ final class UndefinedThisPropertyManipulationTest extends FileManipulationTestCa
             ],
             'dontDeclareAPropertyOfAClassWithOnlyAMagicSetter' => [
                 'input' => '<?php
-                    #[\AllowDynamicProperties]
                     final class Store
                     {
                         public function __set(string $name, mixed $value): void {}
@@ -376,7 +464,6 @@ final class UndefinedThisPropertyManipulationTest extends FileManipulationTestCa
                         }
                     }',
                 'output' => '<?php
-                    #[\AllowDynamicProperties]
                     final class Store
                     {
                         public function __set(string $name, mixed $value): void {}
