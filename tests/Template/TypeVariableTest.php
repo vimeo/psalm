@@ -6725,6 +6725,45 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'openObjectOfACallGivenNullInEachPassOverALoopIsNotWidenedWithTheLastOne' => [
+                'code' => '<?php
+                    class Model {}
+                    final class User extends Model {}
+
+                    /** @template T of Model */
+                    final class Query {
+                        /** @param T $item */
+                        public function add(Model $item): void {}
+
+                        /** @return T */
+                        public function first(): Model { throw new Exception(); }
+                    }
+
+                    /**
+                     * @template T of Model
+                     * @param T|null $model
+                     * @return Query<T>
+                     */
+                    function newQuery(?Model $model = null): Query { return new Query(); }
+
+                    /** @param Query<Model> $query */
+                    function addModel(Query $query): void { $query->add(new Model()); }
+
+                    function takesUser(User $_user): void {}
+
+                    /** @param list<User> $users */
+                    function addAll(array $users): void {
+                        foreach ($users as $user) {
+                            $query = newQuery(null);
+                            $query->add($user);
+                            takesUser($query->first());
+                            addModel($query);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'openObjectOfACallWithACovariantTemplate' => [
                 'code' => '<?php
                     /** @template-covariant T */

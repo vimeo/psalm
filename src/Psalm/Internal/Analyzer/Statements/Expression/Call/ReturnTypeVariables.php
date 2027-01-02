@@ -753,7 +753,7 @@ final class ReturnTypeVariables
      * the next pass over a loop doesn't have what the last one was given later, so it takes a new variable, unless the
      * call is made on the last one.
      *
-     * @param non-empty-list<TemplateBound> $bounds
+     * @param list<TemplateBound> $bounds none if the call was given nothing for the template
      */
     private static function getVariableOfCall(
         StatementsAnalyzer $statements_analyzer,
