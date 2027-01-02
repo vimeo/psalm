@@ -7842,6 +7842,105 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'firstClassCallableOfACallableValueOfAMethodWithTemplatesIsGeneric' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @template V */
+                    final class Box {
+                        /** @param V $v */
+                        public function __construct(public mixed $v) {}
+
+                        /**
+                         * @template U
+                         * @param callable(V): U $f
+                         * @return Box<U>
+                         */
+                        public function map(callable $f): Box {
+                            return new Box($f($this->v));
+                        }
+
+                        /**
+                         * @template W
+                         * @param W $w
+                         * @return Box<W>
+                         */
+                        public static function of(mixed $w): Box {
+                            return new Box($w);
+                        }
+                    }
+
+                    final class Loader {
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @return T
+                         */
+                        public function same(mixed $value): mixed {
+                            return $value;
+                        }
+                    }
+
+                    /** @param Box<int> $box */
+                    function check(Loader $o, Box $box): void {
+                        $same = [$o, 'same'];
+                        $h = $same(...);
+                        /** @psalm-check-type-exact $h = Closure<T>(T): T */
+                        $r = $h(5);
+                        /** @psalm-check-type-exact $r = 5 */
+
+                        $map = [$box, 'map'];
+                        $m = $map(...);
+                        $mapped = $m(static fn (int $i): string => (string) $i);
+                        /** @psalm-check-type-exact $mapped = Box<decimal-int-string> */
+
+                        $of = [Box::class, 'of'];
+                        $boxed = $of(...)(true);
+                        /** @psalm-check-type-exact $boxed = Box<true> */
+
+                        $ofString = 'Box::of';
+                        $boxedString = $ofString(...)(2.5);
+                        /** @psalm-check-type-exact $boxedString = Box<2.5> */
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'fromCallableOfAFunctionWithTemplatesIsGeneric' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return list{T}
+                     */
+                    function wrap(mixed $v): array {
+                        return [$v];
+                    }
+
+                    /**
+                     * @template T of int|string
+                     * @param T $v
+                     * @return (T is int ? string : int)
+                     */
+                    function flip(int|string $v): int|string {
+                        return is_int($v) ? "a" : 1;
+                    }
+
+                    $wrap = Closure::fromCallable('wrap');
+                    $wrapped = $wrap(true);
+                    $flip = Closure::fromCallable('flip');
+                    $strlen = Closure::fromCallable('strlen');
+                    PHP,
+                'assertions' => [
+                    '$wrap===' => 'Closure[impure]<T>(T):list{T}',
+                    '$wrapped===' => 'list{true}',
+                    '$flip===' => 'Closure[impure]<T of int|string>(T):(int|string)',
+                    '$strlen===' => 'Closure[pure](string):int<0, max>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'closureWithParamConditionalReturnDeclaresNoTemplateForIt' => [
                 'code' => <<<'PHP'
                     <?php
