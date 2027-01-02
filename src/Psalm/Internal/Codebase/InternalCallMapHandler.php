@@ -961,9 +961,9 @@ final class InternalCallMapHandler
         if (self::$newest_param_names === null) {
             $root = dirname(__DIR__, 4) . '/dictionaries/';
             /** @var array<lowercase-string, mixed> $taint_functions */
-            $taint_functions = (require($root . 'InternalTaintFlowMap.php'))
-                + (require($root . 'InternalTaintByRefFlowMap.php'))
-                + (require($root . 'InternalTaintCallableFlowMap.php'));
+            $taint_functions = (require $root . 'InternalTaintFlowMap.php')
+                + (require $root . 'InternalTaintByRefFlowMap.php')
+                + (require $root . 'InternalTaintCallableFlowMap.php');
 
             self::$newest_param_names = [];
             $file = fopen($root . 'CallMap_' . self::MAX_CALLMAP_VERSION . '.php', 'rb');

@@ -384,8 +384,7 @@ final class ClassStringMapTest extends TestCase
                         public function set(string $key, object $obj): void {
                             $this->map[$key] = $obj;
                         }
-                    }'
-                    ,
+                    }',
             ],
             'classStringMapCombinedWithAnotherArrayHoldsTheBoundOfItsTemplate' => [
                 'code' => '<?php

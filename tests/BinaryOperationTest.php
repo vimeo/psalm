@@ -2889,7 +2889,7 @@ final class BinaryOperationTest extends TestCase
                 'code' => '<?php
                     $a = 7 . 5;',
                 'assertions' => [
-                    '$a' => 'string',//will contain "75"
+                    '$a' => 'string', //will contain "75"
                 ],
             ],
             'concatenationWithTwoInt' => [

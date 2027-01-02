@@ -637,7 +637,7 @@ final class StatementsProvider
      */
     public static function isNestedDeeperThan(array $nodes, int $max_nesting): bool
     {
-        $visitor = new class($max_nesting) extends NodeVisitorAbstract {
+        $visitor = new class ($max_nesting) extends NodeVisitorAbstract {
             public bool $is_deeper = false;
 
             private int $depth = 0;

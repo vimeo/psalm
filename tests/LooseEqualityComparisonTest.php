@@ -72,8 +72,7 @@ final class LooseEqualityComparisonTest extends TestCase
         $codebase = $this->project_analyzer->getCodebase();
         self::assertFalse($codebase->config->reportIssueInFile('LooseEqualityComparison', $generated_file));
 
-        $event_handler = new class implements BeforeAddIssueInterface
-        {
+        $event_handler = new class implements BeforeAddIssueInterface {
             /** @var list<bool> */
             public static array $fixable = [];
 

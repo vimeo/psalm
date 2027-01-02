@@ -71,7 +71,7 @@ final class ArrayType
                 $type->type_params[0],
                 $type->type_params[1],
                 false,
-                $empty?0:null,
+                $empty ? 0 : null,
             );
         }
 
@@ -128,15 +128,15 @@ final class ArrayType
                 $as = self::refineKeyTypeInner($cat->as);
                 if ($as) {
                     $refined = true;
-                    $types []= $cat->replaceAs($as);
+                    $types[] = $cat->replaceAs($as);
                 } else {
-                    $types []= $cat;
+                    $types[] = $cat;
                 }
             } elseif ($cat instanceof TArrayKey || $cat instanceof TString || $cat instanceof TInt) {
-                $types []= $cat;
+                $types[] = $cat;
             } else {
                 $refined = true;
-                $types []= new TArrayKey;
+                $types[] = new TArrayKey;
             }
         }
 

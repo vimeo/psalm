@@ -2538,8 +2538,7 @@ class Reconciler
                         ++$parts_offset;
                         continue 2;
                     }
-                    // fall through
-
+                    // no break
                 case '-':
                     if (!$brackets
                         && $i < $char_count - 1
@@ -2552,8 +2551,6 @@ class Reconciler
                         ++$parts_offset;
                         continue 2;
                     }
-                    // fall through
-
                     // no break
                 default:
                     $parts[$parts_offset] ??= '';
@@ -4881,7 +4878,7 @@ class Reconciler
             $t = $existing_types[$array_key];
             foreach ($t->getAtomicTypes() as $lit) {
                 if ($lit instanceof TLiteralInt || $lit instanceof TLiteralString) {
-                    $array_key_offsets []= $lit->value;
+                    $array_key_offsets[] = $lit->value;
                     continue;
                 }
                 return;
@@ -4894,7 +4891,7 @@ class Reconciler
                 return;
             }
 
-            $array_key_offsets []= $literal_offset;
+            $array_key_offsets[] = $literal_offset;
         }
 
         $key_is_set = !$result_type->possibly_undefined && !$result_type->isNever();

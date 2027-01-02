@@ -42,7 +42,7 @@ final class FilterInputReturnTypeProvider implements FunctionReturnTypeProviderI
     public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): ?Union
     {
         $statements_analyzer = $event->getStatementsSource();
-        if (! $statements_analyzer instanceof StatementsAnalyzer) {
+        if (!$statements_analyzer instanceof StatementsAnalyzer) {
             throw new UnexpectedValueException('Expected StatementsAnalyzer not StatementsSource');
         }
 

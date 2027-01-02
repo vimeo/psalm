@@ -59,7 +59,7 @@ final readonly class FileBasedPluginAdapter implements PluginEntryPointInterface
         ErrorHandler::runProjectCode(
             'loading the plugin file ' . $this->path,
             /** @psalm-suppress UnresolvableInclude */
-            fn(): mixed => require_once($this->path),
+            fn(): mixed => require_once $this->path,
         );
 
         assert(class_exists($fq_class_name));

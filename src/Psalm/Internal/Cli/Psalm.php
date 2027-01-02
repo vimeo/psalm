@@ -1838,7 +1838,7 @@ final class Psalm
     public static function configureShepherd(Config $config, array $options): void
     {
         $is_shepherd_enabled = isset($options['shepherd']) || getenv('PSALM_SHEPHERD');
-        if (! $is_shepherd_enabled) {
+        if (!$is_shepherd_enabled) {
             return;
         }
 

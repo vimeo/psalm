@@ -513,8 +513,7 @@ final class UnusedCodeTest extends TestCase
         $this->project_analyzer->setPhpVersion('8.0', 'tests');
         $file_path = self::$src_dir_path . 'somefile.php';
 
-        $event_handler = new class implements BeforeAddIssueInterface
-        {
+        $event_handler = new class implements BeforeAddIssueInterface {
             /** @var array<string, bool> */
             public static array $fixable = [];
 

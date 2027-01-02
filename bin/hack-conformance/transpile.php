@@ -1,4 +1,6 @@
-<?php // phpcs:disable PSR1.Files.SideEffects.FoundWithSymbols
+<?php
+
+// phpcs:disable PSR1.Files.SideEffects.FoundWithSymbols
 
 /**
  * Transpiles every Hack conformance fixture (fixtures/<topic>/*.hack) into PHP
