@@ -472,11 +472,21 @@ final class TGenericObject extends TNamedObject
             return $template_result;
         }
 
-        $variance = $this->getArgumentVariance($offset, $this->getClassStorage($codebase));
-
-        return $variance === TemplateVariance::Contravariant
+        return $this->isContravariantArgument($offset, $codebase)
             ? $template_result->flipStarPosition()
             : $template_result;
+    }
+
+    /**
+     * Whether the object takes values of its type argument (`Consumer<T>`, `Box<contravariant T>`)
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function isContravariantArgument(int $offset, Codebase $codebase): bool
+    {
+        return $this->getArgumentVariance($offset, $this->getClassStorage($codebase))
+            === TemplateVariance::Contravariant;
     }
 
     /**

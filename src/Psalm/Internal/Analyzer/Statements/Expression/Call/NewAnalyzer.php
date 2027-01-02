@@ -1236,7 +1236,7 @@ final class NewAnalyzer extends CallAnalyzer
      * arguments bound it by from above (a callback's parameter, a contravariant
      * argument's type) its upper bounds.
      *
-     * @param non-empty-list<TemplateBound> $arg_bounds
+     * @param list<TemplateBound> $arg_bounds
      * @param bool $bound_through_class_string whether an argument binds the template through a
      *     `class-string<T>` position
      * @param bool $from_call whether the template is one of a called function-like

@@ -20,9 +20,18 @@ use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
+use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClosure;
+use Psalm\Type\Atomic\TConditional;
+use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TIterable;
+use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TNever;
+use Psalm\Type\Atomic\TNonEmptyArray;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Union;
@@ -34,6 +43,7 @@ use function array_filter;
 use function array_keys;
 use function array_map;
 use function array_slice;
+use function array_values;
 use function count;
 use function implode;
 use function in_array;
@@ -172,7 +182,157 @@ final class ReturnTypeVariables
             $atomic_types[] = $atomic_type;
         }
 
-        return $opened ? $return_type->setTypes($atomic_types) : $return_type;
+        return self::withoutMissingValues(
+            $opened ? $return_type->setTypes($atomic_types) : $return_type,
+            $template_result,
+            $codebase,
+        );
+    }
+
+    /**
+     * The return type without the templates the call was given nothing for ({@see TemplateBound::$is_missing}), where
+     * that leaves a type: `V|T` is `V`. Without any value of the template ({@see TemplateBound::$has_no_value}),
+     * `T|null` is `null`, `list<T>` is empty and `Box<T>` is a `Box<never>` too. Elsewhere (`T`, `array{item: T}`,
+     * `Closure(): T`) the call returns a value anyway: one of the bound.
+     *
+     * @param bool $may_be_empty whether the type is one an array or an object may hold nothing of
+     * @psalm-capabilities read-props
+     */
+    private static function withoutMissingValues(
+        Union $type,
+        TemplateResult $template_result,
+        Codebase $codebase,
+        bool $may_be_empty = false,
+    ): Union {
+        if (!array_any(
+            $type->getTemplateTypes(),
+            static fn(TTemplateParam $template): bool => self::isMissing($template, $template_result),
+        )) {
+            return $type;
+        }
+
+        $atomic_types = [];
+        $missing_templates = [];
+        $strip = static fn(Union $inner_type, bool $may_be_empty = false): Union => self::withoutMissingValues(
+            $inner_type,
+            $template_result,
+            $codebase,
+            $may_be_empty,
+        );
+
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TTemplateParam && self::isMissing($atomic_type, $template_result)) {
+                if (!self::hasNoValue($atomic_type, $template_result)) {
+                    $missing_templates[] = $atomic_type;
+                }
+
+                continue;
+            }
+
+            if ($atomic_type instanceof TConditional) {
+                $atomic_type = $atomic_type->setTypes(
+                    null,
+                    null,
+                    $strip($atomic_type->if_type),
+                    $strip($atomic_type->else_type),
+                );
+            } elseif ($atomic_type instanceof TKeyedArray) {
+                // with an item the call returns anyway (`non-empty-list<T>`), the others may be of the bound too
+                $may_hold_nothing = !array_any(
+                    $atomic_type->properties,
+                    static fn(Union $item): bool => !$item->possibly_undefined
+                        && self::holdsOnlyMissingValues($item, $template_result),
+                );
+                $fallback_params = $atomic_type->fallback_params;
+                $atomic_type = $atomic_type->withItems(
+                    array_map(
+                        static fn(Union $item): Union => $strip($item, $may_hold_nothing && $item->possibly_undefined),
+                        $atomic_type->properties,
+                    ),
+                    $fallback_params === null ? null : [
+                        $strip($fallback_params[0], $may_hold_nothing),
+                        $strip($fallback_params[1], $may_hold_nothing),
+                    ],
+                );
+            } elseif ($atomic_type instanceof TArray || $atomic_type instanceof TIterable) {
+                $may_hold_nothing = !$atomic_type instanceof TNonEmptyArray;
+                $atomic_type = $atomic_type->setTypeParams([
+                    $strip($atomic_type->type_params[0], $may_hold_nothing),
+                    $strip($atomic_type->type_params[1], $may_hold_nothing),
+                ]);
+            } elseif ($atomic_type instanceof TGenericObject) {
+                $type_params = $atomic_type->type_params;
+
+                foreach ($type_params as $offset => $type_param) {
+                    // an object taking values of the template takes any of its bound
+                    if (!$atomic_type->isContravariantArgument($offset, $codebase)) {
+                        $type_params[$offset] = $strip($type_param, true);
+                    }
+                }
+
+                $atomic_type = $atomic_type->setTypeParams($type_params);
+            } elseif (($atomic_type instanceof TClosure || $atomic_type instanceof TCallable)
+                && $atomic_type->return_type !== null
+            ) {
+                $atomic_type = $atomic_type->replace($atomic_type->params, $strip($atomic_type->return_type));
+            }
+
+            $atomic_types[] = $atomic_type;
+        }
+
+        // `T|null` and `T|false` are the value the call is about or none
+        if (array_all(
+            $atomic_types,
+            static fn(Atomic $atomic_type): bool => $atomic_type instanceof TNull || $atomic_type instanceof TFalse,
+        )) {
+            $atomic_types = [...$atomic_types, ...$missing_templates];
+        }
+
+        if ($atomic_types === []) {
+            return $may_be_empty ? $type->setTypes([new TNever()]) : $type;
+        }
+
+        return $type->setTypes($atomic_types);
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private static function holdsOnlyMissingValues(Union $type, TemplateResult $template_result): bool
+    {
+        return array_all(
+            $type->getAtomicTypes(),
+            static fn(Atomic $atomic_type): bool => $atomic_type instanceof TTemplateParam
+                && self::hasNoValue($atomic_type, $template_result),
+        );
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private static function isMissing(TTemplateParam $template, TemplateResult $template_result): bool
+    {
+        $bounds = $template_result->lower_bounds[$template->param_name][$template->defining_class] ?? [];
+
+        return $bounds !== []
+            && array_all(
+                $bounds,
+                static fn(TemplateBound $bound): bool => $bound->from_template_free_argument && $bound->is_missing,
+            );
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private static function hasNoValue(TTemplateParam $template, TemplateResult $template_result): bool
+    {
+        $bounds = $template_result->lower_bounds[$template->param_name][$template->defining_class] ?? [];
+
+        return $bounds !== []
+            && array_all(
+                $bounds,
+                static fn(TemplateBound $bound): bool => $bound->from_template_free_argument && $bound->has_no_value,
+            );
     }
 
     /**
@@ -417,7 +577,7 @@ final class ReturnTypeVariables
     /**
      * @psalm-pure
      */
-    private static function namesTemplate(Union $type, TTemplateParam $template): bool
+    public static function namesTemplate(Union $type, TTemplateParam $template): bool
     {
         return array_any(
             $type->getTemplateTypes(),
@@ -438,9 +598,10 @@ final class ReturnTypeVariables
     ): bool {
         return array_all(
             $template_result->lower_bounds[$template->param_name][$template->defining_class] ?? [],
-            static fn(TemplateBound $bound): bool => $bound->type->isNever()
-                && $bound->equality_bound_classlike === null
-                && !$bound->from_constraint_fallback,
+            static fn(TemplateBound $bound): bool => $bound->from_template_free_argument
+                || ($bound->type->isNever()
+                    && $bound->equality_bound_classlike === null
+                    && !$bound->from_constraint_fallback),
         ) && array_any(
             self::getParams($statements_analyzer, $callee),
             static fn(FunctionLikeParameter $param): bool => $param->type !== null
@@ -566,6 +727,17 @@ final class ReturnTypeVariables
         $arg_bounds = TemplateStandinTypeReplacer::getMostSpecificBounds(
             $template_result->lower_bounds[$template->param_name][$template->defining_class] ?? $bounds,
         );
+
+        // the bound of the template is not a value the object holds: it is what the variable is read as without any
+        if ($is_given_nothing) {
+            $arg_bounds = self::hasNoValue($template, $template_result)
+                ? [new TemplateBound(Type::getNever())]
+                : array_values(array_filter(
+                    $arg_bounds,
+                    static fn(TemplateBound $bound): bool => $bound->type->isNever(),
+                ));
+        }
+
         $arg_upper_bound = self::getUpperBound($statements_analyzer, $args, $params, $template, $template_result);
         $constraint = TemplateInferredTypeReplacer::replace($template->as, $template_result, $codebase);
 
@@ -601,7 +773,7 @@ final class ReturnTypeVariables
      * the next pass over a loop doesn't have what the last one was given later, so it takes a new variable, unless the
      * call is made on the last one.
      *
-     * @param non-empty-list<TemplateBound> $bounds
+     * @param list<TemplateBound> $bounds none if the call was given nothing for the template
      */
     private static function getVariableOfCall(
         StatementsAnalyzer $statements_analyzer,

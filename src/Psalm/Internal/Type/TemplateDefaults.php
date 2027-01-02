@@ -440,7 +440,8 @@ final class TemplateDefaults
     /**
      * Binds the templates the call left uninferred and without a default to their bound, when the bound uses templates
      * and the call inferred them all (`TKey of key-of<TArr>` with `TArr` taken from an argument or from the receiver).
-     * The other uninferred templates stay unbound, and are `never` in the return type.
+     * The other uninferred templates keep their bound, or are `never` in the return type if no parameter given or
+     * omitted stands for them.
      *
      * @psalm-impure
      */

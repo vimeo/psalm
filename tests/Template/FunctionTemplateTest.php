@@ -11580,6 +11580,791 @@ final class FunctionTemplateTest extends TestCase
                     '$given===' => 'list{int}|null',
                 ],
             ],
+            'omittedNullDefaultGivesTheBoundOfTheTemplate' => [
+                'code' => '<?php
+                    class Model {}
+
+                    /** @template T of object */
+                    final class Query {
+                        /** @param T|null $item */
+                        public function __construct(private ?object $item) {}
+
+                        /** @return T|null */
+                        public function first(): ?object { return $this->item; }
+                    }
+
+                    /**
+                     * @template T of Model
+                     * @param T|null $model
+                     * @return Query<T>
+                     */
+                    function newQuery(?Model $model = null): Query {
+                        /** @var Query<T> */
+                        return new Query($model ?? new Model());
+                    }
+
+                    $omitted = newQuery()->first();
+                    $null = newQuery(null)->first();',
+                'assertions' => [
+                    '$omitted===' => 'Model|null',
+                    '$null===' => 'Model|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callOmittingTheOnlySourceOfTheReturnedTemplateReturns' => [
+                'code' => '<?php
+                    class Model {}
+
+                    /**
+                     * @template T of Model
+                     * @param class-string<T>|null $class
+                     * @return T
+                     */
+                    function make(?string $class = null): Model { throw new Exception(); }
+
+                    /**
+                     * @template T of Model
+                     * @param (callable(): T)|null $factory
+                     * @return T
+                     */
+                    function build(?callable $factory = null): Model { throw new Exception(); }
+
+                    /**
+                     * @template T of Model
+                     * @param (callable(): T)|null $factory
+                     * @return T|null
+                     */
+                    function find(?callable $factory = null): ?Model { return $factory ? $factory() : null; }
+
+                    $class_omitted = make();
+                    $class_null = make(null);
+                    $factory_omitted = build();
+                    $factory_null = build(null);
+                    $nullable_omitted = find();
+                    $nullable_null = find(null);',
+                'assertions' => [
+                    '$class_omitted===' => 'Model',
+                    '$class_null===' => 'Model',
+                    '$factory_omitted===' => 'Model',
+                    '$factory_null===' => 'Model',
+                    '$nullable_omitted===' => 'null',
+                    '$nullable_null===' => 'null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'omittedOrNullCallbackOrIterableGivesNoValue' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template D
+                     * @param T $value
+                     * @param (callable(): D)|null $default
+                     * @return T|D
+                     */
+                    function valueOr(mixed $value, ?callable $default = null): mixed { return $value ?? ($default ? $default() : $value); }
+
+                    /**
+                     * @template T
+                     * @param iterable<T>|null $items
+                     * @return list<T>
+                     */
+                    function toList(?iterable $items = null): array { return []; }
+
+                    $callback_omitted = valueOr(5);
+                    $callback_null = valueOr(5, null);
+                    $callback_given = valueOr(5, fn(): string => "a");
+                    $items_omitted = toList();
+
+                    /**
+                     * @template T
+                     * @param Traversable<T>|null $items
+                     * @return list<T>
+                     */
+                    function traverse(?Traversable $items = null): array { return []; }
+
+                    $items_null = toList(null);
+                    $traversable_omitted = traverse();
+                    $traversable_null = traverse(null);',
+                'assertions' => [
+                    '$callback_omitted===' => '5',
+                    '$callback_null===' => '5',
+                    '$callback_given===' => "'a'|5",
+                    '$items_omitted===' => 'array<never, never>',
+                    '$items_null===' => 'array<never, never>',
+                    '$traversable_omitted===' => 'array<never, never>',
+                    '$traversable_null===' => 'array<never, never>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'omittedOrNullDefaultIsNotReturnedInsteadOfAnotherType' => [
+                'code' => '<?php
+                    abstract class Model {}
+                    final class User extends Model {}
+                    final class Guest extends Model {}
+
+                    /** @template-contravariant T */
+                    interface Consumer {}
+
+                    /**
+                     * @template T of Model
+                     * @template D of Model
+                     * @param T|null $value
+                     * @param D|null $default
+                     * @return T|D|null
+                     */
+                    function firstOf(?Model $value, ?Model $default = null): ?Model { return $value ?? $default; }
+
+                    /**
+                     * @template T
+                     * @template D of object
+                     * @param list<T> $items
+                     * @param D|null $extra
+                     * @return list<T|D>
+                     */
+                    function append(array $items, ?object $extra = null): array { return $extra ? [...$items, $extra] : $items; }
+
+                    /**
+                     * @template T
+                     * @template D of object
+                     * @param list<T> $items
+                     * @param class-string<D>|null $class
+                     * @return T|D
+                     */
+                    function firstOrNew(array $items, ?string $class = null): mixed { throw new Exception(); }
+
+                    /**
+                     * @template T
+                     * @template D of object
+                     * @param T $value
+                     * @param (Closure(): D)|string $default
+                     * @return T|D
+                     */
+                    function valueOrMake(mixed $value, Closure|string $default = ""): mixed { throw new Exception(); }
+
+                    /**
+                     * @template T
+                     * @template D
+                     * @param T $value
+                     * @param D|null $default
+                     * @return T|D
+                     */
+                    function valueOr(mixed $value, mixed $default = null): mixed { return $value ?? $default; }
+
+                    /**
+                     * @template T
+                     * @template D of object
+                     * @param T $value
+                     * @param D|null $default
+                     * @return Closure(): (T|D)
+                     */
+                    function lazy(mixed $value, ?object $default = null): Closure { return fn(): mixed => $value ?? $default; }
+
+                    /**
+                     * @template T of Model
+                     * @template D of Model
+                     * @param T $value
+                     * @param D|null $default
+                     * @return Consumer<T|D>
+                     */
+                    function consumer(Model $value, ?Model $default = null): Consumer { throw new Exception(); }
+
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /**
+                         * @template D of object
+                         * @param D|null $default
+                         * @return T|D|null
+                         */
+                        public function first(?object $default = null): mixed { return $this->items[0] ?? $default; }
+                    }
+
+                    $value_omitted = firstOf(new User());
+                    $value_null = firstOf(new User(), null);
+                    $value_given = firstOf(new User(), new Guest());
+                    $list_omitted = append([new User()]);
+                    $list_null = append([new User()], null);
+                    $class_omitted = firstOrNew([new User()]);
+                    $class_null = firstOrNew([new User()], null);
+                    $string_omitted = valueOrMake(new User());
+                    $unbounded_omitted = valueOr(new User());
+                    $unbounded_null = valueOr(new User(), null);
+                    $closure_omitted = lazy(new User())();
+                    $closure_null = lazy(new User(), null)();
+                    $consumer_omitted = consumer(new User());
+                    $consumer_null = consumer(new User(), null);
+                    $method_omitted = (new Collection([new User()]))->first();
+                    $method_null = (new Collection([new User()]))->first(null);',
+                'assertions' => [
+                    '$value_omitted===' => 'User|null',
+                    '$value_null===' => 'User|null',
+                    '$value_given===' => 'Guest|User|null',
+                    '$list_omitted===' => 'list<User>',
+                    '$list_null===' => 'list<User>',
+                    '$class_omitted===' => 'User',
+                    '$class_null===' => 'User',
+                    '$string_omitted===' => 'User',
+                    '$unbounded_omitted===' => 'User|null',
+                    '$unbounded_null===' => 'User|null',
+                    '$closure_omitted===' => 'User',
+                    '$closure_null===' => 'User',
+                    '$consumer_omitted===' => 'Consumer<Model>',
+                    '$consumer_null===' => 'Consumer<Model>',
+                    '$method_omitted===' => 'User|null',
+                    '$method_null===' => 'User|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'templatesGivenNothingAreAllReturnedAtTheirBoundWithoutAnotherType' => [
+                'code' => '<?php
+                    class Model {}
+                    class Other {}
+
+                    /**
+                     * @template T of Model
+                     * @template D of Other
+                     * @param T|null $value
+                     * @param D|null $default
+                     * @return T|D|null
+                     */
+                    function firstOf(?Model $value = null, ?Other $default = null): ?object { return $value ?? $default; }
+
+                    /**
+                     * @template T of Model
+                     * @param T|null $model
+                     * @return T|false
+                     */
+                    function find(?Model $model = null): Model|false { return $model ?? false; }
+
+                    $both_omitted = firstOf();
+                    $both_null = firstOf(null, null);
+                    $false_omitted = find();
+                    $false_null = find(null);',
+                'assertions' => [
+                    '$both_omitted===' => 'Model|Other|null',
+                    '$both_null===' => 'Model|Other|null',
+                    '$false_omitted===' => 'Model|false',
+                    '$false_null===' => 'Model|false',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'valueGivenInsteadOfACallbackOrIterableGivesTheBound' => [
+                'code' => '<?php
+                    class Model {}
+                    final class Source {}
+
+                    /** @template T */
+                    final class Collection {
+                        /** @return T */
+                        public function first(): mixed { throw new Exception(); }
+                    }
+
+                    /**
+                     * @template T of Model
+                     * @param iterable<T>|string $models
+                     * @return list<T>
+                     */
+                    function parse(iterable|string $models): array { throw new Exception(); }
+
+                    /**
+                     * @template T of Model
+                     * @param (Closure(): T)|class-string $factory
+                     * @return T|null
+                     */
+                    function make(Closure|string $factory): ?Model { return is_string($factory) ? null : $factory(); }
+
+                    /**
+                     * @template T of Model
+                     * @param iterable<T>|Source $models
+                     * @return Collection<T>
+                     */
+                    function collect(iterable|Source $models): Collection { throw new Exception(); }
+
+                    /**
+                     * @template T of Model
+                     * @param iterable<T>|null $first
+                     * @param iterable<T>|string $second
+                     * @return list<T>
+                     */
+                    function merge(?iterable $first, iterable|string $second = ""): array { throw new Exception(); }
+
+                    $string = parse("a,b");
+                    $class = make(Model::class);
+                    $object = collect(new Source())->first();
+                    $null_then_string = merge(null, "a,b");
+                    $null_then_omitted = merge(null);',
+                'assertions' => [
+                    '$string===' => 'list<Model>',
+                    '$class===' => 'Model|null',
+                    '$object===' => 'Model',
+                    '$null_then_string===' => 'list<Model>',
+                    '$null_then_omitted===' => 'list<Model>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'nullForACallbackTakingTheTemplateGivesItsBound' => [
+                'code' => '<?php
+                    class Model {}
+
+                    /** @template-contravariant T */
+                    interface Handler {}
+
+                    /**
+                     * @template T of Model
+                     * @param (callable(T): void)|null $callback
+                     * @return Handler<T>
+                     */
+                    function handler(?callable $callback = null): Handler { throw new Exception(); }
+
+                    $omitted = handler();
+                    $null = handler(null);',
+                'assertions' => [
+                    '$omitted===' => 'Handler<Model>',
+                    '$null===' => 'Handler<Model>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callbackTakingTheTemplateInAnotherTypeGivesItsBound' => [
+                'code' => '<?php
+                    class Model {}
+
+                    /** @template T */
+                    interface Handler {}
+
+                    /**
+                     * @template T of Model
+                     * @param array<callable(T): void>|null $callbacks
+                     * @return Handler<T>
+                     */
+                    function handlers(?array $callbacks = null): Handler { throw new Exception(); }
+
+                    /**
+                     * @template T of Model
+                     * @param (callable(): (callable(T): void))|null $maker
+                     * @return Handler<T>
+                     */
+                    function make(?callable $maker = null): Handler { throw new Exception(); }
+
+                    /** @template-contravariant T */
+                    interface Consumer {}
+
+                    /**
+                     * @template T of Model
+                     * @param (callable(): Consumer<T>)|null $maker
+                     * @return Handler<T>
+                     */
+                    function consume(?callable $maker = null): Handler { throw new Exception(); }
+
+                    /** @template T */
+                    interface Box {}
+
+                    /** @template-covariant T */
+                    interface Producer {}
+
+                    /**
+                     * @template T of Model
+                     * @param list<Box<contravariant T>>|null $boxes
+                     * @return list<T>
+                     */
+                    function boxes(?array $boxes = null): array { throw new Exception(); }
+
+                    /**
+                     * @template T of Model
+                     * @param list<Producer<T>&Consumer<T>>|null $pipes
+                     * @return list<T>
+                     */
+                    function pipes(?array $pipes = null): array { throw new Exception(); }
+
+                    $boxes_omitted = boxes();
+                    $boxes_null = boxes(null);
+                    $pipes_omitted = pipes();
+                    $pipes_null = pipes(null);
+                    $consumer_omitted = consume();
+                    $consumer_null = consume(null);
+                    $array_omitted = handlers();
+                    $array_null = handlers(null);
+                    $maker_omitted = make();
+                    $maker_null = make(null);',
+                'assertions' => [
+                    '$boxes_omitted===' => 'list<Model>',
+                    '$boxes_null===' => 'list<Model>',
+                    '$pipes_omitted===' => 'list<Model>',
+                    '$pipes_null===' => 'list<Model>',
+                    '$consumer_omitted===' => 'Handler<Model>',
+                    '$consumer_null===' => 'Handler<Model>',
+                    '$array_omitted===' => 'Handler<Model>',
+                    '$array_null===' => 'Handler<Model>',
+                    '$maker_omitted===' => 'Handler<Model>',
+                    '$maker_null===' => 'Handler<Model>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'missingCallbackGivesTheBoundOfAValueTheCallReturnsAnyway' => [
+                'code' => '<?php
+                    class Model {}
+
+                    /**
+                     * @template T of Model
+                     * @param (callable(): T)|null $factory
+                     * @return array{item: T}
+                     */
+                    function shape(?callable $factory = null): array { throw new Exception(); }
+
+                    /**
+                     * @template T of Model
+                     * @param (callable(): T)|null $factory
+                     * @return non-empty-list<T>
+                     */
+                    function some(?callable $factory = null): array { throw new Exception(); }
+
+                    /**
+                     * @template T of Model
+                     * @param (callable(): T)|null $factory
+                     * @return Closure(): T
+                     */
+                    function lazy(?callable $factory = null): Closure { throw new Exception(); }
+
+                    /**
+                     * @template T of Model
+                     * @param (callable(): T)|null $factory
+                     * @return Closure(T): void
+                     */
+                    function consumer(?callable $factory = null): Closure { throw new Exception(); }
+
+                    /**
+                     * @template T of Model
+                     * @param (callable(): T)|null $factory
+                     * @return T&Countable
+                     */
+                    function counted(?callable $factory = null): Model { throw new Exception(); }
+
+                    /**
+                     * @template T of Model
+                     * @param-out T $model
+                     * @param (callable(): T)|null $factory
+                     */
+                    function fill(mixed &$model, ?callable $factory = null): void { throw new Exception(); }
+
+                    /**
+                     * @template T of Model
+                     * @param (callable(): T)|null $factory
+                     * @return T
+                     */
+                    function build(?callable $factory = null): Model { throw new Exception(); }
+
+                    $shape_omitted = shape()["item"];
+                    $shape_null = shape(null)["item"];
+                    $some_omitted = some();
+                    $some_null = some(null);
+                    $lazy_omitted = lazy()();
+                    $lazy_null = lazy(null)();
+                    consumer()(new Model());
+                    consumer(null)(new Model());
+                    $counted_omitted = counted();
+                    $counted_null = counted(null);
+                    fill($filled_omitted);
+                    fill($filled_null, null);
+                    $first_class_omitted = build(...)();
+                    $first_class_null = build(...)(null);',
+                'assertions' => [
+                    '$shape_omitted===' => 'Model',
+                    '$shape_null===' => 'Model',
+                    '$some_omitted===' => 'non-empty-list<Model>',
+                    '$some_null===' => 'non-empty-list<Model>',
+                    '$lazy_omitted===' => 'Model',
+                    '$lazy_null===' => 'Model',
+                    '$counted_omitted===' => 'Model&Countable',
+                    '$counted_null===' => 'Model&Countable',
+                    '$filled_omitted===' => 'Model',
+                    '$filled_null===' => 'Model',
+                    '$first_class_omitted===' => 'Model',
+                    '$first_class_null===' => 'Model',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'conditionalOnNeverOfATemplateGivenNothing' => [
+                'code' => '<?php
+                    class Model {}
+
+                    /**
+                     * @template T of Model
+                     * @param (callable(): T)|null $factory
+                     * @return (T is never ? "nothing" : "something")
+                     */
+                    function factory(?callable $factory = null): string { return $factory ? "something" : "nothing"; }
+
+                    /**
+                     * @template T of Model
+                     * @param T|null $model
+                     * @return (T is never ? "nothing" : "something")
+                     */
+                    function model(?Model $model = null): string { return $model ? "something" : "nothing"; }
+
+                    $factory_omitted = factory();
+                    $factory_null = factory(null);
+                    $factory_given = factory(fn(): Model => new Model());
+                    $model_omitted = model();
+                    $model_null = model(null);
+                    $model_given = model(new Model());',
+                'assertions' => [
+                    '$factory_omitted===' => "'nothing'",
+                    '$factory_null===' => "'nothing'",
+                    '$factory_given===' => "'something'",
+                    '$model_omitted===' => "'nothing'",
+                    '$model_null===' => "'nothing'",
+                    '$model_given===' => "'something'",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'conditionalOnAnOmittedParamReturnsTheBoundOfItsTemplate' => [
+                'code' => '<?php
+                    class Model {}
+
+                    /** @template T of Model */
+                    final class Query {}
+
+                    /**
+                     * @template T of Model
+                     * @param T|null $model
+                     * @return ($model is null ? Query<T> : T)
+                     */
+                    function query(?Model $model = null): object { throw new Exception(); }
+
+                    /**
+                     * @template T of Model
+                     * @param class-string<T>|null $class
+                     * @return ($class is null ? T : list<T>)
+                     */
+                    function make(?string $class = null): mixed { throw new Exception(); }
+
+                    /**
+                     * @template T of Model
+                     * @param (callable(): T)|null $factory
+                     * @return ($factory is null ? T : list<T>)
+                     */
+                    function build(?callable $factory = null): mixed { throw new Exception(); }
+
+                    /**
+                     * @template T
+                     * @template D
+                     * @param T $value
+                     * @param (callable(): D)|null $default
+                     * @return ($default is null ? T|D : list<T|D>)
+                     */
+                    function valueOr(mixed $value, ?callable $default = null): mixed { throw new Exception(); }
+
+                    $query_omitted = query();
+                    $query_null = query(null);
+                    $class_omitted = make();
+                    $class_null = make(null);
+                    $factory_omitted = build();
+                    $factory_null = build(null);
+                    $value_omitted = valueOr(5);
+                    $value_null = valueOr(5, null);',
+                'assertions' => [
+                    '$query_omitted===' => 'Query<Model>',
+                    '$query_null===' => 'Query<Model>',
+                    '$class_omitted===' => 'Model',
+                    '$class_null===' => 'Model',
+                    '$factory_omitted===' => 'Model',
+                    '$factory_null===' => 'Model',
+                    '$value_omitted===' => '5',
+                    '$value_null===' => '5',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'objectsOfAMissingCallbackOrListGiveNoValue' => [
+                'code' => '<?php
+                    /** @template-covariant T */
+                    interface Option {}
+
+                    /**
+                     * @template T
+                     * @template D
+                     * @param T $value
+                     * @param (callable(): Option<D>)|null $default
+                     * @return T|D
+                     */
+                    function valueOr(mixed $value, ?callable $default = null): mixed { throw new Exception(); }
+
+                    /**
+                     * @template T
+                     * @param list<Option<T>>|null $options
+                     * @return list<T>
+                     */
+                    function values(?array $options = null): array { throw new Exception(); }
+
+                    $callback_omitted = valueOr(5);
+                    $callback_null = valueOr(5, null);
+                    $list_omitted = values();
+                    $list_null = values(null);',
+                'assertions' => [
+                    '$callback_omitted===' => '5',
+                    '$callback_null===' => '5',
+                    '$list_omitted===' => 'array<never, never>',
+                    '$list_null===' => 'array<never, never>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'boundOfATemplateNamingAnotherOneGivenNothing' => [
+                'code' => '<?php
+                    class Model {}
+                    final class User extends Model {}
+
+                    /**
+                     * @template T of Model
+                     * @template U of T
+                     * @param T|null $model
+                     * @param U|null $child
+                     * @return list<U>
+                     */
+                    function all(?Model $model = null, ?Model $child = null): array { return []; }
+
+                    /**
+                     * @template T of Model
+                     * @template U of T
+                     * @param (callable(): T)|null $model
+                     * @param (callable(): U)|null $child
+                     * @return U
+                     */
+                    function build(?callable $model = null, ?callable $child = null): Model { throw new Exception(); }
+
+                    $omitted = all();
+                    $nulls = all(null, null);
+                    /**
+                     * @template A of array<string, int>
+                     * @template K of key-of<A>
+                     * @template V of value-of<A>
+                     * @param A|null $array
+                     * @param K|null $key
+                     * @param V|null $value
+                     * @return array{list<K>, V}
+                     */
+                    function item(?array $array = null, ?string $key = null, ?int $value = null): array { throw new Exception(); }
+
+                    /**
+                     * @template A of array<string, array<string, int>>
+                     * @template V of value-of<A>
+                     * @template W of value-of<V>
+                     * @param A|null $array
+                     * @param V|null $row
+                     * @param W|null $value
+                     * @return array{V, W}
+                     */
+                    function nested(?array $array = null, ?array $row = null, mixed $value = null): array { throw new Exception(); }
+
+                    /** @template-covariant T */
+                    interface Comparable {}
+
+                    /**
+                     * @template T of Comparable<T>
+                     * @param T|null $item
+                     * @return list<T>
+                     */
+                    function sorted(?Comparable $item = null): array { throw new Exception(); }
+
+                    /**
+                     * @template T of value-of<U>
+                     * @template U of array<string, value-of<T>>
+                     * @param T|null $value
+                     * @return list<T>
+                     */
+                    function cycle(mixed $value = null): array { throw new Exception(); }
+
+                    $nested_omitted = nested();
+                    $nested_null = nested(null, null, null);
+                    $sorted_omitted = sorted();
+                    cycle(); // only has to end
+                    $item_omitted = item();
+                    $item_null = item(null, null, null);
+                    $one_given = all(new User());
+                    $callbacks_omitted = build();
+                    $callbacks_null = build(null, null);',
+                'assertions' => [
+                    '$omitted===' => 'list<Model>',
+                    '$nulls===' => 'list<Model>',
+                    '$one_given===' => 'list<User>',
+                    '$nested_omitted===' => 'list{array<string, int>, int}',
+                    '$nested_null===' => 'list{array<string, int>, int}',
+                    '$sorted_omitted===' => 'list<Comparable<Comparable<mixed>>>',
+                    '$item_omitted===' => 'list{list<string>, int}',
+                    '$item_null===' => 'list{list<string>, int}',
+                    '$callbacks_omitted===' => 'Model',
+                    '$callbacks_null===' => 'Model',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'boundOfATemplateNamedByAnOmittedCallbackAndAnotherParam' => [
+                'code' => '<?php
+                    class Model {}
+                    final class User extends Model {}
+
+                    /**
+                     * @template T of Model
+                     * @param (callable(): T)|null $factory
+                     * @param T|null $model
+                     * @return list<T>
+                     */
+                    function all(?callable $factory = null, ?Model $model = null): array { return []; }
+
+                    $omitted = all();
+                    $nulls = all(null, null);
+                    $one_given = all(null, new User());
+                    $callback_given = all(fn(): User => new User());',
+                'assertions' => [
+                    '$omitted===' => 'list<Model>',
+                    '$nulls===' => 'list<Model>',
+                    '$one_given===' => 'list<User>',
+                    '$callback_given===' => 'list<User>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'objectCreatedWithoutTheCallbackOfItsTemplateIsOfNever' => [
+                'code' => '<?php
+                    /** @template A */
+                    class Config {
+                        /** @param (callable(): A)|null $x */
+                        public function __construct($x = null) {}
+
+                        /**
+                         * @template NewA
+                         * @param (callable(): NewA)|null $x
+                         * @return Config<NewA>
+                         */
+                        public static function create($x = null) { return new self($x); }
+                    }
+
+                    /** @return Config<never> */
+                    function namedEmptyConfig() { return Config::create(); }
+
+                    /** @return Config<never> */
+                    function namedNullConfig() { return Config::create(null); }
+
+                    /** @return Config<never> */
+                    function emptyConfig() { return new Config(); }
+
+                    /** @return Config<never> */
+                    function nullConfig() { return new Config(null); }
+
+                    /** @return Config<string> */
+                    function configured() { return new Config(fn () => "hello"); }',
+            ],
             'spreadAndByReferenceArgumentsOfAFunctionBindItsTemplate' => [
                 'code' => '<?php
                     /**

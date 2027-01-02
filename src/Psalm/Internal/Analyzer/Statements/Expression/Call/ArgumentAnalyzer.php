@@ -38,6 +38,7 @@ use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateBound;
+use Psalm\Internal\Type\TemplateDefaults;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
@@ -61,6 +62,7 @@ use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualPipeValue;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualNode;
+use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
@@ -97,6 +99,7 @@ use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_all;
 use function array_any;
 use function array_filter;
 use function array_key_last;
@@ -1213,6 +1216,7 @@ final class ArgumentAnalyzer
      * earlier arguments included: a template takes its default only if no argument says anything about it.
      *
      * @param list<TTemplateParam> $bindable_template_params
+     * @param bool $is_omitted whether the argument is the default of an omitted one, which only says nothing or binds
      */
     public static function addConstraintFallbacks(
         Codebase $codebase,
@@ -1220,15 +1224,28 @@ final class ArgumentAnalyzer
         array $bindable_template_params,
         Union $declared_param_type,
         Union $arg_type,
+        bool $is_omitted = false,
     ): void {
+        $generated_template = ArgumentsAnalyzer::getGeneratedTemplate($declared_param_type);
+
         foreach ($bindable_template_params as $template_type) {
+            // the template a conditional return type reads the parameter through hides what the others are in
+            $declared_type = $generated_template !== null
+                && $generated_template->param_name !== $template_type->param_name
+                ? $generated_template->as
+                : $declared_param_type;
+
             $lower_bounds = $template_result->lower_bounds[$template_type->param_name][$template_type->defining_class]
                 ?? [];
 
             foreach ($lower_bounds as $lower_bound) {
                 if ($lower_bound->from_template_free_argument) {
                     $lower_bound->from_template_free_argument
-                        = self::saysNothingAbout($codebase, $template_type, $declared_param_type, $arg_type);
+                        = self::saysNothingAbout($codebase, $template_type, $declared_type, $arg_type);
+                    $lower_bound->is_missing = $lower_bound->is_missing && ($is_omitted || $arg_type->isNull());
+                    $lower_bound->has_no_value = $lower_bound->has_no_value
+                        && $arg_type->isNull()
+                        && self::isOnlyProducedBy($codebase, $template_type, $declared_type);
                 }
             }
 
@@ -1236,12 +1253,15 @@ final class ArgumentAnalyzer
                 continue;
             }
 
+            $says_nothing = self::saysNothingAbout($codebase, $template_type, $declared_type, $arg_type);
+
+            if ($is_omitted && !$says_nothing) {
+                continue;
+            }
+
             // the template a conditional return type reads a parameter through stands for the argument itself:
             // an argument that does not fit the parameter is still what the condition is about
-            $is_param_itself = str_starts_with($template_type->param_name, 'TGeneratedFromParam')
-                && $declared_param_type->isSingleAtomic()
-                && ($declared_atomic = $declared_param_type->getSingleAtomic()) instanceof TTemplateParam
-                && $declared_atomic->param_name === $template_type->param_name
+            $is_param_itself = $generated_template?->param_name === $template_type->param_name
                 && !$arg_type->hasMixed();
 
             // an argument that never gets a value gives the templates of its parameter no value either
@@ -1249,16 +1269,63 @@ final class ArgumentAnalyzer
                 $is_param_itself || $arg_type->isNever()
                     ? $arg_type
                     : $template_result->upper_bounds[$template_type->param_name][$template_type->defining_class]->type
+                        ?? ($says_nothing ? self::getResolvedBound($codebase, $template_result, $template_type) : null)
                         ?? self::getBound($template_result, $template_type),
             );
             $fallback_bound->from_constraint_fallback = true;
-            $fallback_bound->from_template_free_argument
-                = self::saysNothingAbout($codebase, $template_type, $declared_param_type, $arg_type);
+            $fallback_bound->from_template_free_argument = $says_nothing;
+            $fallback_bound->is_missing = $says_nothing
+                && ($is_omitted || $arg_type->isNull())
+                && !Capabilities::isPurityType($template_type->as);
+            // the call may take values from any other argument (`iterable<T>|string`)
+            $fallback_bound->has_no_value = $fallback_bound->is_missing
+                && $arg_type->isNull()
+                && self::isOnlyProducedBy($codebase, $template_type, $declared_type);
 
             $template_result->lower_bounds[$template_type->param_name][$template_type->defining_class] = [
                 $fallback_bound,
             ];
         }
+    }
+
+    /**
+     * The bound of a template naming others of the call (`U of T`, `K of key-of<T>`), at their bounds as they are left
+     * to them too: {@see TemplateDefaults::bindUninferredToInferredBounds()} binds it if the call inferred them
+     *
+     * @param array<string, true> $resolving the templates whose bound this one is in
+     */
+    private static function getResolvedBound(
+        Codebase $codebase,
+        TemplateResult $template_result,
+        TTemplateParam $template_type,
+        array $resolving = [],
+    ): ?Union {
+        $types = [];
+        $resolving[$template_type->getKey()] = true;
+
+        foreach (TemplateDefaults::getUsedTemplates($template_type->as) as $used_template) {
+            if (!str_starts_with($used_template->defining_class, 'fn-')) {
+                return null;
+            }
+
+            // the template of a `key-of<T>` comes without its bound
+            $used_template = $used_template->replaceAs(
+                $template_result->template_types[$used_template->param_name][$used_template->defining_class]
+                    ?? $used_template->as,
+            );
+            $types[$used_template->param_name][$used_template->defining_class]
+                // atBounds() resolves `U of T`, not `V of value-of<T>`
+                = ($used_template->as->getTemplateTypes() === [] && !isset($resolving[$used_template->getKey()])
+                    ? self::getResolvedBound($codebase, $template_result, $used_template, $resolving)
+                    : null)
+                ?? self::atBounds($codebase, $used_template->as);
+        }
+
+        return $types === [] ? null : self::atBounds($codebase, TemplateInferredTypeReplacer::replace(
+            $template_type->as,
+            new TemplateResult([], $types),
+            $codebase,
+        ));
     }
 
     /**
@@ -1278,6 +1345,74 @@ final class ArgumentAnalyzer
             $template_result->template_types[$template_type->param_name][$template_type->defining_class] ?? null,
             $kept_class,
         ) ?? $template_type->as;
+    }
+
+    /**
+     * Whether only what a callback returns or what an iterable holds is of the template (`(callable(): T)|null`,
+     * `iterable<T>|null`)
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isOnlyProducedBy(
+        Codebase $codebase,
+        TTemplateParam $template_type,
+        Union $type,
+        bool $is_produced = false,
+    ): bool {
+        return array_all(
+            $type->getAtomicTypes(),
+            static fn(Atomic $atomic): bool
+                => !ReturnTypeVariables::namesTemplate(new Union([$atomic]), $template_type)
+                || match (true) {
+                    $atomic instanceof TTemplateParam => $is_produced && $atomic->extra_types === [],
+                    $atomic instanceof TCallable, $atomic instanceof TClosure => array_all(
+                        $atomic->params ?? [],
+                        static fn(FunctionLikeParameter $param): bool => $param->type === null
+                            || !ReturnTypeVariables::namesTemplate($param->type, $template_type),
+                    ) && ($atomic->return_type === null
+                        || self::isOnlyProducedBy($codebase, $template_type, $atomic->return_type, true)),
+                    $atomic instanceof TKeyedArray => array_all(
+                        [...array_values($atomic->properties), ...($atomic->fallback_params ?? [])],
+                        static fn(Union $item): bool => self::isOnlyProducedBy($codebase, $template_type, $item, true),
+                    ),
+                    $atomic instanceof TArray,
+                    $atomic instanceof TIterable => array_all(
+                        $atomic->type_params,
+                        static fn(Union $param): bool
+                            => self::isOnlyProducedBy($codebase, $template_type, $param, true),
+                    ),
+                    $atomic instanceof TGenericObject => ($is_produced || in_array(
+                        strtolower($atomic->value),
+                        ['traversable', 'iterator', 'iteratoraggregate', 'generator'],
+                        true,
+                    )) && self::isOnlyProducedByObject($codebase, $template_type, $atomic),
+                    default => false,
+                },
+        );
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function isOnlyProducedByObject(
+        Codebase $codebase,
+        TTemplateParam $template_type,
+        TGenericObject $object,
+    ): bool {
+        foreach ($object->type_params as $offset => $type_param) {
+            if (ReturnTypeVariables::namesTemplate($type_param, $template_type)
+                && ($object->isContravariantArgument($offset, $codebase)
+                    || !self::isOnlyProducedBy($codebase, $template_type, $type_param, true))
+            ) {
+                return false;
+            }
+        }
+
+        return array_all(
+            $object->extra_types,
+            static fn(Atomic $extra_type): bool
+                => self::isOnlyProducedBy($codebase, $template_type, new Union([$extra_type]), true),
+        );
     }
 
     /**

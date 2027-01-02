@@ -157,6 +157,18 @@ final class TemplateBound
     public bool $from_template_free_argument = false;
 
     /**
+     * True for such a fallback if the argument is omitted or `null`: the call has no value of the template to return
+     * instead of one of another type
+     */
+    public bool $is_missing = false;
+
+    /**
+     * True for such a fallback if only what the missing callback returns, or the missing iterable holds, is of the
+     * template: the call has no value of it, whatever its bound
+     */
+    public bool $has_no_value = false;
+
+    /**
      * True for a lower bound that is what a by-reference argument held before the call, if the other types of the
      * parameter take it (`null` for `T|null`): it only counts if the other bounds say nothing
      */
