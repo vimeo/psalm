@@ -22,6 +22,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\IncludeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
+use Psalm\Internal\Codebase\Reflection;
 use Psalm\Internal\PhpVisitor\FuncGetArgsVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scanner\ExtensionStubSymbols;
@@ -38,6 +39,7 @@ use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNonFalsyString;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Union;
+use ReflectionFunction;
 
 use function array_any;
 use function array_change_key_case;
@@ -46,6 +48,7 @@ use function assert;
 use function count;
 use function defined;
 use function explode;
+use function function_exists;
 use function implode;
 use function in_array;
 use function is_numeric;
@@ -300,6 +303,7 @@ final class ExpressionScanner
 
             foreach (self::getFunctionIds($node->name, $aliases) as $id) {
                 self::addReferencedExtensions($file_storage, ExtensionStubSymbols::getExtensions($id));
+                self::queueClassLikesOfNativeFunction($codebase, $file_storage, $id);
             }
 
             if (InternalCallMapHandler::inCallMap($function_id)) {
@@ -975,16 +979,13 @@ final class ExpressionScanner
         return [strtolower($namespace_prefix . $name->toString())];
     }
 
-    private static function registerClassMapFunctionCall(
+    /**
+     * Queues the classes of the signature Reflection::createFunctionStorage() gives the function
+     */
+    private static function queueClassLikesOfNativeFunction(
         Codebase $codebase,
         FileStorage $file_storage,
-        FileScanner $file_scanner,
-        Aliases $aliases,
         string $function_id,
-        PhpParser\Node\Expr\FuncCall $node,
-        ?FunctionLikeStorage $functionlike_storage,
-        bool $skip_if_descendants,
-        ?PhpParser\Comment\Doc $statement_doc_comment,
     ): void {
         foreach (InternalCallMapHandler::getCallablesFromCallMap($function_id) ?? [] as $callable) {
             assert($callable->params !== null);
@@ -1002,6 +1003,38 @@ final class ExpressionScanner
             }
         }
 
+        if (InternalCallMapHandler::inCallMap($function_id) || !function_exists($function_id)) {
+            return;
+        }
+
+        $reflection_function = new ReflectionFunction($function_id);
+
+        if (!$reflection_function->isInternal()) {
+            return;
+        }
+
+        foreach ($reflection_function->getParameters() as $param) {
+            /** @psalm-suppress UnusedMethodCall */
+            Reflection::getPsalmTypeFromReflectionType($param->getType())
+                ->queueClassLikesForScanning($codebase, $file_storage);
+        }
+
+        /** @psalm-suppress UnusedMethodCall */
+        Reflection::getPsalmTypeFromReflectionType($reflection_function->getReturnType())
+            ->queueClassLikesForScanning($codebase, $file_storage);
+    }
+
+    private static function registerClassMapFunctionCall(
+        Codebase $codebase,
+        FileStorage $file_storage,
+        FileScanner $file_scanner,
+        Aliases $aliases,
+        string $function_id,
+        PhpParser\Node\Expr\FuncCall $node,
+        ?FunctionLikeStorage $functionlike_storage,
+        bool $skip_if_descendants,
+        ?PhpParser\Comment\Doc $statement_doc_comment,
+    ): void {
         if ($node->isPartialFunctionApplication()) {
             return;
         }
