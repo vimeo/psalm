@@ -42,6 +42,7 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\TypeVisitor\ForeignTemplateBoundCollector;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\CallableByReferenceMismatch;
 use Psalm\Issue\DeprecatedParameter;
@@ -1354,20 +1355,38 @@ final class ArgumentAnalyzer
     }
 
     /**
-     * A template of the caller, or of another class, means nothing in the method of $class: it is what its bound is.
-     * The templates of a callable type are its own.
+     * A template of the caller, or of another class, means nothing in the method: it is what its bound is. Null when
+     * that bound doesn't accept the argument (`Box<T>` of an invariant `Box`), so no type is inferred from it.
      */
-    private static function withoutForeignTemplates(Codebase $codebase, Union $type, string $class): Union
-    {
-        foreach ($type->getTemplateTypes() as $template_type) {
-            if ($template_type->defining_class !== CallableTemplates::OWNER
-                && strtolower($template_type->defining_class) !== strtolower($class)
-            ) {
-                return self::atBounds($codebase, $type);
-            }
+    private static function withoutForeignTemplates(
+        Codebase $codebase,
+        Union $type,
+        MethodIdentifier $method_id,
+    ): ?Union {
+        $own_definers = [
+            strtolower($method_id->fq_class_name),
+            'fn-' . strtolower($method_id->fq_class_name . '::' . $method_id->method_name),
+        ];
+
+        $bounds = ForeignTemplateBoundCollector::collect($type, $own_definers, $codebase);
+
+        if ($bounds === []) {
+            return $type;
         }
 
-        return $type;
+        // what `key-of<T>` is of the bound
+        $replaced_type = TypeExpander::expandUnion(
+            $codebase,
+            TemplateInferredTypeReplacer::replace($type, new TemplateResult([], $bounds), $codebase),
+            null,
+            null,
+            null,
+        );
+
+        return ForeignTemplateBoundCollector::collect($replaced_type, $own_definers, $codebase) === []
+            && UnionTypeComparator::isContainedBy($codebase, $type, $replaced_type)
+            ? $replaced_type->setFromDocblock($type->from_docblock)
+            : null;
     }
 
     private static function atBounds(Codebase $codebase, Union $type): Union
@@ -1575,12 +1594,16 @@ final class ArgumentAnalyzer
             ) {
                 $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
 
-                if ($declaring_method_id) {
+                $possible_type = $declaring_method_id
+                    ? self::withoutForeignTemplates($codebase, $input_type, $declaring_method_id)
+                    : null;
+
+                if ($declaring_method_id && $possible_type) {
                     $codebase->analyzer->addPossibleMethodParamType(
                         $codebase,
                         $declaring_method_id,
                         $argument_offset,
-                        self::withoutForeignTemplates($codebase, $input_type, $declaring_method_id->fq_class_name),
+                        $possible_type,
                     );
                 }
             }
