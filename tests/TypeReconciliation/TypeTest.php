@@ -1771,6 +1771,66 @@ final class TypeTest extends TestCase
                         return 0;
                     }',
             ],
+            'identicalListsOfIntersectionsOfTheSameClass' => [
+                'code' => '<?php
+                    interface I1 {}
+                    interface I2 {}
+                    class A {}
+
+                    /**
+                     * @param list<A&I1> $a
+                     * @param ?list<A&I2> $b
+                     */
+                    function intersections(array $a, ?array $b): void {
+                        if ($a === $b && $a !== []) {}
+                    }',
+            ],
+            'identicalListsOfWhichOnlySomeValueTypesCanBeIntersected' => [
+                'code' => '<?php
+                    /**
+                     * @param list<array{x: int|string}|int> $a
+                     * @param ?list<array{x: int|bool}|int> $b
+                     */
+                    function partialOverlap(array $a, ?array $b): void {
+                        if ($a === $b && $a !== []) {
+                            if (is_array($a[0])) {}
+                        }
+                    }
+
+                    /**
+                     * @param list<(Closure(int): void)|null> $a
+                     * @param ?list<(Closure(string): void)|null> $b
+                     */
+                    function closuresOrNull(array $a, ?array $b): void {
+                        if ($a === $b && $a !== []) {
+                            if ($a[0] !== null) {}
+                        }
+                    }
+
+                    /**
+                     * @param ?list<list<array{x: int|string}|int>> $a
+                     * @param list<list<array{x: int|bool}|int>> $b
+                     */
+                    function nestedPartialOverlap(?array $a, array $b): void {
+                        if ($b === $a && $b !== [] && $b[0] !== []) {
+                            if (is_array($b[0][0])) {}
+                        }
+                    }',
+            ],
+            'identicalNullableListsOfSeveralValueTypes' => [
+                'code' => '<?php
+                    final class B {}
+
+                    /**
+                     * @param ?list<int|string|B> $a
+                     * @param ?list<int|float|B|null> $b
+                     */
+                    function foo(?array $a, ?array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = list<B|int>|null */
+                        }
+                    }',
+            ],
             'identicalListsOfOverlappingArrays' => [
                 'code' => '<?php
                     /**

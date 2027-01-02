@@ -9,6 +9,7 @@ use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Perf;
+use Psalm\Internal\Type\AtomicKind;
 use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\ClassLikeStringComparator;
@@ -1519,25 +1520,22 @@ abstract class Type
             return $list;
         }
 
-        $value_intersection = self::intersectUnionTypes(
+        $value_intersection = $wider_type instanceof TKeyedArray
+            ? self::intersectValuesOfLists(
+                $list->fallback_params[1],
+                $wider_value_type,
+                $codebase,
+                $allow_interface_equality,
+                $allow_float_int_equality,
+            )
+            : null;
+        $value_intersection ??= self::intersectUnionTypes(
             $list->fallback_params[1],
             $wider_value_type,
             $codebase,
             $allow_interface_equality,
             $allow_float_int_equality,
         );
-
-        if ($value_intersection === null
-            && $wider_type instanceof TKeyedArray
-            && self::haveNoValueInCommon(
-                $codebase,
-                $list->fallback_params[1],
-                $wider_value_type,
-                $allow_interface_equality,
-            )
-        ) {
-            $value_intersection = self::getNever();
-        }
 
         $is_non_empty = $list->isNonEmpty() || $wider_type instanceof TNonEmptyArray;
 
@@ -1613,24 +1611,13 @@ abstract class Type
             && $type_2_atomic->isGenericList()
         ) {
             // e.g. non-empty-list<string> and list<non-empty-string> are non-empty-list<non-empty-string>
-            $value_intersection = self::intersectUnionTypes(
+            $value_intersection = self::intersectValuesOfLists(
                 $type_1_atomic->fallback_params[1],
                 $type_2_atomic->fallback_params[1],
                 $codebase,
                 $allow_interface_equality,
                 $allow_float_int_equality,
             );
-
-            if ($value_intersection === null
-                && self::haveNoValueInCommon(
-                    $codebase,
-                    $type_1_atomic->fallback_params[1],
-                    $type_2_atomic->fallback_params[1],
-                    $allow_interface_equality,
-                )
-            ) {
-                $value_intersection = self::getNever();
-            }
 
             if ($value_intersection !== null) {
                 return self::intersectGenericLists($type_1_atomic, $type_2_atomic, $value_intersection);
@@ -1697,33 +1684,85 @@ abstract class Type
     }
 
     /**
-     * Whether two value types intersectUnionTypes() could not intersect have no value in common. null can also mean
-     * that they could not be intersected, so only types whose atomics are known to intersect exactly (null, scalars
-     * but class-strings, named objects but closures and generic ones) are taken as disjoint:
-     * canExpressionTypesBeIdentical() says false of other types that overlap without one containing the other.
+     * The values two lists have in common: never if there are none, null if some of them can't be computed, as
+     * intersectUnionTypes() leaves out the pairs of types it can't intersect
      */
-    private static function haveNoValueInCommon(
-        Codebase $codebase,
+    private static function intersectValuesOfLists(
         Union $type_1,
         Union $type_2,
+        Codebase $codebase,
+        bool $allow_interface_equality,
+        bool $allow_float_int_equality,
+    ): ?Union {
+        if ($type_1 instanceof RecursiveUnion || $type_2 instanceof RecursiveUnion) {
+            return null;
+        }
+
+        $is_single_pair = $type_1->isSingleAtomic() && $type_2->isSingleAtomic();
+        $intersection = self::intersectUnionTypes(
+            $type_1,
+            $type_2,
+            $codebase,
+            $allow_interface_equality,
+            $allow_float_int_equality,
+        );
+
+        if ($is_single_pair && $intersection !== null) {
+            return $intersection;
+        }
+
+        foreach ($type_1->getAtomicTypes() as $type_1_atomic) {
+            foreach ($type_2->getAtomicTypes() as $type_2_atomic) {
+                if (!self::areKnownDisjoint($codebase, $type_1_atomic, $type_2_atomic, $allow_interface_equality)
+                    && ($is_single_pair || self::intersectUnionTypes(
+                        new Union([$type_1_atomic]),
+                        new Union([$type_2_atomic]),
+                        $codebase,
+                        $allow_interface_equality,
+                        $allow_float_int_equality,
+                    ) === null)
+                ) {
+                    return null;
+                }
+            }
+        }
+
+        return $intersection ?? self::getNever();
+    }
+
+    /**
+     * Whether two types have no value in common. canExpressionTypesBeIdentical() says false of some types that
+     * overlap without one containing the other, so it is only asked about scalars but class-strings, and about named
+     * objects but closures, generic ones and intersections.
+     */
+    private static function areKnownDisjoint(
+        Codebase $codebase,
+        Atomic $type_1_atomic,
+        Atomic $type_2_atomic,
         bool $allow_interface_equality,
     ): bool {
-        foreach ([...$type_1->getAtomicTypes(), ...$type_2->getAtomicTypes()] as $atomic) {
-            $intersects_exactly = match (true) {
+        if (AtomicKind::areDisjoint($type_1_atomic, $type_2_atomic)) {
+            return true;
+        }
+
+        foreach ([$type_1_atomic, $type_2_atomic] as $atomic) {
+            $is_comparable = match (true) {
                 $atomic instanceof Scalar => !$atomic instanceof TClassString,
-                $atomic instanceof TNamedObject => !$atomic instanceof TClosure && !$atomic instanceof TGenericObject,
-                default => $atomic instanceof TNull,
+                $atomic instanceof TNamedObject => !$atomic instanceof TClosure
+                    && !$atomic instanceof TGenericObject
+                    && $atomic->extra_types === [],
+                default => false,
             };
 
-            if (!$intersects_exactly) {
+            if (!$is_comparable) {
                 return false;
             }
         }
 
         return !UnionTypeComparator::canExpressionTypesBeIdentical(
             $codebase,
-            $type_1,
-            $type_2,
+            new Union([$type_1_atomic]),
+            new Union([$type_2_atomic]),
             $allow_interface_equality,
         );
     }
