@@ -714,7 +714,7 @@ final class InstancePropertyAssignmentAnalyzer
 
             $has_valid_assignment_value_type = true;
 
-            if ($type_match_found) {
+            if ($type_match_found || $union_comparison_results->fails_on_an_unknown_class) {
                 $mismatch_reporter->reportNullAndFalse();
             }
         }

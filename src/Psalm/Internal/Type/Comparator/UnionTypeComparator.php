@@ -722,6 +722,8 @@ final class UnionTypeComparator
             $merged->type_coerced_from_scalar = $merged->type_coerced_from_scalar || $result->type_coerced_from_scalar;
             $merged->to_string_cast = $merged->to_string_cast || ($can_be_cast_to_string && $result->to_string_cast);
             $merged->scalar_type_match_found = $result->scalar_type_match_found ?? $merged->scalar_type_match_found;
+            $merged->fails_on_an_unknown_class = $merged->fails_on_an_unknown_class
+                || $result->fails_on_an_unknown_class;
             $all_coerced_from_as_mixed = $all_coerced_from_as_mixed && $result->type_coerced_from_as_mixed;
 
             if ($result->mismatch_reasons !== []) {
@@ -869,6 +871,7 @@ final class UnionTypeComparator
         $all_coerced_from_scalar = true;
         $any_scalar_match = false;
         $all_scalar_match = true;
+        $all_fail_on_an_unknown_class = true;
         // the reasons every failed part gives: those of one part would read as those of the whole input
         $mismatch_reasons = null;
         $first_failed_part = true;
@@ -880,6 +883,7 @@ final class UnionTypeComparator
             $all_coerced_from_as_mixed = $all_coerced_from_as_mixed && $failed_part->type_coerced_from_as_mixed;
             $all_coerced_from_scalar = $all_coerced_from_scalar && $failed_part->type_coerced_from_scalar;
             $any_scalar_match = $any_scalar_match || $failed_part->scalar_type_match_found;
+            $all_fail_on_an_unknown_class = $all_fail_on_an_unknown_class && $failed_part->fails_on_an_unknown_class;
 
             // a part that only fails because it is mixed says nothing about the scalar match of the others
             $all_scalar_match = $all_scalar_match
@@ -911,6 +915,10 @@ final class UnionTypeComparator
         }
 
         $union_comparison_result->type_coerced_from_scalar = $all_coerced_from_scalar;
+
+        if ($all_fail_on_an_unknown_class) {
+            $union_comparison_result->fails_on_an_unknown_class = true;
+        }
 
         if (!$any_scalar_match || !$all_scalar_match) {
             $union_comparison_result->scalar_type_match_found = false;

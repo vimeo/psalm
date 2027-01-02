@@ -60,6 +60,7 @@ abstract class TypeMismatchReporter
                 $result->to_string_cast = false;
                 $result->type_coerced = false;
                 $result->type_coerced_from_mixed = false;
+                $result->fails_on_an_unknown_class = false;
                 $type_match_found = false;
             }
         }
@@ -73,6 +74,11 @@ abstract class TypeMismatchReporter
         }
 
         if ($type_match_found || $result->type_coerced) {
+            return true;
+        }
+
+        // a class Psalm doesn't know is reported where it is named, but the other parts are checked as for a match
+        if ($result->fails_on_an_unknown_class && $this->isMatchAccepted(true)) {
             return true;
         }
 

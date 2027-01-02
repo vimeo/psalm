@@ -835,6 +835,7 @@ final class ReturnTypeAnalyzer
                 // of the cast string
                 $union_comparison_results->to_string_cast = false;
                 $union_comparison_results->type_coerced = false;
+                $union_comparison_results->fails_on_an_unknown_class = false;
                 $type_match_found = false;
             }
 
@@ -871,6 +872,8 @@ final class ReturnTypeAnalyzer
                         }
                     }
                 } elseif (($declared_return_type->explicit_never === false || !$declared_return_type->isNull())
+                    // a class Psalm doesn't know is reported where it is named
+                    && $union_comparison_results->fails_on_an_unknown_class !== true
                     && (
                         !$declared_return_type->isNullable()
                         // a `return;` in a trait or a child class, whose nullable type may be inherited
