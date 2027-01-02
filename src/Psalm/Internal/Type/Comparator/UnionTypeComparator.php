@@ -283,6 +283,86 @@ final class UnionTypeComparator
     }
 
     /**
+     * Compares an iterable input part with the container: null when it is contained, else the result of the
+     * comparison to record as failed, or false when there is no result to fill. The type variable bounds it finds are
+     * added to $union_comparison_result either way. True when the container has parts of its own for the array and
+     * the Traversable the iterable may be, and they don't hold them apart: its parts are then compared one by one.
+     *
+     * @param list<Atomic> $container_type_parts
+     */
+    private static function compareIterablePart(
+        Codebase $codebase,
+        TIterable $input_type_part,
+        Union $container_type,
+        array $container_type_parts,
+        bool $ignore_null,
+        bool $ignore_false,
+        ?TypeComparisonResult $union_comparison_result,
+        bool $allow_interface_equality,
+        bool $allow_float_int_equality,
+    ): TypeComparisonResult|bool|null {
+        if (self::hasIterableOrSymbolicPart($container_type_parts)) {
+            return self::isSplitIterableContainedBy(
+                $codebase,
+                $input_type_part,
+                $container_type,
+                $ignore_null,
+                $ignore_false,
+                $union_comparison_result,
+                $allow_interface_equality,
+                $allow_float_int_equality,
+            ) ? null : true;
+        }
+
+        $iterable_comparison_result = $union_comparison_result ? new TypeComparisonResult() : null;
+        $iterable_contained = self::isIterableContainedBy(
+            $codebase,
+            $input_type_part,
+            $container_type,
+            $ignore_null,
+            $ignore_false,
+            $iterable_comparison_result,
+            $allow_interface_equality,
+            $allow_float_int_equality,
+        );
+
+        if (!$union_comparison_result || !$iterable_comparison_result) {
+            return $iterable_contained ? null : false;
+        }
+
+        $union_comparison_result->addTypeVariableBounds($iterable_comparison_result);
+
+        return $iterable_contained ? null : $iterable_comparison_result;
+    }
+
+    /**
+     * Whether the null and the false of the input are left out of the comparison: the caller reports a null or false
+     * of the input union itself, but not one only a part of it stands for (`value-of<T>`, `T[K]`), so that one is
+     * compared; an ignored null or false still flows into a type variable, and has to be recorded as its bound
+     *
+     * @param array<Atomic> $container_type_parts
+     * @return array{bool, bool}
+     * @psalm-pure
+     */
+    private static function getSkippedNullAndFalse(
+        Union $input_type,
+        array $container_type_parts,
+        bool $ignore_null,
+        bool $ignore_false,
+    ): array {
+        foreach ($container_type_parts as $container_type_part) {
+            if ($container_type_part instanceof TTypeVariable) {
+                return [false, false];
+            }
+        }
+
+        return [
+            $ignore_null && self::allowsNull($input_type),
+            $ignore_false && self::allowsFalse($input_type),
+        ];
+    }
+
+    /**
      * Compares recursive types by what they hold
      */
     private static function isUnfoldedContainedBy(
@@ -330,21 +410,12 @@ final class UnionTypeComparator
         // does not depend on the order of the input parts
         $failed_parts = [];
 
-        // an ignored null or false still flows into a type variable, and has to be recorded as its bound
-        $has_type_variable_part = false;
-        if ($ignore_null || $ignore_false) {
-            foreach ($container_type_parts as $container_type_part) {
-                if ($container_type_part instanceof TTypeVariable) {
-                    $has_type_variable_part = true;
-                    break;
-                }
-            }
-        }
-
-        // the caller reports a null or false of the input union itself, but not one only a part of it stands for
-        // (`value-of<T>`, `T[K]`), so that one is compared
-        $skip_null = $ignore_null && !$has_type_variable_part && self::allowsNull($input_type);
-        $skip_false = $ignore_false && !$has_type_variable_part && self::allowsFalse($input_type);
+        [$skip_null, $skip_false] = self::getSkippedNullAndFalse(
+            $input_type,
+            $container_type_parts,
+            $ignore_null,
+            $ignore_false,
+        );
 
         foreach ($input_atomic_types as $input_type_part) {
             if ($input_type_part instanceof TNull && $skip_null) {
@@ -376,40 +447,25 @@ final class UnionTypeComparator
             }
 
             if ($input_type_part instanceof TIterable) {
-                if (self::hasIterableOrSymbolicPart($container_type_parts)) {
-                    if (self::isSplitIterableContainedBy(
-                        $codebase,
-                        $input_type_part,
-                        $container_type,
-                        $ignore_null,
-                        $ignore_false,
-                        $union_comparison_result,
-                        $allow_interface_equality,
-                        $allow_float_int_equality,
-                    )) {
-                        continue;
-                    }
-                } else {
-                    $iterable_comparison_result = $union_comparison_result ? new TypeComparisonResult() : null;
-                    $iterable_contained = self::isIterableContainedBy(
-                        $codebase,
-                        $input_type_part,
-                        $container_type,
-                        $ignore_null,
-                        $ignore_false,
-                        $iterable_comparison_result,
-                        $allow_interface_equality,
-                        $allow_float_int_equality,
-                    );
+                $failed_iterable_part = self::compareIterablePart(
+                    $codebase,
+                    $input_type_part,
+                    $container_type,
+                    $container_type_parts,
+                    $ignore_null,
+                    $ignore_false,
+                    $union_comparison_result,
+                    $allow_interface_equality,
+                    $allow_float_int_equality,
+                );
 
-                    if ($union_comparison_result && $iterable_comparison_result) {
-                        $union_comparison_result->addTypeVariableBounds($iterable_comparison_result);
+                if ($failed_iterable_part === false) {
+                    return false;
+                }
 
-                        if (!$iterable_contained) {
-                            $failed_parts[] = $iterable_comparison_result;
-                        }
-                    } elseif (!$iterable_contained) {
-                        return false;
+                if ($failed_iterable_part !== true) {
+                    if ($failed_iterable_part !== null) {
+                        $failed_parts[] = $failed_iterable_part;
                     }
 
                     continue;
