@@ -106,7 +106,6 @@ use function max;
 use function min;
 use function str_contains;
 use function str_ends_with;
-use function strpos;
 use function strtolower;
 
 /**
@@ -616,7 +615,7 @@ final class SimpleAssertionReconciler extends Reconciler
         $existing_var_type = $existing_var_type->getBuilder();
 
         // if key references an array offset
-        $redundant = !(($key && strpos($key, '['))
+        $redundant = !(($key !== null && str_contains($key, '['))
             || !$existing_var_type->initialized
             || $existing_var_type->possibly_undefined
             || $existing_var_type->possibly_undefined_from_try

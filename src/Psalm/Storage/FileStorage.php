@@ -125,6 +125,16 @@ final class FileStorage
     /** @var array<lowercase-string, string> */
     public array $required_file_paths = [];
 
+    /**
+     * What the include paths of the file were resolved with that its contents don't tell: the values of constants and
+     * globals, and the files that relative paths name. The storage is only reused from the cache while they are the
+     * same (see IncludeAnalyzer::hasCurrentIncludePaths()).
+     *
+     * @internal
+     * @var array<'constant'|'global'|'file', array<array-key, ?string>>
+     */
+    public array $include_path_lookups = [];
+
     /** @var array<lowercase-string, string> */
     public array $required_by_file_paths = [];
 

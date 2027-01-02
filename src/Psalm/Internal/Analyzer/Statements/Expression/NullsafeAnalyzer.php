@@ -7,6 +7,7 @@ namespace Psalm\Internal\Analyzer\Statements\Expression;
 use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\NewAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Issue\RedundantNullsafeOperator;
@@ -21,6 +22,7 @@ use Psalm\Node\Expr\VirtualPropertyFetch;
 use Psalm\Node\Expr\VirtualTernary;
 use Psalm\Node\Expr\VirtualVariable;
 use Psalm\Node\VirtualName;
+use Psalm\Storage\Capabilities;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
@@ -650,6 +652,10 @@ final class NullsafeAnalyzer
 
         if ($stmt instanceof PhpParser\Node\Expr\NullsafeMethodCall) {
             self::copyIfTrueAssertions($statements_analyzer, $fetch_or_call, $stmt);
+            NewAnalyzer::addCalleeCapabilities(
+                $stmt,
+                NewAnalyzer::getCalleeCapabilities($fetch_or_call) ?? Capabilities::ALL,
+            );
         }
 
         // a non-null receiver never short-circuits: the null branch is dead

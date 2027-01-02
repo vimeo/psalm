@@ -267,7 +267,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         if ($inferred_template_result) {
             $template_result->addMissingLowerBounds($inferred_template_result->lower_bounds);
         }
-        if ($method_storage && $method_storage->template_types) {
+        if ($method_storage && $method_storage->template_types !== null && $method_storage->template_types !== []) {
             $template_result->template_types += $template_result->bindReceiverTemplatesInBounds(
                 $method_storage->template_types,
                 $codebase,
@@ -470,6 +470,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                 $context,
                 $method_storage,
                 $stmt->getArgs(),
+                $class_storage->name,
             );
         }
 

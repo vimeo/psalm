@@ -1500,7 +1500,7 @@ final class TypeExpander
             || $return_type instanceof TClosure
         ) {
             $params = $return_type->params;
-            if ($params) {
+            if ($params !== null && $params !== []) {
                 foreach ($params as &$param) {
                     if ($param->type) {
                         $param = $param->setType($this->expand($param->type));
