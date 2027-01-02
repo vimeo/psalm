@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests\FileManipulation;
 
 use Override;
+use Psalm\Tests\TestConfig;
 
 final class UnusedVariableManipulationTest extends FileManipulationTestCase
 {
@@ -264,6 +265,40 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                 'php_version' => '7.1',
                 'issues_to_fix' => ['UnusedVariable'],
                 'safe_types' => true,
+            ],
+
+            'keepVariablesReadImplicitlyByMissingStaticCallArguments' => [
+                'input' => '<?php
+                    function withNestedCompact(): string {
+                        $options = ["New York"];
+                        $title = "City";
+                        $unused = 0;
+                        return Blade::render("x", COMPACT(["options", ["title"]]));
+                    }
+
+                    function withVariableVariable(string $name): string {
+                        $options = ["New York"];
+                        return Blade::render("x", $$name);
+                    }',
+                'output' => '<?php
+                    function withNestedCompact(): string {
+                        $options = ["New York"];
+                        $title = "City";
+                        return Blade::render("x", COMPACT(["options", ["title"]]));
+                    }
+
+                    function withVariableVariable(string $name): string {
+                        $options = ["New York"];
+                        return Blade::render("x", $$name);
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+                'allow_backwards_incompatible_changes' => true,
+                'other_files' => [],
+                'configure' => static function (TestConfig $config): void {
+                    $config->throw_exception = false;
+                },
             ],
 
             'removeUnusedVariableTwoVar' => [
