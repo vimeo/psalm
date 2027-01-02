@@ -2654,6 +2654,313 @@ final class MissingPropertyTypeTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingPropertyType'],
                 'safe_types' => true,
             ],
+            'addADefaultOfNullWhenAChildConstructorLeavesThePropertyUnset' => [
+                'input' => '<?php
+                    class Base {
+                        protected $cache;
+
+                        public function __construct() {
+                            $this->cache = 1;
+                        }
+                    }
+                    class Child extends Base {
+                        public function __construct() {}
+
+                        public function get(): int {
+                            return $this->cache === null ? 0 : 1;
+                        }
+                    }
+                    class CallsParent extends Base {
+                        public function __construct() {
+                            parent::__construct();
+                        }
+                    }
+                    class Plain extends Base {}
+                    class Mid extends Base {
+                        public function __construct() {
+                            parent::__construct();
+                        }
+                    }
+                    class Grand extends Mid {}
+                    class Other {
+                        protected $kept;
+
+                        public function __construct() {
+                            $this->kept = 2;
+                        }
+                    }
+                    class OtherChild extends Other {
+                        public function __construct() {
+                            parent::__construct();
+                        }
+                    }
+                    class OtherPlain extends Other {}',
+                'output' => '<?php
+                    class Base {
+                        protected ?int $cache = null;
+
+                        public function __construct() {
+                            $this->cache = 1;
+                        }
+                    }
+                    class Child extends Base {
+                        public function __construct() {}
+
+                        public function get(): int {
+                            return $this->cache === null ? 0 : 1;
+                        }
+                    }
+                    class CallsParent extends Base {
+                        public function __construct() {
+                            parent::__construct();
+                        }
+                    }
+                    class Plain extends Base {}
+                    class Mid extends Base {
+                        public function __construct() {
+                            parent::__construct();
+                        }
+                    }
+                    class Grand extends Mid {}
+                    class Other {
+                        protected int $kept;
+
+                        public function __construct() {
+                            $this->kept = 2;
+                        }
+                    }
+                    class OtherChild extends Other {
+                        public function __construct() {
+                            parent::__construct();
+                        }
+                    }
+                    class OtherPlain extends Other {}',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
+            'addADefaultOfNullWhenAGrandchildInheritsAConstructorThatSkipsTheParentOne' => [
+                'input' => '<?php
+                    abstract class Base {
+                        protected $cache;
+
+                        public function __construct() {
+                            $this->cache = 1;
+                        }
+                    }
+                    class Mid extends Base {
+                        public function __construct() {}
+                    }
+                    class Grand extends Mid {}',
+                'output' => '<?php
+                    abstract class Base {
+                        protected ?int $cache = null;
+
+                        public function __construct() {
+                            $this->cache = 1;
+                        }
+                    }
+                    class Mid extends Base {
+                        public function __construct() {}
+                    }
+                    class Grand extends Mid {}',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
+            'addADefaultOfNullWhenATraitConstructorOfAChildLeavesThePropertyUnset' => [
+                'input' => '<?php
+                    trait EmptyConstructor {
+                        public function __construct() {}
+                    }
+                    trait ParentConstructor {
+                        public function __construct() {
+                            parent::__construct();
+                        }
+                    }
+                    class Base {
+                        protected $cache;
+                        protected $other;
+
+                        public function __construct() {
+                            $this->cache = 1;
+                            $this->other = 2;
+                        }
+                    }
+                    class Child extends Base {
+                        use EmptyConstructor;
+                    }
+                    class Other extends Base {
+                        use ParentConstructor;
+                    }',
+                'output' => '<?php
+                    trait EmptyConstructor {
+                        public function __construct() {}
+                    }
+                    trait ParentConstructor {
+                        public function __construct() {
+                            parent::__construct();
+                        }
+                    }
+                    class Base {
+                        protected ?int $cache = null;
+                        protected ?int $other = null;
+
+                        public function __construct() {
+                            $this->cache = 1;
+                            $this->other = 2;
+                        }
+                    }
+                    class Child extends Base {
+                        use EmptyConstructor;
+                    }
+                    class Other extends Base {
+                        use ParentConstructor;
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
+            'addADefaultOfNullWhenAChildInAnotherFileReplacesTheConstructor' => [
+                'input' => '<?php
+                    class Base {
+                        protected $cache;
+                        protected $kept;
+
+                        public function __construct() {
+                            $this->cache = 1;
+                            $this->kept = 2;
+                        }
+                    }
+                    class Kept extends Base {
+                        public function __construct() {
+                            parent::__construct();
+                        }
+                    }',
+                'output' => '<?php
+                    class Base {
+                        protected ?int $cache = null;
+                        protected ?int $kept = null;
+
+                        public function __construct() {
+                            $this->cache = 1;
+                            $this->kept = 2;
+                        }
+                    }
+                    class Kept extends Base {
+                        public function __construct() {
+                            parent::__construct();
+                        }
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+                'allow_backwards_incompatible_changes' => true,
+                'other_files' => [
+                    'child.php' => '<?php
+                    class Child extends Base {
+                        public function __construct() {}
+                    }',
+                ],
+            ],
+            'addNullToTheDocblockWhenAChildConstructorLeavesThePropertyUnset' => [
+                'input' => '<?php
+                    class Base {
+                        protected $cache;
+
+                        public function __construct() {
+                            $this->cache = 1;
+                        }
+                    }
+                    class Child extends Base {
+                        public function __construct() {}
+                    }',
+                'output' => '<?php
+                    class Base {
+                        /**
+                         * @var int|null
+                         *
+                         * @psalm-var 1|null
+                         */
+                        protected $cache;
+
+                        public function __construct() {
+                            $this->cache = 1;
+                        }
+                    }
+                    class Child extends Base {
+                        public function __construct() {}
+                    }',
+                'php_version' => '7.3',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
+            'addADefaultOfNullWhenAChildConstructorCallsTheParentOneOnlySometimes' => [
+                'input' => '<?php
+                    class Base {
+                        protected $cache;
+
+                        public function __construct() {
+                            $this->cache = 1;
+                        }
+                    }
+                    class Child extends Base {
+                        public function __construct(bool $load) {
+                            if ($load) {
+                                parent::__construct();
+                            }
+                        }
+                    }',
+                'output' => '<?php
+                    class Base {
+                        protected ?int $cache = null;
+
+                        public function __construct() {
+                            $this->cache = 1;
+                        }
+                    }
+                    class Child extends Base {
+                        public function __construct(bool $load) {
+                            if ($load) {
+                                parent::__construct();
+                            }
+                        }
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
+            'addADefaultOfNullWhenAChildConstructorMentionsTheParentCallOnlyInAComment' => [
+                'input' => '<?php
+                    class Base {
+                        protected $cache;
+
+                        public function __construct() {
+                            $this->cache = 1;
+                        }
+                    }
+                    class Child extends Base {
+                        public function __construct() {
+                            // parent::__construct();
+                        }
+                    }',
+                'output' => '<?php
+                    class Base {
+                        protected ?int $cache = null;
+
+                        public function __construct() {
+                            $this->cache = 1;
+                        }
+                    }
+                    class Child extends Base {
+                        public function __construct() {
+                            // parent::__construct();
+                        }
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
         ];
     }
 }
