@@ -300,7 +300,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         ?CodeLocation $code_location,
         array $suppressed_issues,
     ): Union {
-        if ($existing_var_type->possibly_undefined) {
+        if ($existing_var_type->possibly_undefined || $existing_var_type->possibly_undefined_from_try) {
             // a variable that is not set reads as null (and may still be undefined), an offset or a property
             // that is not set has no value unless it can hold an explicit null
             return ($key !== null && str_starts_with($key, '$') && strpbrk($key, '[-:') === false)
@@ -321,7 +321,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                     IssueBuffer::maybeAdd(
                         new RedundantPropertyInitializationCheck(
                             'Static property ' . $key . ' with type '
-                                . $existing_var_type
+                                . (string) $existing_var_type
                                 . ' has unexpected isset check — should it be nullable?',
                             $code_location,
                         ),
@@ -331,7 +331,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                     IssueBuffer::maybeAdd(
                         new RedundantPropertyInitializationCheck(
                             'Property ' . $key . ' with type '
-                                . $existing_var_type . ' should already be set in the constructor',
+                                . (string) $existing_var_type . ' should already be set in the constructor',
                             $code_location,
                         ),
                         $suppressed_issues,
@@ -342,9 +342,9 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                             'Cannot resolve types for '
                                 . CoalesceAnalyzer::getDisplayName($key, $code_location)
                                 . ' with docblock-defined type '
-                                . $existing_var_type . ' and !isset assertion',
+                                . (string) $existing_var_type . ' and !isset assertion',
                             $code_location,
-                            'cannot resolve !isset ' . $existing_var_type . ' '
+                            'cannot resolve !isset ' . (string) $existing_var_type . ' '
                                 . CoalesceAnalyzer::getDisplayName($key, $code_location),
                         ),
                         $suppressed_issues,
@@ -354,9 +354,9 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                         new TypeDoesNotContainType(
                             'Cannot resolve types for '
                                 . CoalesceAnalyzer::getDisplayName($key, $code_location) . ' with type '
-                                . $existing_var_type . ' and !isset assertion',
+                                . (string) $existing_var_type . ' and !isset assertion',
                             $code_location,
-                            'cannot resolve !isset ' . $existing_var_type . ' '
+                            'cannot resolve !isset ' . (string) $existing_var_type . ' '
                                 . CoalesceAnalyzer::getDisplayName($key, $code_location),
                         ),
                         $suppressed_issues,

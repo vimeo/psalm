@@ -332,6 +332,36 @@ final class UnusedVariableTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment', 'MixedReturnStatement'],
             ],
+            'variableAssignedTheResultOfAVoidFunctionIsUsedWhereItIsRead' => [
+                'code' => '<?php
+                    /** @return void */
+                    function bookmark() {}
+
+                    function run(): string {
+                        $type = bookmark();
+                        return $type === null ? "none" : "some";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['AssignmentToVoid', 'TypeDoesNotContainType'],
+            ],
+            'variableAssignedTheResultOfAVoidMethodInALoopIsUsedWhereItIsRead' => [
+                'code' => '<?php
+                    final class Page {
+                        /** @return void */
+                        public function before() {}
+
+                        public function run(int $n): void {
+                            for ($i = 0; $i < $n; $i++) {
+                                $result = $this->before();
+                                if ($result === false) {
+                                    return;
+                                }
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['AssignmentToVoid', 'TypeDoesNotContainType', 'DocblockTypeContradiction'],
+            ],
             'varAnnotationOnForeachInsideAnotherLoopIsNotUnnecessary' => [
                 'code' => '<?php
                     /** @param list<iterable<int, array<array-key, string|null>>> $sets */
@@ -409,6 +439,20 @@ final class UnusedVariableTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
+            ],
+            'varAnnotationInACatchOnAVariableOfTheTryIsNotUnnecessary' => [
+                'code' => '<?php
+                    function parse(): int { return 1; }
+
+                    function convert(): void {
+                        try {
+                            $input = parse();
+                            parse();
+                        } catch (Exception $_) {
+                            /** @var int $input */
+                            echo $input;
+                        }
+                    }',
             ],
             'varAnnotationOnNestedDestructuringForeachNarrowsPreviousDefinition' => [
                 'code' => '<?php
@@ -1745,6 +1789,17 @@ final class UnusedVariableTest extends TestCase
                         echo (string) $GLOBALS[$name];
                     }
                     example("a");',
+            ],
+            'variableNamingAGlobalIsUsed' => [
+                'code' => '<?php
+                    function bindByParam(string $name): void {
+                        global $$name;
+                    }
+
+                    function bindByExpression(): void {
+                        $prefix = "x";
+                        global ${$prefix . "y"};
+                    }',
             ],
             'globalReadInAFileWithANamespace' => [
                 'code' => '<?php
@@ -4671,6 +4726,17 @@ final class UnusedVariableTest extends TestCase
                     }',
                 'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25',
             ],
+            'variableAssignedTheResultOfAVoidFunctionAndNeverReadIsUnused' => [
+                'code' => '<?php
+                    /** @return void */
+                    function bookmark() {}
+
+                    function run(): void {
+                        $type = bookmark();
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:25',
+                'error_levels' => ['AssignmentToVoid'],
+            ],
             'variableThatCompactDoesNotNameInItsArrayIsUnused' => [
                 'code' => '<?php
                     function f(): array {
@@ -6282,6 +6348,13 @@ final class UnusedVariableTest extends TestCase
                     }
                 ',
                 'error_message' => 'UnusedVariable',
+            ],
+            'undefinedVariableNamingAGlobal' => [
+                'code' => '<?php
+                    function bind(): void {
+                        global $$missing;
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:33 - Cannot find referenced variable $missing',
             ],
             'unusedLocalVariableNamedLikeAGlobal' => [
                 'code' => '<?php
