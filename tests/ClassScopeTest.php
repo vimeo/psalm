@@ -119,6 +119,70 @@ final class ClassScopeTest extends TestCase
         self::assertSame("'a'", $context->vars_in_scope['$t']->getId());
     }
 
+    public function testNewParentAndSelfStopAnalysisAlsoInALoop(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                function fSelf(): object {
+                    return new self();
+                }
+
+                function gSelf(array $arr): void {
+                    foreach ($arr as $_) {
+                        $x = new self();
+                    }
+                }
+
+                function fStatic(): object {
+                    return new static();
+                }
+
+                function fSuppressed(): void {
+                    /** @psalm-suppress NonStaticSelfCall */
+                    $x = new self();
+                }
+
+                final class NoParent {
+                    public function fParent(): object {
+                        return new parent();
+                    }
+
+                    public function gParent(array $arr): void {
+                        foreach ($arr as $_) {
+                            $x = new parent();
+                        }
+                    }
+
+                    public function fSuppressed(): void {
+                        /** @psalm-suppress ParentNotFound */
+                        $x = new parent();
+                    }
+                }',
+        );
+
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [
+                'NonStaticSelfCall:3',
+                'NonStaticSelfCall:8',
+                'NonStaticSelfCall:13',
+                'MixedAssignment:18',
+                'ParentNotFound:23',
+                'ParentNotFound:28',
+                'MixedAssignment:34',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     /**
      * @psalm-pure
      */
@@ -369,6 +433,83 @@ final class ClassScopeTest extends TestCase
                         }
                     }',
             ],
+            'newSelfAndStaticAndParentInClosureOutsideClass' => [
+                'code' => '<?php
+                    $a = function (): void {
+                        new self();
+                        new static();
+                        new parent();
+                    };
+                    $b = static function (): void {
+                        new self();
+                    };
+                    $c = fn (): mixed => new self();
+                    $d = fn (): mixed => new static();
+                    $e = fn (): mixed => new parent();',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'newParentInClosureInsideClassWithoutParent' => [
+                'code' => '<?php
+                    final class NoParent {
+                        public function makeClosure(): Closure {
+                            return function (): void {
+                                new parent();
+                            };
+                        }
+
+                        public function makeArrow(): Closure {
+                            return fn (): mixed => new parent();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'newParentInAnonymousClassWithParent' => [
+                'code' => '<?php
+                    class Base {}
+
+                    $anon = new class extends Base {
+                        public function build(): Base {
+                            return new parent();
+                        }
+                    };
+                    $built = $anon->build();',
+                'assertions' => [
+                    '$built===' => 'Base',
+                ],
+            ],
+            'newParentInUnusedTrait' => [
+                'code' => '<?php
+                    trait MakesParent {
+                        public function make(): object {
+                            return new parent();
+                        }
+                    }',
+            ],
+            'newSpecialClassNamesCaseInsensitive' => [
+                'code' => '<?php
+                    class Base {}
+
+                    final class Child extends Base {
+                        public function makeParent(): Base {
+                            return new PARENT();
+                        }
+
+                        public function makeSelf(): self {
+                            return new SELF();
+                        }
+
+                        public function makeStatic(): static {
+                            return new STATIC();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'internalObjectsWithAPrivateConstructorComeFromTheirFactories' => [
                 'code' => '<?php
                     function gen(): Generator {
@@ -552,6 +693,71 @@ final class ClassScopeTest extends TestCase
                         echo self::bar();
                     }',
                 'error_message' => 'NonStaticSelfCall',
+            ],
+            'newSelfOutsideClass' => [
+                'code' => '<?php
+                    function newSelf(): object {
+                        return new self();
+                    }',
+                'error_message' => 'NonStaticSelfCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32 - Cannot use self outside class context',
+            ],
+            'newStaticOutsideClass' => [
+                'code' => '<?php
+                    function newStatic(): object {
+                        return new static();
+                    }',
+                'error_message' => 'NonStaticSelfCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32 - Cannot use static outside class context',
+            ],
+            'newParentOutsideClass' => [
+                'code' => '<?php
+                    function newParent(): object {
+                        return new parent();
+                    }',
+                'error_message' => 'ParentNotFound - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32 - Cannot instantiate parent as this class does not extend another',
+            ],
+            'newParentWithoutParent' => [
+                'code' => '<?php
+                    final class NoParent {
+                        public function newParent(): object {
+                            return new parent();
+                        }
+                    }',
+                'error_message' => 'ParentNotFound - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:36 - Cannot instantiate parent as this class does not extend another',
+            ],
+            'newParentWithoutParentCaseInsensitive' => [
+                'code' => '<?php
+                    final class NoParent {
+                        public function newParent(): object {
+                            return new PARENT();
+                        }
+                    }',
+                'error_message' => 'ParentNotFound',
+            ],
+            'newParentInAnonymousClassWithoutParent' => [
+                'code' => '<?php
+                    class Base {}
+
+                    class Child extends Base {
+                        public function make(): object {
+                            return new class {
+                                public function build(): object {
+                                    return new parent();
+                                }
+                            };
+                        }
+                    }',
+                'error_message' => 'ParentNotFound',
+            ],
+            'newParentInPropertyHookWithoutParent' => [
+                'code' => '<?php
+                    final class NoParent {
+                        public object $x {
+                            get => new parent();
+                        }
+                    }',
+                'error_message' => 'ParentNotFound',
+                'error_levels' => [],
+                'php_version' => '8.4',
             ],
             'generatorCannotBeInstantiated' => [
                 'code' => '<?php

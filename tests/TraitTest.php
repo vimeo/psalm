@@ -4276,6 +4276,19 @@ final class TraitTest extends TestCase
                     }',
                 'error_message' => 'ParentNotFound',
             ],
+            'newParentInATraitUsedByAClassWithoutParent' => [
+                'code' => '<?php
+                    trait MakesParent {
+                        public function make(): object {
+                            return new parent();
+                        }
+                    }
+
+                    final class NoParent {
+                        use MakesParent;
+                    }',
+                'error_message' => 'ParentNotFound',
+            ],
             'constantOfTheFirstTraitDeclaringItIsDeprecated' => [
                 'code' => '<?php
                     trait HasLimit {

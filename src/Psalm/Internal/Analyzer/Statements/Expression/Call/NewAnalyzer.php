@@ -14,6 +14,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
+use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
@@ -57,6 +58,8 @@ use Psalm\Issue\InternalMethod;
 use Psalm\Issue\InvalidArgument;
 use Psalm\Issue\InvalidStringClass;
 use Psalm\Issue\MixedMethodCall;
+use Psalm\Issue\NonStaticSelfCall;
+use Psalm\Issue\ParentNotFound;
 use Psalm\Issue\ParseError;
 use Psalm\Issue\PossiblyInvalidArgument;
 use Psalm\Issue\TooManyArguments;
@@ -385,35 +388,51 @@ final class NewAnalyzer extends CallAnalyzer
         }
 
         if ($stmt->class instanceof PhpParser\Node\Name) {
-            if (!in_array(strtolower($stmt->class->toString()), ['self', 'static', 'parent'], true)) {
+            $class_name_lc = $stmt->class->toLowerString();
+
+            if (!in_array($class_name_lc, ['self', 'static', 'parent'], true)) {
                 $fq_class_name = $codebase->classlikes->getUnAliasedName(
                     ClassLikeAnalyzer::getFQCLNFromNameReference($statements_analyzer, $stmt->class, $context),
                 );
+            } elseif ($class_name_lc === 'parent') {
+                $parent_class = $context->self !== null
+                    ? $codebase->classlike_storage_provider->get($context->self)->parent_class
+                    : null;
+
+                if ($parent_class !== null) {
+                    $fq_class_name = $codebase->classlikes->getUnAliasedName($parent_class);
+                } else {
+                    $source = $statements_analyzer->getSource();
+
+                    if (!$source instanceof ClosureAnalyzer || $source->getPropertyHookId() !== null) {
+                        return !IssueBuffer::acceptsOrRecords(
+                            new ParentNotFound(
+                                'Cannot instantiate parent as this class does not extend another',
+                                new CodeLocation($statements_analyzer, $stmt),
+                            ),
+                            $statements_analyzer->getSuppressedIssues(),
+                        );
+                    }
+                }
             } elseif ($context->self !== null) {
                 $class_storage = $codebase->classlike_storage_provider->get($context->self);
+                $fq_class_name = $class_storage->name;
 
-                switch ($stmt->class->getFirst()) {
-                    case 'self':
-                        $fq_class_name = $class_storage->name;
-                        break;
+                if ($class_name_lc === 'static' && !$class_storage->final) {
+                    $can_extend = true;
+                    $from_static = true;
+                }
+            } else {
+                $source = $statements_analyzer->getSource();
 
-                    case 'parent':
-                        // the context of a closure has no parent
-                        $fq_class_name = $class_storage->parent_class !== null
-                            ? $codebase->classlikes->getUnAliasedName($class_storage->parent_class)
-                            : null;
-                        break;
-
-                    case 'static':
-                        // @todo maybe we can do better here
-                        $fq_class_name = $class_storage->name;
-
-                        if (!$class_storage->final) {
-                            $can_extend = true;
-                            $from_static = true;
-                        }
-
-                        break;
+                if (!$source instanceof ClosureAnalyzer || $source->getPropertyHookId() !== null) {
+                    return !IssueBuffer::acceptsOrRecords(
+                        new NonStaticSelfCall(
+                            'Cannot use ' . $class_name_lc . ' outside class context',
+                            new CodeLocation($statements_analyzer, $stmt),
+                        ),
+                        $statements_analyzer->getSuppressedIssues(),
+                    );
                 }
             }
 
