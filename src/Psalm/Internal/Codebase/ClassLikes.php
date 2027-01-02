@@ -3693,8 +3693,10 @@ final class ClassLikes
      * @param array<string, list<lowercase-string>> $classes_by_constant
      * @return list<UnusedMember>
      */
-    private function checkClassConstantReferences(ClassLikeStorage $classlike_storage, array $classes_by_constant): array
-    {
+    private function checkClassConstantReferences(
+        ClassLikeStorage $classlike_storage,
+        array $classes_by_constant,
+    ): array {
         $codebase = ProjectAnalyzer::getInstance()->getCodebase();
         $unused_members = [];
         $fq_class_name_lc = strtolower($classlike_storage->name);
