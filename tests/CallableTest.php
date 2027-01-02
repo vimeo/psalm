@@ -827,6 +827,69 @@ final class CallableTest extends TestCase
                         }
                     }',
             ],
+            'callableArrayOfAClassStringAndAMethodGuardedByMethodExists' => [
+                'code' => '<?php
+                    final class Open {
+                        public function go(int $i): int {
+                            return $i;
+                        }
+                    }
+
+                    function takesCallable(callable $c): void {
+                        $c();
+                    }
+
+                    function argument(): void {
+                        if (method_exists(Open::class, "missing")) {
+                            takesCallable([Open::class, "missing"]);
+                        }
+                    }
+
+                    function returned(): callable {
+                        if (method_exists(Open::class, "missing")) {
+                            return [Open::class, "missing"];
+                        }
+                        return "strlen";
+                    }
+
+                    final class Holder {
+                        /** @var callable|null */
+                        public $c = null;
+
+                        public function set(): void {
+                            if (is_callable([Open::class, "missing"])) {
+                                $this->c = [Open::class, "missing"];
+                            }
+                        }
+                    }
+
+                    function throughAVariable(): void {
+                        if (method_exists(Open::class, "missing")) {
+                            $c = [Open::class, "missing"];
+                            takesCallable($c);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callableArrayOfAMethodInTheElseOfANegatedMethodExistsCheck' => [
+                'code' => '<?php
+                    final class Open {}
+
+                    function takesCallable(callable $c): void {
+                        $c();
+                    }
+
+                    function f(): void {
+                        if (!method_exists(Open::class, "missing")) {
+                            echo "missing";
+                        } else {
+                            takesCallable([Open::class, "missing"]);
+                            Open::missing();
+                        }
+                    }',
+            ],
             'arrayCallableOnAnUnknownClassString' => [
                 'code' => '<?php
                     /**
@@ -11415,6 +11478,63 @@ final class CallableTest extends TestCase
                         return ["Foo", "nope"];
                     }',
                 'error_message' => 'InvalidReturnStatement',
+            ],
+            'callableArrayOfAMethodAnotherMethodExistsCheckIsAbout' => [
+                'code' => '<?php
+                    final class Open {}
+
+                    function takesCallable(callable $c): void {
+                        $c();
+                    }
+
+                    function f(): void {
+                        if (method_exists(Open::class, "other")) {
+                            takesCallable([Open::class, "missing"]);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'callableArrayOfAMethodOutsideTheMethodExistsCheck' => [
+                'code' => '<?php
+                    final class Open {}
+
+                    function takesCallable(callable $c): void {
+                        $c();
+                    }
+
+                    function f(): void {
+                        if (method_exists(Open::class, "missing")) {
+                            echo "exists";
+                        }
+                        takesCallable([Open::class, "missing"]);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'callableArrayOfAMethodInTheBodyOfANegatedMethodExistsCheck' => [
+                'code' => '<?php
+                    final class Open {}
+
+                    function takesCallable(callable $c): void {
+                        $c();
+                    }
+
+                    function f(): void {
+                        if (!method_exists(Open::class, "missing")) {
+                            takesCallable([Open::class, "missing"]);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'staticCallOfAMethodInTheBodyOfANegatedMethodExistsCheck' => [
+                'code' => '<?php
+                    final class Open {}
+
+                    function f(): void {
+                        if (!method_exists(Open::class, "missing")) {
+                            Open::missing();
+                        }
+                    }',
+                'error_message' => 'UndefinedMethod',
             ],
             'literalArrayOfAnObjectOfAFinalClassWithoutTheMethodIsNotACallableArray' => [
                 'code' => '<?php
