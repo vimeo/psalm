@@ -42,7 +42,7 @@ final class TCallableObject extends TObject
             ? 'callable-object'
             : $this->callable->getSignatureKey(self::getKeyword($this->callable->purity->getId()));
         if ($include_extra && $this->extra_types) {
-            // parenthesised so that the intersection doesn't read as part of the return type
+            // parenthesised to show where the return type ends
             $key = '(' . $key . ')&' . $this->getIntersectionTypesKey();
         }
         return $key;
@@ -51,7 +51,7 @@ final class TCallableObject extends TObject
     #[Override]
     public function getId(bool $exact = true): string
     {
-        // parenthesised so that the intersection doesn't read as part of the return type
+        // parenthesised to show where the return type ends
         return $this->hasSignature() && $this->extra_types
             ? '(' . $this->getCallableId($exact) . ')' . $this->getIntersectionTypesId($exact)
             : $this->getCallableId($exact) . $this->getIntersectionTypesId($exact);

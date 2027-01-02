@@ -1300,8 +1300,8 @@ final class ParseTreeCreator
             throw new TypeParseTreeException('Missing type after |');
         }
 
-        // `|` ends the return type of a callable: `callable(): ?A|B`, `callable(): A&B|C` and
-        // `callable(): callable(): A|B` are unions of `callable(): ?A`, `callable(): A&B` and
+        // `|` ends the return type of a callable: `callable(): ?A|B`, `A&callable(): B|C` and
+        // `callable(): callable(): A|B` are unions of `callable(): ?A`, `A&callable(): B` and
         // `callable(): callable(): A` with the last type
         while ($current_parent instanceof CallableWithReturnTypeTree
             || $current_parent instanceof NullableTree
@@ -1405,6 +1405,15 @@ final class ParseTreeCreator
 
         if (!$this->hasOperandAfter()) {
             throw new TypeParseTreeException('Missing type after &');
+        }
+
+        // `&` ends the return type of a callable: `callable(): A&B` is `(callable(): A)&B`
+        while ($current_parent instanceof CallableWithReturnTypeTree
+            || ($current_parent instanceof NullableTree
+                && $current_parent->parent instanceof CallableWithReturnTypeTree)
+        ) {
+            $this->current_leaf = $current_parent;
+            $current_parent = $current_parent->parent;
         }
 
         if ($current_parent instanceof IntersectionTree) {
