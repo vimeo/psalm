@@ -927,6 +927,34 @@ final class TraitTemplateTest extends TestCase
                         }
                     }',
             ],
+            'staticInTheBoundOfAnImportedTypeAlias' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {}
+
+                    /** @psalm-type Made<T of Box<static>> = array{made: T} */
+                    final class Declarer {}
+
+                    /** @psalm-import-type Made from Declarer */
+                    final class User
+                    {
+                        /** @param Made<Box<static>> $a */
+                        public function withArgument(array $a): void
+                        {
+                            echo count($a);
+                        }
+                    }
+
+                    /** @psalm-import-type Made from Declarer */
+                    class OpenUser
+                    {
+                        /** @param Made<Box<static>> $a */
+                        public function withArgument(array $a): void
+                        {
+                            echo count($a);
+                        }
+                    }',
+            ],
             'staticOfAFinalClassInTheVarOfAForeach' => [
                 'code' => '<?php
                     /** @template T */

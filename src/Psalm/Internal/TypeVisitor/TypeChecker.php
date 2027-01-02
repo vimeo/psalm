@@ -572,9 +572,7 @@ final class TypeChecker extends TypeVisitor
         }
 
         $defining_class = ClassTypeAlias::getTemplateDefiningClass($declaring_storage->name, $atomic->alias_name);
-        // in a final class, `static` is that class
-        $fq_class_name = $this->source->getFQCLN();
-        $is_final = $fq_class_name !== null && $codebase->classlikes->getStorageFor($fq_class_name)?->final === true;
+        [$fq_class_name, $is_final] = $this->getStaticClass();
         $given_types = [];
         $i = 0;
 
@@ -604,9 +602,9 @@ final class TypeChecker extends TypeVisitor
                     $codebase,
                     $bound,
                     $declaring_storage->name,
-                    $declaring_storage->name,
+                    $fq_class_name,
                     null,
-                    final: $declaring_storage->final,
+                    final: $is_final,
                 ),
             )) {
                 IssueBuffer::maybeAdd(
@@ -619,6 +617,22 @@ final class TypeChecker extends TypeVisitor
                 );
             }
         }
+    }
+
+    /**
+     * The class that `static` stands for in the checked type, and whether it is final, so that `static` is that class
+     *
+     * @return array{?string, bool}
+     */
+    private function getStaticClass(): array
+    {
+        $fq_class_name = $this->source->getFQCLN();
+
+        return [
+            $fq_class_name,
+            $fq_class_name !== null
+                && $this->source->getCodebase()->classlikes->getStorageFor($fq_class_name)?->final === true,
+        ];
     }
 
     /**
@@ -714,9 +728,7 @@ final class TypeChecker extends TypeVisitor
             }
         }
 
-        // in a final class, `static` is that class
-        $fq_class_name = $this->source->getFQCLN();
-        $is_final = $fq_class_name !== null && $codebase->classlikes->getStorageFor($fq_class_name)?->final === true;
+        [$fq_class_name, $is_final] = $this->getStaticClass();
 
         $param_variances = [];
         foreach ($atomic->type_params as $i => $type_param) {
