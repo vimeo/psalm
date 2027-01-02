@@ -86,6 +86,7 @@
  - [InvalidClass](issues/InvalidClass.md)
  - [InvalidClassConstantType](issues/InvalidClassConstantType.md)
  - [InvalidClone](issues/InvalidClone.md)
+ - [InvalidConstantArgument](issues/InvalidConstantArgument.md)
  - [InvalidConstantAssignmentValue](issues/InvalidConstantAssignmentValue.md)
  - [InvalidDocblock](issues/InvalidDocblock.md)
  - [InvalidDocblockParamName](issues/InvalidDocblockParamName.md)

@@ -265,6 +265,7 @@ These issues become info (non-blocking) at level 5 and higher.
  - [InternalFunction](issues/InternalFunction.md)
  - [InternalMethod](issues/InternalMethod.md)
  - [InternalProperty](issues/InternalProperty.md)
+ - [InvalidConstantArgument](issues/InvalidConstantArgument.md)
  - [InvalidDocblock](issues/InvalidDocblock.md)
  - [InvalidLiteralArgument](issues/InvalidLiteralArgument.md)
  - [InvalidOperand](issues/InvalidOperand.md)

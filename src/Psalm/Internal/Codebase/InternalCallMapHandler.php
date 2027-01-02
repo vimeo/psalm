@@ -25,6 +25,7 @@ use ReflectionFunction;
 use UnexpectedValueException;
 
 use function array_any;
+use function array_change_key_case;
 use function array_filter;
 use function array_find;
 use function array_map;
@@ -950,8 +951,8 @@ final class InternalCallMapHandler
 
     /**
      * The names of the parameters of the builtin $function_id in the newest PHP version, for the builtins the taint
-     * maps name parameters of. They are read line by line from the callmap of that version, which var_export()
-     * writes, rather than loaded with the rest of it.
+     * maps and dictionaries/ParameterConstantsMap.php name parameters of. They are read line by line from the callmap
+     * of that version, which var_export() writes, rather than loaded with the rest of it.
      *
      * @return list<string>
      * @psalm-capabilities read-globals|write-globals|io
@@ -960,10 +961,13 @@ final class InternalCallMapHandler
     {
         if (self::$newest_param_names === null) {
             $root = dirname(__DIR__, 4) . '/dictionaries/';
+            /** @var array<string, mixed> $constant_functions */
+            $constant_functions = require($root . 'ParameterConstantsMap.php');
             /** @var array<lowercase-string, mixed> $taint_functions */
             $taint_functions = (require($root . 'InternalTaintFlowMap.php'))
                 + (require($root . 'InternalTaintByRefFlowMap.php'))
-                + (require($root . 'InternalTaintCallableFlowMap.php'));
+                + (require($root . 'InternalTaintCallableFlowMap.php'))
+                + array_change_key_case($constant_functions);
 
             self::$newest_param_names = [];
             $file = fopen($root . 'CallMap_' . self::MAX_CALLMAP_VERSION . '.php', 'rb');

@@ -219,6 +219,16 @@ final class ArgumentAnalyzer
             );
         }
 
+        ConstantArgumentAnalyzer::analyze(
+            $statements_analyzer,
+            $context,
+            $cased_method_id,
+            $method_id,
+            $function_param,
+            $function_params,
+            $arg,
+        );
+
         if ($function_param->deprecated
             && (!$arg instanceof VirtualArg || $arg->getAttribute(self::GIVEN_BY_CODE_ATTRIBUTE) === true)
             && self::isAlwaysPassed(
