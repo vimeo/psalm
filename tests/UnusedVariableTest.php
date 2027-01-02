@@ -2937,6 +2937,59 @@ final class UnusedVariableTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['UnsupportedPropertyReferenceUsage'],
             ],
+            'byRefVariableAfterAssignmentToStaticProperty' => [
+                'code' => '<?php
+                    final class Config {
+                        public static string $python = "/my dir/python";
+                        /** @var array<string, int> */
+                        public static array $items = [];
+                    }
+
+                    function quote(): void {
+                        $item =& Config::$python;
+                        $item = "\"" . $item . "\"";
+                    }
+
+                    function reset_items(): void {
+                        $alias = &Config::$items;
+                        $alias = [];
+                        $alias["n"] = 1;
+                    }',
+            ],
+            'byRefVariableAfterAssignmentToWhatPsalmCannotFollow' => [
+                'code' => '<?php
+                    final class Config {
+                        public static string $python = "/my dir/python";
+                        public string $dot = "/my dir/dot";
+                        /** @var list<string> */
+                        public array $items = [];
+                    }
+
+                    function quoteNamed(Config $config, string $name): void {
+                        $item =& $config->$name;
+                        $item = "x";
+                    }
+
+                    function quoteStaticNamed(string $name): void {
+                        $item =& Config::$$name;
+                        $item = "x";
+                    }
+
+                    function append(Config $config): void {
+                        $item = &$config->items[];
+                        $item = "x";
+                    }
+
+                    /** @return list<string> */
+                    function appendLocal(): array {
+                        $list = [];
+                        $item = &$list[];
+                        $item = "x";
+                        return $list;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnsupportedReferenceUsage', 'MixedAssignment'],
+            ],
             'createdAndUsedInCondition' => [
                 'code' => '<?php
                     class A {
@@ -4755,6 +4808,21 @@ final class UnusedVariableTest extends TestCase
                         return $vars;
                     }',
                 'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:25',
+            ],
+            'byRefVariableReboundFromAStaticPropertyToAnUnusedParamIsUnused' => [
+                'code' => '<?php
+                    final class Config {
+                        public static string $python = "";
+                    }
+
+                    function rebound(string $local): void {
+                        $x = &Config::$python;
+                        $x = "a";
+                        $x = &$local;
+                        $x = "b";
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:25',
+                'error_levels' => ['UnusedParam'],
             ],
             'assignmentOverwrittenBeforeAClosureCapturesTheVariableByReferenceIsUnused' => [
                 'code' => '<?php

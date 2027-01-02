@@ -707,10 +707,17 @@ final class ExpressionAnalyzer
                 $context->inside_by_ref_offset = $stmt->expr instanceof PhpParser\Node\Expr\ArrayDimFetch;
 
                 try {
-                    return self::analyzeAssignment($statements_analyzer, $stmt, $context, $from_stmt);
+                    $analyzed = self::analyzeAssignment($statements_analyzer, $stmt, $context, $from_stmt);
                 } finally {
                     $context->inside_by_ref_offset = $was_inside_by_ref_offset;
                 }
+
+                // what the variable is bound to may be read later, as a static variable is
+                if ($stmt->var instanceof PhpParser\Node\Expr\Variable && is_string($stmt->var->name)) {
+                    $statements_analyzer->byref_uses['$' . $stmt->var->name] = true;
+                }
+
+                return $analyzed;
             }
 
             return true;
