@@ -591,7 +591,7 @@ final class ArrayFunctionArgumentsAnalyzer
     }
 
     /**
-     * @param   list<PhpParser\Node\Arg>          $args
+     * @param   non-empty-list<PhpParser\Node\Arg> $args
      * @return  false|null
      */
     public static function handleAddition(

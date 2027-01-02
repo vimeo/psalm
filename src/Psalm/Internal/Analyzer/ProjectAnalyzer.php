@@ -1944,7 +1944,7 @@ final class ProjectAnalyzer
     {
         self::checkPhpVersion($version);
 
-        [$php_major_version, $php_minor_version] = explode('.', $version);
+        [$php_major_version, $php_minor_version] = explode('.', $version) + [1 => '0'];
 
         $php_major_version = (int) $php_major_version;
         $php_minor_version = (int) $php_minor_version;

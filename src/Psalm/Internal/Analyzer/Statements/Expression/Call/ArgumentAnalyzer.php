@@ -4313,7 +4313,7 @@ final class ArgumentAnalyzer
         $variadic_paths = [];
         $call_specialized_overrides = [];
 
-        $cased_method_name = explode('::', $cased_method_id)[1];
+        $cased_method_name = explode('::', $cased_method_id)[1] ?? '';
         $appearing_method_id = $codebase->methods->getAppearingMethodId($method_id);
 
         foreach ($dependent_classlikes as $dependent_classlike_lc => $_) {
