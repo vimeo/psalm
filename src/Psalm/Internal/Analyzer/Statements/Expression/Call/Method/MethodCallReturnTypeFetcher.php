@@ -644,7 +644,6 @@ final class MethodCallReturnTypeFetcher
             $args,
             $method_id,
             $declaring_method_id,
-            $cased_method_id,
             $context,
             $template_result,
             $result_added_taints,
@@ -929,7 +928,6 @@ final class MethodCallReturnTypeFetcher
         array $args,
         MethodIdentifier $method_id,
         ?MethodIdentifier $declaring_method_id,
-        string $cased_method_id,
         Context $context,
         ?TemplateResult $template_result = null,
         int $result_added_taints = 0,
@@ -956,7 +954,7 @@ final class MethodCallReturnTypeFetcher
         // the nodes of the body of the method are keyed by the class it is analyzed as one of, which for a method
         // of a trait is the class using it
         $body_method_id = FunctionLikeAnalyzer::getBodyMethodId($codebase, $method_id);
-        $cased_body_method_id = $body_method_id->fq_class_name . '::' . $method_storage->cased_name;
+        $cased_body_method_id = FunctionLikeAnalyzer::getCasedBodyMethodId($codebase, $method_id);
 
         // only taint analysis follows the receiver: the variable-use graph doesn't need it
         $var_id = $taint_flow_graph
@@ -982,6 +980,11 @@ final class MethodCallReturnTypeFetcher
                 $method_id->fq_class_name,
                 $declaring_method_id,
             );
+
+        // named after the method called, whatever the type of the receiver and the case the call is written in: the
+        // node is that of every call of the method, and of its body
+        $cased_method_id = $codebase->methods->getDeclaredClassName($method_id->fq_class_name)
+            . '::' . $codebase->methods->getCasedMethodName($method_id);
 
         // only unspecialized calls take the body's own return node: it would connect every specialized call's result
         // to the taint returned by any call

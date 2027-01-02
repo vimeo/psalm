@@ -10,6 +10,7 @@ use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
+use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
@@ -891,11 +892,15 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
         $cased_method_id = $fq_class_name . '::' . $stmt->name->name;
 
-        // in the body of an inherited method analyzed for a class inheriting it, `$this` is an object of that class
+        // on an object of a class extending this one, `$this->` runs the method of that class, but `self::` the one of
+        // this class. What a constructor initialises is read for each class extending this one: the issues of its body
+        // are the same for all of them.
         if ($lhs_var_id === '$this'
             && $context->self
             && $fq_class_name !== $context->self
-            && DataFlowNode::$body_suffix === null
+            && (!$codebase->classExtends($fq_class_name, $context->self)
+                || (DataFlowNode::$body_suffix === null
+                    && (self::isCallOfNamedClass($stmt) || self::collectsInitializations($statements_analyzer))))
             && $codebase->methodExists(
                 new MethodIdentifier($context->self, $method_name_lc),
             )
@@ -1000,6 +1005,43 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             $all_intersection_return_type,
             $codebase,
         );
+    }
+
+    /**
+     * Whether the code, or the one around the closure it is in, is followed to collect the properties a constructor
+     * initialises
+     *
+     * @psalm-mutation-free
+     */
+    private static function collectsInitializations(StatementsAnalyzer $statements_analyzer): bool
+    {
+        $source = $statements_analyzer;
+
+        while ($source instanceof StatementsAnalyzer) {
+            if ($source->collects_initializations) {
+                return true;
+            }
+
+            $function_like = $source->getSource();
+            $source = $function_like instanceof ClosureAnalyzer ? $function_like->getSource() : null;
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether $stmt stands for a static call of `self` or of a class, which runs the method of that class
+     *
+     * @psalm-mutation-free
+     */
+    private static function isCallOfNamedClass(PhpParser\Node\Expr\MethodCall $stmt): bool
+    {
+        /** @var PhpParser\Node\Expr\StaticCall|null $static_call set by AtomicStaticCallAnalyzer */
+        $static_call = $stmt->getAttribute(self::FORWARDED_STATIC_CALL_ATTRIBUTE);
+
+        return $static_call !== null
+            && $static_call->class instanceof PhpParser\Node\Name
+            && $static_call->class->toLowerString() !== 'static';
     }
 
     /**

@@ -3324,6 +3324,15 @@ final class ArgumentAnalyzer
         }
 
         if ($function_storage) {
+            // the class has a copy of the trait method, with the types, and their locations, of the method it overrides
+            $declaring_method_id = $method_id !== null && $methods->getTraitMethodInClass($method_id) !== null
+                ? $methods->getDeclaringMethodId($method_id)
+                : null;
+
+            if ($declaring_method_id !== null) {
+                $function_storage = $methods->getStorage($declaring_method_id);
+            }
+
             return DataFlowNode::getForMethodArgument(
                 $cased_method_id,
                 DataFlowNode::getParameterOffset($function_storage, $function_param, $offset),
