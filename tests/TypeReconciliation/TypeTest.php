@@ -1817,6 +1817,94 @@ final class TypeTest extends TestCase
                         }
                     }',
             ],
+            'identicalListsOfArraysOfWhichOnlySomeValueTypesCanBeIntersected' => [
+                'code' => '<?php
+                    /**
+                     * @param list<array<string, array{x: int|string}|int>> $a
+                     * @param ?list<array<string, array{x: int|bool}|int>> $b
+                     */
+                    function listOfArrays(array $a, ?array $b): void {
+                        if ($a === $b && $a !== []) {
+                            foreach ($a[0] as $v) {
+                                if (is_array($v)) {}
+                            }
+                        }
+                    }
+
+                    /**
+                     * @param list<iterable<string, array{x: int|string}|int>> $a
+                     * @param ?list<iterable<string, array{x: int|bool}|int>> $b
+                     */
+                    function listOfIterables(array $a, ?array $b): void {
+                        if ($a === $b && $a !== []) {
+                            foreach ($a[0] as $v) {
+                                if (is_array($v)) {}
+                            }
+                        }
+                    }
+
+                    /**
+                     * @param list<array<string, array{x: int|string}|int>> $a
+                     * @param ?list<iterable<string, array{x: int|bool}|int>> $b
+                     */
+                    function arraysAndIterables(array $a, ?array $b): void {
+                        if ($a === $b && $a !== []) {
+                            foreach ($a[0] as $v) {
+                                if (is_array($v)) {}
+                            }
+                        }
+                    }
+
+                    /**
+                     * @param list<list<array{x: int|string}|int>> $a
+                     * @param ?list<array<int, array{x: int|bool}|int>> $b
+                     */
+                    function listsAndArrays(array $a, ?array $b): void {
+                        if ($a === $b && $a !== []) {
+                            foreach ($a[0] as $v) {
+                                if (is_array($v)) {}
+                            }
+                        }
+                    }
+
+                    /**
+                     * @param list<array<string, (Closure(int): void)|null>> $a
+                     * @param ?list<array<string, (Closure(string): void)|null>> $b
+                     */
+                    function arraysOfClosures(array $a, ?array $b): void {
+                        if ($a === $b && $a !== []) {
+                            foreach ($a[0] as $v) {
+                                if ($v !== null) {}
+                            }
+                        }
+                    }
+
+                    /**
+                     * @param list<array<string, array<string, array{x: int|string}|int>>> $a
+                     * @param ?list<array<string, array<string, array{x: int|bool}|int>>> $b
+                     */
+                    function arraysOfArrays(array $a, ?array $b): void {
+                        if ($a === $b && $a !== []) {
+                            foreach ($a[0] as $values) {
+                                foreach ($values as $v) {
+                                    if (is_array($v)) {}
+                                }
+                            }
+                        }
+                    }',
+            ],
+            'identicalListsOfArraysOfSeveralValueTypes' => [
+                'code' => '<?php
+                    /**
+                     * @param list<array<string, int|string>> $a
+                     * @param ?list<array<string, int|null>> $b
+                     */
+                    function foo(array $a, ?array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = list<array<string, int>> */
+                        }
+                    }',
+            ],
             'identicalNullableListsOfSeveralValueTypes' => [
                 'code' => '<?php
                     final class B {}

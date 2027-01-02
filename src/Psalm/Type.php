@@ -1539,17 +1539,9 @@ abstract class Type
 
         $is_non_empty = $list->isNonEmpty() || $wider_type instanceof TNonEmptyArray;
 
-        if ($value_intersection === null || ($is_non_empty && $value_intersection->isNever())) {
-            return null;
-        }
-
-        if ($value_intersection->isNever()) {
-            return self::getEmptyArrayAtomic();
-        }
-
-        return $is_non_empty
-            ? self::getNonEmptyListAtomic($value_intersection, $list->from_docblock)
-            : self::getListAtomic($value_intersection, $list->from_docblock);
+        return $value_intersection === null
+            ? null
+            : self::getListOfCommonValues($value_intersection, $is_non_empty, $list->from_docblock);
     }
 
     /**
@@ -1620,7 +1612,11 @@ abstract class Type
             );
 
             if ($value_intersection !== null) {
-                return self::intersectGenericLists($type_1_atomic, $type_2_atomic, $value_intersection);
+                return self::getListOfCommonValues(
+                    $value_intersection,
+                    $type_1_atomic->isNonEmpty() || $type_2_atomic->isNonEmpty(),
+                    $type_1_atomic->from_docblock && $type_2_atomic->from_docblock,
+                );
             }
         }
 
@@ -1694,40 +1690,88 @@ abstract class Type
         bool $allow_interface_equality,
         bool $allow_float_int_equality,
     ): ?Union {
-        if ($type_1 instanceof RecursiveUnion || $type_2 instanceof RecursiveUnion) {
-            return null;
-        }
-
-        $is_single_pair = $type_1->isSingleAtomic() && $type_2->isSingleAtomic();
-        $intersection = self::intersectUnionTypes(
+        if (!self::canIntersectEachPair(
             $type_1,
             $type_2,
             $codebase,
             $allow_interface_equality,
             $allow_float_int_equality,
-        );
+        )) {
+            return null;
+        }
 
-        if ($is_single_pair && $intersection !== null) {
-            return $intersection;
+        return self::intersectUnionTypes(
+            $type_1,
+            $type_2,
+            $codebase,
+            $allow_interface_equality,
+            $allow_float_int_equality,
+        ) ?? self::getNever();
+    }
+
+    /**
+     * Whether each type of one union can be intersected with each type of the other or has no value in common with
+     * it, down to the keys and values of arrays and iterables
+     */
+    private static function canIntersectEachPair(
+        Union $type_1,
+        Union $type_2,
+        Codebase $codebase,
+        bool $allow_interface_equality,
+        bool $allow_float_int_equality,
+    ): bool {
+        if ($type_1 instanceof RecursiveUnion || $type_2 instanceof RecursiveUnion) {
+            return false;
         }
 
         foreach ($type_1->getAtomicTypes() as $type_1_atomic) {
             foreach ($type_2->getAtomicTypes() as $type_2_atomic) {
-                if (!self::areKnownDisjoint($codebase, $type_1_atomic, $type_2_atomic, $allow_interface_equality)
-                    && ($is_single_pair || self::intersectUnionTypes(
-                        new Union([$type_1_atomic]),
-                        new Union([$type_2_atomic]),
-                        $codebase,
-                        $allow_interface_equality,
-                        $allow_float_int_equality,
-                    ) === null)
-                ) {
-                    return null;
+                if (self::areKnownDisjoint($codebase, $type_1_atomic, $type_2_atomic, $allow_interface_equality)) {
+                    continue;
+                }
+
+                $type_1_params = self::getKeyAndValue($type_1_atomic);
+                $type_2_params = self::getKeyAndValue($type_2_atomic);
+
+                if ($type_1_params !== null && $type_2_params !== null) {
+                    foreach ($type_1_params as $i => $type_1_param) {
+                        if (!self::canIntersectEachPair(
+                            $type_1_param,
+                            $type_2_params[$i],
+                            $codebase,
+                            $allow_interface_equality,
+                            $allow_float_int_equality,
+                        )) {
+                            return false;
+                        }
+                    }
+                }
+
+                if (self::intersectUnionTypes(
+                    new Union([$type_1_atomic]),
+                    new Union([$type_2_atomic]),
+                    $codebase,
+                    $allow_interface_equality,
+                    $allow_float_int_equality,
+                ) === null) {
+                    return false;
                 }
             }
         }
 
-        return $intersection ?? self::getNever();
+        return true;
+    }
+
+    /**
+     * @return array{Union, Union}|null
+     */
+    private static function getKeyAndValue(Atomic $type): ?array
+    {
+        if ($type instanceof TArray || $type instanceof TIterable) {
+            return $type->type_params;
+        }
+
+        return $type instanceof TKeyedArray && $type->isGenericList() ? $type->fallback_params : null;
     }
 
     /**
@@ -1768,23 +1812,19 @@ abstract class Type
     }
 
     /**
-     * The list of the values two generic lists have in common, non-empty if one of them is; the empty list when
-     * they have no value in common and both can be empty
+     * The list of the values two lists have in common, non-empty if one of them is; the empty list when they have
+     * no value in common and both can be empty
      *
-     * @psalm-capabilities read-props
+     * @psalm-pure
      */
-    private static function intersectGenericLists(
-        TKeyedArray $type_1_atomic,
-        TKeyedArray $type_2_atomic,
+    private static function getListOfCommonValues(
         Union $value_intersection,
-    ): ?Atomic {
-        $is_non_empty = $type_1_atomic->isNonEmpty() || $type_2_atomic->isNonEmpty();
-
+        bool $is_non_empty,
+        bool $from_docblock,
+    ): TKeyedArray|TArray|null {
         if ($value_intersection->isNever()) {
             return $is_non_empty ? null : self::getEmptyArrayAtomic();
         }
-
-        $from_docblock = $type_1_atomic->from_docblock && $type_2_atomic->from_docblock;
 
         return $is_non_empty
             ? self::getNonEmptyListAtomic($value_intersection, $from_docblock)
