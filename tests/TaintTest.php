@@ -28435,6 +28435,35 @@ final class TaintTest extends TestCase
                     echo $f((string) $_GET["a"]);',
                 'error_message' => 'TaintedHtml',
             ],
+            'firstClassCallableOfAMethodCallableValueReturnsItsTaints' => [
+                'code' => '<?php // --taint-analysis
+                    final class Same {
+                        /**
+                         * @template T
+                         * @param T $v
+                         * @return T
+                         */
+                        public function get(mixed $v): mixed { return $v; }
+                    }
+
+                    $callable = [new Same(), "get"];
+                    $f = $callable(...);
+                    echo $f((string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'firstClassCallableOfAMethodCallableValueTakesTaintsToItsSinks' => [
+                'code' => '<?php // --taint-analysis
+                    final class Out {
+                        public function show(string $s): void { echo $s; }
+                    }
+
+                    $callable = [new Out(), "show"];
+                    $f = $callable(...);
+                    $f((string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
             'closureFromCallableOfAnInvokableObjectReturnsItsTaints' => [
                 'code' => '<?php // --taint-analysis
                     final class Same {

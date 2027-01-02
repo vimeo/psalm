@@ -802,12 +802,13 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     );
 
                     if ($candidate_callable) {
-                        $closure_types[] = new TClosure(
+                        $closure_types[] = CallableTemplates::bindCallableTemplates($codebase, new TClosure(
                             $candidate_callable->params,
                             $candidate_callable->return_type,
                             $candidate_callable->purity,
+                            callable_id: $candidate_callable->callable_id,
                             templates: $candidate_callable->templates,
-                        );
+                        ), $statements_analyzer);
                     }
                 }
             }

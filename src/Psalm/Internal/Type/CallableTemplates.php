@@ -8,9 +8,12 @@ use Psalm\Aliases;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\SourceAnalyzer;
+use Psalm\Internal\Codebase\InternalCallMapHandler;
+use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\TypeVisitor\CallableTemplateNameCollector;
 use Psalm\Internal\TypeVisitor\CallableTemplateNumberer;
+use Psalm\Internal\TypeVisitor\ContainsTemplateExpressionVisitor;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Storage\Capabilities;
@@ -26,6 +29,7 @@ use Psalm\Type\Union;
 use function array_flip;
 use function array_intersect_key;
 use function count;
+use function in_array;
 use function str_starts_with;
 
 /**
@@ -398,6 +402,104 @@ final class CallableTemplates
         }
 
         return self::rename($codebase, $closure->setTemplates($templates), [], self::OWNER, $owner)[0];
+    }
+
+    /**
+     * The closure of a function: generic, as `Closure<T>(T): T` is, if the function
+     * declares templates its signature can keep, else with the bounds of those templates
+     *
+     * @param TClosure $closure the closure with the bounds of the templates
+     */
+    public static function bindFunctionTemplates(
+        Codebase $codebase,
+        TClosure $closure,
+        ?FunctionLikeStorage $storage,
+    ): TClosure {
+        if ($storage === null || $storage->template_types === null || $storage->template_types === []) {
+            return $closure;
+        }
+
+        foreach ($storage->template_types as $template_name => $bounds) {
+            foreach ($bounds as $bound) {
+                // the templates of its purity, and those a call gives a value of its own
+                if (Capabilities::isPurityType($bound)
+                    || str_starts_with($template_name, 'TGeneratedFromParam')
+                    || in_array($template_name, ['TFunctionArgCount', 'TPhpMajorVersion', 'TPhpVersionId'], true)
+                ) {
+                    return $closure;
+                }
+            }
+        }
+
+        $expand = static fn(Union $type): Union => TypeExpander::expandUnion(
+            $codebase,
+            $type,
+            null,
+            null,
+            null,
+            true,
+            true,
+        );
+        $params = [];
+        $types = [];
+
+        foreach ($storage->params as $param) {
+            if ($param->type) {
+                $types[] = $type = $expand($param->type);
+                $param = $param->setType($type);
+            }
+
+            $params[] = $param;
+        }
+
+        $return_type = $storage->return_type ? $expand($storage->return_type) : null;
+
+        if ($return_type) {
+            $types[] = $return_type;
+        }
+
+        // a type computed from the templates, as a conditional one, keeps the bounds
+        if ((new ContainsTemplateExpressionVisitor())->isInAny($types)) {
+            return $closure;
+        }
+
+        return self::bind(
+            $codebase,
+            new TClosure($params, $return_type, $closure->purity, callable_id: $closure->callable_id),
+            $storage,
+        );
+    }
+
+    /**
+     * The closure of the function or method a callable names, with the templates it declares bound: generic, as
+     * `Closure<T>(T): T` is, as no argument binds them where the closure is created
+     */
+    public static function bindCallableTemplates(
+        Codebase $codebase,
+        TClosure $closure,
+        SourceAnalyzer $source,
+    ): TClosure {
+        if ($closure->templates !== null || $closure->callable_id === null) {
+            return $closure;
+        }
+
+        if (MethodIdentifier::isValidMethodIdReference($closure->callable_id)) {
+            $method_id = MethodIdentifier::wrap($closure->callable_id);
+
+            return $codebase->methods->hasStorage($method_id)
+                ? self::bind($codebase, $closure, $codebase->methods->getStorage($method_id))
+                : $closure;
+        }
+
+        // the call map types a builtin without a stub, not with the templates of its storage
+        return self::bindFunctionTemplates(
+            $codebase,
+            $closure,
+            InternalCallMapHandler::inCallMap($closure->callable_id)
+                && !$codebase->functions->hasStubbedFunction($closure->callable_id)
+                ? null
+                : $codebase->functions->findStorage($source, $closure->callable_id),
+        );
     }
 
     /**
