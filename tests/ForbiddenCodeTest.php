@@ -307,6 +307,43 @@ final class ForbiddenCodeTest extends TestCase
         $this->analyzeFile($file_path, new Context());
     }
 
+    public function testForbiddenConstantReadInADifferentlyCasedNamespace(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <forbiddenConstants>
+                        <constant name="App\LEGACY" />
+                    </forbiddenConstants>
+                </psalm>',
+            ),
+        );
+        Config::getInstance()->throw_exception = false;
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                namespace App { const LEGACY = 1; }
+
+                namespace Other {
+                    echo \App\LEGACY;
+                    echo \APP\LEGACY;
+                }',
+        );
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertSame(
+            [[5, 'ForbiddenCode'], [6, 'ForbiddenCode']],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->line_from, $issue->type],
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testForbiddenConstantIsTheOneRead(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(

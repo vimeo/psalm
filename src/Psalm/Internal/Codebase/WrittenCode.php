@@ -13,6 +13,7 @@ use PhpParser\Node\Stmt;
 use PhpParser\NodeFinder;
 use Psalm\CodeLocation\Raw;
 use Psalm\Codebase;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Storage\Capabilities;
@@ -1036,6 +1037,7 @@ final class WrittenCode
 
     private function findGlobalConstant(string $name): ?WrittenExpr
     {
+        $name = ConstFetchAnalyzer::getDeclaredName($this->codebase, $name);
         $file_paths = [];
         foreach (FileStorageProvider::getAll() as $storage) {
             if (isset($storage->declaring_constants[$name])) {
