@@ -2595,10 +2595,10 @@ final class AssignmentAnalyzer
         unset($context->references_in_scope[$lhs_var_id]);
         $context->removeVarFromConflictingClauses($lhs_var_id);
 
-        // bind to the variable the chain starts from, so no reference points to another reference
+        // the variable the chain starts from, so no reference points to another reference: it may be out of scope
         $referenced_var_id = $context->references_in_scope[$rhs_var_id] ?? $rhs_var_id;
 
-        $context->vars_in_scope[$lhs_var_id] = &$context->vars_in_scope[$referenced_var_id];
+        $context->vars_in_scope[$lhs_var_id] = &$context->vars_in_scope[$rhs_var_id];
         $context->hasVariable($lhs_var_id);
         $context->references_in_scope[$lhs_var_id] = $referenced_var_id;
         $context->referenced_counts[$referenced_var_id] = ($context->referenced_counts[$referenced_var_id] ?? 0) + 1;

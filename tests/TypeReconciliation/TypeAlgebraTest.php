@@ -3226,6 +3226,23 @@ final class TypeAlgebraTest extends TestCase
                         takesInt($c);
                     }',
             ],
+            'referenceToAReferenceToAPropertyOfAMixedValueThatWasAssigned' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function f($m): void {
+                        $r = &$m->p;
+                        $m->p = 1;
+                        $s = &$r;
+                        echo gettype($s);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [
+                    'MixedAssignment',
+                    'MixedPropertyAssignment',
+                    'MixedPropertyFetch',
+                    'UnsupportedPropertyReferenceUsage',
+                ],
+            ],
             'clauseOnAReferenceIsKeptWhenItsVariableIsReboundAndTheNewVariableIsAssigned' => [
                 'code' => '<?php
                     function takesInt(int $_i): void {}
