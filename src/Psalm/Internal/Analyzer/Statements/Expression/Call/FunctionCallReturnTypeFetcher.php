@@ -39,6 +39,7 @@ use Psalm\Internal\Codebase\StringContext;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\Internal\Codebase\TaintStore;
+use Psalm\Internal\Codebase\TaintedCall;
 use Psalm\Internal\Codebase\UrlHosts;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
@@ -1450,10 +1451,14 @@ final class FunctionCallReturnTypeFetcher
         $graph->addNode($return_node);
 
         $target = self::getCallableTarget($statements_analyzer, $callable_id);
+        $callable_return_node = null;
+        $callable_specialization_location = null;
 
         if ($target !== null) {
             [$callable_storage, $target_id] = $target;
+        }
 
+        if ($target !== null && $callable_storage instanceof MethodStorage) {
             $callable_specialization_location = TaintFlowGraph::isCallSpecialized(
                 $graph,
                 $statements_analyzer->codebase,
@@ -1475,9 +1480,8 @@ final class FunctionCallReturnTypeFetcher
                 $callable_return_node,
             );
             $graph->addPath($callable_return_node, $return_node, 'callable-return');
-        } else {
+        } elseif ($target === null) {
             $target_id = $callable_id;
-            $callable_specialization_location = null;
 
             $callable_storage = self::getClosureStorage($statements_analyzer, $callable_id);
 
@@ -1500,15 +1504,14 @@ final class FunctionCallReturnTypeFetcher
             $specialization_location,
         );
 
+        // a function named as a callable, `strtoupper(...)` or 'system', is called as PHP code calls it: its
+        // parameters are sinks, and it returns what its body, its `@psalm-flow` and its escapes give (see TaintedCall)
+        $is_wired = $target !== null && !$callable_storage instanceof MethodStorage;
+        $wired_param_nodes = [];
         $closure_params = [];
 
         foreach ($callable_storage->params as $i => $param) {
-            // a builtin no stub declares has no body: its parameters are only sinks (see InternalTaintSinkMap.php)
-            $builtin_sinks = $param->location === null
-                ? $param->sinks | InternalCallMapHandler::getParamTaintSinks($target_id, $i)
-                : 0;
-
-            if ($param->location === null && $builtin_sinks === 0) {
+            if (!$is_wired && $param->location === null && $param->sinks === 0) {
                 continue;
             }
 
@@ -1521,11 +1524,20 @@ final class FunctionCallReturnTypeFetcher
             );
             $graph->addNode($argument_node);
 
-            if ($param->location === null) {
+            if ($is_wired) {
+                $param_node = DataFlowNode::getForAssignment(
+                    'callable ' . $callable_id . '#' . ($i + 1),
+                    $callable_location,
+                );
+                $graph->addNode($param_node);
+                $wired_param_nodes[] = [$param_node];
+            } elseif ($param->location === null) {
+                // a builtin method no stub declares has no body: its parameters are only sinks (see
+                // InternalTaintSinkMap.php)
                 $param_node = DataFlowNode::getForAssignment(
                     'call to ' . $callable_id . '#' . ($i + 1),
                     $callable_location,
-                )->setTaints($builtin_sinks);
+                )->setTaints($param->sinks);
                 $graph->addSink($param_node);
             } else {
                 $param_node = DataFlowNode::getForMethodArgument(
@@ -1565,13 +1577,29 @@ final class FunctionCallReturnTypeFetcher
             }
         }
 
+        if ($is_wired) {
+            $callable_return_node = TaintedCall::wire(
+                $statements_analyzer->codebase,
+                $graph,
+                $target_id,
+                $callable_storage,
+                $wired_param_nodes,
+                [],
+                $callable_location,
+            );
+            $graph->addPath($callable_return_node, $return_node, 'callable-return');
+        }
+
         // a function or a method named as a callable, `system(...)` or 'system', may be kept, in a property or
         // elsewhere, and called later without knowing which it is (see TaintFlowGraph::linkClosureCalls()): a closure
         // created where it is passed, as a `function () {}` is where it is written (see ClosureAnalyzer)
-        if ($target !== null && $closure_params !== []) {
+        if ($target !== null && $callable_return_node !== null) {
             $closure_node = DataFlowNode::getForAssignment('callable ' . $callable_id, $callable_location);
             $graph->addNode($closure_node);
-            $graph->addClosureParams($closure_node, $closure_params);
+
+            if ($closure_params !== []) {
+                $graph->addClosureParams($closure_node, $closure_params);
+            }
             $graph->addPath($callable_return_node, $closure_node, 'closure', 0, TaintKind::INPUT_CALLABLE);
 
             $passed_node = DataFlowNode::getForMethodArgument(

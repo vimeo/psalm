@@ -962,6 +962,73 @@ final class TaintTest extends TestCase
     }
 
     /**
+     * @return iterable<string, array{int, list<int>}>
+     * @psalm-pure
+     */
+    public static function providerNumbersOfNamedCallables(): iterable
+    {
+        yield 'as many as an argument is followed into' => [32, [7, 24]];
+        yield 'more, which leave the closure given with them' => [33, [7]];
+    }
+
+    /**
+     * @param list<int> $reported_lines
+     */
+    #[DataProvider('providerNumbersOfNamedCallables')]
+    public function testTaintPassedToAClosureKeptWithFunctionsNamedAsCallables(
+        int $named_callables,
+        array $reported_lines,
+    ): void {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile($file_path, '<?php
+            final class Handlers {
+                /** @var list<Closure(string): void> */
+                private array $handlers = [];
+
+                public function register(): void {
+                    $this->add(function (string $data): void { exec($data); });'
+            . str_repeat('
+                    $this->add(Shell::run(...));', $named_callables) . '
+                }
+
+                /** @param Closure(string): void $handler */
+                public function add(Closure $handler): void {
+                    $this->handlers[] = $handler;
+                }
+
+                public function handle(string $data): void {
+                    foreach ($this->handlers as $handler) {
+                        $handler($data);
+                    }
+                }
+            }
+
+            final class Shell {
+                public static function run(string $data): void {
+                    shell_exec($data);
+                }
+            }
+
+            (new Handlers())->handle((string) $_GET["x"]);');
+
+        $this->project_analyzer->trackTaintedInputs();
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $lines = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if ($issue->type === 'TaintedShell') {
+                // the line in the code with no named callable
+                $lines[$issue->line_from > 7 ? $issue->line_from - $named_callables : $issue->line_from] = true;
+            }
+        }
+        ksort($lines);
+
+        $this->assertSame($reported_lines, array_keys($lines));
+    }
+
+    /**
      * Every level of this chain of specialized functions calls the next level
      * twice, the second time with what the first call stored in a static
      * property, and every call site of the outermost function is a distinct
@@ -23029,7 +23096,7 @@ final class TaintTest extends TestCase
                         }
                     }
 
-                    echo (new Runner(htmlspecialchars(...)))->run((string) $_GET["x"]);',
+                    echo (new Runner(urlencode(...)))->run((string) $_GET["x"]);',
                 'php_version' => '8.1',
             ],
             'dontTaintABuiltinCallableWithoutSinksAConstructorKeeps' => [
@@ -53898,6 +53965,87 @@ final class TaintTest extends TestCase
 
                     echo (new Runner(wrap(...)))->run((string) $_GET["x"]);',
                 'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'taintReturnedByAFunctionCallableWithoutParametersAConstructorKeeps' => [
+                'code' => '<?php
+                    final class Runner {
+                        /** @param Closure(): string $run */
+                        public function __construct(private Closure $run) {}
+
+                        public function run(): string {
+                            return ($this->run)();
+                        }
+                    }
+
+                    function readInput(): string {
+                        return (string) $_GET["x"];
+                    }
+
+                    echo (new Runner(readInput(...)))->run();',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'taintReturnedByABuiltinCallableAConstructorKeeps' => [
+                'code' => '<?php
+                    final class Runner {
+                        /** @param Closure(string): string $run */
+                        public function __construct(private Closure $run) {}
+
+                        public function run(string $data): string {
+                            return ($this->run)($data);
+                        }
+                    }
+
+                    echo (new Runner(strtoupper(...)))->run((string) $_GET["x"]);',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'taintPassedToAStaticMethodCallableKeptInAnArrayProperty' => [
+                'code' => '<?php
+                    final class Resolver {
+                        /** @var array<string, Closure(string): string> */
+                        private array $loaders = [];
+
+                        /** @param Closure(string): string $loader */
+                        public function register(string $protocol, Closure $loader): self {
+                            $this->loaders[$protocol] = $loader;
+
+                            return $this;
+                        }
+
+                        public function load(string $protocol, string $path): string {
+                            return ($this->loaders[$protocol])($path);
+                        }
+                    }
+
+                    final class Validator {
+                        public function validate(string $path): string {
+                            return (new Resolver())->register("file", self::loadFile(...))->load("file", $path);
+                        }
+
+                        private static function loadFile(string $path): string {
+                            return (string) file_get_contents($path);
+                        }
+                    }
+
+                    (new Validator())->validate((string) $_GET["path"]);',
+                'error_message' => 'TaintedSSRF',
+                'php_version' => '8.1',
+            ],
+            'taintQuotesPassedToAnHtmlEscapingBuiltinCallableAConstructorKeeps' => [
+                'code' => '<?php
+                    final class Runner {
+                        /** @param Closure(string): string $run */
+                        public function __construct(private Closure $run) {}
+
+                        public function run(string $data): string {
+                            return ($this->run)($data);
+                        }
+                    }
+
+                    echo (new Runner(htmlspecialchars(...)))->run((string) $_GET["x"]);',
+                'error_message' => 'TaintedTextWithQuotes',
                 'php_version' => '8.1',
             ],
             'taintPassedToABuiltinCallableGivenToAParameter' => [

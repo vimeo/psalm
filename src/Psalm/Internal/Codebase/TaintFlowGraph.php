@@ -153,7 +153,8 @@ final class TaintFlowGraph extends DataFlowGraph
     /**
      * How many closures an argument may go to at most, not counting those known to be given to the call it is in. Past
      * them, as for the callback every collection is mapped with, it goes to none: a closure hardly ever gets what is
-     * passed to the hundreds of others.
+     * passed to the hundreds of others. The function-likes named as callables (`strtoupper(...)`) count apart from the
+     * closures the code creates, so that the dozens a container is given don't drop them.
      */
     private const MAX_CLOSURES_OF_ARGUMENT = 32;
 
@@ -1804,12 +1805,18 @@ final class TaintFlowGraph extends DataFlowGraph
                 }
             }
 
-            if (count($closures_in_any_call) > self::MAX_CLOSURES_OF_ARGUMENT) {
-                Perf\Collector::cap('taint.closures_of_argument');
-                $closures_in_any_call = [];
+            $created_closures = array_intersect_key($closures_in_any_call, $this->closures);
 
-                foreach ($params as $param_id => $_) {
-                    unset($params[$param_id]['']);
+            foreach ([$created_closures, array_diff_key($closures_in_any_call, $created_closures)] as $closures) {
+                if (count($closures) > self::MAX_CLOSURES_OF_ARGUMENT) {
+                    Perf\Collector::cap('taint.closures_of_argument');
+                    $closures_in_any_call = array_diff_key($closures_in_any_call, $closures);
+
+                    foreach ($params as $param_id => $calls) {
+                        if (isset($calls[''], $closures[$calls['']])) {
+                            unset($params[$param_id]['']);
+                        }
+                    }
                 }
             }
 
@@ -1817,6 +1824,10 @@ final class TaintFlowGraph extends DataFlowGraph
             $in_any_call = $closures_in_any_call !== [];
 
             foreach ($params as $param_id => $calls) {
+                if ($calls === []) {
+                    continue;
+                }
+
                 $param_node = $this->table->decode($param_id, $this->nodes[$param_id]);
 
                 foreach ($in_any_call ? [null] : array_keys($calls) as $call) {
