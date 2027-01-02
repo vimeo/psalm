@@ -8974,6 +8974,24 @@ final class TypeAlgebraTest extends TestCase
                         return 0;
                     }',
             ],
+            'negatedXorChainTooComplicatedToNegateDoesNotCrash' => [
+                'code' => '<?php
+                    function inIf(bool $a, bool $b, bool $c, bool $d): void {
+                        if (!($a xor $b xor $c xor $d)) {}
+                    }
+
+                    function inAnd(bool $a, bool $b, bool $c, bool $d): bool {
+                        return !($a xor $b xor $c xor $d) && $a;
+                    }
+
+                    function inOr(bool $a, bool $b, bool $c, bool $d): bool {
+                        return !($a xor $b xor $c xor $d) || $a;
+                    }
+
+                    function withTernary(bool $a, bool $b, bool $c, bool $d, bool $e): bool {
+                        return !(($a && $b) xor ($c ? $d : $e)) && $a;
+                    }',
+            ],
             'xorOfOperandsWhoseDisjunctionIsKnownIsNotRedundant' => [
                 'code' => '<?php
                     function wp(string $element): string {
