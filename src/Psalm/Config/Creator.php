@@ -163,10 +163,10 @@ final class Creator
             }
 
             if (!isset($issues_at_level[$issue_level][$issue_type])) {
-                $issues_at_level[$issue_level][$issue_type] = 0;
+                $issues_at_level[$issue_level][$issue_type] = 0.0;
             }
 
-            $issues_at_level[$issue_level][$issue_type] += 100 / $counted_types;
+            $issues_at_level[$issue_level][$issue_type] += 100.0 / (float) $counted_types;
         }
 
         $max_level = 0;
