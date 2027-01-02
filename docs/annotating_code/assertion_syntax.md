@@ -67,6 +67,21 @@ This asserts that `$bar` is not an object of type `SomeObjectType`:
 /** @psalm-assert !SomeObjectType $bar  */
 ```
 
+A negated union asserts that the value is none of its types:
+```php
+<?php
+/** @psalm-assert-if-true !null|false $value */
+function known(mixed $value): bool {
+    return $value !== null && $value !== false;
+}
+
+function f(int|null|false $b): void {
+    if (known($b)) {
+        echo $b + 1; // $b is int
+    }
+}
+```
+
 ## Bool assertions
 
 This asserts that `$bar` is `true`:

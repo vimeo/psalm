@@ -277,6 +277,35 @@ final class TypeParser
     }
 
     /**
+     * The members of the top-level union of the type, each parsed on its own: combined, they may make a wider type
+     * (`list<int>|list<string>` is `list<int|string>`)
+     *
+     * @param  list<array{0: string, 1: int, 2?: string, 3?: string}> $type_tokens
+     * @param  array<string, array<string, Union>> $template_type_map
+     * @param  array<string, TypeAlias> $type_aliases
+     * @return non-empty-list<Union>
+     */
+    public static function parseUnionMembers(
+        array $type_tokens,
+        array $template_type_map = [],
+        array $type_aliases = [],
+    ): array {
+        $parse_tree = count($type_tokens) > 1 ? (new ParseTreeCreator($type_tokens))->create() : null;
+
+        // a `_` is reported by parseTokens()
+        if (!$parse_tree instanceof UnionTree
+            || $parse_tree->children === []
+            || array_any($type_tokens, static fn(array $type_token): bool => $type_token[0] === PurityWildcard::NAME)
+        ) {
+            return [self::parseTokens($type_tokens, null, $template_type_map, $type_aliases)];
+        }
+
+        $parser = new self(ProjectAnalyzer::getInstance()->getCodebase(), $template_type_map, $type_aliases, false);
+
+        return array_map($parser->getUnionFromTree(...), $parse_tree->children);
+    }
+
+    /**
      * Whether `$this` is one member of the top-level union of the type, as in `?$this` or `$this|null`, not a type
      * argument or a callable's return type, and no other member is `static`, which would accept what `$this` does
      *

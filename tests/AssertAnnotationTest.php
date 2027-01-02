@@ -525,6 +525,55 @@ final class AssertAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'negatedUnionAssertionSaysTheValueIsNoneOfItsTypes' => [
+                'code' => '<?php
+                    /** @psalm-assert-if-false !=null|"" $value */
+                    function blank(mixed $value): bool {
+                        return $value === null || $value === "";
+                    }
+
+                    /** @psalm-assert-if-true !null|false $value */
+                    function known(mixed $value): bool {
+                        return $value !== null && $value !== false;
+                    }
+
+                    /** @psalm-assert !null|false $value */
+                    function assertKnown(mixed $value): void {}
+
+                    function f(?string $a, int|null|false $b, int|null|false $c): void {
+                        if (!blank($a)) {
+                            /** @psalm-check-type-exact $a = non-empty-string */;
+                        } else {
+                            /** @psalm-check-type-exact $a = null|string */;
+                        }
+
+                        if (known($b)) {
+                            /** @psalm-check-type-exact $b = int */;
+                        } else {
+                            /** @psalm-check-type-exact $b = false|null */;
+                        }
+
+                        assertKnown($c);
+                        /** @psalm-check-type-exact $c = int */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'negatedUnionAssertionIsOfEachTypeAsWrittenNotOfTheirCombination' => [
+                'code' => '<?php
+                    /** @psalm-assert !list<int>|list<string> $x */
+                    function notUniform(mixed $x): void {}
+
+                    /** @param list<int|string>|null $x */
+                    function f(?array $x): void {
+                        notUniform($x);
+                        /** @psalm-check-type-exact $x = list<int|string>|null */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'negatedEqualityAssertionOfNullOrABoolNarrowsMixed' => [
                 'code' => '<?php
                     /** @psalm-assert-if-true !=null $value */
@@ -11411,6 +11460,16 @@ final class AssertAnnotationTest extends TestCase
                         assertName($u);
                     }',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:25 - Variable $other is not an argument so cannot be asserted',
+            ],
+            'equalityAssertionOfAUnionIsInvalid' => [
+                'code' => '<?php
+                    /** @psalm-assert-if-true =null|"" $value */
+                    function blank(mixed $value): bool {
+                        return $value === null || $value === "";
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:21 - Docblock assertions cannot contain | characters together with a prefix',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'assertionNamingAClassThatDoesNotExist' => [
                 'code' => '<?php
