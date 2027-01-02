@@ -1068,6 +1068,7 @@ final class MethodCallPurityAnalyzer
             if ($context->inside_conditional
                 && !$method_storage->assertions
                 && !$method_storage->if_true_assertions
+                && !$method_storage->if_true_taint_assertions
                 && !$result->has_unmemoizable_call
                 && ExpressionIdentifier::getRememberedMethodCallArgumentsId($stmt, $context, $codebase) !== null
             ) {

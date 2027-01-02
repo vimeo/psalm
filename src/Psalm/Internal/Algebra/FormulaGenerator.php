@@ -48,9 +48,11 @@ use Psalm\Storage\Assertion\IsNotType;
 use Psalm\Storage\Assertion\IsType;
 use Psalm\Storage\Assertion\NotInArray;
 use Psalm\Storage\Assertion\Truthy;
+use Psalm\Storage\Possibilities;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNull;
 
+use function array_all;
 use function array_any;
 use function array_diff_key;
 use function array_filter;
@@ -1502,7 +1504,11 @@ final class FormulaGenerator
 
         // the result of a validation says what the validated value matches instead (see AssertionFinder)
         return (($if_false_assertions ?? []) !== []
-                || $source->node_data->getAssertionsOfSomeTargets($conditional) !== [[], []])
+                || $source->node_data->getAssertionsOfSomeTargets($conditional) !== [[], []]
+                || array_any(
+                    $source->node_data->getIfTrueAssertions($conditional) ?? [],
+                    static fn(Possibilities $possibilities): bool => AssertionFinder::isOfTaints($possibilities->rule),
+                ))
             && TaintValidations::getAssertions($source, $conditional) === [];
     }
 
@@ -1538,9 +1544,14 @@ final class FormulaGenerator
 
         $clauses = self::getClausesOfAssertions($holding, $conditional_object_id, $creating_object_id);
 
-        // the other side doesn't fail as a whole where one of its tags asserted nothing or only some targets make one
+        // the other side doesn't fail as a whole where one of its type tags asserted nothing or only some targets make
+        // one. The taints of `@psalm-assert-untainted-if-true` don't hold where the call returns false, but they don't
+        // make the type assertions hold there either.
         $failing_clauses = $failing_complete
-            ? self::getClausesOfAssertions($failing, $conditional_object_id, $creating_object_id)
+            ? array_values(array_filter(
+                self::getClausesOfAssertions($failing, $conditional_object_id, $creating_object_id),
+                static fn(Clause $clause): bool => !array_all($clause->possibilities, AssertionFinder::isOfTaints(...)),
+            ))
             : [];
 
         if ($failing_clauses === []) {
@@ -1563,7 +1574,9 @@ final class FormulaGenerator
             ...$clauses,
             ...self::getClausesOfAssertions($holding_of_some_targets, $conditional_object_id, $creating_object_id),
         ] as $clause) {
-            $asserted_vars += $clause->possibilities;
+            if (!array_all($clause->possibilities, AssertionFinder::isOfTaints(...))) {
+                $asserted_vars += $clause->possibilities;
+            }
         }
 
         foreach (Algebra::negateFormula($failing_clauses) as $clause) {

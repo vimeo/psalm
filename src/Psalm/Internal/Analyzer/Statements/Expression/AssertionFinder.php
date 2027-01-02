@@ -2084,8 +2084,8 @@ final class AssertionFinder
     /**
      * What a call with `@psalm-assert-if-false` assertions, or with targets that assert different things, says where
      * it returns true and where it returns false, each as its tags assert it; for each side whether it fails as a
-     * whole where the call has the other result (not if a tag about an argument without an id asserts nothing, or if
-     * only some targets make a tag of it); and for each side what only some targets assert: null for another call
+     * whole where the call has the other result (see failsAsAWhole()); and for each side what only some targets
+     * assert: null for another call
      *
      * @return array{
      *     list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>,
@@ -2105,14 +2105,20 @@ final class AssertionFinder
             return null;
         }
 
+        $if_true_assertions = $source->node_data->getIfTrueAssertions($expr) ?? [];
         $if_false_assertions = $source->node_data->getIfFalseAssertions($expr) ?? [];
         [$some_if_true_assertions, $some_if_false_assertions] = $source->node_data->getAssertionsOfSomeTargets($expr);
 
-        if ($if_false_assertions === [] && $some_if_true_assertions === [] && $some_if_false_assertions === []) {
+        if ($if_false_assertions === []
+            && $some_if_true_assertions === []
+            && $some_if_false_assertions === []
+            && !array_any(
+                $if_true_assertions,
+                static fn(Possibilities $possibilities): bool => self::isOfTaints($possibilities->rule),
+            )
+        ) {
             return null;
         }
-
-        $if_true_assertions = $source->node_data->getIfTrueAssertions($expr) ?? [];
 
         $if_true_types = self::getTypesOfRules($expr, $if_true_assertions, $this_class_name, $source);
         $if_false_types = self::getTypesOfRules($expr, $if_false_assertions, $this_class_name, $source);
@@ -2120,11 +2126,46 @@ final class AssertionFinder
         return [
             $if_true_types,
             $if_false_types,
-            $some_if_true_assertions === [] && count($if_true_types) === count($if_true_assertions),
-            $some_if_false_assertions === [] && count($if_false_types) === count($if_false_assertions),
+            self::failsAsAWhole($expr, $if_true_assertions, $some_if_true_assertions, $this_class_name, $source),
+            self::failsAsAWhole($expr, $if_false_assertions, $some_if_false_assertions, $this_class_name, $source),
             self::getTypesOfRules($expr, $some_if_true_assertions, $this_class_name, $source),
             self::getTypesOfRules($expr, $some_if_false_assertions, $this_class_name, $source),
         ];
+    }
+
+    /**
+     * Whether the type assertions of a side of a call fail as a whole where the call has the other result: each of
+     * them asserts something at the call, and all targets make it. Those of taints don't count, as their negation
+     * says nothing.
+     *
+     * @param array<int, Possibilities> $assertions
+     * @param list<Possibilities> $assertions_of_some_targets
+     */
+    private static function failsAsAWhole(
+        PhpParser\Node\Expr\CallLike $expr,
+        array $assertions,
+        array $assertions_of_some_targets,
+        ?string $this_class_name,
+        StatementsAnalyzer $source,
+    ): bool {
+        $is_of_types = static fn(Possibilities $possibilities): bool => !self::isOfTaints($possibilities->rule);
+        $type_assertions = array_filter($assertions, $is_of_types);
+
+        return !array_any($assertions_of_some_targets, $is_of_types)
+            && count(self::getTypesOfRules($expr, $type_assertions, $this_class_name, $source))
+                === count($type_assertions);
+    }
+
+    /**
+     * Whether the assertions only say which taints the value can't carry (see MatchesPattern), as those of
+     * `@psalm-assert-untainted-if-true`
+     *
+     * @param array<array-key, Assertion> $assertions
+     * @psalm-pure
+     */
+    public static function isOfTaints(array $assertions): bool
+    {
+        return array_all($assertions, static fn(Assertion $assertion): bool => $assertion instanceof MatchesPattern);
     }
 
     /**

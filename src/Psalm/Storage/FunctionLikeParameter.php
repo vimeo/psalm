@@ -58,6 +58,12 @@ final class FunctionLikeParameter implements HasAttributesInterface, TypeNode
 
     public bool $assert_untainted = false;
 
+    /**
+     * The taints `@psalm-assert-untainted <taint-type> $param` says the argument can't hold once the call returns
+     * (all of them where $assert_untainted)
+     */
+    public int $untainted_taints = 0;
+
     public bool $type_inferred = false;
 
     public bool $expect_variable = false;

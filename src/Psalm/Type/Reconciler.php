@@ -956,16 +956,17 @@ class Reconciler
                     // parent nodes, that no taint goes through. One that can't carry some taints the type it is
                     // narrowed from could (e.g. a scalar, nosql) gets nodes those don't go through.
                     $removed_before ??= $before_adjustment?->getTaintsToRemove($input_taints) ?? 0;
+                    // a pattern may also remove taints that aren't user input: those `@psalm-assert-untainted-if-true`
+                    // or a validation of a plugin names
                     $narrowed_taints = $can_carry_taints
                         ? ($taints_to_remove
-                            | (self::getTaintsRemovedByPatterns($new_type_parts, $before_adjustment, $input_taints)
-                                & $input_taints))
+                            | self::getTaintsRemovedByPatterns($new_type_parts, $before_adjustment, $input_taints))
                             & ~$removed_before
                         : TaintKind::ALL;
                     // those the value can't carry while it stays whole keep their shadows (see TaintShadows)
                     $whole_narrowed_taints = $can_carry_taints
                         ? self::getTaintsRemovedByPatterns($new_type_parts, $before_adjustment, $input_taints, true)
-                            & $input_taints & ~$removed_before & ~$narrowed_taints
+                            & ~$removed_before & ~$narrowed_taints
                         : 0;
 
                     if ($narrowed_taints !== 0 || $whole_narrowed_taints !== 0) {
