@@ -129,6 +129,7 @@ final class CodeUseGraph
     private const KIND_CHILD_CONSTRUCTOR = 'child-constructor';
     private const KIND_USE_ALIAS = 'use-alias';
     private const KIND_FILE = 'file';
+    private const KIND_DYNAMIC_NAME = 'dynamic-name';
 
     /**
      * Node kinds whose member id (the part after the kind) is a class member id
@@ -436,6 +437,18 @@ final class CodeUseGraph
     public static function fileNode(string $file_path): string
     {
         return self::KIND_FILE . ' ' . $file_path;
+    }
+
+    /**
+     * What the code calling a member by a dynamic name may reach, shared by all this code. Only in the potential calls
+     * given to resolve().
+     *
+     * @param string $name a key of Analyzer::getMixedMemberNames()
+     * @psalm-pure
+     */
+    public static function dynamicNameNode(string $name): string
+    {
+        return self::KIND_DYNAMIC_NAME . ' ' . $name;
     }
 
     /**
@@ -1205,7 +1218,11 @@ final class CodeUseGraph
         }
 
         foreach ($potential_calls as $node_id => $_) {
-            if (!isset($through[$node_id]) && $is_entry_point($node_id)) {
+            // a dynamic name is only reached from the code calling it
+            if (!isset($through[$node_id])
+                && self::getKind($node_id) !== self::KIND_DYNAMIC_NAME
+                && $is_entry_point($node_id)
+            ) {
                 $outside[$node_id] = true;
             }
         }

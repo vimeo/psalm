@@ -746,6 +746,64 @@ final class BinaryOperationTest extends TestCase
         $this->addToAssertionCount(1);
     }
 
+    public function testUnaryMinusUsesOnlyAcceptableOperandParts(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @return array|int */
+                function intOrArray() { return 1; }
+                /** @return array|float */
+                function floatOrArray() { return 1.5; }
+                $int = -intOrArray();
+                $float = -floatOrArray();',
+        );
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        self::assertSame('int', $context->vars_in_scope['$int']->getId());
+        self::assertSame('float', $context->vars_in_scope['$float']->getId());
+        $message = 'Cannot perform unary - with a non-numeric type array<array-key, mixed>';
+        self::assertSame(
+            [
+                [6, 24, 'PossiblyInvalidOperand', $message],
+                [7, 26, 'PossiblyInvalidOperand', $message],
+            ],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->line_from, $issue->column_from, $issue->type, $issue->message],
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testUnaryMinusOfAnArrayInAClassConstant(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                class C {
+                    const NEGATED_ARRAY = -[1];
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $storage = $this->project_analyzer->getCodebase()->classlike_storage_provider->get('C');
+        self::assertNull($storage->constants['NEGATED_ARRAY']->inferred_type);
+        self::assertSame(
+            [[3, 43, 'InvalidOperand', 'Cannot perform unary - with a non-numeric type list{1}']],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->line_from, $issue->column_from, $issue->type, $issue->message],
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testConcatenationWithNullOrFalseOnlyReportsNullAndFalseOperand(): void
     {
         $this->testConfig->throw_exception = false;
@@ -6152,6 +6210,53 @@ final class BinaryOperationTest extends TestCase
                     '$bool===' => 'int',
                 ],
             ],
+            'unaryOperatorsOfArraysAndPlainObjectsAreMixed' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param class-string-map<T, T> $map
+                     */
+                    function negate(array $array, stdClass $object, array $map): void {
+                        $minus = -$array;
+                        /** @psalm-check-type-exact $minus = mixed */
+                        $plus = +$array;
+                        /** @psalm-check-type-exact $plus = mixed */
+                        $negated_object = -$object;
+                        /** @psalm-check-type-exact $negated_object = mixed */
+                        $negated_map = -$map;
+                        /** @psalm-check-type-exact $negated_map = mixed */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidOperand', 'MixedAssignment'],
+            ],
+            'unaryOperatorsOfObjectsThatMayBeNumbersAreNotReported' => [
+                'code' => '<?php
+                    class XmlChild extends SimpleXMLElement {}
+                    final class XmlGrandchild extends XmlChild {}
+                    final class Plain {}
+
+                    /**
+                     * @template T of SimpleXMLElement|Plain
+                     * @param T&Countable $template
+                     * @param Countable&Stringable $intersection
+                     */
+                    function negate(
+                        SimpleXMLElement $xml,
+                        XmlChild $child,
+                        XmlGrandchild $grandchild,
+                        Countable $interface,
+                        object $object,
+                        $template,
+                        $intersection,
+                        ?bool $scalar,
+                    ): int {
+                        return -$grandchild + -$xml + -$child + -$interface + -$object
+                            + -$template + -$intersection + +$scalar;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'unaryMinusOverflows' => [
                 'code' => <<<'PHP'
                     <?php
@@ -7662,6 +7767,92 @@ final class BinaryOperationTest extends TestCase
                     $b = rand(0, 1) ? [] : 4;
                     echo $b + 5;',
                 'error_message' => 'PossiblyInvalidOperand',
+            ],
+            'invalidUnaryMinusOnArray' => [
+                'code' => '<?php
+                    function negate(array $value): void {
+                        $result = -$value;
+                    }',
+                'error_message' => 'InvalidOperand - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:3:35 - Cannot perform unary - with a non-numeric type array<array-key, mixed',
+            ],
+            'invalidUnaryPlusOnArray' => [
+                'code' => '<?php
+                    $result = +[1];',
+                'error_message' => 'InvalidOperand - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:2:31 - Cannot perform unary + with a non-numeric type list{1',
+            ],
+            'invalidUnaryMinusOnResource' => [
+                'code' => '<?php
+                    /** @param resource $value */
+                    function negate($value): void {
+                        $result = -$value;
+                    }',
+                'error_message' => 'InvalidOperand - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:4:35 - Cannot perform unary - with a non-numeric type resource',
+            ],
+            'invalidUnaryPlusOnClosedResource' => [
+                'code' => '<?php
+                    /** @param closed-resource $value */
+                    function positive($value): void {
+                        $result = +$value;
+                    }',
+                'error_message' => 'InvalidOperand - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:4:35 - Cannot perform unary + with a non-numeric type closed-resource',
+            ],
+            'invalidUnaryMinusOnObject' => [
+                'code' => '<?php
+                    function negate(stdClass $value): void {
+                        $result = -$value;
+                    }',
+                'error_message' => 'InvalidOperand - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:3:35 - Cannot perform unary - with a non-numeric type stdClass',
+            ],
+            'invalidUnaryMinusOnArrayBoundTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T $value
+                     */
+                    function negate($value): void {
+                        $result = -$value;
+                    }',
+                'error_message' => 'InvalidOperand - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:7:35 - Cannot perform unary - with a non-numeric type array<array-key, mixed',
+            ],
+            'invalidUnaryMinusOnClassStringMap' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param class-string-map<T, T> $map
+                     */
+                    function negate(array $map): void {
+                        $result = -$map;
+                    }',
+                'error_message' => 'InvalidOperand - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:7:35 - Cannot perform unary - with a non-numeric type class-string-map<',
+            ],
+            'invalidUnaryMinusOnObjectOfAUserClass' => [
+                'code' => '<?php
+                    class Money {
+                        public int $amount = 5;
+                    }
+
+                    $result = -new Money();',
+                'error_message' => 'InvalidOperand - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:6:31 - Cannot perform unary - with a non-numeric type Money',
+            ],
+            'invalidUnaryMinusOnObjectOfAChildUserClass' => [
+                'code' => '<?php
+                    class Money {
+                        public int $amount = 5;
+                    }
+
+                    final class Euro extends Money {}
+
+                    $result = -new Euro();',
+                'error_message' => 'InvalidOperand - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:8:31 - Cannot perform unary - with a non-numeric type Euro',
             ],
             'bitwiseOperationOfAnIntOrStringWithAnIntOrStringIsPossiblyInvalid' => [
                 'code' => '<?php
