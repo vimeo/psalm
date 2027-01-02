@@ -3752,6 +3752,29 @@ final class CapabilitiesTest extends TestCase
                         });
                     }',
             ],
+            'localVariablesMayBePassedByReferenceToALocalClosureAndAMethodOfAFreshObject' => [
+                'code' => '<?php
+                    final class Setter {
+                        /** @psalm-capabilities write-refs */
+                        public function set(int &$i): void {
+                            $i = 1;
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function localOnly(): int {
+                        $n = 0;
+                        $m = 0;
+                        (new Setter())->set($n);
+                        $c = function (int &$i) use (&$m): void {
+                            $i = 1;
+                            $m = 2;
+                        };
+                        $c($n);
+
+                        return $n + $m;
+                    }',
+            ],
             'closureLiteralArgumentReadsAndWritesItsByRefCapturesInTheCallingScope' => [
                 'code' => '<?php
                     /**
@@ -13145,6 +13168,65 @@ final class CapabilitiesTest extends TestCase
                         $write();
                     }',
                 'error_message' => 'ImpureByReferenceAssignment',
+            ],
+            'staticPropertyCannotBePassedByReferenceToALocalClosure' => [
+                'code' => '<?php
+                    final class Item {
+                        public static int $count = 0;
+                    }
+
+                    /** @psalm-capabilities read-props|write-props|read-globals */
+                    function viaLocalClosure(): void {
+                        $c = function (int &$i): void {
+                            $i = 1;
+                        };
+                        $c(Item::$count);
+                    }',
+                'error_message' => 'function call on Closure[write-refs](int &$_):void requires write-globals',
+            ],
+            'staticPropertyCannotBePassedByReferenceToAClosureCalledWhereItIsCreated' => [
+                'code' => '<?php
+                    final class Item {
+                        public static int $count = 0;
+                    }
+
+                    /** @psalm-capabilities read-props|write-props|read-globals */
+                    function viaImmediateClosure(): void {
+                        (static fn(int &$i): int => $i = 1)(Item::$count);
+                    }',
+                'error_message' => 'requires write-globals',
+            ],
+            'staticPropertyCannotBePassedByReferenceToAMethodOfAFreshObject' => [
+                'code' => '<?php
+                    final class Item {
+                        public static int $count = 0;
+                    }
+
+                    final class Setter {
+                        /** @psalm-capabilities write-refs */
+                        public function set(int &$i): void {
+                            $i = 1;
+                        }
+                    }
+
+                    /** @psalm-capabilities read-props|write-props|read-globals */
+                    function viaFreshReceiver(): void {
+                        (new Setter())->set(Item::$count);
+                    }',
+                'error_message' => 'method Setter::set requires write-globals',
+            ],
+            'byRefParamCannotBePassedByReferenceToALocalClosureInAPureFunction' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function viaClosure(int &$p): int {
+                        $c = function (int &$i): void {
+                            $i = 1;
+                        };
+                        $c($p);
+
+                        return 0;
+                    }',
+                'error_message' => 'function call on Closure[write-refs](int &$_):void requires write-refs',
             ],
             'closureMutatingCapturedObjectNeedsWriteProps' => [
                 'code' => '<?php
