@@ -302,8 +302,6 @@ final class ArithmeticOpAnalyzer
      * Whether the expression reads an item that an array doesn't have, which PHP reads as null. An item of an array
      * that a condition around it reads may be never only because the condition can't hold, as on the first pass over
      * a loop
-     *
-     * @psalm-mutation-free
      */
     public static function isMissingItem(
         ?StatementsSource $statements_source,

@@ -137,7 +137,7 @@ final class IncDecExpressionAnalyzer
             if ($stmt instanceof PostDec) {
                 $statements_analyzer->node_data->setType(
                     $stmt,
-                    $is_missing_item || $stmt_var_type === null ? Type::getNull() : $stmt_var_type,
+                    $is_missing_item ? Type::getNull() : $stmt_var_type,
                 );
             }
 
