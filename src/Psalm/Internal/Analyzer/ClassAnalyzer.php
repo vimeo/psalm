@@ -1785,15 +1785,21 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $codebase,
         );
 
-        // an imported type alias is the type it stands for
+        // an imported type alias is the type it stands for, and self is the class that declares the property
         $guide_property_type = TypeExpander::expandUnion(
             $codebase,
             $guide_property_type,
-            null,
+            $guide_class_name,
             null,
             null,
         );
-        $property_type = TypeExpander::expandUnion($codebase, $property_type, null, null, null);
+        $property_type = TypeExpander::expandUnion(
+            $codebase,
+            $property_type,
+            $property_class_storage->is_trait ? $fq_class_name : $property_class_name,
+            null,
+            null,
+        );
 
         if ($guide_property_storage->readonly
             && UnionTypeComparator::isContainedBy(
