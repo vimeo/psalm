@@ -865,9 +865,12 @@ final class TryAnalyzer
             }
         }
 
-        // a remembered call this catch does not have is not known after the try either
+        // a remembered call or a property this catch does not have is not known after the try either: the body
+        // only fetched or checked it, which the exception may have left before
         foreach ($context->vars_in_scope as $var_id => $_) {
-            if (self::isRememberedCallId($var_id) && !isset($catch_context->vars_in_scope[$var_id])) {
+            if ((self::isRememberedCallId($var_id) || (self::isProperty($var_id) && ($var_id[0] ?? '') !== '#'))
+                && !isset($catch_context->vars_in_scope[$var_id])
+            ) {
                 unset($context->vars_in_scope[$var_id]);
             }
         }
