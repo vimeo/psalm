@@ -1920,6 +1920,16 @@ final class ArrayFetchAnalyzer
      */
     private static function mayReadAKeyOf(Codebase $codebase, Atomic $offset_type, Union $key_type): bool
     {
+        if ($offset_type instanceof TNumeric) {
+            foreach ([new TInt(), new TFloat(), new TNumericString()] as $numeric_type) {
+                if (self::mayReadAKeyOf($codebase, $numeric_type, $key_type)) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         if (!$offset_type instanceof TInt
             && !$offset_type instanceof TString
             && !$offset_type instanceof TFloat
