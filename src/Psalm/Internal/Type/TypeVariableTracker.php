@@ -27,6 +27,7 @@ use function array_any;
 use function array_filter;
 use function array_map;
 use function array_reverse;
+use function array_slice;
 use function array_splice;
 use function array_unique;
 use function count;
@@ -275,6 +276,38 @@ final class TypeVariableTracker
             ],
             $this->bounds,
         );
+    }
+
+    /**
+     * Whether the lower bounds recorded since snapshotBounds() gave $from make one of its variables resolve to another
+     * type
+     *
+     * @param array<string, array{int, int}> $from
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function resolvesToOtherTypesSince(array $from): bool
+    {
+        foreach ($from as $name => [$lower_from]) {
+            $lower_bounds = $this->bounds[$name]->lower_bounds ?? [];
+
+            if ($lower_bounds === [] || count($lower_bounds) <= $lower_from) {
+                continue;
+            }
+
+            if ($lower_from === 0
+                || TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds(
+                    [$lower_bounds[0], ...array_slice($lower_bounds, 1, $lower_from - 1)],
+                    $this->codebase,
+                )->getId() !== TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds(
+                    $lower_bounds,
+                    $this->codebase,
+                )->getId()
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
