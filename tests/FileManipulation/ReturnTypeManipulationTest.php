@@ -4493,6 +4493,39 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['InvalidFalsableReturnType'],
                 'safe_types' => false,
             ],
+            'dontRemoveNativeFloatThatConvertsIntWhenAnOverrideReturnsAFloat74' => [
+                'input' => '<?php
+                    class A {
+                        /** @param int|false $i */
+                        public function foo($i): float {
+                            return $i;
+                        }
+                    }
+
+                    class B extends A {
+                        /** @param int|false $i */
+                        public function foo($i): float {
+                            return 1.5;
+                        }
+                    }',
+                'output' => '<?php
+                    class A {
+                        /** @param int|false $i */
+                        public function foo($i): float {
+                            return $i;
+                        }
+                    }
+
+                    class B extends A {
+                        /** @param int|false $i */
+                        public function foo($i): float {
+                            return 1.5;
+                        }
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['InvalidFalsableReturnType'],
+                'safe_types' => false,
+            ],
             'fixInvalidReturnTypeRemovesNativeFloatThatConvertsInt74' => [
                 'input' => '<?php
                     /** @param int|list<int> $i */

@@ -1688,6 +1688,12 @@ final class ReturnTypeAnalyzer
 
             if ($php_type === '') {
                 // without the native type, nothing converts the value
+                if ($inferred_return_type !== $unconverted_return_type
+                    && !self::containsOverrideReturnTypes($codebase, $function_like_storage, $unconverted_return_type)
+                ) {
+                    return false;
+                }
+
                 $inferred_return_type = $unconverted_return_type;
             }
         }
