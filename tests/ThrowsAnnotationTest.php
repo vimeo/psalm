@@ -978,6 +978,132 @@ final class ThrowsAnnotationTest extends TestCase
         $this->assertSame(0, IssueBuffer::getErrorCount());
     }
 
+    public function testCatchingTheExceptionOfADirectlyThrownIntersection(): void
+    {
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                interface Marker {}
+                interface HttpError extends Throwable {}
+                /** @param Marker&RuntimeException $m */
+                function markerFirst(object $m): void {
+                    try {
+                        throw $m;
+                    } catch (RuntimeException) {
+                    }
+                }
+                /** @param Marker&HttpError $m */
+                function throwableInterfaceSecond(object $m): void {
+                    try {
+                        throw $m;
+                    } catch (HttpError) {
+                    }
+                }
+                /**
+                 * @template T of RuntimeException
+                 * @param Marker&T $m
+                 */
+                function templateSecond(object $m): void {
+                    try {
+                        throw $m;
+                    } catch (RuntimeException) {
+                    }
+                }
+                /**
+                 * @template T of Marker
+                 * @param T&RuntimeException $m
+                 */
+                function templateFirst(object $m): void {
+                    try {
+                        throw $m;
+                    } catch (RuntimeException) {
+                    }
+                }',
+        );
+
+        $context = new Context();
+
+        $this->analyzeFile('somefile.php', $context);
+        $this->assertSame(0, IssueBuffer::getErrorCount());
+    }
+
+    public function testDeclaringTheExceptionOfADirectlyThrownIntersection(): void
+    {
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                interface Marker {}
+                interface A extends Throwable {}
+                interface B extends Throwable {}
+                /**
+                 * @param Marker&RuntimeException $m
+                 * @throws RuntimeException
+                 */
+                function markerFirst(object $m): void {
+                    throw $m;
+                }
+                /**
+                 * @template E of RuntimeException|LogicException
+                 * @param E&A&B $e
+                 * @throws E
+                 */
+                function templateFirst(object $e): void {
+                    throw $e;
+                }',
+        );
+
+        $context = new Context();
+
+        $this->analyzeFile('somefile.php', $context);
+        $this->assertSame(0, IssueBuffer::getErrorCount());
+    }
+
+    public function testNotHandlingADirectlyThrownIntersectionIsReportedAsTheException(): void
+    {
+        $this->expectExceptionMessage('RuntimeException is thrown but not caught');
+        $this->expectException(CodeException::class);
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                interface Marker {}
+                /** @param Marker&RuntimeException $m */
+                function markerFirst(object $m): void {
+                    throw $m;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testCatchingOneUnionArmDoesNotClearTheOtherArm(): void
+    {
+        $this->expectExceptionMessage('RuntimeException is thrown but not caught');
+        $this->expectException(CodeException::class);
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                interface Handled extends Throwable {}
+                interface Tag {}
+                /** @param (RuntimeException&Handled)|(RuntimeException&Tag) $e */
+                function f(object $e): void {
+                    try {
+                        throw $e;
+                    } catch (Handled) {
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testDeclaringTheThrowableOfAnIntersectionCoversTheGroup(): void
     {
         Config::getInstance()->check_for_throws_docblock = true;
