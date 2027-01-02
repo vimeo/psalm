@@ -306,6 +306,8 @@ final class DocumentationTest extends TestCase
 
         $this->project_analyzer->getCodebase()->literal_array_key_check = $error_message === 'LiteralKeyUnshapedArray';
 
+        $this->project_analyzer->getConfig()->report_experimental_usage = str_starts_with($error_message, 'Experimental');
+
         foreach ($ignored_issues as $error_level) {
             $this->project_analyzer->getCodebase()->config->setCustomErrorLevel($error_level, Config::REPORT_SUPPRESS);
         }

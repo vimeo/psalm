@@ -371,6 +371,11 @@ These issues are only reported when their corresponding feature is enabled (e.g.
 
  - [AssertTypeMismatch](issues/AssertTypeMismatch.md)
  - [ErrorCommentMismatch](issues/ErrorCommentMismatch.md)
+ - [ExperimentalClass](issues/ExperimentalClass.md)
+ - [ExperimentalConstant](issues/ExperimentalConstant.md)
+ - [ExperimentalFunction](issues/ExperimentalFunction.md)
+ - [ExperimentalMethod](issues/ExperimentalMethod.md)
+ - [ExperimentalProperty](issues/ExperimentalProperty.md)
  - [LiteralKeyUnshapedArray](issues/LiteralKeyUnshapedArray.md)
  - [MissingAbstractPureAnnotation](issues/MissingAbstractPureAnnotation.md)
  - [MissingImmutableAnnotation](issues/MissingImmutableAnnotation.md)

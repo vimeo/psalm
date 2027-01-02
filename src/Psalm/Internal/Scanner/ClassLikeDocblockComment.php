@@ -26,6 +26,8 @@ final class ClassLikeDocblockComment
      */
     public bool $deprecated = false;
 
+    public bool $experimental = false;
+
     /**
      * Whether or not the class is internal
      */

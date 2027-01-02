@@ -106,6 +106,7 @@ final class ClassLikeDocblockParser
         $info->yield = $read_types($tags['psalm-yield'] ?? [])[0] ?? null;
 
         $info->deprecated = isset($tags['deprecated']);
+        $info->experimental = isset($tags['experimental']);
         $info->internal = isset($tags['internal']);
         $info->final = isset($tags['final']);
         $info->consistent_constructor = isset($tags['psalm-consistent-constructor']);

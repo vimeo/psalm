@@ -293,6 +293,7 @@ final class CommentAnalyzer
         $var_comment = new VarDocblockComment();
         $var_comment->description = $parsed_docblock->description;
         $var_comment->deprecated = isset($tags['deprecated']);
+        $var_comment->experimental = isset($tags['experimental']);
         $var_comment->readonly = isset($tags['readonly'])
             || isset($tags['psalm-readonly'])
             || isset($tags['psalm-readonly-allow-private-mutation']);

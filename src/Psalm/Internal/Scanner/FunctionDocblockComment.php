@@ -73,6 +73,8 @@ final class FunctionDocblockComment
      */
     public bool $deprecated = false;
 
+    public bool $experimental = false;
+
     /**
      * If set, the function is internal to the given namespace.
      *

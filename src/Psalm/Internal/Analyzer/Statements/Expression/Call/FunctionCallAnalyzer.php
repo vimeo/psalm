@@ -14,6 +14,7 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
+use Psalm\Internal\Analyzer\ExperimentalCodeUse;
 use Psalm\Internal\Analyzer\ExtensionRequirementAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
@@ -58,6 +59,7 @@ use Psalm\Internal\TypeVisitor\AmbiguousTemplateRemover;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\DeprecatedFunction;
+use Psalm\Issue\ExperimentalFunction;
 use Psalm\Issue\ImpureFunctionCall;
 use Psalm\Issue\ImpureMethodCall;
 use Psalm\Issue\InternalClass;
@@ -2894,6 +2896,20 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 IssueBuffer::maybeAdd(
                     new DeprecatedFunction(
                         'The function ' . $function_call_info->function_id . ' has been marked as deprecated',
+                        $code_location,
+                        $function_call_info->function_id,
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
+            }
+
+            if ($function_storage->experimental
+                && $function_call_info->function_id !== null
+                && ExperimentalCodeUse::isReported($statements_analyzer, $context->self, null, $code_location)
+            ) {
+                IssueBuffer::maybeAdd(
+                    new ExperimentalFunction(
+                        'The function ' . $function_call_info->function_id . ' has been marked as experimental',
                         $code_location,
                         $function_call_info->function_id,
                     ),

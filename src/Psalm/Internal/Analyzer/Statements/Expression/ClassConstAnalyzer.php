@@ -15,6 +15,7 @@ use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\AttributesAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
+use Psalm\Internal\Analyzer\ExperimentalCodeUse;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\NewAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
@@ -30,6 +31,7 @@ use Psalm\Internal\TypeVisitor\MixedToTypeVariableReplacer;
 use Psalm\Issue\AmbiguousConstantInheritance;
 use Psalm\Issue\CircularReference;
 use Psalm\Issue\DeprecatedConstant;
+use Psalm\Issue\ExperimentalConstant;
 use Psalm\Issue\InaccessibleClassConstant;
 use Psalm\Issue\InvalidClassConstantType;
 use Psalm\Issue\InvalidConstantAssignmentValue;
@@ -874,6 +876,26 @@ final class ClassConstAnalyzer
                     $statements_analyzer->getSuppressedIssues(),
                 );
             }
+
+            // the class reference reports an experimental enum
+            if ($case !== null
+                && $case->experimental
+                && !$const_class_storage->experimental
+                && ExperimentalCodeUse::isReported(
+                    $statements_analyzer,
+                    $context->self,
+                    $const_class_storage->name,
+                    new CodeLocation($statements_analyzer, $stmt),
+                )
+            ) {
+                IssueBuffer::maybeAdd(
+                    new ExperimentalConstant(
+                        "Enum Case $const_id is marked as experimental",
+                        new CodeLocation($statements_analyzer, $stmt),
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
+            }
         }
 
         if ($fq_class_name === $context->self
@@ -1036,6 +1058,25 @@ final class ClassConstAnalyzer
                     );
                 }
             }
+        }
+
+        // the class reference reports an experimental class
+        if ($const_storage?->experimental === true
+            && !$const_class_storage->experimental
+            && ExperimentalCodeUse::isReported(
+                $statements_analyzer,
+                $context->self,
+                $codebase->classlikes->getConstantDeclaringStorage($const_class_storage, $const_name)->name,
+                new CodeLocation($statements_analyzer, $stmt),
+            )
+        ) {
+            IssueBuffer::maybeAdd(
+                new ExperimentalConstant(
+                    'Constant ' . $const_id . ' is marked as experimental',
+                    new CodeLocation($statements_analyzer, $stmt),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
         }
 
         $class_keyword = $stmt->class instanceof PhpParser\Node\Name

@@ -924,6 +924,7 @@ final class FunctionLikeNodeScanner
             $property_storage->allow_private_mutation = $var_comment->allow_private_mutation;
             $property_storage->suppressed_issues = $var_comment->suppressed_issues;
             $property_storage->deprecated = $var_comment->deprecated;
+            $property_storage->experimental = $var_comment->experimental;
             $property_storage->description = $var_comment->description;
             $property_storage->internal = $var_comment->psalm_internal;
 

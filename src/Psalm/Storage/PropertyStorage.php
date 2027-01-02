@@ -103,6 +103,8 @@ final class PropertyStorage implements HasAttributesInterface
 
     public bool $deprecated = false;
 
+    public bool $experimental = false;
+
     /**
      * The `analysis_php_version_id` at which this property became available (from its own `@since`
      * tag). Null unless explicitly versioned; the owning class's

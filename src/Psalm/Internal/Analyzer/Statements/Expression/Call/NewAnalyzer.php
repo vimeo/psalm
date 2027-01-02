@@ -807,6 +807,13 @@ final class NewAnalyzer extends CallAnalyzer
                 new CodeLocation($statements_analyzer, $stmt),
                 $statements_analyzer->getSuppressedIssues(),
             );
+            MethodCallProhibitionAnalyzer::checkExperimental(
+                $statements_analyzer,
+                $context,
+                $constructor_id,
+                new CodeLocation($statements_analyzer, $stmt),
+                $statements_analyzer->getSuppressedIssues(),
+            );
             MethodCallProhibitionAnalyzer::checkForbidden(
                 $statements_analyzer,
                 $constructor_id,

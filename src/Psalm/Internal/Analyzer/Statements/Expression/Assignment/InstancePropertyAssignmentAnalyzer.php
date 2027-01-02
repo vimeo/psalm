@@ -2648,11 +2648,12 @@ final class InstancePropertyAssignmentAnalyzer
 
         // a promoted property is initialized from its own parameter, which is not a use of it
         if ($property_storage !== null && $stmt->getAttribute('promoted_parameter') !== true) {
-            PropertyAccessAnalyzer::checkDeprecation(
+            PropertyAccessAnalyzer::checkDeprecatedOrExperimentalUse(
                 $statements_analyzer,
                 $stmt,
                 $prop_name,
                 $declaring_class_storage,
+                $context,
             );
 
             PropertyAccessAnalyzer::checkDeclaredProperty(

@@ -492,6 +492,14 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             );
         }
 
+        ExperimentalCodeUse::checkClass(
+            $statements_analyzer,
+            $context->self,
+            $storage,
+            $code_location,
+            $statements_analyzer->getSuppressedIssues(),
+        );
+
         // the initializations pass analyzes the code again
         if ($uses_class && !$context->collect_initializations && $storage->internal !== []) {
             $caller_identifier = $statements_analyzer->getFullyQualifiedFunctionMethodOrNamespaceName() ?? '';

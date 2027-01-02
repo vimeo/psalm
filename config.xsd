@@ -59,6 +59,7 @@
         <xs:attribute name="findUnusedCode" type="xs:boolean" default="true" />
         <xs:attribute name="markAllNonInternalCodeAsApi" type="xs:boolean" default="false" />
         <xs:attribute name="disallowLiteralKeysOnUnshapedArrays" type="xs:boolean" default="false" />
+        <xs:attribute name="reportExperimentalUsage" type="xs:boolean" default="false" />
         <xs:attribute name="allFunctionsGlobal" type="xs:boolean" default="false" />
         <xs:attribute name="allConstantsGlobal" type="xs:boolean" default="false" />
         <xs:attribute name="forceJit" type="xs:boolean" default="false" />
@@ -320,6 +321,11 @@
             <xs:element name="DynamicPropertyAssignment" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="EmptyArrayAccess" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="ErrorCommentMismatch" type="IssueHandlerType" minOccurs="0" />
+            <xs:element name="ExperimentalClass" type="ClassIssueHandlerType" minOccurs="0" />
+            <xs:element name="ExperimentalConstant" type="IssueHandlerType" minOccurs="0" />
+            <xs:element name="ExperimentalFunction" type="FunctionIssueHandlerType" minOccurs="0" />
+            <xs:element name="ExperimentalMethod" type="MethodIssueHandlerType" minOccurs="0" />
+            <xs:element name="ExperimentalProperty" type="PropertyIssueHandlerType" minOccurs="0" />
             <xs:element name="ExtensionRequirementViolation" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="FalsableReturnStatement" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="FalseOperand" type="IssueHandlerType" minOccurs="0" />

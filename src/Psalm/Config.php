@@ -656,6 +656,11 @@ final class Config
 
     public bool $literal_array_key_check = false;
 
+    /**
+     * Whether to report the use of code marked `@experimental`
+     */
+    public bool $report_experimental_usage = false;
+
     public bool $all_functions_global = false;
 
     public bool $all_constants_global = false;
@@ -1727,6 +1732,7 @@ final class Config
             'restrictReturnTypes' => 'restrict_return_types',
             'limitMethodComplexity' => 'limit_method_complexity',
             'disallowLiteralKeysOnUnshapedArrays' => 'literal_array_key_check',
+            'reportExperimentalUsage' => 'report_experimental_usage',
             'allFunctionsGlobal' => 'all_functions_global',
             'allConstantsGlobal' => 'all_constants_global',
             'forceJit' => 'force_jit',

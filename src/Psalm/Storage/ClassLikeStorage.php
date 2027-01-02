@@ -71,6 +71,8 @@ final class ClassLikeStorage implements HasAttributesInterface
 
     public bool $deprecated = false;
 
+    public bool $experimental = false;
+
     /**
      * The literal message of a native #[\Deprecated] attribute, if any.
      *
