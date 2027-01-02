@@ -1785,6 +1785,21 @@ final class PureAnnotationTest extends TestCase
                     }',
                 'error_message' => 'ImpureByReferenceAssignment',
             ],
+            'impureByRefThroughAReferenceToANewItem' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $a
+                     * @return list<int>
+                     * @psalm-pure
+                     */
+                    function foo(array &$a): array {
+                        $n = &$a[];
+                        $n = 1;
+                        return $a;
+                    }',
+                'error_message' => 'ImpureByReferenceAssignment',
+                'error_levels' => ['UnsupportedReferenceUsage'],
+            ],
             'staticPropertyFetch' => [
                 'code' => '<?php
                     final class Number1 {

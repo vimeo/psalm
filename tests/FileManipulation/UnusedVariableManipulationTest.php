@@ -142,6 +142,29 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['UnusedVariable', 'PossiblyUndefinedGlobalVariable'],
                 'safe_types' => true,
             ],
+            'dontRemoveAReferenceBindingToANewItem' => [
+                'input' => '<?php
+                    /** @return array<array-key, mixed> */
+                    function build(): array {
+                        $tree = [];
+                        $node = &$tree[];
+                        $nested = &$tree[]["a"];
+
+                        return $tree;
+                    }',
+                'output' => '<?php
+                    /** @return array<array-key, mixed> */
+                    function build(): array {
+                        $tree = [];
+                        $node = &$tree[];
+                        $nested = &$tree[]["a"];
+
+                        return $tree;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
             'dontRemovePossiblyUndefined' => [
                 'input' => '<?php
                     function foo(bool $b): void {
