@@ -22,7 +22,9 @@ use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClosure;
+use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Union;
@@ -34,6 +36,7 @@ use function array_filter;
 use function array_keys;
 use function array_map;
 use function array_slice;
+use function array_values;
 use function count;
 use function implode;
 use function min;
@@ -65,6 +68,7 @@ final class ReturnTypeVariables
         ?string $static_class = null,
     ): Union {
         $codebase = $statements_analyzer->codebase;
+        $return_type = self::withBoundOfReturnedTemplate($return_type, $template_result, $codebase);
         $atomic_types = [];
         $opened = false;
 
@@ -172,6 +176,45 @@ final class ReturnTypeVariables
         }
 
         return $opened ? $return_type->setTypes($atomic_types) : $return_type;
+    }
+
+    /**
+     * A call that returns only a template its arguments give no value for (`@return T` with `(callable(): T)|null`
+     * omitted) still returns: a value of its bound
+     */
+    private static function withBoundOfReturnedTemplate(
+        Union $return_type,
+        TemplateResult $template_result,
+        Codebase $codebase,
+    ): Union {
+        $types = [];
+        $has_bound = false;
+
+        foreach ($return_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TTemplateParam) {
+                $bounds = $template_result->lower_bounds[$atomic_type->param_name][$atomic_type->defining_class] ?? [];
+
+                if ($bounds === []
+                    || $atomic_type->extra_types
+                    || !array_all(
+                        $bounds,
+                        static fn(TemplateBound $bound): bool => $bound->from_template_free_argument
+                            && $bound->type->isNever(),
+                    )
+                ) {
+                    return $return_type;
+                }
+
+                $types[] = $atomic_type->as;
+                $has_bound = true;
+            } elseif ($atomic_type instanceof TNull || $atomic_type instanceof TFalse) {
+                $types[] = new Union([$atomic_type]);
+            } else {
+                return $return_type;
+            }
+        }
+
+        return $has_bound ? Type::combineUnionTypeArray($types, $codebase) : $return_type;
     }
 
     /**
@@ -312,9 +355,10 @@ final class ReturnTypeVariables
     ): bool {
         return array_all(
             $template_result->lower_bounds[$template->param_name][$template->defining_class] ?? [],
-            static fn(TemplateBound $bound): bool => $bound->type->isNever()
-                && $bound->equality_bound_classlike === null
-                && !$bound->from_constraint_fallback,
+            static fn(TemplateBound $bound): bool => $bound->from_template_free_argument
+                || ($bound->type->isNever()
+                    && $bound->equality_bound_classlike === null
+                    && !$bound->from_constraint_fallback),
         ) && array_any(
             self::getParams($statements_analyzer, $callee),
             static fn(FunctionLikeParameter $param): bool => $param->type !== null
@@ -440,6 +484,15 @@ final class ReturnTypeVariables
         $arg_bounds = TemplateStandinTypeReplacer::getMostSpecificBounds(
             $template_result->lower_bounds[$template->param_name][$template->defining_class] ?? $bounds,
         );
+
+        // the bound of the template is not a value the object holds: it is what the variable is read as without any
+        if ($is_given_nothing) {
+            $arg_bounds = array_values(array_filter(
+                $arg_bounds,
+                static fn(TemplateBound $bound): bool => $bound->type->isNever(),
+            ));
+        }
+
         $arg_upper_bound = self::getUpperBound($statements_analyzer, $args, $params, $template, $template_result);
         $constraint = TemplateInferredTypeReplacer::replace($template->as, $template_result, $codebase);
 

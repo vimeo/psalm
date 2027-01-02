@@ -72,6 +72,7 @@ use Psalm\Issue\TooManyArguments;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualPipeValue;
 use Psalm\Node\VirtualArg;
+use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
@@ -6426,20 +6427,32 @@ final class ArgumentsAnalyzer
                                 $param_template->defining_class
                             ][] = new TemplateBound($default_type, 0, $i);
                         }
-
-                        continue;
+                    } else {
+                        TemplateStandinTypeReplacer::fillTemplateResult(
+                            $param->type,
+                            $template_result,
+                            $codebase,
+                            $statements_analyzer,
+                            $default_type,
+                            $i,
+                            $context->self,
+                            $context->calling_method_id ?: $context->calling_function_id,
+                            true,
+                        );
                     }
 
-                    TemplateStandinTypeReplacer::fillTemplateResult(
-                        $param->type,
-                        $template_result,
+                    // as if the default was passed, but for the purities: an omitted callback has no effect
+                    ArgumentAnalyzer::addConstraintFallbacks(
                         $codebase,
-                        $statements_analyzer,
+                        $template_result,
+                        array_values(array_filter(
+                            $param->type->getTemplateTypes(),
+                            static fn(TTemplateParam $template): bool
+                                => str_starts_with($template->defining_class, 'fn-')
+                                && !Capabilities::isPurityType($template->as),
+                        )),
+                        $param->type,
                         $default_type,
-                        $i,
-                        $context->self,
-                        $context->calling_method_id ?: $context->calling_function_id,
-                        true,
                     );
                 }
             }

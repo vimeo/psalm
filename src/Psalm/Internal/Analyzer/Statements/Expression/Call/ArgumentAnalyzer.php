@@ -59,6 +59,7 @@ use Psalm\Issue\PossiblyInvalidArgument;
 use Psalm\IssueBuffer;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualNode;
+use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
@@ -1217,6 +1218,13 @@ final class ArgumentAnalyzer
                 if ($lower_bound->from_template_free_argument) {
                     $lower_bound->from_template_free_argument
                         = self::saysNothingAbout($codebase, $template_type, $declared_param_type, $arg_type);
+
+                    // another parameter may leave the template open to a value of its bound
+                    if ($lower_bound->type->isNever()
+                        && !self::isOnlyProducedBy($template_type, $declared_param_type)
+                    ) {
+                        $lower_bound->type = self::getBound($template_result, $template_type);
+                    }
                 }
             }
 
@@ -1233,15 +1241,18 @@ final class ArgumentAnalyzer
                 && !$arg_type->hasMixed();
 
             // an argument that never gets a value gives the templates of its parameter no value either
-            $fallback_bound = new TemplateBound(
-                $is_param_itself || $arg_type->isNever()
-                    ? $arg_type
-                    : $template_result->upper_bounds[$template_type->param_name][$template_type->defining_class]->type
-                        ?? self::getBound($template_result, $template_type),
-            );
+            $says_nothing = self::saysNothingAbout($codebase, $template_type, $declared_param_type, $arg_type);
+            $fallback_type = match (true) {
+                $is_param_itself || $arg_type->isNever() => $arg_type,
+                $says_nothing && self::isOnlyProducedBy($template_type, $declared_param_type) => Type::getNever(),
+                default => $template_result->upper_bounds
+                    [$template_type->param_name][$template_type->defining_class]->type
+                    ?? self::getBound($template_result, $template_type),
+            };
+
+            $fallback_bound = new TemplateBound($fallback_type);
             $fallback_bound->from_constraint_fallback = true;
-            $fallback_bound->from_template_free_argument
-                = self::saysNothingAbout($codebase, $template_type, $declared_param_type, $arg_type);
+            $fallback_bound->from_template_free_argument = $says_nothing;
 
             $template_result->lower_bounds[$template_type->param_name][$template_type->defining_class] = [
                 $fallback_bound,
@@ -1266,6 +1277,52 @@ final class ArgumentAnalyzer
             $template_result->template_types[$template_type->param_name][$template_type->defining_class] ?? null,
             $kept_class,
         ) ?? $template_type->as;
+    }
+
+    /**
+     * Whether only what a callback returns or what an iterable holds can give the template of a function-like a value:
+     * there is none without them (`null` for `(callable(): T)|null` or `iterable<T>|null`)
+     *
+     * @psalm-pure
+     */
+    private static function isOnlyProducedBy(TTemplateParam $template_type, Union $declared_param_type): bool
+    {
+        if (!str_starts_with($template_type->defining_class, 'fn-')
+            || Capabilities::isPurityType($template_type->as)
+        ) {
+            return false;
+        }
+
+        foreach ($declared_param_type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TCallable || $atomic instanceof TClosure) {
+                foreach ($atomic->params ?? [] as $param) {
+                    if ($param->type !== null && self::namesTemplate($param->type, $template_type)) {
+                        return false;
+                    }
+                }
+            } elseif (!$atomic instanceof TArray
+                && !$atomic instanceof TKeyedArray
+                && !$atomic instanceof TIterable
+                && self::namesTemplate(new Union([$atomic]), $template_type)
+            ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function namesTemplate(Union $type, TTemplateParam $template_type): bool
+    {
+        return array_any(
+            $type->getTemplateTypes(),
+            static fn(TTemplateParam $named_template): bool
+                => $named_template->param_name === $template_type->param_name
+                && $named_template->defining_class === $template_type->defining_class,
+        );
     }
 
     /**

@@ -6259,6 +6259,44 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'openObjectOfACallGivenNullIsReadAsItsBound' => [
+                'code' => '<?php
+                    class Model {}
+                    final class User extends Model {}
+
+                    /** @template T of Model */
+                    final class Query {
+                        /** @param T $item */
+                        public function add(Model $item): void {}
+
+                        /** @return T|null */
+                        public function first(): ?Model { return null; }
+                    }
+
+                    /**
+                     * @template T of Model
+                     * @param T|null $model
+                     * @return Query<T>
+                     */
+                    function newQuery(?Model $model = null): Query { return new Query(); }
+
+                    /** @return Query<User> */
+                    function users(): Query { return newQuery(null); }
+
+                    $omitted = newQuery()->first();
+                    $null = newQuery(null)->first();
+                    $filled = newQuery(null);
+                    $filled->add(new User());
+                    $user = $filled->first();',
+                'assertions' => [
+                    '$omitted===' => 'Model|null',
+                    '$null===' => 'Model|null',
+                    '$filled===' => 'Query<`_2:User>',
+                    '$user===' => 'User|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'openObjectOfACallWithACovariantTemplate' => [
                 'code' => '<?php
                     /** @template-covariant T */
