@@ -4204,6 +4204,129 @@ final class ClassTest extends TestCase
                         /** @psalm-check-type-exact $n = Box<int>&I */;
                     }',
             ],
+            'classOfAnObjectShapeIntersectedWithClassIsTheClass' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    class A {
+                        public static int $count = 0;
+
+                        public static function bar(): int {
+                            return 1;
+                        }
+                    }
+
+                    /** @param object{a: int}&A $o */
+                    function f(object $o): int {
+                        $c = get_class($o);
+                        /** @psalm-check-type-exact $c = class-string<A&object{a: int}> */;
+                        new $c();
+                        $d = $o::class;
+                        /** @psalm-check-type-exact $d = class-string<A&object{a: int}> */;
+                        new $d();
+                        return $o::bar() + $o::$count + [$o, "bar"]();
+                    }',
+            ],
+            'unionOfObjectShapesIntersectedWithClassesKeepsTheClasses' => [
+                'code' => '<?php
+                    final class A {
+                        public function foo(): void {}
+                    }
+                    final class B {
+                        public function foo(): void {}
+                    }
+
+                    /** @param (object{a: int}&A)|(object{b: int}&B) $o */
+                    function f(object $o): void {
+                        /** @psalm-check-type-exact $o = A&object{a: int}|B&object{b: int} */;
+                        $o->foo();
+                    }',
+            ],
+            'objectCastsOfTheSameClassAreCombinedAsOneShape' => [
+                'code' => '<?php
+                    function narrowed(bool $b): int {
+                        $o = $b ? (object) ["a" => 1] : (object) ["a" => null];
+                        if ($o->a === null) {
+                            return 0;
+                        }
+                        return $o->a;
+                    }
+
+                    function assigned(bool $b): string {
+                        $o = $b ? (object) ["r" => 1] : (object) ["r" => null];
+                        $o->r = "x";
+                        return $o->r;
+                    }',
+            ],
+            'typeOfAnObjectShapeIntersectedWithATemplateOrAStringIsNarrowed' => [
+                'code' => '<?php
+                    class A {}
+
+                    /**
+                     * @template T of A
+                     * @param (object{a: int}&T)|string $o
+                     */
+                    function g(object|string $o): int {
+                        $t = gettype($o);
+                        if ($t === "string") {
+                            return strlen($o);
+                        }
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticPropertyOfAnObjectShapeIntersectedWithATemplateIsTheOneOfItsBound' => [
+                'code' => '<?php
+                    class A {
+                        public static int $count = 0;
+                    }
+
+                    /**
+                     * @template T of A
+                     * @param object{a: int}&T $o
+                     */
+                    function f(object $o): int {
+                        return $o::$count;
+                    }',
+            ],
+            'classOfAnObjectShapeIntersectedWithTemplateIsTheTemplate' => [
+                'code' => '<?php
+                    class A {}
+
+                    /**
+                     * @template T of A
+                     * @param object{a: int}&T $o
+                     * @return class-string<T>
+                     */
+                    function f(object $o): string {
+                        return get_class($o);
+                    }
+
+                    /**
+                     * @template T of A
+                     * @param object{a: int}&T $o
+                     * @return class-string<T>
+                     */
+                    function g(object $o): string {
+                        return $o::class;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classOfAnObjectCastOfAnArrayIsStdClass' => [
+                'code' => '<?php
+                    $c = get_class((object) ["a" => 1]);
+                    $o = (object) ["a" => 1];
+                    $d = $o::class;',
+                'assertions' => [
+                    '$c===' => 'class-string<stdClass&object{a:1}>',
+                    '$d===' => 'class-string<stdClass&object{a:1}>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'newOnObjectOfAnonymousClass' => [
                 'code' => '<?php
                     function f(): object {
@@ -6267,6 +6390,42 @@ final class ClassTest extends TestCase
                         return $n->a;
                     }',
                 'error_message' => 'NullableReturnStatement',
+            ],
+            'staticMethodOfAnObjectShapeIntersectedWithClassIsChecked' => [
+                'code' => '<?php
+                    final class A {
+                        public static function bar(int $i): int {
+                            return $i;
+                        }
+                    }
+
+                    /** @param object{a: int}&A $o */
+                    function f(object $o): int {
+                        return $o::bar("x");
+                    }',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'constantOfAnObjectShapeIntersectedWithClassIsChecked' => [
+                'code' => '<?php
+                    final class A {}
+
+                    /** @param object{a: int}&A $o */
+                    function f(object $o): int {
+                        return $o::NOPE;
+                    }',
+                'error_message' => 'UndefinedConstant',
+            ],
+            'staticPropertyOfAnObjectShapeIntersectedWithClassIsChecked' => [
+                'code' => '<?php
+                    final class A {
+                        public static int $count = 0;
+                    }
+
+                    /** @param object{a: int}&A $o */
+                    function f(object $o): void {
+                        $o::$count = "x";
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
             ],
             'forbiddenThrowableImplementation' => [
                 'code' => '<?php

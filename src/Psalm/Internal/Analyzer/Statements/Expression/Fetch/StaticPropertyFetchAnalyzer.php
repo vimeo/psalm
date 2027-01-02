@@ -43,6 +43,7 @@ use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
@@ -854,6 +855,11 @@ final class StaticPropertyFetchAnalyzer
         $receiver_types = [];
 
         foreach ($class_type->getAtomicTypes() as $atomic_type) {
+            // the class of `object{a: int}&Foo` is `Foo`
+            if ($atomic_type instanceof TObjectWithProperties) {
+                $atomic_type = $atomic_type->getIntersectionWithClassFirst(allow_template: true) ?? $atomic_type;
+            }
+
             $object_types = [];
 
             if ($atomic_type instanceof TTemplateParam) {

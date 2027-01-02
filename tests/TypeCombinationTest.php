@@ -1520,6 +1520,21 @@ final class TypeCombinationTest extends TestCase
                     'object{a: string, b: int}&Iterator&Countable',
                 ],
             ],
+            'objectShapesIntersectedWithDifferentClassesKeepTheirClasses' => [
+                'A&object{a:int}|B&object{b:int}',
+                [
+                    'object{a: int}&A',
+                    'object{b: int}&B',
+                ],
+            ],
+            'objectShapesOfTheSameClassAfterOneOfAnotherClassAreKeptWithTheirClass' => [
+                'A&object{a:int}|A&object{a:string}|B&object{b:int}',
+                [
+                    'object{a: int}&A',
+                    'object{b: int}&B',
+                    'object{a: string}&A',
+                ],
+            ],
             'objectAbsorbsObjectShapes' => [
                 'object',
                 [

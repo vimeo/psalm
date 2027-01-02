@@ -57,6 +57,7 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonFalsyString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
+use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
@@ -1031,19 +1032,35 @@ final class NamedFunctionCallHandler
                 $var_id = '$' . $var->name;
 
                 if (isset($context->vars_in_scope[$var_id])) {
-                    if (!$context->vars_in_scope[$var_id]->hasTemplate()) {
+                    // `object{a: int}&T` has the class of `T`, as `T&object{a: int}` has (its type is an object)
+                    if (!$context->vars_in_scope[$var_id]->hasTemplate()
+                        && ($function_id === 'gettype' || !array_any(
+                            $context->vars_in_scope[$var_id]->getAtomicTypes(),
+                            static fn(Atomic $atomic): bool => $atomic instanceof TObjectWithProperties
+                                && $atomic->getIntersectionWithClassFirst(allow_template: true)
+                                    instanceof TTemplateParam,
+                        ))
+                    ) {
                         if ($function_id === 'get_class') {
                             $class_type = $context->vars_in_scope[$var_id]->hasMixed()
                                 ? Type::getObject()
                                 : $context->vars_in_scope[$var_id];
 
-                            // the class of an enum case is the enum
+                            // the class of an enum case is the enum, the one of `object{a: int}&Foo` is `Foo`
                             $class_type_builder = null;
                             foreach ($class_type->getAtomicTypes() as $key => $class_atomic_type) {
-                                if ($class_atomic_type instanceof TEnumCase) {
+                                $class_atomic_type = match (true) {
+                                    $class_atomic_type instanceof TEnumCase =>
+                                        new TNamedObject($class_atomic_type->value),
+                                    $class_atomic_type instanceof TObjectWithProperties =>
+                                        $class_atomic_type->getIntersectionWithClassFirst(),
+                                    default => null,
+                                };
+
+                                if ($class_atomic_type !== null) {
                                     $class_type_builder ??= $class_type->getBuilder();
                                     $class_type_builder->removeType($key);
-                                    $class_type_builder->addType(new TNamedObject($class_atomic_type->value));
+                                    $class_type_builder->addType($class_atomic_type);
                                 }
                             }
 
@@ -1073,9 +1090,17 @@ final class NamedFunctionCallHandler
                 $class_string_types = [];
 
                 foreach ($var_type->getAtomicTypes() as $class_type) {
+                    if ($class_type instanceof TObjectWithProperties) {
+                        $class_type = $class_type->getIntersectionWithClassFirst(allow_template: true) ?? $class_type;
+                    }
+
                     $bound = $class_type instanceof TTemplateParam && $class_type->as->isSingleAtomic()
                         ? $class_type->as->getSingleAtomic()
                         : $class_type;
+
+                    if ($bound instanceof TObjectWithProperties) {
+                        $bound = $bound->getIntersectionWithClassFirst() ?? $bound;
+                    }
 
                     if ($class_type instanceof TTemplateParam
                         && ($bound instanceof TObject || $bound instanceof TNamedObject)

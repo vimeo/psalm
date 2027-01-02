@@ -58,6 +58,7 @@ use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
+use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
@@ -653,6 +654,12 @@ final class ClassConstAnalyzer
         $has_mixed_or_object = false;
 
         foreach ($lhs_type->getAtomicTypes() as $lhs_atomic_type) {
+            // the class of `object{a: int}&Foo` is `Foo`
+            if ($lhs_atomic_type instanceof TObjectWithProperties) {
+                $lhs_atomic_type = $lhs_atomic_type->getIntersectionWithClassFirst(allow_template: true)
+                    ?? $lhs_atomic_type;
+            }
+
             if ($lhs_atomic_type instanceof TNamedObject) {
                 $class_string_types[] = new TClassString(
                     $lhs_atomic_type->value,
@@ -1722,6 +1729,11 @@ final class ClassConstAnalyzer
         $types = [];
 
         foreach ($type->getAtomicTypes() as $atomic_type) {
+            // the class of `object{a: int}&Foo` is `Foo`
+            if ($atomic_type instanceof TObjectWithProperties) {
+                $atomic_type = $atomic_type->getIntersectionWithClassFirst(allow_template: true) ?? $atomic_type;
+            }
+
             // the class-string of a template bounded by a union only has one of its classes
             $bound = $atomic_type instanceof TTemplateParamClass
                 ? $template_type_map[$atomic_type->param_name][$atomic_type->defining_class] ?? null

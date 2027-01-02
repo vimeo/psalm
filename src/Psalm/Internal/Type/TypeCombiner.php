@@ -1267,6 +1267,35 @@ final class TypeCombiner
         bool $allow_mixed_union,
         int $literal_limit,
     ): ?Union {
+        // shapes that share a class are merged with it, but `object{a: int}&B` is kept apart from `object{a: int}&A`
+        // as `B&object{a: int}` is: merged, they would lose both classes
+        if ($type instanceof TObjectWithProperties && $type->extra_types !== []) {
+            $existing_shape = $combination->value_types['object'] ?? null;
+
+            if (!$combination->class_shapes_apart
+                && $existing_shape instanceof TObjectWithProperties
+                && $existing_shape->extra_types !== []
+                && self::getSharedExtraTypes($existing_shape->extra_types, $type->extra_types) === []
+            ) {
+                $combination->class_shapes_apart = true;
+                unset($combination->value_types['object']);
+
+                self::scrapeTypeProperties(
+                    $existing_shape,
+                    $combination,
+                    $codebase,
+                    $overwrite_empty_array,
+                    $overwrite_array_values,
+                    $allow_mixed_union,
+                    $literal_limit,
+                );
+            }
+
+            if ($combination->class_shapes_apart) {
+                $type = $type->getIntersectionWithClassFirst() ?? $type;
+            }
+        }
+
         if ($type instanceof TMixed) {
             $combination->mixed_is_number = $combination->mixed_is_number && $type->is_number;
 

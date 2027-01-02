@@ -38,6 +38,11 @@ final class TypeCombination
     public ?array $named_object_types = [];
 
     /**
+     * Whether object shapes intersected with classes are combined as their classes, as some have no class in common
+     */
+    public bool $class_shapes_apart = false;
+
+    /**
      * The generic objects that have nothing but the widest of their purity arguments (`Stringable[impure]`): every
      * subtype of one of them is one of them
      *

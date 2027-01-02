@@ -102,6 +102,11 @@ final class AtomicStaticCallAnalyzer
             }
         }
 
+        // a named member resolves the method: `object{a: int}&Foo` is called as `Foo&object{a: int}` is
+        if ($lhs_type_part instanceof TObjectWithProperties) {
+            $lhs_type_part = $lhs_type_part->getIntersectionWithClassFirst(allow_template: true) ?? $lhs_type_part;
+        }
+
         $intersection_types = [];
 
         if ($lhs_type_part instanceof TNamedObject) {

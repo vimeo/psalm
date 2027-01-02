@@ -1442,6 +1442,11 @@ final class CallableTypeComparator
 
             if ($calling_method_id || $file_name) {
                 foreach ($lhs->getAtomicTypes() as $lhs_atomic_type) {
+                    if ($lhs_atomic_type instanceof TObjectWithProperties) {
+                        $lhs_atomic_type = $lhs_atomic_type->getIntersectionWithClassFirst(allow_template: true)
+                            ?? $lhs_atomic_type;
+                    }
+
                     if ($lhs_atomic_type instanceof TNamedObject) {
                         $codebase->analyzer->addMixedMemberName(
                             strtolower($lhs_atomic_type->value) . '::',
@@ -1478,6 +1483,12 @@ final class CallableTypeComparator
             $class_name = $codebase->classlikes->getUnAliasedName($class_name);
         } elseif ($lhs->isSingleAtomic()) {
             $lhs_atomic_type = $lhs->getSingleAtomic();
+
+            // the method of `object{a: int}&Foo` is the one of `Foo`
+            if ($lhs_atomic_type instanceof TObjectWithProperties) {
+                $lhs_atomic_type = $lhs_atomic_type->getIntersectionWithClassFirst(allow_template: true)
+                    ?? $lhs_atomic_type;
+            }
 
             if ($lhs_atomic_type instanceof TNamedObject || $lhs_atomic_type instanceof TTemplateParam) {
                 // of an intersection, the method is the one of the type that has it
