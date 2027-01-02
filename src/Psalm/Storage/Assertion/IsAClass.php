@@ -51,7 +51,7 @@ final class IsAClass extends Assertion
     {
         return ($this->strict_subclass ? 'subclass-' : 'isa-')
             . ($this->allow_string ? ($this->allow_string_certain ? 'string-' : 'maybe-string-') : '')
-            . $this->type;
+            . (string) $this->type;
     }
 
     #[Override]

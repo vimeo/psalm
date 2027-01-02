@@ -42,6 +42,7 @@ use Psalm\Issue\UndefinedInterfaceMethod;
 use Psalm\Issue\UndefinedMagicMethod;
 use Psalm\Issue\UndefinedMethod;
 use Psalm\IssueBuffer;
+use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -178,7 +179,25 @@ final class MethodCallAnalyzer extends CallAnalyzer
         // calls can still constrain it.
         $class_type = TypeVariableResolver::resolveTopLevel($class_type, $codebase);
 
-        $lhs_types = self::getReceiverAtomicTypes($codebase, $class_type, $called_method_names);
+        $called_type = $class_type;
+
+        // the array of `$decks[0]` or the declared type of `$this->deck` would not be widened with the receiver
+        $opened_types = (($scope_type && $stmt->var instanceof PhpParser\Node\Expr\Variable)
+                || $stmt->var instanceof PhpParser\Node\Expr\CallLike)
+            && $called_method_names !== null
+            && !$stmt->isFirstClassCallable()
+            ? ReturnTypeVariables::openReceiver($statements_analyzer, $stmt, $class_type, $called_method_names)
+            : null;
+
+        if ($opened_types) {
+            [$called_type, $class_type] = $opened_types;
+
+            if ($scope_type && $lhs_var_id) {
+                $context->vars_in_scope[$lhs_var_id] = $class_type;
+            }
+        }
+
+        $lhs_types = self::getReceiverAtomicTypes($codebase, $called_type, $called_method_names);
 
         $result = new AtomicMethodCallAnalysisResult();
 
@@ -213,6 +232,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
         );
 
         UnusedAssignmentRemover::markCall($statements_analyzer, $context, $stmt, $result->may_have_effect);
+        NewAnalyzer::addCalleeCapabilities($stmt, $result->capabilities);
 
         MethodCallPurityAnalyzer::keepPropertiesNotWrittenForEveryReceiverType(
             $statements_analyzer,
@@ -221,6 +241,29 @@ final class MethodCallAnalyzer extends CallAnalyzer
             $context,
             $result,
         );
+
+        $unresolved_target_capabilities = $result->unresolved_target_capabilities;
+
+        if (($result->non_existent_class_method_ids || $result->non_existent_interface_method_ids)
+            && self::canASubclassHaveTheMissingMethod($codebase, $result)
+        ) {
+            $unresolved_target_capabilities = Capabilities::ALL;
+        }
+
+        // without the option, a call Psalm can't resolve may write any property, as an abstract method may
+        if (!$codebase->config->remember_property_assignments_after_call
+            && !$context->collect_initializations
+            && !$context->inside_type_only_call
+            && !$stmt->isFirstClassCallable()
+            && $unresolved_target_capabilities !== Capabilities::NONE
+        ) {
+            // the arguments are evaluated before the method runs
+            if (!$result->existent_method_ids) {
+                AtomicMethodCallAnalyzer::analyzeArgumentsOnce($statements_analyzer, $stmt, $context, $result);
+            }
+
+            $context->removeMutableObjectVars(false, $unresolved_target_capabilities);
+        }
 
         AttributesAnalyzer::analyzeGetAttributesCall($statements_analyzer, $result, $stmt);
 
@@ -290,7 +333,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
 
             IssueBuffer::maybeAdd(
                 new TooManyArguments(
-                    'Too many arguments for method ' . $error_method_id . ' - saw ' . count($stmt->getArgs()),
+                    'Too many arguments for method ' . (string) $error_method_id . ' - saw ' . count($stmt->getArgs()),
                     new CodeLocation($statements_analyzer, $stmt->name),
                     (string) $error_method_id,
                 ),

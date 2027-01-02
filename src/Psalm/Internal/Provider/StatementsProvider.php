@@ -485,7 +485,11 @@ final class StatementsProvider
 
         $error_handler = new Collecting();
 
-        if ($existing_statements && $file_changes) {
+        if ($existing_statements !== null
+            && $existing_statements !== []
+            && $file_changes !== null
+            && $file_changes !== []
+        ) {
             $clashing_traverser = new PhpParser\NodeTraverser;
             $offset_analyzer = new PartialParserVisitor(
                 $parser,

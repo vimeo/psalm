@@ -167,7 +167,7 @@ final class MethodVisibilityAnalyzer
 
             case ClassLikeAnalyzer::VISIBILITY_PROTECTED:
                 if (!$context->self) {
-                    return 'Cannot access protected method ' . $method_id;
+                    return 'Cannot access protected method ' . (string) $method_id;
                 }
 
                 // Get oldest ancestor declaring $method_id

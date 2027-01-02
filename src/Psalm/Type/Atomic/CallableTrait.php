@@ -409,7 +409,7 @@ trait CallableTrait
     ): ?array {
         $replaced = false;
         $params = $this->params;
-        if ($params) {
+        if ($params !== null && $params !== []) {
             foreach ($params as $offset => $param) {
                 if (!$param->type) {
                     continue;
@@ -495,7 +495,7 @@ trait CallableTrait
         $replaced = false;
 
         $params = $this->params;
-        if ($params) {
+        if ($params !== null && $params !== []) {
             // what a callable takes is on the other side of what it is read from: a write, `never` for a `*`
             $param_template_result = $template_result->flipStarPosition();
 

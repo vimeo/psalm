@@ -3120,7 +3120,7 @@ final class ArrayAssignmentTest extends TestCase
                             $a[$k]["flags"] = array_merge($d["flags"], [3]);
                         }
 
-                        /** @psalm-check-type-exact $a = array{1: array{flags: non-empty-list<1|3>, options: array<never, never>}, 2: array{flags: non-empty-list<1|3>, options: array<never, never>}} */;
+                        /** @psalm-check-type-exact $a = array{1: array{flags: non-empty-list<1|3>, options: array<never, never>}, 2?: array{flags: list<1|3>, options: array<never, never>}} */;
                     }
 
                     $items = [];
@@ -4897,6 +4897,800 @@ final class ArrayAssignmentTest extends TestCase
                     '$result===' => 'array{a: true, b: true}',
                     '$resultOpt===' => 'array{a?: true, b?: true}',
                 ],
+            ],
+            'writeInALoopOverAListOfLiteralsMayLeaveAKeyUnset' => [
+                'code' => '<?php
+                    /** @param list<"soup"|"cake"> $orders */
+                    function summary(array $orders): string {
+                        $served = [];
+                        foreach ($orders as $dish) {
+                            $served[$dish] = true;
+                        }
+
+                        if ($served === []) {
+                            return "nothing";
+                        }
+
+                        return isset($served["cake"]) ? "dessert" : "no dessert";
+                    }
+
+                    /** @param non-empty-list<"soup"|"cake"> $orders */
+                    function dessert(array $orders): string {
+                        $served = [];
+                        foreach ($orders as $dish) {
+                            $served[$dish][] = 1;
+                        }
+
+                        return isset($served["cake"]) ? "dessert" : "no dessert";
+                    }',
+            ],
+            'writeInAnInnerLoopThatMayNotRunMayLeaveAKeyUnset' => [
+                'code' => '<?php
+                    /** @param array{soup: list<int>, cake: list<int>} $orders */
+                    function nested(array $orders): string {
+                        $served = [];
+                        foreach (["soup", "cake"] as $dish) {
+                            foreach ($orders[$dish] as $order) {
+                                $served[$dish][] = $order;
+                            }
+                        }
+
+                        if ($served === []) {
+                            return "nothing";
+                        }
+
+                        return isset($served["cake"]) ? "dessert" : "no dessert";
+                    }
+
+                    /** @param array{soup: list<int>, cake: list<int>} $orders */
+                    function last(array $orders): string {
+                        $served = [];
+                        foreach ($orders as $dish => $numbers) {
+                            foreach ($numbers as $number) {
+                                $served[$dish] = $number;
+                            }
+                        }
+
+                        if ($served === []) {
+                            return "nothing";
+                        }
+
+                        return isset($served["cake"]) ? "dessert" : "no dessert";
+                    }',
+            ],
+            'writeInALoopWhoseBodyChangesTheKeyOrTheArrayMayLeaveAKeyUnset' => [
+                'code' => '<?php
+                    /**
+                     * @param "a"|"b" $x
+                     * @param-out "a"|"b" $x
+                     */
+                    function change(string &$x): void {
+                        $x = "a";
+                    }
+
+                    function byRefArgument(): void {
+                        $r = [];
+                        foreach (["a", "b"] as $k) {
+                            change($k);
+                            $r[$k] = 1;
+                        }
+                        /** @psalm-check-type-exact $r = non-empty-array{a?: 1, b?: 1} */;
+                    }
+
+                    function byRefValue(): void {
+                        $keys = ["a", "b"];
+                        $r = [];
+                        foreach ($keys as &$k) {
+                            $keys[1] = "a";
+                            $r[$k] = 1;
+                        }
+                        /** @psalm-check-type-exact $r = non-empty-array{a?: 1, b?: 1} */;
+                    }
+
+                    function destructuredByRef(): void {
+                        $rows = [["a", 1], ["b", 1]];
+                        $r = [];
+                        foreach ($rows as [&$k, $v]) {
+                            $r[$k] = $v;
+                        }
+                        /** @psalm-check-type-exact $r = non-empty-array{a?: 1, b?: 1} */;
+                    }
+
+                    function reference(): void {
+                        $k = "a";
+                        $ref = &$k;
+                        $r = [];
+                        foreach (["a", "b"] as $k) {
+                            $ref = rand(0, 1) ? "a" : "b";
+                            $r[$k] = 1;
+                        }
+                        /** @psalm-check-type-exact $r = non-empty-array{a?: 1, b?: 1} */;
+                    }
+
+                    function closure(): void {
+                        $k = "a";
+                        $f = function () use (&$k): void {
+                            $k = rand(0, 1) ? "a" : "b";
+                        };
+                        $r = [];
+                        foreach (["a", "b"] as $k) {
+                            $f();
+                            $r[$k] = 1;
+                        }
+                        /** @psalm-check-type-exact $r = non-empty-array{a?: 1, b?: 1} */;
+                    }
+
+                    function left(): void {
+                        $r = [];
+                        foreach (["a", "b"] as $k) {
+                            $r[$k] = 1;
+                            if (rand(0, 1)) {
+                                goto end;
+                            }
+                        }
+                        end:
+                        /** @psalm-check-type-exact $r = non-empty-array{a?: 1, b?: 1} */;
+                    }
+
+                    function iteratedArray(): string {
+                        $array = ["a" => 1, "b" => 2];
+                        $r = [];
+                        foreach ($array as $k => &$_) {
+                            $r[$k] = 1;
+                            unset($array["b"]);
+                        }
+
+                        return isset($r["b"]) ? "b" : "no b";
+                    }
+
+                    function emptied(): string {
+                        $r = [];
+                        foreach (["a", "b"] as $k) {
+                            if ($k === "b") {
+                                $r = [];
+                            }
+                            $r[$k] = 1;
+                        }
+
+                        return isset($r["a"]) ? "a" : "no a";
+                    }
+
+                    function removed(): string {
+                        $r = [];
+                        foreach (["a", "b"] as $k) {
+                            unset($r["a"]);
+                            $r[$k] = 1;
+                        }
+
+                        return isset($r["a"]) ? "a" : "no a";
+                    }
+
+                    function insideTheLoop(): void {
+                        $r = [];
+                        foreach (["a", "b"] as $k) {
+                            $r[$k] = 1;
+                            echo isset($r["b"]) ? "b" : "no b";
+                        }
+                    }',
+            ],
+            'writeInALoopThatMayNotVisitEachKeyMayLeaveOneUnset' => [
+                'code' => '<?php
+                    /** @return list<"a"|"b"> */
+                    function keys(): array {
+                        return ["a"];
+                    }
+
+                    /** @return array{"a"|"b", "a"|"b"} */
+                    function pair(): array {
+                        return ["a", "a"];
+                    }
+
+                    $while = [];
+                    while (rand(0, 1)) {
+                        $while[rand(0, 1) ? "a" : "b"] = 1;
+                    }
+
+                    $inner = [];
+                    foreach (["x", "y"] as $_) {
+                        foreach (keys() as $k) {
+                            $inner[$k] = 1;
+                        }
+                    }
+
+                    $outer = [];
+                    foreach (keys() as $k) {
+                        foreach (["x", "y"] as $_) {
+                            $outer[$k] = 1;
+                        }
+                    }
+
+                    $other = [];
+                    $key = rand(0, 1) ? "a" : "b";
+                    foreach (["a", "b"] as $_) {
+                        $other[$key] = 1;
+                    }
+
+                    $reassigned = [];
+                    foreach (["a", "b"] as $k) {
+                        $k = rand(0, 1) ? "a" : "b";
+                        $reassigned[$k] = 1;
+                    }
+
+                    $items = [];
+                    foreach (pair() as $k) {
+                        $items[$k] = 1;
+                    }
+
+                    $left = [];
+                    foreach (["a", "b"] as $k) {
+                        $left[$k] = 1;
+                        if (rand(0, 1)) {
+                            break;
+                        }
+                    }
+
+                    $continued = [];
+                    foreach ([1, 2] as $_) {
+                        foreach (["a", "b"] as $k) {
+                            $continued[$k] = 1;
+                            if (rand(0, 1)) {
+                                continue 2;
+                            }
+                        }
+                    }',
+                'assertions' => [
+                    '$while===' => 'array{a?: 1, b?: 1}',
+                    '$inner===' => 'array{a?: 1, b?: 1}',
+                    '$outer===' => 'array{a?: 1, b?: 1}',
+                    '$other===' => 'non-empty-array{a?: 1, b?: 1}',
+                    '$reassigned===' => 'non-empty-array{a?: 1, b?: 1}',
+                    '$items===' => 'non-empty-array{a?: 1, b?: 1}',
+                    '$left===' => 'array{a?: 1, b?: 1}',
+                    '$continued===' => 'array{a?: 1, b?: 1}',
+                ],
+            ],
+            'writeInALoopOverKnownItemsSetsEachKeyOfAnArrayBoundByReference' => [
+                'code' => '<?php
+                    /** @param array<string, array<string, mixed>> $info */
+                    function alias(array &$info): int {
+                        $info["x"]["raw"] = [];
+                        $raw = &$info["x"]["raw"];
+                        foreach (["a", "b"] as $k) {
+                            $raw[$k] = strlen($k);
+                        }
+
+                        return $raw["a"];
+                    }
+
+                    /** @param-out array{a: int, b: int} $r */
+                    function parameter(?array &$r): void {
+                        $r = [];
+                        foreach (["a", "b"] as $k) {
+                            $r[$k] = 1;
+                        }
+                    }
+
+                    /** @return array{row: array{a: int, b: int}} */
+                    function holder(): array {
+                        $all = [];
+                        $row = &$all["row"];
+                        $row = [];
+                        foreach (["a", "b"] as $k) {
+                            $row[$k] = 1;
+                        }
+
+                        return $all;
+                    }
+
+                    function captured(): int {
+                        $r = [];
+                        $count = function () use (&$r): int {
+                            return count($r);
+                        };
+                        foreach (["a", "b"] as $k) {
+                            $r[$k] = 1;
+                        }
+
+                        return $r["a"] + $count();
+                    }
+
+                    /** @param-out array{a: int, b: int} $r */
+                    function besideAnotherParameter(?array &$r, int &$count): void {
+                        $r = [];
+                        foreach (["a", "b"] as $k) {
+                            $r[$k] = 1;
+                            $count++;
+                        }
+                    }
+
+                    function besideAnotherReference(): int {
+                        $n = 0;
+                        $m = &$n;
+                        $all = [];
+                        $row = &$all["row"];
+                        $row = [];
+                        foreach (["a", "b"] as $k) {
+                            $row[$k] = 1;
+                            $m = 5;
+                        }
+
+                        return $row["a"] + $n;
+                    }
+
+                    function besideAnotherItemOfTheHolder(): int {
+                        $info = ["offset" => 0];
+                        $raw = &$info["raw"];
+                        $raw = [];
+                        foreach (["a", "b"] as $k) {
+                            $raw[$k] = 1;
+                            $info["offset"] += 4;
+                        }
+
+                        return $raw["a"];
+                    }
+
+                    function emptiedThroughTheHolder(): string {
+                        $info = [];
+                        $raw = &$info["raw"];
+                        $raw = [];
+                        foreach (["a", "b"] as $k) {
+                            $info["raw"] = [];
+                            $raw[$k] = 1;
+                        }
+
+                        return isset($raw["a"]) ? "a" : "no a";
+                    }
+
+                    function emptiedThroughAReferenceToTheHolder(): string {
+                        $info = [];
+                        $other = &$info;
+                        $raw = &$info["raw"];
+                        $raw = [];
+                        foreach (["a", "b"] as $k) {
+                            $other["raw"] = [];
+                            $raw[$k] = 1;
+                        }
+
+                        return isset($raw["a"]) ? "a" : "no a";
+                    }
+
+                    function emptiedThroughAReferenceToTheItem(): string {
+                        $r = ["a" => [], "b" => []];
+                        $item = &$r["a"];
+                        foreach (["a", "b"] as $k) {
+                            $item = [];
+                            $r[$k]["x"] = 1;
+                        }
+
+                        return isset($r["a"]["x"]) ? "x" : "no x";
+                    }
+
+                    function emptiedThroughAReference(): string {
+                        $r = [];
+                        $alias = &$r;
+                        foreach (["a", "b"] as $k) {
+                            $alias = [];
+                            $r[$k] = 1;
+                        }
+
+                        return isset($r["a"]) ? "a" : "no a";
+                    }',
+            ],
+            'writeInEachBranchOfALoopOverKnownItemsSetsEachKey' => [
+                'code' => '<?php
+                    $branches = [];
+                    foreach (["a", "b"] as $k) {
+                        if (rand(0, 1)) {
+                            $branches[$k] = 1;
+                        } else {
+                            $branches[$k] = "s";
+                        }
+                    }
+
+                    $switch = [];
+                    foreach (["a", "b"] as $k) {
+                        switch ($k) {
+                            case "a":
+                                $switch[$k] = 1;
+                                break;
+                            default:
+                                $switch[$k] = 2;
+                        }
+                    }',
+                'assertions' => [
+                    '$branches===' => "array{a: 's'|1, b: 's'|1}",
+                    '$switch===' => 'array{a: 1, b: 1|2}|array{a: 1|2, b: 2}',
+                ],
+            ],
+            'writeToAPropertyInALoopThatCallsAMethodMayLeaveAKeyUnset' => [
+                'code' => '<?php
+                    final class C {
+                        /** @var array{a?: int, b?: int} */
+                        public array $items = [];
+
+                        /** @var array{a?: int, b?: int} */
+                        public static array $shared = [];
+
+                        public function reset(): void {
+                            $this->items = [];
+                        }
+
+                        public static function resetShared(): void {
+                            self::$shared = [];
+                        }
+
+                        public function key(): string {
+                            foreach (["a", "b"] as $k) {
+                                $this->items[$k] = 1;
+                                $this->reset();
+                            }
+                            $items = $this->items;
+
+                            return isset($items["a"]) ? "a" : "no a";
+                        }
+
+                        public function computedKey(): string {
+                            foreach (["a", "b"] as $k) {
+                                $this->items[$k . ""] = 1;
+                                $this->reset();
+                            }
+                            $items = $this->items;
+
+                            return isset($items["a"]) ? "a" : "no a";
+                        }
+
+                        public function staticProperty(): string {
+                            foreach (["a", "b"] as $k) {
+                                self::$shared[$k] = 1;
+                                self::resetShared();
+                            }
+                            $items = self::$shared;
+
+                            return isset($items["a"]) ? "a" : "no a";
+                        }
+
+                        /** @psalm-mutation-free */
+                        public function get(string $k): int {
+                            return strlen($k);
+                        }
+
+                        public function maybeReset(): string {
+                            foreach (["a", "b"] as $k) {
+                                $this->items[$k . ""] = 1;
+                                if (rand(0, 1)) {
+                                    $this->reset();
+                                }
+                            }
+                            $items = $this->items;
+
+                            return isset($items["a"]) ? "a" : "no a";
+                        }
+
+                        public function resetThenRead(): string {
+                            foreach (["a", "b"] as $k) {
+                                $this->items[$k . ""] = 1;
+                                $this->reset();
+                                echo count($this->items);
+                            }
+                            $items = $this->items;
+
+                            return isset($items["a"]) ? "a" : "no a";
+                        }
+
+                        public function methodWithoutMutation(): int {
+                            foreach (["a", "b"] as $k) {
+                                $this->items[$k . ""] = $this->get($k);
+                            }
+
+                            return $this->items["a"];
+                        }
+
+                        public function one(): int {
+                            return 1;
+                        }
+
+                        public function methodThatChangesNothing(): int {
+                            foreach (["a", "b"] as $k) {
+                                $this->items[$k . ""] = $this->one();
+                            }
+
+                            return $this->items["a"];
+                        }
+
+                        public function newWithoutConstructor(): int {
+                            foreach (["a", "b"] as $k) {
+                                $this->items[$k . ""] = (new One())->value;
+                            }
+
+                            return $this->items["a"];
+                        }
+
+                        public function nullsafeMethodWithoutMutation(?self $other): int {
+                            foreach (["a", "b"] as $k) {
+                                $this->items[$k . ""] = $other?->get($k) ?? 1;
+                            }
+
+                            return $this->items["a"];
+                        }
+
+                        /** @param mixed $other */
+                        public function partlyUnknownObject($other): string {
+                            $object = rand(0, 1) ? $this : $other;
+                            foreach (["a", "b"] as $k) {
+                                $this->items[$k . ""] = 1;
+                                $object->get($k);
+                            }
+                            $items = $this->items;
+
+                            return isset($items["a"]) ? "a" : "no a";
+                        }
+
+                        public function immutableObject(): int {
+                            foreach (["a", "b"] as $k) {
+                                $this->items[$k . ""] = (new DateTimeImmutable("now"))->getOffset();
+                            }
+
+                            return $this->items["a"];
+                        }
+
+                        public function builtinFunction(): int {
+                            foreach (["a", "b"] as $k) {
+                                $this->items[$k . ""] = strlen($k);
+                            }
+
+                            return $this->items["a"];
+                        }
+                    }
+
+                    final class One {
+                        public int $value = 1;
+                    }
+
+                    $holder = new C();
+                    foreach (["a", "b"] as $k) {
+                        $holder->items[$k . ""] = strlen($k);
+                    }
+                    echo $holder->items["a"];
+
+                    foreach (["a", "b"] as $k) {
+                        $holder->items[$k . ""] = 1;
+                        array_map(static function (int $_) use ($holder): void { $holder->items = []; }, [1]);
+                    }
+                    $items = $holder->items;
+                    echo isset($items["a"]) ? "a" : "no a";',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment', 'MixedMethodCall'],
+                'php_version' => '8.0',
+            ],
+            'writeInALoopUnderAKeyComputedFromKnownItemsSetsEachKey' => [
+                'code' => '<?php
+                    final class Map {
+                        const NAMES = ["a" => "first", "b" => "second"];
+                    }
+
+                    $interpolated = [];
+                    foreach (["width", "height"] as $side) {
+                        $interpolated["max_$side"] = 10;
+                    }
+
+                    $prefixed = [];
+                    $prefix = "max_";
+                    foreach (["width", "height"] as $side) {
+                        $prefixed[$prefix . $side] = 10;
+                    }
+
+                    $changing = [];
+                    $changing_prefix = "";
+                    foreach (["a", "b"] as $k) {
+                        $changing[$changing_prefix . $k] = 1;
+                        $changing_prefix = "x";
+                    }
+
+                    $concatenated = [];
+                    foreach (["a" => "x", "b" => "y"] as $k => $v) {
+                        $concatenated[$k . "_" . $v] = 1;
+                    }
+
+                    $copied = [];
+                    foreach (["a", "b"] as $k) {
+                        $key = "$k-1";
+                        if (rand(0, 1)) {
+                            $copied[$key] = 1;
+                        } else {
+                            $copied[$key] = 2;
+                        }
+                    }
+
+                    $cast = [];
+                    foreach (["a", 2] as $k) {
+                        $cast[(string) $k] = 1;
+                    }
+
+                    $mapped = [];
+                    foreach (["a", "b"] as $k) {
+                        $mapped[Map::NAMES[$k]] = 1;
+                    }
+
+                    $below = [];
+                    foreach (["a", "b"] as $k) {
+                        $below["x_$k"]["y"] = 1;
+                    }
+
+                    $conditional = [];
+                    foreach (["a", "b"] as $k) {
+                        if (rand(0, 1)) {
+                            $conditional["x_$k"] = 1;
+                        }
+                    }
+
+                    $skipped = [];
+                    foreach (["a", "b"] as $k) {
+                        if (rand(0, 1)) {
+                            continue;
+                        }
+                        $skipped["x_$k"] = 1;
+                    }
+
+                    $left = [];
+                    foreach (["a", "b"] as $k) {
+                        $left["x_$k"] = 1;
+                        if (rand(0, 1)) {
+                            break;
+                        }
+                    }
+
+                    $removed = [];
+                    foreach (["a", "b"] as $k) {
+                        $removed["x_$k"] = 1;
+                        unset($removed["x_a"]);
+                    }
+
+                    $late = [];
+                    $late_key = rand(0, 1) ? "a" : "b";
+                    foreach (["a", "b"] as $k) {
+                        $late["x_$late_key"] = 1;
+                        $late_key = $k;
+                    }
+
+                    $maybe_copied = [];
+                    $maybe_key = rand(0, 1) ? "a" : "b";
+                    foreach (["a", "b"] as $k) {
+                        if (rand(0, 1)) {
+                            $maybe_key = $k;
+                        }
+                        $maybe_copied["x_$maybe_key"] = 1;
+                    }
+
+                    $copied_twice = [];
+                    foreach (["a", "b"] as $k) {
+                        $twice_key = $k;
+                        if (rand(0, 1)) {
+                            $twice_key = "a";
+                        }
+                        $copied_twice[$twice_key] = 1;
+                    }',
+                'assertions' => [
+                    '$interpolated===' => 'array{max_height: 10, max_width: 10}',
+                    '$prefixed===' => 'array{max_height: 10, max_width: 10}',
+                    '$changing===' => 'non-empty-array{a?: 1, b?: 1, xa?: 1, xb?: 1}',
+                    '$concatenated' => 'array{a_x: int, a_y?: int, b_x?: int, b_y: int}',
+                    '$copied===' => "array{'a-1': 1|2, 'b-1': 1|2}",
+                    '$cast===' => 'array{2: 1, a: 1}',
+                    '$mapped===' => 'array{first: 1, second: 1}',
+                    '$below===' => 'array{x_a: array{y: 1}, x_b: array{y: 1}}',
+                    '$conditional===' => 'array{x_a?: 1, x_b?: 1}',
+                    '$skipped===' => 'array{x_a?: 1, x_b?: 1}',
+                    '$left===' => 'array{x_a?: 1, x_b?: 1}',
+                    '$removed===' => 'array{x_b?: 1}',
+                    '$late===' => 'non-empty-array{x_a?: 1, x_b?: 1}',
+                    '$maybe_copied===' => 'non-empty-array{x_a?: 1, x_b?: 1}',
+                    '$copied_twice===' => 'non-empty-array{a?: 1, b?: 1}',
+                ],
+            ],
+            'writeInALoopOverKnownItemsSetsEachKey' => [
+                'code' => '<?php
+                    enum Suit: string {
+                        case Hearts = "h";
+                        case Spades = "s";
+                    }
+
+                    $keys = [];
+                    foreach (["a" => 1, "b" => 2] as $k => $v) {
+                        $keys[$k] = $v;
+                    }
+
+                    $rows = [];
+                    foreach ([["name" => "a"], ["name" => "b"]] as $row) {
+                        $rows[$row["name"]] = 1;
+                    }
+
+                    $destructured = [];
+                    foreach ([["a", 1], ["b", 2]] as [$k, $v]) {
+                        $destructured[$k] = $v;
+                    }
+
+                    $nested = [];
+                    foreach (["a", "b"] as $k) {
+                        foreach ([0, 5] as $i) {
+                            $nested[$k][$i] = 1;
+                        }
+                    }
+
+                    /** @return array{a: int, b: int, c?: int} */
+                    function optional(): array {
+                        return ["a" => 1, "b" => 2];
+                    }
+
+                    $optional = [];
+                    foreach (optional() as $k => $_) {
+                        $optional[$k] = 1;
+                    }
+
+                    $triple = [];
+                    foreach (["a", "b"] as $k) {
+                        foreach (["c", "d"] as $j) {
+                            foreach (["e", "f"] as $i) {
+                                $triple[$k][$j][$i] = 1;
+                            }
+                        }
+                    }
+
+                    $below = [];
+                    foreach (["a", "b"] as $k) {
+                        $below["x"][$k] = 1;
+                    }
+
+                    /** @var array{a?: string, b?: string, c: float} */
+                    $replaced = ["c" => 1.5];
+                    foreach (["a", "b"] as $k) {
+                        $replaced[$k] = 1;
+                    }
+
+                    $maybe_empty = [];
+                    if (rand(0, 1)) {
+                        $maybe_empty = rand(0, 1) ? ["t" => 1] : ["t" => "x", "c" => null];
+                    }
+                    foreach (["a", "b"] as $k) {
+                        $maybe_empty[$k] = 1;
+                    }
+
+                    $written_twice = [];
+                    foreach (["a", "b"] as $k) {
+                        $written_twice["a"] = "z";
+                        $written_twice[$k] = 1;
+                    }
+
+                    $filled = [];
+                    foreach (["a", "b"] as $k) {
+                        $filled[$k] = [];
+                        foreach (range(1, rand(1, 9)) as $i) {
+                            $filled[$k][] = $i;
+                        }
+                    }
+
+                    $values = [];
+                    $names = [];
+                    foreach (Suit::cases() as $suit) {
+                        $values[$suit->value] = 1;
+                        $names[$suit->name] = 1;
+                    }',
+                'assertions' => [
+                    '$keys===' => 'array{a: 1|2, b: 1|2}',
+                    '$rows===' => 'array{a: 1, b: 1}',
+                    '$destructured===' => 'array{a: 1|2, b: 1|2}',
+                    '$nested===' => 'array{a: array{0: 1, 5: 1}, b: array{0: 1, 5: 1}}',
+                    '$optional===' => 'array{a: 1, b: 1, c?: 1}',
+                    '$triple===' => 'array{a: array{c: array{e: 1, f: 1}, d: array{e: 1, f: 1}}, b: array{c: array{e: 1, f: 1}, d: array{e: 1, f: 1}}}',
+                    '$below===' => 'array{x: array{a: 1, b: 1}}',
+                    '$replaced===' => 'array{a: 1, b: 1, c: float}',
+                    '$maybe_empty===' => "array{a: 1, b: 1, c?: null, t?: 'x'|1}",
+                    '$written_twice===' => 'array{a: \'z\'|1, b: 1}',
+                    '$filled' => 'array{a: non-empty-list<int>, b: non-empty-list<int>}',
+                    '$values===' => 'array{h: 1, s: 1}',
+                    '$names===' => 'array{Hearts: 1, Spades: 1}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'assignedOffsetForgetsWhatWasKnownUnderIt' => [
                 'code' => '<?php
@@ -12161,6 +12955,157 @@ final class ArrayAssignmentTest extends TestCase
                         return $arr;
                     }',
                 'error_message' => 'PossiblyInvalidArrayOffset',
+            ],
+            'assignWithATemplateKeyBoundedByAnObjectOrInt' => [
+                'code' => '<?php
+                    /**
+                     * @template K of int|stdClass
+                     * @param K $k
+                     * @param array<int, string> $s
+                     */
+                    function f($k, array $s): array {
+                        $s[$k] = "x";
+                        return $s;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:25',
+            ],
+            'assignWithATemplateKeyBoundedByATemplateBoundedByAnObjectOrInt' => [
+                'code' => '<?php
+                    /**
+                     * @template K of int|stdClass
+                     * @template L of K
+                     * @param L $l
+                     * @param array<int, string> $s
+                     */
+                    function f($l, array $s): array {
+                        $s[$l] = "x";
+                        return $s;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:25',
+            ],
+            'assignWithAFloatOrIntKeyToANullableArray' => [
+                'code' => '<?php
+                    /**
+                     * @param int|float $k
+                     * @param ?array<int, string> $s
+                     */
+                    function f($k, ?array $s): array {
+                        $s[$k] = "x";
+                        return $s;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25',
+            ],
+            'literalWithATemplateKeyBoundedByAnObjectOrInt' => [
+                'code' => '<?php
+                    /**
+                     * @template K of int|stdClass
+                     * @param K $k
+                     */
+                    function f($k): array {
+                        return [$k => 1];
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+            ],
+            'literalWithATemplateKeyBoundedByIntOrNull' => [
+                'code' => '<?php
+                    /**
+                     * @template K of int|null
+                     * @param K $k
+                     */
+                    function f($k): array {
+                        return [$k => 1];
+                    }',
+                'error_message' => 'PossiblyNullArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+            ],
+            'literalWithATemplateKeyBoundedByIntOrBool' => [
+                'code' => '<?php
+                    /**
+                     * @template K of int|bool
+                     * @param K $k
+                     */
+                    function f($k): array {
+                        return [$k => 1];
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+            ],
+            'literalWithATemplateKeyBoundedByNumeric' => [
+                'code' => '<?php
+                    /**
+                     * @template K of numeric
+                     * @param K $k
+                     */
+                    function f($k): array {
+                        return [$k => 1];
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+            ],
+            'readWithAnIntOrFalseOffsetOfANullableArray' => [
+                'code' => '<?php
+                    /**
+                     * @param int|false $k
+                     * @param ?array<int, string> $s
+                     */
+                    function f($k, ?array $s): ?string {
+                        return $s[$k];
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+                'error_levels' => ['PossiblyNullArrayAccess'],
+            ],
+            'writeWithAnIntOrFalseOffsetToANullableArray' => [
+                'code' => '<?php
+                    /**
+                     * @param int|false $k
+                     * @param ?array<int, string> $s
+                     */
+                    function f($k, ?array $s): array {
+                        $s[$k] = "x";
+                        return $s;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25',
+            ],
+            'writeWithATemplateOffsetBoundedByIntOrFalse' => [
+                'code' => '<?php
+                    /**
+                     * @template K of int|false
+                     * @param K $k
+                     * @param array<int, string> $s
+                     */
+                    function f($k, array $s): array {
+                        $s[$k] = "x";
+                        return $s;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:25',
+            ],
+            'readWithABoolOffsetOfANullableArray' => [
+                'code' => '<?php
+                    /**
+                     * @param ?array<int, string> $s
+                     */
+                    function f(bool $b, ?array $s): ?string {
+                        return $s[$b];
+                    }',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:32',
+                'error_levels' => ['PossiblyNullArrayAccess'],
+            ],
+            'coalescedReadWithABoolOffsetOfANullableArray' => [
+                'code' => '<?php
+                    /**
+                     * @param ?array<int, string> $s
+                     */
+                    function f(bool $b, ?array $s): string {
+                        return $s[$b] ?? "d";
+                    }',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:32',
+            ],
+            'issetWithABoolOffsetOfANullableArray' => [
+                'code' => '<?php
+                    /**
+                     * @param ?array<int, string> $s
+                     */
+                    function f(bool $b, ?array $s): bool {
+                        return isset($s[$b]);
+                    }',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:38',
             ],
             'assignWithFloatOrStringKey' => [
                 'code' => '<?php

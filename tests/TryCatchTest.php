@@ -1443,6 +1443,121 @@ final class TryCatchTest extends TestCase
                         return $x;
                     }',
             ],
+            'variableATryInACatchAssignsInEveryPathIsDefinedAfterTheOuterTry' => [
+                'code' => '<?php
+                    function mayThrow(): int {
+                        if (random_int(0, 1)) {
+                            throw new Exception();
+                        }
+                        return 1;
+                    }
+
+                    function catchOfTheInnerTryAssigns(): void {
+                        try {
+                            $x = mayThrow();
+                        } catch (Exception $_) {
+                            try {
+                                $x = mayThrow();
+                            } catch (Exception $_) {
+                                $x = 0;
+                            }
+                        }
+                        echo $x;
+                    }
+
+                    function catchOfTheInnerTryLeaves(): void {
+                        try {
+                            $x = mayThrow();
+                        } catch (Exception $_) {
+                            try {
+                                $x = mayThrow();
+                            } catch (Exception $_) {
+                                return;
+                            }
+                        }
+                        echo $x;
+                    }
+
+                    function assignedBeforeTheTry(): void {
+                        $x = 5;
+                        try {
+                            $x = mayThrow();
+                        } catch (Exception $_) {
+                            try {
+                                $x = mayThrow();
+                            } catch (Exception $_) {
+                            }
+                        }
+                        echo $x;
+                    }
+
+                    function issetGuard(): void {
+                        try {
+                            try {
+                                $x = mayThrow();
+                            } catch (RuntimeException $_) {
+                                if (!isset($x)) {
+                                    $x = 3;
+                                }
+                            }
+                        } catch (Exception $_) {
+                            $x = 4;
+                        }
+                        echo $x;
+                    }
+
+                    function issetGuardWithAFinally(): void {
+                        try {
+                            try {
+                                $x = mayThrow();
+                            } catch (RuntimeException $_) {
+                                if (!isset($x)) {
+                                    $x = 3;
+                                }
+                            } finally {
+                                echo "f";
+                            }
+                        } catch (Exception $_) {
+                            $x = 4;
+                        }
+                        echo $x;
+                    }
+
+                    function issetGuardThatReturns(): void {
+                        try {
+                            try {
+                                $x = mayThrow();
+                            } catch (RuntimeException $_) {
+                                if (!isset($x)) {
+                                    return;
+                                }
+                            }
+                        } catch (Exception $_) {
+                            $x = 4;
+                        }
+                        echo $x;
+                    }
+
+                    function issetGuardInBothCatches(): void {
+                        try {
+                            try {
+                                $x = mayThrow();
+                            } catch (RuntimeException $_) {
+                                if (!isset($x)) {
+                                    $x = 3;
+                                }
+                            }
+                        } catch (Exception $_) {
+                            if (!isset($x)) {
+                                $x = 4;
+                            }
+                        }
+                        echo $x;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'variableAssignedInFinallyReplacesTheTypesOfTheTryAndTheCatch' => [
                 'code' => '<?php
                     function test(int $a, int $b): int {
@@ -5495,6 +5610,74 @@ final class TryCatchTest extends TestCase
                         return $h;
                     }',
                 'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:32',
+            ],
+            'variableATryInACatchAssignsIsPossiblyUndefinedAfterTheOuterTry' => [
+                'code' => '<?php
+                    function mayThrow(): int {
+                        if (random_int(0, 1)) {
+                            throw new Exception();
+                        }
+                        return 1;
+                    }
+
+                    function nestedTry(): void {
+                        try {
+                            $x = mayThrow();
+                        } catch (Exception $_) {
+                            try {
+                                $x = mayThrow();
+                            } catch (Exception $_) {
+                            }
+                        }
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:30',
+            ],
+            'variableATryWithAFinallyInACatchAssignsIsPossiblyUndefinedAfterTheOuterTry' => [
+                'code' => '<?php
+                    function mayThrow(): int {
+                        if (random_int(0, 1)) {
+                            throw new Exception();
+                        }
+                        return 1;
+                    }
+
+                    function nestedTry(): void {
+                        try {
+                            $x = mayThrow();
+                        } catch (Exception $_) {
+                            try {
+                                $x = mayThrow();
+                            } catch (Exception $_) {
+                            } finally {
+                                echo "f";
+                            }
+                        }
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:20:30',
+            ],
+            'variableATryInTheBodyOfAnotherOneAssignsIsPossiblyUndefinedAfterTheOuterTry' => [
+                'code' => '<?php
+                    function mayThrow(): int {
+                        if (random_int(0, 1)) {
+                            throw new Exception();
+                        }
+                        return 1;
+                    }
+
+                    function nestedTry(): void {
+                        try {
+                            try {
+                                $x = mayThrow();
+                            } catch (RuntimeException $_) {
+                            }
+                        } catch (Exception $_) {
+                            $x = 4;
+                        }
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:30',
             ],
             'variableUnsetInAConditionOfAFinallyBlockIsPossiblyUndefinedAfterTheTry' => [
                 'code' => '<?php

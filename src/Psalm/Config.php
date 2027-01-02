@@ -1891,7 +1891,7 @@ final class Config
 
             if (!in_array($attribute_text, [1, 2, 3, 4, 5, 6, 7, 8], true)) {
                 throw new ConfigException(
-                    'Invalid error level ' . $config_xml['errorLevel'],
+                    'Invalid error level ' . (string) $config_xml['errorLevel'],
                 );
             }
 
@@ -3482,7 +3482,7 @@ final class Config
             return 'TaintedInput';
         }
 
-        if (preg_match('/^(False|Null)[A-Z]/', $issue_type) && !strpos($issue_type, 'Reference')) {
+        if (preg_match('/^(False|Null)[A-Z]/', $issue_type) && !str_contains($issue_type, 'Reference')) {
             return preg_replace('/^(False|Null)/', 'Invalid', $issue_type, 1);
         }
 

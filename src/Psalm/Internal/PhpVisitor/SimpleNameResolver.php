@@ -48,7 +48,7 @@ final class SimpleNameResolver extends NodeVisitorAbstract
      */
     public function __construct(ErrorHandler $errorHandler, ?array $offset_map = null)
     {
-        if ($offset_map) {
+        if ($offset_map !== null && $offset_map !== []) {
             foreach ($offset_map as [, , $b_s, $b_e]) {
                 $this->start_change ??= $b_s;
 

@@ -10295,6 +10295,30 @@ final class ClosureTest extends TestCase
                     };',
                 'error_message' => 'MissingClosureReturnType',
             ],
+            'missingClosureReturnTypeShowsTheTypeArgumentsOfANewObject' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var list<T> */
+                        private array $items = [];
+
+                        /** @param T ...$items */
+                        public function __construct(mixed ...$items) { $this->items = array_values($items); }
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return list<T> */
+                        public function all(): array { return $this->items; }
+                    }
+
+                    $box = function() {
+                        return new Box(1);
+                    };',
+                'error_message' => 'Closure does not have a return type, expecting Box<1',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'returnsTypedClosureWithBadReturnType' => [
                 'code' => '<?php
                     /**
