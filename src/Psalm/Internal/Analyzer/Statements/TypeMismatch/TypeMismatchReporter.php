@@ -12,6 +12,7 @@ use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\CodeIssue;
 use Psalm\IssueBuffer;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TNull;
@@ -19,6 +20,8 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Union;
 
+use function array_filter;
+use function in_array;
 use function strlen;
 use function substr;
 
@@ -124,13 +127,36 @@ abstract class TypeMismatchReporter
     }
 
     /**
-     * Whether some of the values of the type can fit the expected type
+     * @param list<Atomic> $removed
+     * @return Union|null null when no part is left
+     * @psalm-pure
      */
-    final public function canFit(): bool
+    final public static function withoutParts(Union $type, array $removed): ?Union
     {
-        return $this->can_fit && UnionTypeComparator::canBeContainedBy(
+        if ($removed === []) {
+            return $type;
+        }
+
+        $parts = array_filter(
+            $type->getAtomicTypes(),
+            static fn(Atomic $part): bool => !in_array($part, $removed, true),
+        );
+
+        return $parts === [] ? null : $type->setTypes($parts);
+    }
+
+    /**
+     * Whether some of the values of the type can fit the expected type
+     *
+     * @param list<Atomic> $refused_parts the parts of the type that don't fit, whatever the types say
+     */
+    final public function canFit(array $refused_parts = []): bool
+    {
+        $value_type = self::withoutParts($this->value_type, $refused_parts);
+
+        return $this->can_fit && $value_type !== null && UnionTypeComparator::canBeContainedBy(
             $this->statements_analyzer->getCodebase(),
-            $this->value_type,
+            $value_type,
             $this->expected_type,
             true,
             true,

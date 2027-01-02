@@ -679,6 +679,63 @@ bar&#13;
         ], $remainingBaseline);
     }
 
+    public function testUpdateShouldRenameTheEntriesOfAnIssueTypeThatWasSplit(): void
+    {
+        $baselineFile = 'baseline.xml';
+
+        $this->fileProvider->allows()->fileExists($baselineFile)->andReturns(true);
+        $this->fileProvider->allows()->getContents($baselineFile)->andReturns(
+            '<?xml version="1.0" encoding="UTF-8"?>
+            <files>
+              <file src="a.php">
+                <InvalidReturnStatement>
+                    <code>certain</code>
+                    <code>fixed</code>
+                    <code>possible</code>
+                </InvalidReturnStatement>
+              </file>
+            </files>',
+        );
+        $this->fileProvider->allows()->setContents(Mockery::andAnyOtherArgs());
+
+        $issue = static fn(string $type, string $text): IssueData => new IssueData(
+            IssueData::SEVERITY_ERROR,
+            0,
+            0,
+            $type,
+            'Message',
+            'a.php',
+            'a.php',
+            $text,
+            $text,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        );
+
+        $this->assertSame([
+            'a.php' => [
+                'InvalidReturnStatement' => ['o' => 1, 's' => ['certain']],
+                'PossiblyInvalidReturnStatement' => ['o' => 1, 's' => ['possible']],
+            ],
+        ], ErrorBaseline::update(
+            $this->fileProvider,
+            $baselineFile,
+            [
+                'a.php' => [
+                    $issue('InvalidReturnStatement', 'certain'),
+                    $issue('PossiblyInvalidReturnStatement', 'possible'),
+                    $issue('PossiblyInvalidReturnStatement', 'possible'),
+                    $issue('PossiblyInvalidReturnStatement', 'new'),
+                ],
+            ],
+            false,
+        ));
+    }
+
     public function testUpdateShouldRemoveADuplicatedCodeSampleFixedOnce(): void
     {
         $baselineFile = 'baseline.xml';

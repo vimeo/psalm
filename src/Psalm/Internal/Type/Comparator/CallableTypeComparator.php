@@ -1532,17 +1532,18 @@ final class CallableTypeComparator
      * The values of $input_type that $container_type takes only as a callable and that name a non-static method not
      * callable where $context is
      *
+     * @param bool $is_static whether the function-like of $context is static
      * @param bool $is_property_default the default of a property is taken as set by an instance of its class
      * @return list<Atomic>
      */
     public static function getNonStaticMethodsNotCallableInScope(
-        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
         Union $input_type,
         Union $container_type,
         Context $context,
+        bool $is_static,
         bool $is_property_default = false,
     ): array {
-        $codebase = $statements_analyzer->codebase;
         $non_callable_container_types = [];
 
         foreach ($container_type->getAtomicTypes() as $container_atomic) {
@@ -1563,7 +1564,7 @@ final class CallableTypeComparator
                 $input_atomic,
                 $context->self,
                 $is_property_default
-                    || (!$statements_analyzer->isStatic() && isset($context->vars_in_scope['$this'])),
+                    || (!$is_static && isset($context->vars_in_scope['$this'])),
             )
                 && ($non_callable_container_types === []
                     || !UnionTypeComparator::isContainedBy(

@@ -35,6 +35,7 @@ use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\FileManipulation\FunctionDocblockManipulator;
 use Psalm\Internal\PhpVisitor\ReturnVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\IterationPurity;
@@ -60,6 +61,7 @@ use Psalm\Issue\MissingClosureReturnType;
 use Psalm\Issue\MissingReturnType;
 use Psalm\Issue\MixedReturnTypeCoercion;
 use Psalm\Issue\MoreSpecificReturnType;
+use Psalm\Issue\PossiblyInvalidReturnType;
 use Psalm\Issue\UnresolvableConstant;
 use Psalm\IssueBuffer;
 use Psalm\StatementsSource;
@@ -68,13 +70,17 @@ use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
+use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TVoid;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_any;
 use function array_diff;
 use function array_diff_key;
@@ -305,6 +311,7 @@ final class ReturnTypeAnalyzer
      * @param string[]            $compatible_method_ids
      * @param ?Union             $localized_return_type $return_type in the terms of the analysed class only, when
      *                                                  $return_type also names the templates of a trait
+     * @param ?Context           $context the context of the body
      * @psalm-suppress ComplexMethod Unavoidably complex method
      */
     public static function verifyReturnType(
@@ -321,6 +328,7 @@ final class ReturnTypeAnalyzer
         bool $did_explicitly_return = false,
         bool $closure_inside_call = false,
         ?Union $localized_return_type = null,
+        ?Context $context = null,
     ): void {
         $suppressed_issues = $function_like_analyzer->getSuppressedIssues();
         $codebase = $source->getCodebase();
@@ -887,11 +895,21 @@ final class ReturnTypeAnalyzer
                         || ($parent_class === null && $self_fq_class_name === $source->getFQCLN())
                     )
                 ) {
+                    $may_fit = self::mayEachPartFit(
+                        $codebase,
+                        $source,
+                        $generator_type ? [$inferred_return_type] : $inferred_return_type_parts,
+                        $declared_return_type,
+                        $context,
+                        $function_like_analyzer->isStatic(),
+                    );
+
                     if (!$is_in_trait
-                        && $codebase->shouldFixIssueType(
-                            'InvalidReturnType',
+                        && self::shouldFixIncorrectType(
+                            $codebase,
                             $source->getFilePath(),
                             $suppressed_issues,
+                            $may_fit,
                         )
                         && self::containsOverrideReturnTypes($codebase, $function_like_storage, $converted_return_type)
                         && $write_return_type($inferred_return_type)
@@ -907,12 +925,13 @@ final class ReturnTypeAnalyzer
                         $declared_return_type,
                     );
 
+                    $message = $before . $inferred_return_type_id . '\'' . $explanation->lines;
+
                     if (IssueBuffer::accepts(
                         TypeMismatchReporter::explained(
-                            new InvalidReturnType(
-                                $before . $inferred_return_type_id . '\'' . $explanation->lines,
-                                $return_type_location,
-                            ),
+                            $may_fit
+                                ? new PossiblyInvalidReturnType($message, $return_type_location)
+                                : new InvalidReturnType($message, $return_type_location),
                             $explanation,
                             $before,
                             '\'',
@@ -1543,6 +1562,115 @@ final class ReturnTypeAnalyzer
                 && ($function_like_storage->inheritdoc
                     // an override may return any value of the declared type
                     || $function_like_storage->overridden_somewhere));
+    }
+
+    /**
+     * Whether Psalter was asked to fix an incorrect return type. Either issue type asks for the fix of one that may
+     * fit, and suppressing either prevents it.
+     *
+     * @param array<array-key, string> $suppressed_issues
+     */
+    private static function shouldFixIncorrectType(
+        Codebase $codebase,
+        string $file_path,
+        array $suppressed_issues,
+        bool $may_fit,
+    ): bool {
+        $issue_types = $may_fit ? ['InvalidReturnType', 'PossiblyInvalidReturnType'] : ['InvalidReturnType'];
+        $config = $codebase->config;
+
+        return $codebase->alter_code
+            && array_any($issue_types, static fn(string $type): bool => isset($codebase->issues_to_fix[$type]))
+            && array_all(
+                $issue_types,
+                static fn(string $type): bool => !$config->suppressesIssueType($suppressed_issues, $type)
+                    && $config->getReportingLevelForFile($type, $file_path) !== Config::REPORT_SUPPRESS,
+            );
+    }
+
+    /**
+     * Whether some return statements give a value that may fit the declared type, and none a value that never does:
+     * null, false and an implicit end don't count, they have their own issues
+     *
+     * @param list<Union> $return_type_parts the types of the return statements
+     */
+    private static function mayEachPartFit(
+        Codebase $codebase,
+        SourceAnalyzer $source,
+        array $return_type_parts,
+        Union $declared_return_type,
+        ?Context $context,
+        bool $is_static,
+    ): bool {
+        $has_value = static fn(Union $part): bool => array_any(
+            $part->getAtomicTypes(),
+            static fn(Atomic $type): bool => !$type instanceof TNull
+                && !$type instanceof TFalse
+                && !$type instanceof TVoid,
+        );
+        $parts = array_filter($return_type_parts, $has_value);
+
+        $accepts_string_cast = $declared_return_type->from_docblock
+            || !DeclareAnalyzer::declaresStrictTypes($codebase, $source->getFilePath());
+
+        return $parts !== [] && array_all(
+            $parts,
+            static function (Union $part) use (
+                $codebase,
+                $source,
+                $declared_return_type,
+                $context,
+                $is_static,
+                $has_value,
+                $accepts_string_cast,
+            ): bool {
+                $part = TypeExpander::expandUnion(
+                    $codebase,
+                    $part,
+                    $source->getFQCLN(),
+                    $source->getFQCLN(),
+                    $source->getParentFQCLN(),
+                );
+
+                // the return statement is reported for a callable PHP refuses there
+                if ($context !== null) {
+                    $part = TypeMismatchReporter::withoutParts(
+                        $part,
+                        CallableTypeComparator::getNonStaticMethodsNotCallableInScope(
+                            $codebase,
+                            $part,
+                            $declared_return_type,
+                            $context,
+                            $is_static,
+                        ),
+                    );
+
+                    if ($part === null || !$has_value($part)) {
+                        return false;
+                    }
+                }
+
+                $comparison_result = new TypeComparisonResult();
+
+                // a conversion PHP makes, such as int to float, fits the whole value but none of its parts
+                return (UnionTypeComparator::isContainedBy(
+                    $codebase,
+                    $part,
+                    $declared_return_type,
+                    true,
+                    true,
+                    $comparison_result,
+                ) && ($accepts_string_cast || !$comparison_result->to_string_cast))
+                    || UnionTypeComparator::canBeContainedBy(
+                        $codebase,
+                        $part,
+                        $declared_return_type,
+                        true,
+                        true,
+                        coerced_parts_match: true,
+                    );
+            },
+        );
     }
 
     /**

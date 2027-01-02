@@ -12465,7 +12465,7 @@ final class ArrayFunctionCallTest extends TestCase
                         $r = array_merge([1, 2, 3, 4, 5, 6, 7, 8], ["a", "b", "c", "d", "e", "f", "g", "h"], $c);
                         return $r[8];
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
             ],
             'arrayChangeKeyCaseOfNonEmptyLowercaseKeysKeepsTheDocblockOriginOfTheKeys' => [
                 'code' => '<?php
@@ -13657,7 +13657,7 @@ final class ArrayFunctionCallTest extends TestCase
                         $r = array_merge(["a" => 1], $n);
                         return $r[0];
                     }',
-                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:32 - The inferred type \'int|string\' does not match',
+                'error_message' => 'PossiblyInvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:32 - The inferred type \'int|string\' does not match',
             ],
             'arrayMergeOfAShapeWithUnknownIntKeysDoesNotKeepTheOffsetOfItsIntKey' => [
                 'code' => '<?php
@@ -13666,7 +13666,7 @@ final class ArrayFunctionCallTest extends TestCase
                         $r = array_merge(["a" => 1], $n);
                         return $r[0];
                     }',
-                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:32 - The inferred type \'int|string\' does not match',
+                'error_message' => 'PossiblyInvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:32 - The inferred type \'int|string\' does not match',
             ],
             'arrayReplaceKeepFirstKeysButNotType' => [
                 'code' => '<?php
@@ -14327,7 +14327,7 @@ final class ArrayFunctionCallTest extends TestCase
                         array_pop($a[$k]);
                         return array_pop($a[0]);
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
             ],
             'arrayPopOffsetMayHaveLostElements' => [
                 'code' => '<?php

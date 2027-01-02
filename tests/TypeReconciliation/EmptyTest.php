@@ -2424,7 +2424,7 @@ final class EmptyTest extends TestCase
                     function nonEmptyString(string $str): string {
                         return strlen($str) === 0 ? $str : "string";
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
             ],
             'preventStrlenLessThanOne' => [
                 'code' => '<?php
@@ -2432,7 +2432,7 @@ final class EmptyTest extends TestCase
                     function nonEmptyString(string $str): string {
                         return strlen($str) < 1 ? $str : "string";
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
             ],
             'preventStrlenLessEqualsZero' => [
                 'code' => '<?php
@@ -2440,7 +2440,7 @@ final class EmptyTest extends TestCase
                     function nonEmptyString(string $str): string {
                         return strlen($str) <= 0 ? $str : "string";
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
             ],
             'preventStrlenWithConcatenatedString' => [
                 'code' => '<?php
@@ -2536,7 +2536,7 @@ final class EmptyTest extends TestCase
 
                         return new Data();
                     }',
-                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:36',
+                'error_message' => 'PossiblyInvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:36',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

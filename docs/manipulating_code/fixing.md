@@ -90,6 +90,8 @@ As above, except for closures
 
 ### InvalidReturnType
 
+This also fixes `PossiblyInvalidReturnType`, which can be named on its own too.
+
 Running `vendor/bin/psalter --issues=InvalidReturnType` on
 
 ```php

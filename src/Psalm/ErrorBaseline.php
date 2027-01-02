@@ -176,8 +176,10 @@ final class ErrorBaseline
                 continue;
             }
 
+            $existingIssuesCount = self::renameFormerTypes($existingIssuesCount, $newIssues[$file]);
+
             foreach ($existingIssuesCount as $issueType => $existingIssueType) {
-                $samples = self::intersectCodeSamples(
+                [$samples] = self::splitCodeSamples(
                     $existingIssueType['s'],
                     $newIssues[$file][$issueType]['s'] ?? [],
                 );
@@ -198,27 +200,60 @@ final class ErrorBaseline
     }
 
     /**
-     * The code samples of the baseline that the issues still have, each kept as many times as an issue has it: a
-     * sample listed twice stays once when only one of its issues is left
+     * Moves the code samples of a type the issues now have under another type (see BaselineMatcher::FORMER_TYPES)
      *
-     * @param array<int, string> $existing
-     * @param array<int, string> $new
-     * @return list<string>
+     * @param array<string, array{o: int, s: list<string>}> $existing the entries of a file
+     * @param array<string, array{o: int, s: array<int, string>}> $new the issues of the file
+     * @return array<string, array{o: int, s: list<string>}>
      * @psalm-pure
      */
-    private static function intersectCodeSamples(array $existing, array $new): array
+    private static function renameFormerTypes(array $existing, array $new): array
     {
-        $left = array_count_values($new);
-        $kept = [];
+        foreach (BaselineMatcher::FORMER_TYPES as $type => $formerType) {
+            if (!isset($existing[$formerType], $new[$type])) {
+                continue;
+            }
 
-        foreach ($existing as $sample) {
-            if (($left[$sample] ?? 0) > 0) {
-                --$left[$sample];
-                $kept[] = $sample;
+            $samples = $existing[$type]['s'] ?? [];
+            [$moved] = self::splitCodeSamples(
+                self::splitCodeSamples($existing[$formerType]['s'], $new[$formerType]['s'] ?? [])[1],
+                self::splitCodeSamples($new[$type]['s'], $samples)[1],
+            );
+
+            if ($moved !== []) {
+                $samples = [...$samples, ...$moved];
+                $existing[$type] = ['o' => count($samples), 's' => $samples];
+                ksort($existing);
             }
         }
 
-        return $kept;
+        return $existing;
+    }
+
+    /**
+     * Each sample of $other takes one away: a sample listed twice is in both lists when $other has it once
+     *
+     * @param array<int, string> $samples
+     * @param array<int, string> $other
+     * @return array{list<string>, list<string>} the samples $other has too, and the rest
+     * @psalm-pure
+     */
+    private static function splitCodeSamples(array $samples, array $other): array
+    {
+        $left = array_count_values($other);
+        $common = [];
+        $rest = [];
+
+        foreach ($samples as $sample) {
+            if (($left[$sample] ?? 0) > 0) {
+                --$left[$sample];
+                $common[] = $sample;
+            } else {
+                $rest[] = $sample;
+            }
+        }
+
+        return [$common, $rest];
     }
 
     /**

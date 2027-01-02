@@ -49,6 +49,7 @@ use Psalm\Issue\MissingPropertyType;
 use Psalm\Issue\MissingReturnType;
 use Psalm\Issue\ParamNameMismatch;
 use Psalm\Issue\PluginIssue;
+use Psalm\Issue\PossiblyInvalidReturnType;
 use Psalm\Issue\PossiblyUndefinedGlobalVariable;
 use Psalm\Issue\PossiblyUndefinedVariable;
 use Psalm\Issue\PossiblyUnusedMethod;
@@ -215,6 +216,7 @@ final class ProjectAnalyzer
         MissingPropertyType::class,
         MissingReturnType::class,
         ParamNameMismatch::class,
+        PossiblyInvalidReturnType::class,
         PossiblyUndefinedGlobalVariable::class,
         PossiblyUndefinedVariable::class,
         PossiblyUnusedMethod::class,

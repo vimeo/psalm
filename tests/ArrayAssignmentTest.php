@@ -12825,7 +12825,7 @@ final class ArrayAssignmentTest extends TestCase
                         $a[$k] = "v";
                         return $a["name"];
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
             ],
             'offsetUnsetInABranchAfterALoopWritingItIsPossiblyUndefined' => [
                 'code' => '<?php
@@ -14950,7 +14950,7 @@ final class ArrayAssignmentTest extends TestCase
                         }
                         return "";
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
             ],
             'unknownKeyAssignmentForgetsTheSameOffsetUnderAnyParent' => [
                 'code' => '<?php
@@ -14960,7 +14960,7 @@ final class ArrayAssignmentTest extends TestCase
                         $a[$k]["x"] = "s";
                         return $a["any"]["x"];
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
             ],
             'literalKeyAssignmentForgetsTheOffsetsOfAnUnknownParentItMayBe' => [
                 'code' => '<?php
@@ -14970,7 +14970,7 @@ final class ArrayAssignmentTest extends TestCase
                         $a["y"]["x"] = "s";
                         return $a[$k]["x"];
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
             ],
             'closureParamIsNotTheVariableOfTheSameNameInAKey' => [
                 'code' => <<<'PHP'
@@ -15150,7 +15150,7 @@ final class ArrayAssignmentTest extends TestCase
                         $a[$s] = "s";
                         return $a[3];
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
             ],
             'boolKeyAssignmentForgetsTheIntOffsetItIsCastTo' => [
                 'code' => '<?php
@@ -15160,7 +15160,7 @@ final class ArrayAssignmentTest extends TestCase
                         $a[$b] = "s";
                         return $a[1];
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
                 'error_levels' => ['InvalidArrayOffset'],
             ],
             'floatKeyAssignmentForgetsTheIntOffsetsItMayBeCastTo' => [
@@ -15171,7 +15171,7 @@ final class ArrayAssignmentTest extends TestCase
                         $a[$f] = "s";
                         return $a[1];
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
                 'error_levels' => ['InvalidArrayOffset'],
             ],
             'intKeyAssignmentForgetsTheOffsetOfAStringVariableItMayBe' => [
@@ -15182,7 +15182,7 @@ final class ArrayAssignmentTest extends TestCase
                         $a[3] = "s";
                         return $a[$s];
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
             ],
             'templateStringKeyAssignmentForgetsTheIntOffsetsItMayBe' => [
                 'code' => '<?php
@@ -15196,7 +15196,7 @@ final class ArrayAssignmentTest extends TestCase
                         $a[$k] = "s";
                         return $a[3];
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
             ],
             'intKeyAssignmentForgetsTheOffsetOfATemplateStringItMayBe' => [
                 'code' => '<?php
@@ -15210,7 +15210,7 @@ final class ArrayAssignmentTest extends TestCase
                         $a[3] = "s";
                         return $a[$k];
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
             ],
             'negativeStringOffsetAssignmentForgetsThePositiveOffsets' => [
                 'code' => '<?php
@@ -15807,7 +15807,7 @@ final class ArrayAssignmentTest extends TestCase
                         $r = [...$sealed];
                         return $r[0];
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
             ],
             'mixedOffsetOfAWriteIsNamed' => [
                 'code' => '<?php

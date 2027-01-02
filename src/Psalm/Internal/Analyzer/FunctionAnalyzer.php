@@ -143,6 +143,7 @@ final class FunctionAnalyzer extends FunctionLikeAnalyzer
                         $statements_analyzer->getFQCLN(),
                         $function_storage->return_type_location,
                         $function_context->has_returned,
+                        context: $function_context,
                     );
                 };
 

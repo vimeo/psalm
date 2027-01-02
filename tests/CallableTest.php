@@ -10597,6 +10597,110 @@ final class CallableTest extends TestCase
                     }',
                 'error_message' => 'InvalidReturnStatement',
             ],
+            'nonStaticMethodStringOrAnIntReturnedAsCallable' => [
+                'code' => '<?php
+                    final class Mailer {
+                        public function send(): void {}
+                    }
+
+                    function handler(bool $b): callable {
+                        return $b ? "Mailer::send" : 1;
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+            ],
+            'nonStaticMethodStringOrAClosureReturnedAsCallable' => [
+                'code' => '<?php
+                    final class Mailer {
+                        public function send(): void {}
+                    }
+
+                    function handler(bool $b): callable {
+                        return $b ? "Mailer::send" : static function (): void {};
+                    }',
+                'error_message' => 'PossiblyInvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+            ],
+            'nonStaticMethodStringOrAnIntIsAnInvalidReturnTypeForCallable' => [
+                'code' => '<?php
+                    final class Mailer {
+                        public function send(): void {}
+                    }
+
+                    function handler(bool $b): callable {
+                        return $b ? "Mailer::send" : 1;
+                    }',
+                'error_message' => 'InvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:48',
+                'error_levels' => ['InvalidReturnStatement', 'PossiblyInvalidReturnStatement'],
+            ],
+            'nonStaticMethodStringOrAClosureOrAnIntIsAPossiblyInvalidReturnTypeForCallable' => [
+                'code' => '<?php
+                    final class Mailer {
+                        public function send(): void {}
+                    }
+
+                    function handler(int $i): callable {
+                        return $i > 1 ? "Mailer::send" : ($i > 0 ? static function (): void {} : 1);
+                    }',
+                'error_message' => 'PossiblyInvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:47',
+                'error_levels' => ['InvalidReturnStatement', 'PossiblyInvalidReturnStatement'],
+            ],
+            'nonStaticMethodPairOrAnIntIsAPossiblyInvalidReturnTypeForCallableInAMethodOfItsClass' => [
+                'code' => '<?php
+                    final class Mailer {
+                        public function send(): void {}
+
+                        public function handler(bool $b): callable {
+                            return $b ? [self::class, "send"] : 1;
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:59',
+                'error_levels' => ['InvalidReturnStatement', 'PossiblyInvalidReturnStatement'],
+            ],
+            'nonStaticMethodPairOrAnIntIsAnInvalidReturnTypeForCallableInAStaticMethodOfItsClass' => [
+                'code' => '<?php
+                    final class Mailer {
+                        public function send(): void {}
+
+                        public static function handler(bool $b): callable {
+                            return $b ? [self::class, "send"] : 1;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:66',
+                'error_levels' => ['InvalidReturnStatement', 'PossiblyInvalidReturnStatement'],
+            ],
+            'nonStaticMethodPairOrAnIntIsAnInvalidReturnTypeForCallableInAStaticClosure' => [
+                'code' => '<?php
+                    final class Mailer {
+                        public function send(): void {}
+
+                        public function handler(bool $b): callable {
+                            return (static fn(): callable => $b ? [self::class, "send"] : 1)();
+                        }
+                    }',
+                'error_message' => 'InvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:50',
+                'error_levels' => ['InvalidReturnStatement', 'PossiblyInvalidReturnStatement'],
+            ],
+            'nonStaticMethodStringOrNullNextToAUnionThatMayFitIsAnInvalidReturnType' => [
+                'code' => '<?php
+                    final class Mailer {
+                        public function send(): void {}
+                    }
+
+                    /** @return callable */
+                    function handler(int $i) {
+                        if ($i > 1) {
+                            return $i > 2 ? "Mailer::send" : null;
+                        }
+
+                        return $i > 0 ? "strlen" : 1;
+                    }',
+                'error_message' => 'InvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:33',
+                'error_levels' => [
+                    'InvalidReturnStatement',
+                    'PossiblyInvalidReturnStatement',
+                    'NullableReturnStatement',
+                    'InvalidNullableReturnType',
+                ],
+            ],
             'nonStaticMethodPairReturnedAsCallableFromAStaticMethodOfItsClass' => [
                 'code' => '<?php
                     final class Mailer {

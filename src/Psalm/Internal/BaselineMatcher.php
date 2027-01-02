@@ -32,6 +32,14 @@ use const ENT_XML1;
 final class BaselineMatcher
 {
     /**
+     * The types that were reported as another one before they existed: a baseline written then still covers them
+     */
+    public const FORMER_TYPES = [
+        'PossiblyInvalidReturnStatement' => 'InvalidReturnStatement',
+        'PossiblyInvalidReturnType' => 'InvalidReturnType',
+    ];
+
+    /**
      * Whether the baseline covers an issue of a type the configuration lets a baseline suppress; the entry it
      * takes is used up
      *
@@ -50,6 +58,21 @@ final class BaselineMatcher
             return false;
         }
 
+        return self::consumeEntry($issue_baseline, $file_name, $type, $selected_text)
+            || (isset(self::FORMER_TYPES[$type])
+                && self::consume($config, $issue_baseline, $file_name, self::FORMER_TYPES[$type], $selected_text));
+    }
+
+    /**
+     * @param array<string, array<string, array{o: int, s: array<int, string>}>> $issue_baseline
+     * @psalm-capabilities read-props|write-refs
+     */
+    private static function consumeEntry(
+        array &$issue_baseline,
+        string $file_name,
+        string $type,
+        string $selected_text,
+    ): bool {
         $file = str_replace('\\', '/', $file_name);
 
         if (!isset($issue_baseline[$file][$type]) || $issue_baseline[$file][$type]['o'] <= 0) {

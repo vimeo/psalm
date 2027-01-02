@@ -3872,7 +3872,7 @@ final class InterfaceTest extends TestCase
                             return $this->x;
                         }
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.4',
             ],

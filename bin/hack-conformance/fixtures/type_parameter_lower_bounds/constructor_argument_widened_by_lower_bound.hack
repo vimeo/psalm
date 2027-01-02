@@ -1,5 +1,5 @@
 //// expect: error
-//// psalm-error: InvalidReturnStatement
+//// psalm-error: PossiblyInvalidReturnStatement
 //// note: new Holder(1) is a Holder<int|Cat>: its value is not an int.
 class Animal {}
 class Cat extends Animal {}

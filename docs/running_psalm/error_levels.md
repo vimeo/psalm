@@ -231,6 +231,8 @@ These issues become info (non-blocking) at level 4 and higher.
  - [PossiblyInvalidPropertyAssignment](issues/PossiblyInvalidPropertyAssignment.md)
  - [PossiblyInvalidPropertyAssignmentValue](issues/PossiblyInvalidPropertyAssignmentValue.md)
  - [PossiblyInvalidPropertyFetch](issues/PossiblyInvalidPropertyFetch.md)
+ - [PossiblyInvalidReturnStatement](issues/PossiblyInvalidReturnStatement.md)
+ - [PossiblyInvalidReturnType](issues/PossiblyInvalidReturnType.md)
  - [PossiblyNullArgument](issues/PossiblyNullArgument.md)
  - [PossiblyNullArrayAccess](issues/PossiblyNullArrayAccess.md)
  - [PossiblyNullArrayAssignment](issues/PossiblyNullArrayAssignment.md)

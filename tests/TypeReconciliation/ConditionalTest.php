@@ -13749,7 +13749,7 @@ final class ConditionalTest extends TestCase
 
                         return "";
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
             ],
             'ctypeDigitOfAnIntThatIsNoDigitIsNeverTrue' => [
                 'code' => '<?php

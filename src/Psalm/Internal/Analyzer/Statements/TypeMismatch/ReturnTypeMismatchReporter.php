@@ -18,6 +18,7 @@ use Psalm\Issue\LessSpecificReturnStatement;
 use Psalm\Issue\MixedReturnStatement;
 use Psalm\Issue\MixedReturnTypeCoercion;
 use Psalm\Issue\NullableReturnStatement;
+use Psalm\Issue\PossiblyInvalidReturnStatement;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TMixed;
@@ -57,13 +58,21 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
     #[Override]
     protected function isMatchAccepted(bool $type_match_found): bool
     {
-        return $type_match_found
-            && CallableTypeComparator::getNonStaticMethodsNotCallableInScope(
-                $this->statements_analyzer,
-                $this->value_type,
-                $this->expected_type,
-                $this->context,
-            ) === [];
+        return $type_match_found && $this->getRefusedCallables() === [];
+    }
+
+    /**
+     * @return list<Atomic> the parts of the value that fit by type, but that PHP refuses where they are returned
+     */
+    private function getRefusedCallables(): array
+    {
+        return CallableTypeComparator::getNonStaticMethodsNotCallableInScope(
+            $this->statements_analyzer->getCodebase(),
+            $this->value_type,
+            $this->expected_type,
+            $this->context,
+            $this->statements_analyzer->isStatic(),
+        );
     }
 
     #[Override]
@@ -122,10 +131,11 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
             . '\' for ' . $this->cased_method_id;
         $explanation = $this->explain();
 
-        $issue = new InvalidReturnStatement(
-            'The inferred type \'' . $this->getValueTypeId() . $after . $explanation->lines,
-            $this->location,
-        );
+        $message = 'The inferred type \'' . $this->getValueTypeId() . $after . $explanation->lines;
+        // no known part fits next to a mixed one, which has its own issue
+        $issue = !isset($this->value_type->getAtomicTypes()['mixed']) && $this->canFit($this->getRefusedCallables())
+            ? new PossiblyInvalidReturnStatement($message, $this->location)
+            : new InvalidReturnStatement($message, $this->location);
         return self::explained($issue, $explanation, 'The inferred type \'', $after);
     }
 

@@ -12721,7 +12721,7 @@ final class FunctionCallTest extends TestCase
 
                         return $value;
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

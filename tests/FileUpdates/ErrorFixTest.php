@@ -497,6 +497,9 @@ final class ErrorFixTest extends TestCase
         ];
     }
 
+    /**
+     * @param list<string> $issue_types the issues once the import changed
+     */
     #[DataProvider('providerUsesOfAnImport')]
     public function testChangedImportUsedInTheBodyOfAMethod(
         string $x,
@@ -504,6 +507,7 @@ final class ErrorFixTest extends TestCase
         string $import_of_x,
         string $import_of_y,
         string $body,
+        array $issue_types = ['InvalidReturnStatement', 'InvalidReturnType'],
     ): void {
         $this->project_analyzer->setPhpVersion('8.1', 'tests');
         $codebase = $this->project_analyzer->getCodebase();
@@ -529,14 +533,14 @@ final class ErrorFixTest extends TestCase
         $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
 
         $this->assertSame(
-            ['InvalidReturnStatement', 'InvalidReturnType'],
+            $issue_types,
             array_column(IssueBuffer::clear()[$file] ?? [], 'type'),
         );
     }
 
     /**
-     * @return array<string, array{string, string, string, string, string}> what X and Y declare, the import of each,
-     *                                                                      and the body using it
+     * @return array<string, array{0: string, 1: string, 2: string, 3: string, 4: string, 5?: list<string>}>
+     *     what X and Y declare, the import of each, the body using it, and the issues if they are not the certain ones
      * @psalm-pure
      */
     public static function providerUsesOfAnImport(): array
@@ -581,6 +585,7 @@ final class ErrorFixTest extends TestCase
                 'use X\E;',
                 'use Y\E;',
                 'return $o instanceof E ? $o->p : 1;',
+                ['PossiblyInvalidReturnStatement', 'PossiblyInvalidReturnType'],
             ],
             'catch' => [
                 $class_x,

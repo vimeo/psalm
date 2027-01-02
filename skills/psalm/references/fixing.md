@@ -43,5 +43,6 @@ A baseline records the current errors so that only new ones fail the run.
 - `--set-baseline=psalm-baseline.xml` writes it again with the current errors, new problems included: only when the
   user asks. It leaves out the `<unsuppressibleIssues>` without
   `allowBaseline="true"`.
-- `--update-baseline` only removes the entries that are fixed (`UnusedBaselineEntry`): safe after fixing code.
+- `--update-baseline` only removes the entries that are fixed (`UnusedBaselineEntry`): safe after fixing code. It renames
+  the `InvalidReturnStatement` and `InvalidReturnType` entries now reported as `PossiblyInvalidReturn*`, which they cover.
 - `--ignore-baseline` shows every issue.

@@ -11104,7 +11104,7 @@ final class ClosureTest extends TestCase
 
                         echo strlen($arrow());
                     }',
-                'error_message' => 'InvalidReturnStatement',
+                'error_message' => 'PossiblyInvalidReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
