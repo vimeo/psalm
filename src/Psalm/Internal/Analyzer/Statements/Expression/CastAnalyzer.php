@@ -10,6 +10,7 @@ use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
@@ -1738,7 +1739,12 @@ final class CastAnalyzer
             );
         }
 
-        if ($codebase->shouldFixIssueType(
+        if ($issue instanceof RedundantCastGivenDocblockType
+            && !ProjectAnalyzer::getInstance()->replace_loose_comparisons_of_docblock_types
+        ) {
+            // the cast is what makes a wrong docblock right
+            self::keepCast($statements_analyzer, $stmt);
+        } elseif ($codebase->shouldFixIssueType(
             $issue::getIssueType(),
             $statements_analyzer->getFilePath(),
             $statements_analyzer->getSuppressedIssues(),

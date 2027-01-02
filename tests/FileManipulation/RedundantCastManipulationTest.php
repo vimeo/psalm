@@ -230,7 +230,106 @@ final class RedundantCastManipulationTest extends FileManipulationTestCase
                 ',
                 'php_version' => '5.6',
                 'issues_to_fix' => ['RedundantCastGivenDocblockType'],
+                'safe_types' => false,
+            ],
+            'keepCastGivenDocblockTypeByDefault' => [
+                'input' => '<?php
+                    final class Cache {
+                        /** @var int */
+                        private $ttl = 0;
+
+                        /** @param int $ttl */
+                        public function setTtl($ttl): void {
+                            $this->ttl = (int) $ttl;
+                        }
+                    }
+                ',
+                'output' => '<?php
+                    final class Cache {
+                        /** @var int */
+                        private $ttl = 0;
+
+                        /** @param int $ttl */
+                        public function setTtl($ttl): void {
+                            $this->ttl = (int) $ttl;
+                        }
+                    }
+                ',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['RedundantCastGivenDocblockType'],
+                'safe_types' => null,
+            ],
+            'keepCastGivenDocblockTypeWithSafeTypes' => [
+                'input' => '<?php
+                    final class Cache {
+                        /** @var int */
+                        private $ttl = 0;
+
+                        /** @param int $ttl */
+                        public function setTtl($ttl): void {
+                            $this->ttl = (int) $ttl;
+                        }
+                    }
+                ',
+                'output' => '<?php
+                    final class Cache {
+                        /** @var int */
+                        private $ttl = 0;
+
+                        /** @param int $ttl */
+                        public function setTtl($ttl): void {
+                            $this->ttl = (int) $ttl;
+                        }
+                    }
+                ',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['RedundantCastGivenDocblockType'],
                 'safe_types' => true,
+            ],
+            'keepCastOfATraitThatADocblockTypesInOneOfTheClassesUsingIt' => [
+                'input' => '<?php
+                    trait HasTtl {
+                        public function ttl(): int {
+                            return (int) $this->ttl;
+                        }
+                    }
+
+                    final class Native {
+                        use HasTtl;
+
+                        private int $ttl = 0;
+                    }
+
+                    final class Docblock {
+                        use HasTtl;
+
+                        /** @var int */
+                        private $ttl = 0;
+                    }
+                ',
+                'output' => '<?php
+                    trait HasTtl {
+                        public function ttl(): int {
+                            return (int) $this->ttl;
+                        }
+                    }
+
+                    final class Native {
+                        use HasTtl;
+
+                        private int $ttl = 0;
+                    }
+
+                    final class Docblock {
+                        use HasTtl;
+
+                        /** @var int */
+                        private $ttl = 0;
+                    }
+                ',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['RedundantCast', 'RedundantCastGivenDocblockType'],
+                'safe_types' => null,
             ],
             'keepCastGivenDocblockTypeALaterLoopPassNeeds' => [
                 'input' => '<?php
@@ -261,7 +360,7 @@ final class RedundantCastManipulationTest extends FileManipulationTestCase
                 ',
                 'php_version' => '8.0',
                 'issues_to_fix' => ['RedundantCastGivenDocblockType'],
-                'safe_types' => true,
+                'safe_types' => false,
             ],
             'keepObjectCastOfATemplateThatMayNotBeAnObject' => [
                 'input' => '<?php
@@ -284,7 +383,7 @@ final class RedundantCastManipulationTest extends FileManipulationTestCase
                 ',
                 'php_version' => '8.0',
                 'issues_to_fix' => ['RedundantCastGivenDocblockType'],
-                'safe_types' => true,
+                'safe_types' => false,
             ],
             'dontRemoveRedundantCastGivenDocblockTypeSuppressedByTheConfig' => [
                 'input' => '<?php
@@ -303,7 +402,7 @@ final class RedundantCastManipulationTest extends FileManipulationTestCase
                 ',
                 'php_version' => '5.6',
                 'issues_to_fix' => ['RedundantCastGivenDocblockType'],
-                'safe_types' => true,
+                'safe_types' => false,
                 'allow_backwards_incompatible_changes' => true,
                 'other_files' => [],
                 'configure' => static function (TestConfig $config): void {
@@ -327,7 +426,7 @@ final class RedundantCastManipulationTest extends FileManipulationTestCase
                 ',
                 'php_version' => '8.0',
                 'issues_to_fix' => ['RedundantCastGivenDocblockType'],
-                'safe_types' => true,
+                'safe_types' => false,
             ],
         ];
     }
