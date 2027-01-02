@@ -9,6 +9,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Type\IntMask;
 use Psalm\Type;
 use Psalm\Type\Atomic\TFloat;
@@ -46,6 +47,19 @@ final class NonComparisonOpAnalyzer
         }
 
         if (!$stmt_left_type || !$stmt_right_type) {
+            // the operand without a type is reported: the operation has no value, yet it uses the other operand
+            if ($statements_analyzer->data_flow_graph) {
+                foreach ([$stmt_left_type, $stmt_right_type] as $operand_type) {
+                    foreach ($operand_type->parent_nodes ?? [] as $parent_node) {
+                        $statements_analyzer->data_flow_graph->addPath(
+                            $parent_node,
+                            DataFlowNode::getForVariableUse(),
+                            'variable-use',
+                        );
+                    }
+                }
+            }
+
             return;
         }
 

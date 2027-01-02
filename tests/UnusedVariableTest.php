@@ -332,6 +332,42 @@ final class UnusedVariableTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment', 'MixedReturnStatement'],
             ],
+            'operandOfAnArithmeticOperationWithAnUndefinedConstantIsUsed' => [
+                'code' => '<?php
+                    function cutoff(int $days): int {
+                        $seconds = $days * 3600;
+                        $cutoff = time() - $seconds * FACTOR;
+                        return $cutoff;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedConstant', 'MixedAssignment', 'MixedReturnStatement'],
+            ],
+            'operandOfAnArithmeticOperationWithAnUndefinedFunctionIsUsed' => [
+                'code' => '<?php
+                    function total(int $quantity): float {
+                        $billed = $quantity - 1;
+                        $total = $billed * config("unit_price");
+                        return $total;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedFunction', 'MixedAssignment', 'MixedReturnStatement'],
+            ],
+            'operandsOfBitwiseAndModuloOperationsWithAnUndefinedConstantAreUsed' => [
+                'code' => '<?php
+                    function mask(int $bits): int {
+                        $flags = $bits << 2;
+                        $masked = MASK & $flags;
+                        return $masked;
+                    }
+
+                    function rest(int $n): int {
+                        $count = $n + 1;
+                        $rest = $count % SIZE;
+                        return $rest;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedConstant', 'MixedAssignment', 'MixedReturnStatement'],
+            ],
             'variableAssignedTheResultOfAVoidFunctionIsUsedWhereItIsRead' => [
                 'code' => '<?php
                     /** @return void */
@@ -4725,6 +4761,17 @@ final class UnusedVariableTest extends TestCase
                         return $vars;
                     }',
                 'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25',
+            ],
+            'overwrittenOperandOfAnArithmeticOperationWithAnUndefinedConstantIsUnused' => [
+                'code' => '<?php
+                    function cutoff(int $days): int {
+                        $seconds = $days * 3600;
+                        $seconds = 60;
+                        $cutoff = time() - $seconds * FACTOR;
+                        return $cutoff;
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25',
+                'error_levels' => ['UndefinedConstant', 'MixedAssignment', 'MixedReturnStatement'],
             ],
             'variableAssignedTheResultOfAVoidFunctionAndNeverReadIsUnused' => [
                 'code' => '<?php
