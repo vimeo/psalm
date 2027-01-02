@@ -1021,12 +1021,12 @@ final class ArithmeticOpAnalyzer
                 return false;
             }
         } elseif ($left_is_array) {
-            $invalid_right_message ??= 'Cannot add an array to a non-array ' . $right_type_part;
+            $invalid_right_message ??= 'Cannot add an array to a non-array ' . (string) $right_type_part;
             $has_valid_left_operand = true;
 
             return false;
         } elseif ($right_is_array) {
-            $invalid_left_message ??= 'Cannot add an array to a non-array ' . $left_type_part;
+            $invalid_left_message ??= 'Cannot add an array to a non-array ' . (string) $left_type_part;
             $has_valid_right_operand = true;
 
             return false;
@@ -1175,17 +1175,20 @@ final class ArithmeticOpAnalyzer
         }
 
         if (!$left_type_part->isNumericType() && !$right_type_part->isNumericType()) {
-            $invalid_left_message ??= 'Cannot perform a numeric operation with non-numeric types ' . $left_type_part
-                . ' and ' . $right_type_part;
+            $invalid_left_message ??= 'Cannot perform a numeric operation with non-numeric types '
+                . (string) $left_type_part
+                . ' and ' . (string) $right_type_part;
 
             return false;
         }
 
         if ($right_type_part->isNumericType()) {
-            $invalid_left_message ??= 'Cannot perform a numeric operation with a non-numeric type ' . $left_type_part;
+            $invalid_left_message ??= 'Cannot perform a numeric operation with a non-numeric type '
+                . (string) $left_type_part;
             $has_valid_right_operand = true;
         } else {
-            $invalid_right_message ??= 'Cannot perform a numeric operation with a non-numeric type ' . $right_type_part;
+            $invalid_right_message ??= 'Cannot perform a numeric operation with a non-numeric type '
+                . (string) $right_type_part;
             $has_valid_left_operand = true;
         }
 

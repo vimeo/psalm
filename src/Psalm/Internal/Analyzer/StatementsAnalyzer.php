@@ -58,6 +58,7 @@ use Psalm\Internal\Provider\TypeVariableResolvingNodeTypeProvider;
 use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Scanner\ParsedDocblock;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\Type\TypeAlias;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\Type\TypeTokenizer;
@@ -418,6 +419,50 @@ final class StatementsAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * Where the top-level code of an included file ends, the code including it goes on with the variables it leaves
+     */
+    public function markVariablesLeftToIncludersUsed(Context $context): void
+    {
+        if ($this->variable_use_graph === null
+            || !($this->source instanceof FileAnalyzer || $this->source instanceof NamespaceAnalyzer)
+        ) {
+            return;
+        }
+
+        $nodes = [];
+
+        foreach ($context->vars_in_scope as $var_id => $type) {
+            foreach ($type->parent_nodes as $node) {
+                // the values the including code assigned are checked at the end of that code
+                if ($node->code_location?->file_path === $this->file_path) {
+                    $nodes[$var_id][] = $node;
+                }
+            }
+        }
+
+        // assigned in some branches only
+        foreach ($this->unused_var_locations as [$var_id, $location]) {
+            if (!isset($context->vars_in_scope[$var_id]) && isset($context->vars_possibly_in_scope[$var_id])) {
+                $nodes[$var_id][] = DataFlowNode::getForAssignment($var_id, $location);
+            }
+        }
+
+        foreach ($nodes as $var_id => $var_nodes) {
+            foreach ($var_nodes as $node) {
+                if ($this->variable_use_graph->isVariableUsed($node)) {
+                    continue;
+                }
+
+                if (!IncluderReads::mayRead($this->codebase, $this->file_path, $var_id)) {
+                    break;
+                }
+
+                $this->variable_use_graph->addPath($node, DataFlowNode::getForVariableUse(), 'variable-use');
+            }
+        }
+    }
+
+    /**
      * @psalm-mutation-free
      */
     public function getDataFlowGraphWithSuppressed(): TaintFlowGraph|CombinedFlowGraph|VariableUseGraph|null
@@ -620,6 +665,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 && $codebase->find_unused_variables
                 && $context->check_variables
             ) {
+                if (!$context->has_returned) {
+                    $this->markVariablesLeftToIncludersUsed($context);
+                }
+
                 $this->checkUnreferencedVars($stmts, $context);
             }
 
@@ -1155,7 +1204,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
     /**
      * @return array<int, string> the issues the docblocks of a statement suppress, by offset
      */
-    private static function getDocblockSuppressions(PhpParser\Node\Stmt $stmt): array
+    public static function getDocblockSuppressions(PhpParser\Node\Stmt $stmt): array
     {
         $suppressed_issues = [];
 
@@ -1439,20 +1488,19 @@ final class StatementsAnalyzer extends SourceAnalyzer
                         );
                         $type_variable_resolver->traverse($checked_type);
 
-                        $path = $this->getFilePath();
-                        $file_storage = $this->codebase->file_storage_provider->get($path);
+                        $type_aliases = $this->getTypeAliases();
 
                         $check_tokens = TypeTokenizer::getFullyQualifiedTokens(
                             $check_type_string,
                             $this->getAliases(),
                             $this->getTemplateTypeMap(),
-                            $file_storage->type_aliases,
+                            $type_aliases,
                         );
                         $check_type = TypeParser::parseTokens(
                             $check_tokens,
                             null,
                             $this->getTemplateTypeMap() ?? [],
-                            $file_storage->type_aliases,
+                            $type_aliases,
                             true,
                         );
 
@@ -2611,6 +2659,27 @@ final class StatementsAnalyzer extends SourceAnalyzer
             && $this->parsed_doc_comment->getText() === $doc_comment->getText()
             ? $this->parsed_docblock
             : null;
+    }
+
+    /**
+     * The type aliases the docblocks of the statements see: those of the class-like the statements are written in (not
+     * the class a closure is bound to), over those of the file, which hold the aliases of all its class-likes
+     *
+     * @return array<string, TypeAlias>
+     */
+    public function getTypeAliases(): array
+    {
+        $file_storage = $this->codebase->file_storage_provider->get($this->getFilePath());
+        $fq_class_name = $this->getClassLikeAnalyzer()?->getFQCLN();
+        $classlike_type_aliases = $fq_class_name !== null
+            ? $file_storage->classlike_type_aliases[strtolower($fq_class_name)] ?? []
+            : [];
+
+        if ($classlike_type_aliases === []) {
+            return $file_storage->type_aliases;
+        }
+
+        return [...$file_storage->type_aliases, ...$classlike_type_aliases];
     }
 
     /** @psalm-mutation-free */

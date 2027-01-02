@@ -143,6 +143,13 @@ final class TraitMethodClassDependenceTest extends TestCase
             $use,
             '/** @psalm-suppress TaintedInput */',
         ];
+        // all the classes only running from the command line share theirs
+        yield 'cliOnlyClasses' => [
+            1,
+            $method('return trim($w);') . ' /** @psalm-cli-only */ final class C { use T; }',
+            $use,
+            '/** @psalm-cli-only */',
+        ];
         yield 'calledMethodRedeclaredByTheClass' => [
             1,
             $helper('return trim($w);'),

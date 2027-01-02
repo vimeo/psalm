@@ -1010,6 +1010,10 @@ final class ExpressionScanner
             if ($class_name !== null && $alias_name !== null && !$skip_if_descendants) {
                 $codebase->classlikes->addClassAlias($class_name, $alias_name);
                 $file_storage->classlike_aliases[$alias_name] = $class_name;
+
+                if ($functionlike_storage !== null) {
+                    $file_storage->has_declarations_in_bodies = true;
+                }
             }
         } elseif ($functionlike_storage && in_array($function_id, FuncGetArgsVisitor::FUNCTIONS, true)) {
             $functionlike_storage->variadic = true;
@@ -1087,7 +1091,7 @@ final class ExpressionScanner
 
         if ($defined_in_file) {
             if ($functionlike_storage !== null) {
-                $file_storage->has_function_like_constants = true;
+                $file_storage->has_declarations_in_bodies = true;
             }
 
             $file_storage->constants[$const_name] = $stored_const_type;
@@ -1205,7 +1209,7 @@ final class ExpressionScanner
      * @return list<PhpParser\Node\Expr>
      * @psalm-mutation-free
      */
-    private static function getIncludablePathExprs(PhpParser\Node\Expr $expr): array
+    public static function getIncludablePathExprs(PhpParser\Node\Expr $expr): array
     {
         if ($expr instanceof PhpParser\Node\Expr\Ternary) {
             return [

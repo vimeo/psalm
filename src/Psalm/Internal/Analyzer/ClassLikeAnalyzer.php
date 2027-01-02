@@ -298,7 +298,13 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         $context->inside_throw = false;
         $context->inside_isset = false;
 
+        // the offset of a branch of the calling code means nothing in the method
+        $caller_branch_point = $context->branch_point;
+        $context->branch_point = null;
+
         $method_analyzer->analyze($context, new NodeDataProvider(), null, true);
+
+        $context->branch_point = $caller_branch_point;
 
         [
             $context->inside_assignment,

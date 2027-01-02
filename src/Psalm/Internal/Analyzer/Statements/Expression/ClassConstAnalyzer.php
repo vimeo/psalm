@@ -1313,6 +1313,14 @@ final class ClassConstAnalyzer
         $const_id = "{$class_storage->name}::{$const_name}";
         $parent_const_id = "{$parent_classlike_storage->name}::{$const_name}";
 
+        foreach ([$const_storage, $parent_const_storage] as $storage) {
+            try {
+                $codebase->classlikes->resolveConstant($storage);
+            } catch (CircularReferenceException) {
+                // reported on the constants themselves
+            }
+        }
+
         // without a docblock type, the type the parent constant declares natively is what overrides must keep
         $parent_signature_type = $parent_const_storage->signature_type;
         $parent_type = $parent_const_storage->type_location === null && $parent_signature_type !== null
@@ -1327,6 +1335,12 @@ final class ClassConstAnalyzer
                 $class_storage,
                 $const_name,
             );
+
+            if ($const_storage->unresolved_node !== null && !$const_storage->type->from_docblock) {
+                // a value of unknown type may have the type of the parent
+                $expanded_type = MixedToTypeVariableReplacer::replace($expanded_type);
+            }
+
             $expanded_parent_type = self::expandDeclaredType(
                 $codebase,
                 $parent_type,

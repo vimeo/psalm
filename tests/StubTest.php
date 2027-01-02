@@ -40,6 +40,7 @@ use function explode;
 use function file_put_contents;
 use function getcwd;
 use function implode;
+use function in_array;
 use function is_dir;
 use function json_encode;
 use function mkdir;
@@ -5952,30 +5953,78 @@ final class StubTest extends DeferredAnalyzerTestCase
         $this->assertNotContains(self::getBundledLibraryStub('guzzlehttp', 'promises'), $config->internal_stubs);
     }
 
-    public function testHttpClientContractsStubLoadedWithContracts2(): void
+    /**
+     * @return array<string, array{?string, bool}>
+     * @psalm-pure
+     */
+    public static function providerHttpClientContractsStubVersions(): array
+    {
+        return [
+            'contracts2' => ['v2.5.5', false],
+            'contracts3' => ['v3.0.0', true],
+            'missingVersion' => [null, false],
+            'branchVersion' => ['dev-main', false],
+        ];
+    }
+
+    #[DataProvider('providerHttpClientContractsStubVersions')]
+    public function testHttpClientContractsStubVersions(?string $version, bool $has_with_options): void
     {
         $project_dir = self::createTempComposerProject([
             'vendor/composer/installed.json' => (string) json_encode([
-                'packages' => [
+                'packages' => $version === null ? [] : [
                     [
                         'name' => 'symfony/http-client-contracts',
-                        'version' => 'v2.5.5',
-                        'version_normalized' => '2.5.5.0',
+                        'version' => $version,
                     ],
                 ],
             ]),
         ]);
 
+        $client_method = $has_with_options
+            ? 'public function withOptions(array $options): static { return clone $this; }'
+            : '';
+        $interface_method = $has_with_options ? 'public function withOptions(array $options): static;' : '';
         $config = $this->analyzeInTempProject(
             $project_dir,
             '<?php
+                use Symfony\Contracts\HttpClient\HttpClientInterface;
+                use Symfony\Contracts\HttpClient\ResponseInterface;
+
+                final class Client implements HttpClientInterface {
+                    public function request(string $method, string $url, array $options = []): ResponseInterface {
+                        throw new \BadMethodCallException();
+                    }
+                    ' . $client_method . '
+                }',
+            '<?php
                 namespace Symfony\Contracts\HttpClient;
-                interface ChunkInterface {}',
+
+                interface HttpClientInterface {
+                    public function request(string $method, string $url, array $options = []): ResponseInterface;
+                    ' . $interface_method . '
+                }
+
+                interface ResponseInterface {
+                    public function getHeaders(bool $throw = true): array;
+                    public function getContent(bool $throw = true): string;
+                    public function toArray(bool $throw = true): array;
+                    public function getInfo(?string $type = null): mixed;
+                }
+
+                interface ChunkInterface {
+                    public function getInformationalStatus(): ?array;
+                    public function getContent(): string;
+                }',
         );
 
         $this->assertContains(
             self::getBundledLibraryStub('symfony', 'http-client-contracts'),
             $config->internal_stubs,
+        );
+        $this->assertSame(
+            $has_with_options,
+            in_array(self::getBundledLibraryStub('symfony', 'http-client-contracts@3'), $config->internal_stubs, true),
         );
     }
 

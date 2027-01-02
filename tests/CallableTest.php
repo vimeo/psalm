@@ -10065,6 +10065,21 @@ final class CallableTest extends TestCase
                             takesIntToString($o);
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantCondition'],
+            ],
+            'interfaceInvokeOfTheSameSignatureGivenForACallable' => [
+                'code' => '<?php
+                    interface StrInvokable {
+                        public function __invoke(string $s): string;
+                    }
+
+                    /** @param callable(string): string $c */
+                    function takesStringToString(callable $c): void {}
+
+                    function f(StrInvokable $o): void {
+                        takesStringToString($o);
+                    }',
             ],
             'callableObjectCalledWithTheArgumentsItsSignatureAccepts' => [
                 'code' => '<?php
@@ -11158,6 +11173,66 @@ final class CallableTest extends TestCase
                     }',
                 'error_message' => 'InvalidArgument',
             ],
+            'interfaceInvokeOfAnotherSignatureGivenForACallable' => [
+                'code' => '<?php
+                    interface StrInvokable {
+                        public function __invoke(string $s): string;
+                    }
+
+                    /** @param callable(int): string $c */
+                    function takesIntToString(callable $c): void {}
+
+                    function f(StrInvokable $o): void {
+                        takesIntToString($o);
+                    }',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'interfaceInvokeOfAnotherSignatureGivenForACallableAfterIsCallable' => [
+                'code' => '<?php
+                    interface StrInvokable {
+                        public function __invoke(string $s): string;
+                    }
+
+                    /** @param callable(int): string $c */
+                    function takesIntToString(callable $c): void {}
+
+                    function f(StrInvokable $o): void {
+                        /** @psalm-suppress RedundantCondition */
+                        if (is_callable($o)) {
+                            takesIntToString($o);
+                        }
+                    }',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'isCallableOfAnInterfaceDeclaringInvokeIsRedundant' => [
+                'code' => '<?php
+                    interface StrInvokable {
+                        public function __invoke(string $s): string;
+                    }
+
+                    function f(StrInvokable $o): void {
+                        if (is_callable($o)) {
+                            echo $o("a");
+                        }
+                    }',
+                'error_message' => 'RedundantCondition',
+            ],
+            'intersectionWithAnInterfaceInvokeOfAnotherSignatureGivenForACallable' => [
+                'code' => '<?php
+                    interface StrInvokable {
+                        public function __invoke(string $s): string;
+                    }
+
+                    /** @param callable(int): string $c */
+                    function takesIntToString(callable $c): void {}
+
+                    function f(Countable&StrInvokable $o): void {
+                        takesIntToString($o);
+                    }',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'callableNarrowedByInstanceofOfAFinalClassWithoutInvoke' => [
                 'code' => '<?php
                     final class Fin {}
@@ -11898,6 +11973,18 @@ final class CallableTest extends TestCase
 
                     takesValueCallable("bump");',
                 'error_message' => 'CallableByReferenceMismatch',
+            ],
+            'byReferenceVariadicGivenWhereALaterParamIsAValueIsNotCallableWithValues' => [
+                'code' => '<?php
+                    /** @param Closure(int &$a, int $b): int $f */
+                    function take(Closure $f): int { $a = 1; return $f($a, 2); }
+
+                    function refs(int &...$xs): int { return count($xs); }
+
+                    take(refs(...));',
+                'error_message' => 'CallableByReferenceMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:26',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'stringNamingAFunctionForClosureParamOnly' => [
                 'code' => <<<'PHP'

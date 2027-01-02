@@ -15,6 +15,7 @@ use Psalm\Exception\CodeException;
 use Psalm\Exception\ConfigException;
 use Psalm\Exception\UnsupportedIssueToFixException;
 use Psalm\FileManipulation;
+use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
@@ -781,6 +782,14 @@ final class PluginTest extends DeferredAnalyzerTestCase
                     public function cacheDir(): string { return \Tests\KernelTest::dir(); }
                 }
 
+                trait Output {
+                    public function dump(): void { print_r($_GET); }
+                }
+
+                final class Page { use Output; }
+
+                final class PageTest extends \Tests\TestCase { use Output; }
+
                 final class Importer {
                     use \Tests\UsedByApp;
 
@@ -862,6 +871,8 @@ final class PluginTest extends DeferredAnalyzerTestCase
 
         self::assertSame(
             [
+                // a class using the same trait as a test
+                'app.php:13 TaintedHtml',
                 'helpers.php:19 TaintedHtml',
                 'helpers.php:4 CliOnlyCall',
                 // a trait of the file in a class of another one
@@ -1026,12 +1037,10 @@ final class PluginTest extends DeferredAnalyzerTestCase
 
         $hook = new class implements AfterCodebasePopulatedInterface {
             /**
-             * @return void
-             * @phpcsSuppress SlevomatCodingStandard.TypeHints.ReturnTypeHint
              * @psalm-mutation-free
              */
             #[Override]
-            public static function afterCodebasePopulated(AfterCodebasePopulatedEvent $event)
+            public static function afterCodebasePopulated(AfterCodebasePopulatedEvent $event): void
             {
             }
         };
@@ -2323,10 +2332,10 @@ final class PluginTest extends DeferredAnalyzerTestCase
         $this->project_analyzer->consolidateAnalyzedData();
 
         $suggestions = array_map(
-            static fn($issue): string => $issue->message,
+            static fn(IssueData $issue): string => $issue->message,
             array_values(array_filter(
                 IssueBuffer::getIssuesDataForFile($file_path),
-                static fn($issue): bool => $issue->type === 'MissingPureAnnotation',
+                static fn(IssueData $issue): bool => $issue->type === 'MissingPureAnnotation',
             )),
         );
         sort($suggestions);
