@@ -1544,7 +1544,15 @@ final class ReturnTypeAnalyzer
         }
 
         $codebase = $project_analyzer->getCodebase();
-        $inferred_return_type = TemplateInferredTypeReplacer::getWritableType($inferred_return_type, $codebase);
+        $fqcln = $source->getFQCLN();
+        $inferred_return_type = TemplateInferredTypeReplacer::getWritableType(
+            $inferred_return_type,
+            $codebase,
+            ($function_like_storage->template_types ?? [])
+                + ($fqcln !== null && $codebase->classlike_storage_provider->has($fqcln)
+                    ? $codebase->classlike_storage_provider->get($fqcln)->template_types ?? []
+                    : []),
+        );
 
         if ($inferred_return_type === null) {
             return true;
