@@ -18,7 +18,9 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CalledOverridesResolver;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallProhibitionAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\OverloadSelector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ParamPropertyMutationResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\UnionReceiverAssertions;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
@@ -382,6 +384,77 @@ abstract class CallAnalyzer
                 || $static_class === strtolower((string) $context->self)
                 || $static_class === strtolower((string) $context->parent))
             && self::isInTrait($source);
+    }
+
+    /**
+     * Prepares `$template_result` (method templates, `static` receiver, `*` bindings) and selects an overload for
+     * `self::checkMethodArgs()`.
+     *
+     * @param array<string, non-empty-array<string, Union>>|null $class_template_params
+     * @param list<PhpParser\Node\Arg> $args
+     */
+    protected static function prepareMethodCallArgs(
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+        Context $context,
+        MethodIdentifier $method_id,
+        ClassLikeStorage $class_storage,
+        ?MethodStorage $method_storage,
+        TemplateResult $template_result,
+        ?array $class_template_params,
+        ?Atomic $receiver_type,
+        ?TNamedObject $static_receiver,
+        array $args,
+        bool $select_overload = true,
+    ): ?MethodStorage {
+        if ($method_storage !== null && $method_storage->template_types !== null) {
+            $template_result->template_types += $template_result->bindReceiverTemplatesInBounds(
+                $method_storage->template_types,
+                $codebase,
+            );
+        }
+
+        if ($static_receiver !== null) {
+            if (self::isStaticOfTraitUser(
+                $statements_analyzer,
+                $context,
+                $static_receiver->value,
+                $static_receiver->is_static,
+            )) {
+                $template_result->trait_user_static_type = $static_receiver;
+            } else {
+                $template_result->static_class_type = $static_receiver;
+            }
+
+            $template_result->static_class_is_final = $codebase->classlike_storage_provider
+                ->get($static_receiver->value)->final;
+        }
+
+        // what is read from a `*` receiver is as unknown as the receiver, and what is written to it is never
+        ClassTemplateParamCollector::markStarBindings(
+            $template_result,
+            $codebase,
+            $class_storage,
+            $receiver_type,
+            $class_template_params,
+        );
+
+        if (!$select_overload || $method_storage === null || $method_storage->overloads === []) {
+            return null;
+        }
+
+        return OverloadSelector::selectOrReal(
+            $statements_analyzer,
+            $codebase,
+            $args,
+            $context,
+            $method_storage->overloads,
+            $method_storage,
+            $template_result->static_class_type ?? $method_id->fq_class_name,
+            $template_result->static_class_type !== null
+                ? $template_result->static_class_is_final
+                : $class_storage->final,
+        );
     }
 
     /**

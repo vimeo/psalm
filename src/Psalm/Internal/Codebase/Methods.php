@@ -445,7 +445,10 @@ final class Methods
             return $storage->params;
         }
 
-        throw new UnexpectedValueException('Cannot get method params for ' . (string) $method_id);
+        return $this->getStorage(
+            new MethodIdentifier($this->classlikes->getUnAliasedName($fq_class_name), $method_name),
+            true,
+        )->params;
     }
 
     public static function localizeType(

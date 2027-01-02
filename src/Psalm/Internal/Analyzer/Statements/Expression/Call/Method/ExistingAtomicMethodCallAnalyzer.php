@@ -17,7 +17,6 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\NewAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Expression\Call\OverloadSelector;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
@@ -50,6 +49,7 @@ use Psalm\Node\Expr\VirtualFuncCall;
 use Psalm\Node\VirtualNode;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -60,6 +60,7 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_any;
 use function array_filter;
 use function array_values;
 use function count;
@@ -267,54 +268,6 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         if ($inferred_template_result) {
             $template_result->addMissingLowerBounds($inferred_template_result->lower_bounds);
         }
-        if ($method_storage && $method_storage->template_types !== null && $method_storage->template_types !== []) {
-            $template_result->template_types += $template_result->bindReceiverTemplatesInBounds(
-                $method_storage->template_types,
-                $codebase,
-            );
-        }
-
-        // a template (or intersection) receiver keeps `static` as declared, which the return type expansion resolves,
-        // and so does the class using a trait the call is in, whose closures every class using it shares
-        if ($static_type instanceof TNamedObject
-            && !$static_type->extra_types
-            && (strtolower($static_type->value) === strtolower($method_id->fq_class_name)
-                || $codebase->classExtendsOrImplements($static_type->value, $method_id->fq_class_name))
-        ) {
-            $static_class_is_final = $codebase->classlike_storage_provider->get($static_type->value)->final;
-
-            // a static method has no instance: its `static` is the class of the receiver, as for the return type
-            if ($method_storage !== null && $method_storage->is_static) {
-                $static_type = MethodCallReturnTypeFetcher::getStaticMethodReceiver($static_type);
-            }
-
-            if (self::isStaticOfTraitUser(
-                $statements_analyzer,
-                $context,
-                $static_type->value,
-                $static_type->is_static,
-            )) {
-                $template_result->trait_user_static_type = $static_type;
-            } else {
-                $template_result->static_class_type = $static_type;
-            }
-
-            $template_result->static_class_is_final = $static_class_is_final;
-        } elseif ($mixin_user_class !== null) {
-            // what a closure argument is given is an object of the mixin, whether __call() forwards the call to one or
-            // the object runs the method as the mixin
-            $template_result->static_class_type = $lhs_type_part;
-            $template_result->static_class_is_final = $class_storage->final;
-        }
-
-        // what is read from a `*` receiver is as unknown as the receiver, and what is written to it is never
-        ClassTemplateParamCollector::markStarBindings(
-            $template_result,
-            $codebase,
-            $class_storage,
-            $lhs_type_part,
-            $class_template_params,
-        );
 
         $is_first_class_callable = $stmt->isFirstClassCallable();
 
@@ -322,22 +275,40 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             $codebase->analyzer->addMethodCallable($codebase, $method_id);
         }
 
-        $overload = null;
-
-        if ($method_storage && $method_storage->overloads !== [] && !$is_first_class_callable) {
-            $overload = OverloadSelector::selectOrReal(
-                $statements_analyzer,
-                $codebase,
-                $args,
-                $context,
-                $method_storage->overloads,
-                $method_storage,
-                $template_result->static_class_type ?? $method_id->fq_class_name,
-                $template_result->static_class_type !== null
-                    ? $template_result->static_class_is_final
-                    : $class_storage->final,
-            );
+        // a template (or intersection) receiver keeps `static` as declared, which the return type expansion resolves,
+        // and so does the class using a trait the call is in, whose closures every class using it shares
+        $static_receiver = null;
+        if ($static_type instanceof TNamedObject
+            && !$static_type->extra_types
+            && (strtolower($static_type->value) === strtolower($method_id->fq_class_name)
+                || $codebase->classExtendsOrImplements($static_type->value, $method_id->fq_class_name))
+        ) {
+            // a static method has no instance: its `static` is the class of the receiver, as for the return type
+            $static_receiver = $method_storage?->is_static === true
+                ? MethodCallReturnTypeFetcher::getStaticMethodReceiver($static_type)
+                : $static_type;
+            $static_type = $static_receiver;
+        } elseif ($mixin_user_class !== null) {
+            // what a closure argument is given is an object of the mixin, whether __call() forwards the call to one or
+            // the object runs the method as the mixin
+            $template_result->static_class_type = $lhs_type_part;
+            $template_result->static_class_is_final = $class_storage->final;
         }
+
+        $overload = self::prepareMethodCallArgs(
+            $statements_analyzer,
+            $codebase,
+            $context,
+            $method_id,
+            $class_storage,
+            $method_storage,
+            $template_result,
+            $class_template_params,
+            $lhs_type_part,
+            $static_receiver,
+            $args,
+            !$is_first_class_callable,
+        );
 
         $args_checked = $is_first_class_callable || self::checkMethodArgs(
             $method_id,
@@ -589,23 +560,10 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                 );
             }
 
-            $has_packed_arg = false;
-            foreach ($args as $arg) {
-                $has_packed_arg = $has_packed_arg || $arg->unpack;
-            }
-
-            if (!$has_packed_arg) {
-                $has_variadic_param = $method_storage->variadic;
-
-                foreach ($method_storage->params as $param) {
-                    $has_variadic_param = $has_variadic_param || $param->is_variadic;
-                }
-
-                if ($has_variadic_param || count($method_storage->params) >= count($args) || $in_call_map) {
-                    $result->too_many_arguments = false;
-                } else {
-                    $result->too_many_arguments_method_ids[] = $declaring_method_id ?? $method_id;
-                }
+            if ($in_call_map || self::takesArgCount($method_storage, $args)) {
+                $result->too_many_arguments = false;
+            } else {
+                $result->too_many_arguments_method_ids[] = $declaring_method_id ?? $method_id;
             }
 
             self::applyAssertions(
@@ -634,6 +592,20 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         );
 
         return $return_type_candidate ?? Type::getMixed();
+    }
+
+    /**
+     * Whether the method has a parameter for each argument of a call; those an unpacked array gives aren't counted
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @psalm-capabilities read-props
+     */
+    public static function takesArgCount(MethodStorage $method_storage, array $args): bool
+    {
+        return $method_storage->variadic
+            || count($method_storage->params) >= count($args)
+            || array_any($method_storage->params, static fn(FunctionLikeParameter $param): bool => $param->is_variadic)
+            || array_any($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack);
     }
 
     /**
