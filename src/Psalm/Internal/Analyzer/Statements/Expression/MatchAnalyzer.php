@@ -43,7 +43,9 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\DependentType;
 use Psalm\Type\Atomic\TBool;
+use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TFalse;
+use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
@@ -58,6 +60,7 @@ use function intdiv;
 use function reset;
 use function spl_object_id;
 use function str_starts_with;
+use function strtolower;
 use function substr;
 
 /**
@@ -396,6 +399,7 @@ final class MatchAnalyzer
                     $unhandled_type->getAtomicTypes(),
                     static fn(Atomic $type): bool => $type instanceof TNull || $type instanceof TBool,
                 )
+                && !self::isOnlyClassStringsOfFinalClassesTheArmsName($statements_analyzer, $unhandled_type, $all_conds)
             ) {
                 // a mixed subject is left to the Mixed* issues, null and booleans to the rules above
                 IssueBuffer::maybeAdd(
@@ -407,6 +411,42 @@ final class MatchAnalyzer
                 );
             }
         }
+    }
+
+    /**
+     * Whether what is left are class-strings of final classes that the arms name (`A::class`): such a class-string is
+     * that name unless its letters differ in case or it is an alias, which `$object::class` and `get_class()` never
+     * give
+     *
+     * @param non-empty-list<PhpParser\Node\Expr> $all_conds
+     * @psalm-capabilities read-props
+     */
+    private static function isOnlyClassStringsOfFinalClassesTheArmsName(
+        StatementsAnalyzer $statements_analyzer,
+        Union $type,
+        array $all_conds,
+    ): bool {
+        $named_classes = [];
+
+        foreach ($all_conds as $cond) {
+            foreach ($statements_analyzer->node_data->getType($cond)?->getAtomicTypes() ?? [] as $cond_atomic) {
+                if ($cond_atomic instanceof TLiteralClassString) {
+                    $named_classes[strtolower($cond_atomic->value)] = true;
+                }
+            }
+        }
+
+        $classlike_storage_provider = $statements_analyzer->codebase->classlike_storage_provider;
+
+        return array_all(
+            $type->getAtomicTypes(),
+            static fn(Atomic $atomic): bool => $atomic::class === TClassString::class
+                && $atomic->as_type !== null
+                && $atomic->as_type->extra_types === []
+                && isset($named_classes[strtolower($atomic->as_type->value)])
+                && $classlike_storage_provider->has($atomic->as_type->value)
+                && $classlike_storage_provider->get($atomic->as_type->value)->final,
+        );
     }
 
     /**

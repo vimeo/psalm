@@ -962,21 +962,6 @@ final class MatchTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
-            'classStringOfAFinalClassThatIsNotItsNameHasNoValue' => [
-                'code' => '<?php
-                    final class A {}
-                    final class B {}
-
-                    function f(A|B $v): void {
-                        $class = $v::class;
-                        if ($class !== A::class) {
-                            /** @psalm-check-type-exact $class = class-string<B> */;
-                        }
-                    }',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.0',
-            ],
             'matchWithAFunctionOfTheNamespaceNamedAsABuiltin' => [
                 'code' => '<?php
                     namespace App;
@@ -1513,6 +1498,19 @@ final class MatchTest extends TestCase
                         };
                     }',
                 'error_message' => 'UnhandledMatchCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:39 - This match expression is not exhaustive - consider values false',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'matchOnTheClassOfAnObjectOfANonFinalClassMayNotBeExhaustive' => [
+                'code' => '<?php
+                    class A {}
+                    final class B {}
+
+                    function f(A|B $v): int {
+                        $class = $v::class;
+                        return match ($class) { A::class => 1, B::class => 2 };
+                    }',
+                'error_message' => 'PossiblyUnhandledMatchCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:39',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

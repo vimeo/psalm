@@ -636,19 +636,6 @@ final class NegatedAssertionReconciler extends Reconciler
                 $is_loose,
                 $codebase->analysis_php_version_id,
             );
-
-            // the class-string of a final class is the name of that class
-            foreach ($types as $type_key => $type) {
-                if ($type::class === TClassString::class
-                    && $type->as_type !== null
-                    && $type->as_type->extra_types === []
-                    && strtolower($type->as_type->value) === strtolower($assertion_type->value)
-                    && $codebase->classlike_storage_provider->has($type->as_type->value)
-                    && $codebase->classlike_storage_provider->get($type->as_type->value)->final
-                ) {
-                    unset($types[$type_key]);
-                }
-            }
         } elseif ($assertion_type instanceof TLiteralFloat) {
             $has_kind_of_literal = $existing_var_type->hasFloat();
             $has_literals = $existing_var_type->getLiteralFloats() !== [];
