@@ -152,7 +152,12 @@ final class ConstantTypeResolver
 
         // PHP resolves `A\SOME` of any file before the global `SOME`
         foreach (self::getConstantNames($c) as $name) {
-            $type = self::resolveInitializer($name, static function () use ($classlikes, $name, $visited_constant_ids) {
+            $type = self::resolveInitializer($name, static function () use (
+                $codebase,
+                $classlikes,
+                $name,
+                $visited_constant_ids,
+            ) {
                 // files may define the constant with different values
                 $types = [];
 
@@ -169,17 +174,13 @@ final class ConstantTypeResolver
                     }
                 }
 
-                return $types !== [] ? TypeCombiner::combine($types) : null;
+                return $types !== []
+                    ? TypeCombiner::combine($types)
+                    : ConstFetchAnalyzer::getGlobalConstType($codebase, $name);
             });
 
             if ($type !== null) {
                 return $type;
-            }
-
-            $global_type = ConstFetchAnalyzer::getGlobalConstType($codebase, $name);
-
-            if ($global_type !== null) {
-                return $global_type;
             }
         }
 
