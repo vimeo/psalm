@@ -16,13 +16,18 @@ use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\AssertionsFromInheritanceResolver;
+use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\PhpVisitor\CheckTrivialExprVisitor;
+use Psalm\Internal\PhpVisitor\RemainingVariableReadsVisitor;
+use Psalm\NodeTypeProvider;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\MethodStorage;
 
+use function count;
 use function preg_match;
 use function rtrim;
+use function spl_object_id;
 use function str_ends_with;
 use function strlen;
 use function substr;
@@ -89,24 +94,112 @@ final class UnusedAssignmentRemover
     }
 
     /**
-     * Removes the assignment to the unused variable at $var_location: the whole statement if its value has no side
-     * effect, otherwise only the `$var = ` before the value. An assignment that is neither a statement nor the value
-     * of another assignment is left alone.
+     * Removes the assignments to unused variables at $assignments: for each, the whole statement if its value has no
+     * side effect, otherwise only the `$var = ` before the value. An assignment that is neither a statement nor the
+     * value of another assignment is left alone, and so is one that code left by the fixes may still read: a value kept
+     * for its side effect, or a write to an item or a property.
      *
      * @param array<PhpParser\Node\Stmt> $stmts
+     * @param list<array{string, CodeLocation}> $assignments the variable and where it is assigned
      * @param Closure(PhpParser\Node\Expr\Variable):bool $is_used_write whether the value a write gives the
      *                                                                  variable is used afterwards
      */
-    public static function removeAssignment(
+    public static function removeAssignments(
         Codebase $codebase,
         array $stmts,
+        array $assignments,
+        Closure $is_used_write,
+        NodeTypeProvider $node_data,
+    ): void {
+        $removals = [];
+
+        foreach ($assignments as [$var_id, $var_location]) {
+            $removal = self::getRemoval($stmts, $var_id, $var_location, $is_used_write);
+
+            if ($removal !== null) {
+                $removals[DataFlowNode::getForAssignment($var_id, $var_location)->id] = $removal;
+            }
+        }
+
+        // keeping an assignment keeps what its value reads
+        do {
+            $removed_stmts = [];
+            $removed_assignments = [];
+
+            foreach ($removals as $removal) {
+                if ($removal['removes_statement']) {
+                    $removed_stmts[spl_object_id($removal['stmt'])] = true;
+                } elseif ($removal['assignment'] !== null) {
+                    $removed_assignments[spl_object_id($removal['assignment'])] = true;
+                }
+            }
+
+            $visitor = new RemainingVariableReadsVisitor($node_data, $removed_stmts, $removed_assignments);
+            (new PhpParser\NodeTraverser($visitor))->traverse($stmts);
+
+            $removal_count = count($removals);
+
+            foreach ($removals as $assignment_id => $removal) {
+                if (isset($visitor->assignment_ids[$assignment_id]) || isset($visitor->var_ids[$removal['var_id']])) {
+                    unset($removals[$assignment_id]);
+                }
+            }
+        } while (count($removals) !== $removal_count);
+
+        foreach ($removals as $removal) {
+            ['location' => $var_location, 'stmt' => $stmt, 'assignment' => $assignment] = $removal;
+
+            if ($assignment === null) {
+                continue;
+            }
+
+            $contents = $codebase->file_provider->getContents($var_location->file_path);
+
+            if ($assignment === $stmt->expr) {
+                $statement_removal = self::getStatementRemoval($contents, $stmt);
+
+                if ($removal['removes_statement']) {
+                    FileManipulationBuffer::add($var_location->file_path, [$statement_removal]);
+
+                    continue;
+                }
+
+                // for another class using the trait, the value may have no effect
+                FileManipulationBuffer::veto($var_location->file_path, $statement_removal);
+            }
+
+            FileManipulationBuffer::add(
+                $var_location->file_path,
+                self::getVariableRemoval($contents, $assignment, $removal['is_value_used']),
+            );
+        }
+    }
+
+    /**
+     * How the assignment to the unused variable at $var_location is removed, or null if it isn't: the assignment
+     * (null when the fix of the first assignment of the statement removes it), and whether the whole statement is
+     *
+     * @param array<PhpParser\Node\Stmt> $stmts
+     * @param Closure(PhpParser\Node\Expr\Variable):bool $is_used_write
+     * @return array{
+     *     var_id: string,
+     *     location: CodeLocation,
+     *     stmt: PhpParser\Node\Stmt\Expression,
+     *     assignment: Assign|AssignOp|AssignRef|null,
+     *     removes_statement: bool,
+     *     is_value_used: bool,
+     * }|null
+     */
+    private static function getRemoval(
+        array $stmts,
+        string $var_id,
         CodeLocation $var_location,
         Closure $is_used_write,
-    ): void {
+    ): ?array {
         $stmt = self::findExpressionStatement($stmts, $var_location->raw_file_start);
 
         if ($stmt === null) {
-            return;
+            return null;
         }
 
         $assignment = $stmt->expr;
@@ -118,32 +211,17 @@ final class UnusedAssignmentRemover
             if ($var instanceof PhpParser\Node\Expr\Variable
                 && $var->getStartFilePos() === $var_location->raw_file_start
             ) {
-                // the fix of the first assignment removes the whole statement
-                if ($assignment !== $stmt->expr && self::isTrivial($stmt->expr, $is_used_write)) {
-                    return;
-                }
+                $is_first = $assignment === $stmt->expr;
 
-                $contents = $codebase->file_provider->getContents($var_location->file_path);
-
-                if ($assignment === $stmt->expr) {
-                    $statement_removal = self::getStatementRemoval($contents, $stmt);
-
-                    if (self::isTrivial($assignment->expr, $is_used_write)) {
-                        FileManipulationBuffer::add($var_location->file_path, [$statement_removal]);
-
-                        return;
-                    }
-
-                    // for another class using the trait, the value may have no effect
-                    FileManipulationBuffer::veto($var_location->file_path, $statement_removal);
-                }
-
-                FileManipulationBuffer::add(
-                    $var_location->file_path,
-                    self::getVariableRemoval($contents, $assignment, $is_value_used),
-                );
-
-                return;
+                return [
+                    'var_id' => $var_id,
+                    'location' => $var_location,
+                    'stmt' => $stmt,
+                    // the fix of the first assignment removes the whole statement
+                    'assignment' => !$is_first && self::isTrivial($stmt->expr, $is_used_write) ? null : $assignment,
+                    'removes_statement' => $is_first && self::isTrivial($assignment->expr, $is_used_write),
+                    'is_value_used' => $is_value_used,
+                ];
             }
 
             $is_value_used = $is_value_used
@@ -152,6 +230,8 @@ final class UnusedAssignmentRemover
 
             $assignment = $assignment->expr;
         }
+
+        return null;
     }
 
     /**

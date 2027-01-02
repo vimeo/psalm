@@ -1017,6 +1017,7 @@ final class PreloaderList {
         \Psalm\Internal\PhpVisitor\PartialApplicationVisitor::class,
         \Psalm\Internal\PhpVisitor\PartialParserVisitor::class,
         \Psalm\Internal\PhpVisitor\ReadVariablesVisitor::class,
+        \Psalm\Internal\PhpVisitor\RemainingVariableReadsVisitor::class,
         \Psalm\Internal\PhpVisitor\ReflectorVisitor::class,
         \Psalm\Internal\PhpVisitor\Reflector\AttributeResolver::class,
         \Psalm\Internal\PhpVisitor\Reflector\CapabilitiesExpressionResolver::class,
