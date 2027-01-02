@@ -44,6 +44,7 @@ use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNever;
+use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
@@ -3992,7 +3993,9 @@ final class TemplateStandinTypeReplacer
 
     /**
      * Keeps the parts of the input that can be of the bound: a part only coerced to it is narrowed to the parts
-     * of the bound it contains, e.g. a scalar for a string|array bound to a string.
+     * of the bound it contains, e.g. a scalar for a string|array bound to a string, and an array that contains no
+     * part of the bound to what it has in common with the arrays of the bound, e.g. list{mixed} for an array<int>
+     * bound to list{int}.
      *
      * @param array<array-key, mixed> $matching_input_keys
      * @return bool whether a part taken from the bound is generic in other templates, which are not known yet
@@ -4011,6 +4014,7 @@ final class TemplateStandinTypeReplacer
             }
 
             $input_type->removeType($atomic_key);
+            $contains_a_bound_part = false;
 
             foreach ($bound->getAtomicTypes() as $bound_atomic_type) {
                 if (AtomicTypeComparator::isContainedBy(
@@ -4021,6 +4025,36 @@ final class TemplateStandinTypeReplacer
                     false,
                 )) {
                     $bounded_input_types[] = $bound_atomic_type;
+                    $contains_a_bound_part = true;
+                }
+            }
+
+            // an array whose items are not of the bound is still an array, of what it has in common with the arrays of
+            // the bound
+            if (!$contains_a_bound_part
+                && $bound->hasArray()
+                && ($input_atomic_type instanceof TKeyedArray
+                    || ($input_atomic_type instanceof TArray && !$input_atomic_type->isEmptyArray()))
+            ) {
+                $bound_array = $bound->getArray();
+                $common_type = Type::intersectUnionTypes(
+                    new Union([$input_atomic_type]),
+                    new Union([$bound_array]),
+                    $codebase,
+                );
+
+                // arrays whose items have no type in common still both hold the empty array
+                if ($common_type === null
+                    && (($input_atomic_type instanceof TArray && !$input_atomic_type instanceof TNonEmptyArray)
+                        || ($input_atomic_type instanceof TKeyedArray && !$input_atomic_type->isNonEmpty()))
+                    && !$bound_array instanceof TNonEmptyArray
+                    && !($bound_array instanceof TKeyedArray && $bound_array->isNonEmpty())
+                ) {
+                    $common_type = Type::getEmptyArray();
+                }
+
+                foreach ($common_type?->getAtomicTypes() ?? [] as $common_atomic_type) {
+                    $bounded_input_types[] = $common_atomic_type;
                 }
             }
         }
