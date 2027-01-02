@@ -13846,6 +13846,73 @@ final class TaintTest extends TestCase
                         header("X-Name: " . $name);
                     }',
             ],
+            'checkedItemOfASuperglobalMatchingAPattern' => [
+                'code' => '<?php
+                    if (!isset($_GET["a"]) || !is_string($_GET["a"]) || preg_match("/^(asc|desc)$/D", $_GET["a"]) !== 1) {
+                        exit;
+                    }
+                    echo $_GET["a"];',
+            ],
+            'checkedItemOfALocalArrayMatchingAPattern' => [
+                'code' => '<?php
+                    $a = ["b" => (string) $_GET["b"]];
+                    if (preg_match("/^(asc|desc)$/D", $a["b"]) !== 1) {
+                        exit;
+                    }
+                    echo $a["b"];',
+            ],
+            'checkedItemOfASuperglobalPassingCtypeAlnum' => [
+                'code' => '<?php
+                    if (!isset($_GET["c"]) || !is_string($_GET["c"]) || !ctype_alnum($_GET["c"])) {
+                        exit;
+                    }
+                    echo $_GET["c"];',
+            ],
+            'checkedItemUsedInTheSameCondition' => [
+                'code' => '<?php
+                    $a = ["b" => (string) $_GET["b"]];
+                    preg_match("/^(asc|desc)$/D", $a["b"]) && print($a["b"]);',
+            ],
+            'checkedItemOfANestedArray' => [
+                'code' => '<?php
+                    $a = ["x" => ["y" => (string) $_GET["y"]]];
+                    if (!preg_match("/^(asc|desc)$/D", $a["x"]["y"])) {
+                        exit;
+                    }
+                    echo $a["x"]["y"];',
+            ],
+            'checkedItemUnderAVariableKey' => [
+                'code' => '<?php
+                    function show(string $k): void {
+                        $a = [$k => (string) $_GET["b"]];
+                        if (!preg_match("/^(asc|desc)$/D", $a[$k])) {
+                            return;
+                        }
+                        echo $a[$k];
+                    }',
+            ],
+            'checkedItemInBothBranches' => [
+                'code' => '<?php
+                    $a = ["b" => (string) $_GET["b"]];
+                    if (rand(0, 1)) {
+                        if (!preg_match("/^(asc|desc)$/D", $a["b"])) {
+                            exit;
+                        }
+                    } elseif (!preg_match("/^(asc|desc)$/D", $a["b"])) {
+                        exit;
+                    }
+                    echo $a["b"];',
+            ],
+            'checkedItemInALoop' => [
+                'code' => '<?php
+                    foreach ([1, 2] as $_) {
+                        $a = ["b" => (string) $_GET["b"]];
+                        if (!preg_match("/^(asc|desc)$/D", $a["b"])) {
+                            continue;
+                        }
+                        echo $a["b"];
+                    }',
+            ],
             'ctypeDigitOfAStringCast' => [
                 'code' => '<?php
                     function show(?string $page): void {
@@ -32225,6 +32292,294 @@ final class TaintTest extends TestCase
                         unlink("/tmp/" . $id);
                     }',
                 'error_message' => 'TaintedFile',
+            ],
+            'checkedItemNotMatchingThePattern' => [
+                'code' => '<?php
+                    $a = ["b" => (string) $_GET["b"]];
+                    if (!preg_match("/^(asc|desc)$/D", $a["b"])) {
+                        echo $a["b"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'checkedItemMatchingAPatternThatDoesNotLimitIt' => [
+                'code' => '<?php
+                    $a = ["b" => (string) $_GET["b"]];
+                    if (!preg_match("/[a-z]/", $a["b"])) {
+                        exit;
+                    }
+                    echo $a["b"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'checkedItemIsNotAnotherItem' => [
+                'code' => '<?php
+                    $a = ["b" => (string) $_GET["b"], "c" => (string) $_GET["c"]];
+                    if (!preg_match("/^(asc|desc)$/D", $a["b"])) {
+                        exit;
+                    }
+                    echo $a["c"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'checkedItemIsNotTheWholeArray' => [
+                'code' => '<?php
+                    $a = ["b" => (string) $_GET["b"], "c" => (string) $_GET["c"]];
+                    if (!preg_match("/^(asc|desc)$/D", $a["b"])) {
+                        exit;
+                    }
+                    echo implode(",", $a);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'checkedItemWrittenAfterTheCheck' => [
+                'code' => '<?php
+                    $a = ["b" => (string) $_GET["b"]];
+                    if (!preg_match("/^(asc|desc)$/D", $a["b"])) {
+                        exit;
+                    }
+                    $a["b"] = (string) $_GET["c"];
+                    echo $a["b"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'checkedItemAppendedToAfterTheCheck' => [
+                'code' => '<?php
+                    $a = ["b" => (string) $_GET["b"]];
+                    if (!preg_match("/^(asc|desc)$/D", $a["b"])) {
+                        exit;
+                    }
+                    $a["b"] .= (string) $_GET["c"];
+                    echo $a["b"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'checkedItemOfAnArrayWrittenAfterTheCheck' => [
+                'code' => '<?php
+                    $a = ["b" => (string) $_GET["b"]];
+                    if (!preg_match("/^(asc|desc)$/D", $a["b"])) {
+                        exit;
+                    }
+                    $a = ["b" => (string) $_GET["c"]];
+                    echo $a["b"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'checkedItemOfANestedArrayWrittenAfterTheCheck' => [
+                'code' => '<?php
+                    $a = ["x" => ["y" => (string) $_GET["y"]]];
+                    if (!preg_match("/^(asc|desc)$/D", $a["x"]["y"])) {
+                        exit;
+                    }
+                    $a["x"] = ["y" => (string) $_GET["z"]];
+                    echo $a["x"]["y"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'checkedItemPossiblyWrittenUnderAnUnknownKey' => [
+                'code' => '<?php
+                    function show(string $k): void {
+                        $a = ["b" => (string) $_GET["b"]];
+                        if (!preg_match("/^(asc|desc)$/D", $a["b"])) {
+                            return;
+                        }
+                        $a[$k] = (string) $_GET["c"];
+                        echo $a["b"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'checkedItemUnderAKeyChangedAfterTheCheck' => [
+                'code' => '<?php
+                    function show(string $k): void {
+                        if (!isset($_GET[$k]) || !is_string($_GET[$k]) || !preg_match("/^(asc|desc)$/D", $_GET[$k])) {
+                            return;
+                        }
+                        $k = "b";
+                        echo $_GET[$k];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'checkedItemPossiblyWrittenInABranch' => [
+                'code' => '<?php
+                    $a = ["b" => (string) $_GET["b"]];
+                    if (!preg_match("/^(asc|desc)$/D", $a["b"])) {
+                        exit;
+                    }
+                    if (rand(0, 1)) {
+                        $a["b"] = (string) $_GET["c"];
+                    }
+                    echo $a["b"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'checkedItemPossiblyWrittenInAnExpression' => [
+                'code' => '<?php
+                    $a = ["b" => (string) $_GET["b"]];
+                    if (!preg_match("/^(asc|desc)$/D", $a["b"])) {
+                        exit;
+                    }
+                    rand(0, 1) && ($a["b"] = (string) $_GET["c"]);
+                    echo $a["b"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'checkedItemInOnlyOneBranch' => [
+                'code' => '<?php
+                    $a = ["b" => (string) $_GET["b"]];
+                    if (rand(0, 1)) {
+                        if (!preg_match("/^(asc|desc)$/D", $a["b"])) {
+                            exit;
+                        }
+                    }
+                    echo $a["b"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'checkedItemWrittenLaterInALoop' => [
+                'code' => '<?php
+                    $a = ["b" => (string) $_GET["b"]];
+                    if (!preg_match("/^(asc|desc)$/D", $a["b"])) {
+                        exit;
+                    }
+                    while (rand(0, 1)) {
+                        echo $a["b"];
+                        $a["b"] = (string) $_GET["c"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'checkedItemWhereTheTryMayEndBeforeTheCheck' => [
+                'code' => '<?php
+                    $a = ["b" => (string) $_GET["b"]];
+                    try {
+                        if (!preg_match("/^(asc|desc)$/D", $a["b"])) {
+                            throw new Exception();
+                        }
+                    } catch (Exception $e) {
+                    }
+                    echo $a["b"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'checkedItemWhereTheFinallyRunsWithoutTheCheck' => [
+                'code' => '<?php
+                    function show(): void {
+                        $a = ["b" => (string) $_GET["b"]];
+                        try {
+                            if (!preg_match("/^(asc|desc)$/D", $a["b"])) {
+                                return;
+                            }
+                        } finally {
+                            echo $a["b"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'checkedItemWrittenThroughAReference' => [
+                'code' => '<?php
+                    $a = ["b" => (string) $_GET["b"]];
+                    $r = &$a["b"];
+                    if (!preg_match("/^(asc|desc)$/D", $a["b"])) {
+                        exit;
+                    }
+                    $r = (string) $_GET["c"];
+                    echo $a["b"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'checkedItemOfAnArrayWrittenThroughAReference' => [
+                'code' => '<?php
+                    $a = ["b" => (string) $_GET["b"]];
+                    $r = &$a;
+                    if (!preg_match("/^(asc|desc)$/D", $a["b"])) {
+                        exit;
+                    }
+                    $r["b"] = (string) $_GET["c"];
+                    echo $a["b"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'checkedItemWrittenByAFunctionTakingItByReference' => [
+                'code' => '<?php
+                    function fill(string &$x): void {
+                        $x = (string) $_GET["c"];
+                    }
+
+                    $a = ["b" => (string) $_GET["b"]];
+                    if (!preg_match("/^(asc|desc)$/D", $a["b"])) {
+                        exit;
+                    }
+                    fill($a["b"]);
+                    echo $a["b"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'checkedItemWithACharacterWrittenAfterTheCheck' => [
+                'code' => '<?php
+                    $a = ["b" => (string) $_GET["b"]];
+                    if (!preg_match("/^(asc|desc)$/D", $a["b"])) {
+                        exit;
+                    }
+                    $a["b"][0] = (string) $_GET["c"];
+                    echo $a["b"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'checkedItemWrittenByAFunctionTakingTheArrayByReference' => [
+                'code' => '<?php
+                    function fill(array &$x): void {
+                        $x["b"] = (string) $_GET["c"];
+                    }
+
+                    $a = ["b" => (string) $_GET["b"]];
+                    if (!preg_match("/^(asc|desc)$/D", $a["b"])) {
+                        exit;
+                    }
+                    fill($a);
+                    echo $a["b"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'checkedItemOfAPropertyWrittenThroughAnotherVariable' => [
+                'code' => '<?php
+                    final class Input {
+                        /** @var array<string, string> */
+                        public array $data = [];
+
+                        public function load(): void {
+                            $this->data["b"] = (string) $_GET["b"];
+                        }
+
+                        public function show(): void {
+                            $self = $this;
+                            if (!preg_match("/^(asc|desc)$/D", $this->data["b"])) {
+                                return;
+                            }
+                            $self->load();
+                            echo $this->data["b"];
+                        }
+                    }
+
+                    (new Input())->show();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'checkedItemOfGlobalsWrittenThroughTheVariable' => [
+                'code' => '<?php
+                    function show(): void {
+                        global $q;
+                        if (!is_string($GLOBALS["q"]) || !preg_match("/^(asc|desc)$/D", $GLOBALS["q"])) {
+                            return;
+                        }
+                        $q = (string) $_GET["q"];
+                        echo $GLOBALS["q"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'checkedItemOfAnArrayAccessObject' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class Input implements ArrayAccess {
+                        public function offsetExists($offset): bool {
+                            return true;
+                        }
+
+                        public function offsetGet($offset): string {
+                            return (string) $_GET["b"];
+                        }
+
+                        public function offsetSet($offset, $value): void {}
+
+                        public function offsetUnset($offset): void {}
+                    }
+
+                    $a = new Input();
+                    if (!preg_match("/^(asc|desc)$/D", $a["b"])) {
+                        exit;
+                    }
+                    echo $a["b"];',
+                'error_message' => 'TaintedHtml',
             ],
             'ctypeAlnumKeepsTheCallableTaint' => [
                 'code' => '<?php

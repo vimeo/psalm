@@ -73,6 +73,8 @@ final class ExpressionIdentifier
 
     private const CONTAINED_PREFIX = '#contained (';
 
+    private const CHECKED_PREFIX = '#checked ';
+
     /**
      * The names of the methods called in a file, as they are written there, by the name in lowercase that ids use and
      * the id of the receiver
@@ -401,6 +403,46 @@ final class ExpressionIdentifier
     public static function getContainedId(string $haystack_id, string $comparand): ?string
     {
         return str_starts_with($comparand, self::CONTAINED_PREFIX) ? $comparand . '(' . $haystack_id . ')' : null;
+    }
+
+    /**
+     * The key that is in scope where a check showed that the item $var_id of a variable can't carry some taints, and
+     * some others as long as it stays whole (see MatchesPattern): its type is the stamp of the check (see
+     * Context::getTaintsRemovedByChecks()). Null for an item of a property or of $GLOBALS, which can change without
+     * the variable being written: through another object, a magic getter or a global variable.
+     *
+     * @psalm-pure
+     */
+    public static function getCheckedId(string $var_id, int $removed_taints, int $whole_removed_taints): ?string
+    {
+        if (str_starts_with($var_id, '$GLOBALS[')
+            || str_contains($var_id, '->')
+            || str_contains($var_id, '::')
+        ) {
+            return null;
+        }
+
+        return self::CHECKED_PREFIX . $removed_taints . ' ' . $whole_removed_taints . ' (' . $var_id . ')';
+    }
+
+    /**
+     * The taints $checked_id tells $var_id can't carry, and those it can't carry as long as it stays whole. Null when
+     * it isn't one of {@see self::getCheckedId()} for $var_id.
+     *
+     * @return ?array{int, int}
+     * @psalm-pure
+     */
+    public static function getTaintsOfCheckedId(string $checked_id, string $var_id): ?array
+    {
+        $suffix = ' (' . $var_id . ')';
+
+        if (!str_starts_with($checked_id, self::CHECKED_PREFIX) || !str_ends_with($checked_id, $suffix)) {
+            return null;
+        }
+
+        $taints = substr($checked_id, strlen(self::CHECKED_PREFIX), -strlen($suffix));
+
+        return preg_match('/^(\d+) (\d+)$/D', $taints, $matches) === 1 ? [(int) $matches[1], (int) $matches[2]] : null;
     }
 
     /**
