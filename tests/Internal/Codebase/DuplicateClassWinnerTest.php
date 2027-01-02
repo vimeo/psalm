@@ -201,6 +201,36 @@ final class LAZY {}',
     }
 
     /**
+     * The language server scans again after a scan that failed before it reported its duplicates.
+     */
+    public function testADeclarationAFailedScanDroppedIsNoDuplicateOnceItIsKept(): void
+    {
+        [$file_path, $storages] = $this->scanAlone('b');
+        $codebase = $this->project_analyzer->getCodebase();
+        $provider = $codebase->classlike_storage_provider;
+        $location = $storages['lib\lazy']->location;
+        self::assertNotNull($location);
+        $provider->addDuplicate('Lib\Lazy', $location);
+        $codebase->scanner->addFileToDeepScan($file_path);
+        $codebase->scanner->scanFiles($codebase->classlikes);
+
+        self::assertSame($file_path, $provider->get('lib\lazy')->location?->file_path);
+        self::assertSame([], $this->getMessages());
+        self::assertFalse($provider->isRedeclared('Lib\Lazy'));
+    }
+
+    public function testAClassIsNoLongerRedeclaredOnceItsFileIsScannedAgainAlone(): void
+    {
+        $provider = $this->project_analyzer->getCodebase()->classlike_storage_provider;
+        $this->mergeProcesses([['a', 'b']]);
+        self::assertTrue($provider->isRedeclared('Lib\Lazy'));
+
+        $provider->remove('Lib\Lazy', $this->dir . 'a.php');
+
+        self::assertFalse($provider->isRedeclared('Lib\Lazy'));
+    }
+
+    /**
      * Declarations in files whose issues are not reported are alternatives, like polyfills of a dependency: the
      * one in the smallest path is kept, and the classes extending it are still analysed.
      *

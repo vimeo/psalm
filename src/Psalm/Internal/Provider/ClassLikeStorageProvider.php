@@ -322,10 +322,15 @@ final class ClassLikeStorageProvider
         $this->duplicates = [];
 
         foreach ($duplicates as $fq_classlike_name_lc => $declarations) {
-            $this->redeclared[$fq_classlike_name_lc] = true;
             $kept_location = (self::$storage[$fq_classlike_name_lc] ?? null)?->location;
 
-            foreach ($declarations as [$fq_classlike_name, $location]) {
+            foreach ($declarations as $hash => [$fq_classlike_name, $location]) {
+                // a scan that failed dropped it, and the other declaration is gone since
+                if ($hash === $kept_location?->getHash()) {
+                    continue;
+                }
+
+                $this->redeclared[$fq_classlike_name_lc] = true;
                 IssueBuffer::maybeAdd(
                     new DuplicateClass(
                         'Class ' . $fq_classlike_name . ' has already been defined'
@@ -444,7 +449,11 @@ final class ClassLikeStorageProvider
 
         $this->cache?->evict($fq_classlike_name_lc, $file_path);
 
-        unset(self::$storage[$fq_classlike_name_lc], self::$new_storage[$fq_classlike_name_lc]);
+        unset(
+            self::$storage[$fq_classlike_name_lc],
+            self::$new_storage[$fq_classlike_name_lc],
+            $this->redeclared[$fq_classlike_name_lc],
+        );
         self::$storages_by_method = null;
     }
 
