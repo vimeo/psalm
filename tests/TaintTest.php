@@ -7286,6 +7286,22 @@ final class TaintTest extends TestCase
                 }
 
                 (new A())->run();',
+            'a property one of the classes declares again, read by iterating over the object' => '<?php
+                class Base {
+                    protected string $text = "";
+                    public function run(): void {
+                        /** @psalm-suppress RawObjectIteration */
+                        foreach ($this as $value) {
+                            echo $value; // TaintedHtml, TaintedTextWithQuotes
+                        }
+                    }
+                }
+                final class A extends Base {
+                    protected string $text = "";
+                    public function __construct() { $this->text = (string) $_GET["text"]; }
+                }
+
+                (new A())->run();',
             'a property one of the classes declares again, given to a closure kept in an array' => '<?php
                 class Base {
                     protected string $text = "";
@@ -16774,6 +16790,39 @@ final class TaintTest extends TestCase
                     // converted, an array is "Array": the elements are not in what a conversion of it gives
                     echo toString(["key" => $_GET["a"]]);
                     echo prefix(["key" => $_GET["b"]]);',
+            ],
+            'foreachOverAnObjectGivesTheNamesOfItsPropertiesAsKeys' => [
+                'code' => '<?php
+                    final class A {
+                        public string $text = "";
+                    }
+
+                    $a = new A();
+                    $a->text = (string) $_GET["text"];
+
+                    /** @psalm-suppress RawObjectIteration */
+                    foreach ($a as $key => $_value) {
+                        echo $key;
+                    }',
+            ],
+            'foreachOverAnIteratorAggregateDoesNotGiveItsProperties' => [
+                'code' => '<?php
+                    /** @implements IteratorAggregate<int, string> */
+                    final class Items implements IteratorAggregate {
+                        public string $text = "";
+
+                        /** @return ArrayIterator<int, string> */
+                        public function getIterator(): ArrayIterator {
+                            return new ArrayIterator(["safe"]);
+                        }
+                    }
+
+                    $items = new Items();
+                    $items->text = (string) $_GET["text"];
+
+                    foreach ($items as $value) {
+                        echo $value;
+                    }',
             ],
             'foreachOverAnIteratorAggregateSpecializedByObjectKeepsTheOthersApart' => [
                 'code' => '<?php
@@ -31368,6 +31417,65 @@ final class TaintTest extends TestCase
                     foreach ($a as $v) {
                         echo $v;
                     }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'foreachOverAnObjectGivesItsProperties' => [
+                'code' => '<?php
+                    final class A {
+                        public string $text = "";
+                    }
+
+                    $a = new A();
+                    $a->text = (string) $_GET["text"];
+
+                    /** @psalm-suppress RawObjectIteration */
+                    foreach ($a as $value) {
+                        echo $value;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'foreachOverThisGivesItsPrivateProperties' => [
+                'code' => '<?php
+                    final class A {
+                        private string $text = "";
+
+                        public function __construct() {
+                            $this->text = (string) $_GET["text"];
+                        }
+
+                        public function run(): void {
+                            /** @psalm-suppress RawObjectIteration */
+                            foreach ($this as $value) {
+                                echo $value;
+                            }
+                        }
+                    }
+
+                    (new A())->run();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'foreachOverAnObjectOfATemplateGivesThePropertiesOfItsBound' => [
+                'code' => '<?php
+                    class Row {
+                        public string $text = "";
+                    }
+
+                    /** @template T of Row */
+                    final class Holder {
+                        /** @param T $row */
+                        public function __construct(private Row $row) {}
+
+                        public function run(): void {
+                            /** @psalm-suppress RawObjectIteration */
+                            foreach ($this->row as $value) {
+                                echo $value;
+                            }
+                        }
+                    }
+
+                    $row = new Row();
+                    $row->text = (string) $_GET["text"];
+                    (new Holder($row))->run();',
                 'error_message' => 'TaintedHtml',
             ],
             'foreachOverAnIteratorAggregateGivesWhatGetIteratorReturns' => [

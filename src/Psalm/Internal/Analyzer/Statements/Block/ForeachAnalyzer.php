@@ -36,6 +36,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
+use Psalm\Internal\Codebase\ReceiverPropertyTaints;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FunctionDocblockManipulator;
 use Psalm\Internal\FileManipulation\PropertyWrites;
@@ -1898,12 +1899,16 @@ final class ForeachAnalyzer
         // only taints: the variable use graph keeps the origins of mixed keys and values to report them
         $graph = $statements_analyzer->taint_flow_graph;
 
-        if (!$graph || !$iterator_type->parent_nodes) {
+        if (!$graph) {
             return [$key_type, $value_type];
         }
 
         $iterates_object = false;
 
+        // the objects that are not Traversable: iterating over them gives their properties
+        $raw_objects = [];
+
+        $codebase = $statements_analyzer->codebase;
         $atomic_types = $iterator_type->getAtomicTypes();
 
         while ($atomic_types) {
@@ -1922,9 +1927,29 @@ final class ForeachAnalyzer
             ) {
                 $iterates_object = true;
             }
+
+            if ($atomic_type instanceof TNamedObject
+                && $codebase->classlike_storage_provider->has($atomic_type->value)
+                && !$codebase->classlike_storage_provider->get($atomic_type->value)->is_enum
+                && !isset($codebase->classlike_storage_provider->get($atomic_type->value)
+                    ->class_implements['traversable'])
+                && !$codebase->interfaceExtends($atomic_type->value, 'Traversable')
+                && strtolower($atomic_type->value) !== 'traversable'
+            ) {
+                $raw_objects[] = $atomic_type;
+            }
         }
 
-        if (!$iterates_object) {
+        $properties_node = $raw_objects !== []
+            ? ReceiverPropertyTaints::readAsArray(
+                $statements_analyzer,
+                new Union($raw_objects),
+                new CodeLocation($statements_analyzer, $expr),
+                true,
+            )
+            : null;
+
+        if (!$iterates_object || (!$iterator_type->parent_nodes && $properties_node === null)) {
             return [$key_type, $value_type];
         }
 
@@ -1939,6 +1964,10 @@ final class ForeachAnalyzer
         foreach ($iterator_type->parent_nodes as $parent_node) {
             $graph->addPath($parent_node, $key_node, 'arraykey-fetch');
             $graph->addPath($parent_node, $value_node, 'arrayvalue-fetch');
+        }
+
+        if ($properties_node !== null) {
+            $graph->addPath($properties_node, $value_node, 'arrayvalue-fetch');
         }
 
         return [
