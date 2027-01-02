@@ -3141,11 +3141,6 @@ class Reconciler
                         && !$has_array_access_part
                         && !$has_object_offset_in_prefix;
 
-                    // nothing but a null, false or an object may have the offset that the shape doesn't list
-                    if ($sealed_part_without_offset && (!$has_array_part || $new_base_type === null)) {
-                        return null;
-                    }
-
                     // next to an object, only what an array (or a string) gives is known of the offset:
                     // `null` alone, from a `?Foo` or `Foo|false`, is not, nor is the empty array of `Foo|array{}`
                     if ($has_object_part
@@ -3157,6 +3152,11 @@ class Reconciler
                         return !$has_array_part && !$has_array_access_part
                             ? $object_offset_type?->setPossiblyUndefined(true)
                             : null;
+                    }
+
+                    // no other part gives a type for the offset the shape lacks
+                    if ($sealed_part_without_offset && !$has_array_part) {
+                        return null;
                     }
 
                     if ($object_value_type !== null) {

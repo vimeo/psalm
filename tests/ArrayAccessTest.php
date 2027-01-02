@@ -5155,6 +5155,32 @@ final class ArrayAccessTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'checkedKeyOfAShapeWithoutItOrADomCollectionHasTheItemOfTheCollection' => [
+                'code' => '<?php
+                    /** @param DOMNamedNodeMap<DOMAttr>|array{a: 1} $x */
+                    function f(DOMNamedNodeMap|array $x): string {
+                        if (isset($x["b"])) {
+                            $b = $x["b"];
+                            /** @psalm-check-type-exact $b = DOMAttr */;
+                            return $b->value;
+                        }
+                        return "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'keyOfAShapeWithoutItOrAStringHasTheCharacterOfTheString' => [
+                'code' => '<?php
+                    /** @param string|array{0: int} $x */
+                    function f(string|array $x): void {
+                        $v = $x[5] ?? null;
+                        /** @psalm-check-type-exact $v = null|string */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'offsetAnArrayMayHaveOrArrayAccessKeepsTheMixedValueOfTheArray' => [
                 'code' => '<?php
                     /** @param array<int, mixed>|ArrayObject<array-key, int> $values */
