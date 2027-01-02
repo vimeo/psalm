@@ -548,20 +548,7 @@ final class TypeCombiner
             $combination->value_types['scalar'] = new TScalar;
         }
 
-        if ($combination->named_object_types !== null) {
-            foreach ($combination->value_types as $key => $atomic_type) {
-                if ($atomic_type instanceof TEnumCase && isset($combination->named_object_types[$atomic_type->value])) {
-                    unset($combination->value_types[$key]);
-                }
-            }
-            foreach ($combination->named_object_types as $key => $named_object) {
-                $combination->named_object_types[$key] = $named_object->setIsStatic(
-                    $combination->object_static[$named_object->value] ?? false,
-                    $combination->object_static_resolved[$named_object->value] ?? false,
-                );
-            }
-            $combination->value_types += $combination->named_object_types;
-        }
+        $combination->value_types = self::getValueTypesWithNamedObjects($combination);
 
         if (($iterable = $combination->value_types['iterable'] ?? null) instanceof TIterable) {
             $combination->value_types['iterable'] = $iterable->setIntersectionTypes(
@@ -1127,6 +1114,64 @@ final class TypeCombiner
     }
 
     /**
+     * The value types with the named objects, without the enum cases and the object shapes of their classes
+     *
+     * @return array<string, Atomic>
+     * @psalm-mutation-free
+     */
+    private static function getValueTypesWithNamedObjects(TypeCombination $combination): array
+    {
+        $value_types = $combination->value_types;
+
+        if ($combination->named_object_types === null) {
+            return $value_types;
+        }
+
+        foreach ($value_types as $key => $atomic_type) {
+            if (($atomic_type instanceof TEnumCase && isset($combination->named_object_types[$atomic_type->value]))
+                || self::isShapeOfANamedObjectOf($combination->named_object_types, $atomic_type)
+            ) {
+                unset($value_types[$key]);
+            }
+        }
+
+        foreach ($combination->named_object_types as $key => $named_object) {
+            $value_types[$key] ??= $named_object->setIsStatic(
+                $combination->object_static[$named_object->value] ?? false,
+                $combination->object_static_resolved[$named_object->value] ?? false,
+            );
+        }
+
+        return $value_types;
+    }
+
+    /**
+     * Whether the type is an object shape of a class the combination holds, with nothing else: `Foo|object{a: int}&Foo`
+     * is `Foo`
+     *
+     * @param array<string, TNamedObject> $named_object_types
+     * @psalm-pure
+     */
+    private static function isShapeOfANamedObjectOf(array $named_object_types, Atomic $type): bool
+    {
+        if (!$type instanceof TObjectWithProperties) {
+            return false;
+        }
+
+        foreach ($type->extra_types as $extra_type) {
+            if ($extra_type::class === TNamedObject::class
+                && ($named_object = $named_object_types[$extra_type->value] ?? null) !== null
+                && $named_object::class === TNamedObject::class
+                && !$named_object->extra_types
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * `object` is every object, shapes included. Shapes are open, so an object matching one shape may have any
      * additional property: two shapes are only known to share the properties both declare
      *
@@ -1164,6 +1209,10 @@ final class TypeCombiner
             self::getSharedExtraTypes($existing->extra_types, $type->extra_types),
             $existing->from_docblock && $type->from_docblock,
             $narrowed_from,
+            // a property only one of them holds is left out, and may be there
+            $existing->is_sealed && $type->is_sealed
+                && count($properties) === count($existing->properties)
+                && count($properties) === count($type->properties),
         );
     }
 

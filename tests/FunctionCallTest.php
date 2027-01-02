@@ -10469,8 +10469,8 @@ final class FunctionCallTest extends TestCase
 
                         $object->name = "x";
 
-                        if (get_object_vars($object) === []) {
-                            echo "empty";
+                        if (count(get_object_vars($object)) === 1) {
+                            echo "only the name";
                         }
                     }',
             ],

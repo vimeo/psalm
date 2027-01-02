@@ -11418,8 +11418,88 @@ final class PropertyTypeTest extends TestCase
                     $a = new stdClass();
                     $a->b = "c";',
                 'assertions' => [
-                    '$a' => 'stdClass',
+                    '$a' => 'object{b:string}&stdClass',
                     '$a->b' => 'string',
+                ],
+            ],
+            'propertyAssignedToAStdClassParameterIsInItsShape' => [
+                'code' => '<?php
+                    /** @param object{foo: string} $_o */
+                    function takesObject(object $_o): void {}
+
+                    function fill(stdClass $o): void {
+                        $o->foo = "a";
+                        takesObject($o);
+                    }',
+            ],
+            'propertyOfAStdClassOverwrittenThroughAnAliasMayHoldEitherValue' => [
+                'code' => '<?php
+                    $o = new stdClass();
+                    $alias = $o;
+                    $o->foo = 1;
+                    $alias->foo = "a";
+                    if ($o->foo === "a") {}
+
+                    $p = new stdClass();
+                    $other = $p;
+                    $p->done = false;
+                    $other->done = true;
+                    if ($p->done) {}',
+                'assertions' => [
+                    '$o===' => "object{foo:'a'|1}&stdClass",
+                ],
+            ],
+            'checkedPropertyOfAStdClassIsInItsShape' => [
+                'code' => '<?php
+                    /** @param object{foo: string} $_o */
+                    function takesObject(object $_o): void {}
+
+                    function check(stdClass $o): void {
+                        if (isset($o->foo) && is_string($o->foo)) {
+                            takesObject($o);
+                        }
+                    }',
+            ],
+            'stdClassOrAShapeOfAStdClassIsAStdClass' => [
+                'code' => '<?php
+                    $o = rand(0, 1) ? new stdClass() : (object) ["a" => 1];',
+                'assertions' => [
+                    '$o===' => 'stdClass',
+                ],
+            ],
+            'propertyOfANestedStdClassIsInTheShapeOfTheOuterOne' => [
+                'code' => '<?php
+                    /** @param object{child: object{foo: string}} $_o */
+                    function takesNested(object $_o): void {}
+
+                    $o = new stdClass();
+                    $o->child = new stdClass();
+                    $o->child->foo = "a";
+                    takesNested($o);',
+                'assertions' => [
+                    '$o===' => "object{child:object{foo:'a'}&stdClass}&stdClass",
+                ],
+            ],
+            'objectVarsOfAStdClassWithAnAssignedPropertyMayHoldOthers' => [
+                'code' => '<?php
+                    function getStdClass(): stdClass {
+                        return new stdClass();
+                    }
+
+                    $copy = clone getStdClass();
+                    $copy->foo = "a";
+                    $vars = get_object_vars($copy);',
+                'assertions' => [
+                    '$vars===' => "array{foo: 'a', ...<array-key, mixed>}",
+                ],
+            ],
+            'objectVarsOfACastObjectKeepTheIntKeysAfterAWrite' => [
+                'code' => '<?php
+                    $o = (object) [5 => "x"];
+                    $o->foo = "a";
+                    $vars = get_object_vars($o);',
+                'assertions' => [
+                    '$vars===' => "array{5: 'x', foo: 'a'}",
                 ],
             ],
             'getPropertiesOfSimpleXmlElement' => [

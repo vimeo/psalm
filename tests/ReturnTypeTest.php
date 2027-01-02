@@ -5462,7 +5462,7 @@ final class ReturnTypeTest extends TestCase
                     function takesArrayObject(ArrayObject $o): void {}
 
                     takesArrayObject((object) ["a" => 1]);',
-                'error_message' => 'ArgumentTypeCoercion',
+                'error_message' => 'InvalidArgument',
             ],
             'methodOfAnAnonymousClassThatThrowsAfterAnotherStatementIsInvalid' => [
                 'code' => '<?php
@@ -6815,6 +6815,14 @@ final class ReturnTypeTest extends TestCase
                         return makeObj();
                     }
                 ',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'stdClassWhereObjectWithPropertiesIsExpected' => [
+                'code' => '<?php
+                    /** @return object{hmm: float} */
+                    function f(): object {
+                        return new stdClass();
+                    }',
                 'error_message' => 'LessSpecificReturnStatement',
             ],
             'objectCastFromArrayWithMissingKey' => [

@@ -5442,7 +5442,16 @@ class Reconciler
     private static function canAddPropertyToShape(Atomic $type): bool
     {
         return $type::class === TObject::class
-            || ($type instanceof TObjectWithProperties && $type->properties !== []);
+            || ($type instanceof TObjectWithProperties && $type->properties !== [])
+            || self::isPlainStdClass($type);
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isPlainStdClass(Atomic $type): bool
+    {
+        return $type::class === TNamedObject::class && strtolower($type->value) === 'stdclass' && !$type->extra_types;
     }
 
     /**
@@ -5515,7 +5524,7 @@ class Reconciler
                     : new TObjectWithProperties(
                         [$property_name => $result_type],
                         [],
-                        [],
+                        $base_atomic_type instanceof TNamedObject ? ['stdclass' => $base_atomic_type] : [],
                         $base_atomic_type->from_docblock,
                         [$property_name => Type::getMixed()],
                     );

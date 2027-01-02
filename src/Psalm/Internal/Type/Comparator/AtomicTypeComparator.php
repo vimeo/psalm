@@ -1075,9 +1075,7 @@ final class AtomicTypeComparator
         if ($container_type_part instanceof TObject
             && $input_type_part instanceof TNamedObject
         ) {
-            if ($container_type_part instanceof TObjectWithProperties
-                && $input_type_part->value !== 'stdClass'
-            ) {
+            if ($container_type_part instanceof TObjectWithProperties) {
                 return KeyedArrayComparator::isContainedByObjectWithProperties(
                     $codebase,
                     $input_type_part,
@@ -1092,7 +1090,7 @@ final class AtomicTypeComparator
         }
 
         if ($container_type_part instanceof TNamedObject
-            && ($input_type_part instanceof TObject
+            && (($input_type_part instanceof TObject && !self::isShapeOfAClass($input_type_part))
                 || ($input_type_part instanceof TNamedObject
                     && (($container_type_part->is_static && !$input_type_part->is_static)
                         || self::isChildOf($codebase, $container_type_part->value, $input_type_part->value))))
@@ -1105,6 +1103,21 @@ final class AtomicTypeComparator
         }
 
         return $input_type_part->getKey() === $container_type_part->getKey();
+    }
+
+    /**
+     * Whether the type is an object shape intersected only with classes: the classes were compared already
+     *
+     * @psalm-pure
+     */
+    private static function isShapeOfAClass(TObject $type): bool
+    {
+        return $type instanceof TObjectWithProperties
+            && $type->extra_types !== []
+            && array_all(
+                $type->extra_types,
+                static fn(Atomic $extra_type): bool => $extra_type instanceof TNamedObject,
+            );
     }
 
     /**

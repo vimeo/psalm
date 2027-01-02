@@ -11,6 +11,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\DestructorAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
@@ -247,6 +248,11 @@ final class UnsetAnalyzer
                         $context->vars_in_scope[$object_var_id],
                         $property_name,
                     );
+                    CallAnalyzer::updateEnclosingCreationShapes(
+                        $statements_analyzer->codebase,
+                        $context,
+                        $object_var_id,
+                    );
                 }
             }
         } elseif ($var instanceof PhpParser\Node\Expr\PropertyFetch) {
@@ -259,6 +265,15 @@ final class UnsetAnalyzer
             if ($object_var_id !== null) {
                 // a name that isn't known may be the name of any property of the object
                 $context->forgetFoundProperty($object_var_id . '->{}');
+
+                if (isset($context->vars_in_scope[$object_var_id])) {
+                    $codebase = $statements_analyzer->codebase;
+                    $context->vars_in_scope[$object_var_id] = CallAnalyzer::makeCreationShapePropertiesOptional(
+                        $codebase,
+                        $context->vars_in_scope[$object_var_id],
+                    );
+                    CallAnalyzer::updateEnclosingCreationShapes($codebase, $context, $object_var_id);
+                }
             }
         }
     }
