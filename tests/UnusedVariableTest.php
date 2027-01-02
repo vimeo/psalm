@@ -5929,6 +5929,20 @@ final class UnusedVariableTest extends TestCase
                     }',
                 'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25',
             ],
+            'valueNotReadBeforeAForeachOverItemsAssignsIt' => [
+                'code' => '<?php
+                    function f(): void {
+                        $a = 1;
+                        $b = 2;
+                        for (; rand(0, 1); $a = $b) {
+                            echo $a;
+                            foreach ([1, 2] as $x) {
+                                $b = $x;
+                            }
+                        }
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25',
+            ],
             'valueNotReadBeforeTheBodyAssignsAndCopiesIt' => [
                 'code' => '<?php
                     function f(): void {

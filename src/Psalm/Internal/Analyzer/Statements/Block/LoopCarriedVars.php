@@ -9,6 +9,7 @@ use PhpParser\Node\Expr;
 use PhpParser\Node\Stmt;
 use PhpParser\NodeFinder;
 
+use function array_any;
 use function array_filter;
 use function array_intersect_key;
 use function array_pop;
@@ -307,9 +308,16 @@ final class LoopCarriedVars
                 $this->readAll($stmt->valueVar);
             }
 
-            [$at_end, $jumps] = $this->loopBody($stmt->stmts, $in_body);
+            [$at_end, $breaks, $has_continue] = $this->loopBody($stmt->stmts, $in_body);
 
-            return self::addWritesOf($state, [$in_body, $at_end, ...$jumps]);
+            // the body runs at least once
+            if (!$has_continue && $stmt->expr instanceof Expr\Array_
+                && array_any($stmt->expr->items, static fn(Node\ArrayItem $item): bool => !$item->unpack)
+            ) {
+                return $at_end;
+            }
+
+            return self::addWritesOf($state, [$in_body, $at_end, ...$breaks]);
         }
 
         if ($stmt instanceof Stmt\While_) {

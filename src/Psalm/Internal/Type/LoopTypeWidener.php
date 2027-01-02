@@ -16,8 +16,8 @@ use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
+use Psalm\Type\Atomic\TNonFalsyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonspecificLiteralString;
-use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\RecursiveUnion;
 use Psalm\Type\Union;
@@ -149,8 +149,10 @@ final class LoopTypeWidener
         }
 
         $grows = false;
+        $end_values = [];
         $non_empty_start_values = array_filter($start_values, static fn(string $value): bool => $value !== '');
-        $non_empty = !in_array('', $start_values, true);
+        // otherwise, what is left after an iteration
+        $non_empty = !$only_extended || !in_array('', $start_values, true);
         $types = [];
 
         foreach ($end_type->getAtomicTypes() as $atomic) {
@@ -160,6 +162,7 @@ final class LoopTypeWidener
                 continue;
             }
 
+            $end_values[] = $atomic->value;
             $non_empty = $non_empty && $atomic->value !== '';
 
             $grows = $grows || (!in_array($atomic->value, $start_values, true)
@@ -176,7 +179,12 @@ final class LoopTypeWidener
             return $end_type;
         }
 
-        $types[] = $non_empty ? new TNonEmptyNonspecificLiteralString() : new TNonspecificLiteralString();
+        $types[] = match (true) {
+            !$non_empty => new TNonspecificLiteralString(),
+            in_array('0', $only_extended ? [...$start_values, ...$end_values] : $end_values, true)
+                => new TNonEmptyNonspecificLiteralString(),
+            default => new TNonFalsyNonspecificLiteralString(),
+        };
 
         return $end_type->setTypes($types);
     }
@@ -362,7 +370,9 @@ final class LoopTypeWidener
             $is_new = !isset($start_type->getAtomicTypes()[$key]);
             $types[] = match (true) {
                 $is_new && $atomic instanceof TLiteralInt => new TInt(),
-                $is_new && $atomic instanceof TLiteralString => new TString(),
+                $is_new && $atomic instanceof TLiteralString => $atomic->value !== ''
+                    ? new TNonEmptyNonspecificLiteralString()
+                    : new TNonspecificLiteralString(),
                 default => $atomic,
             };
             $has_new_literals = $has_new_literals || ($is_new
@@ -405,6 +415,21 @@ final class LoopTypeWidener
             return $end_type;
         }
 
+        $start_range = $start_int instanceof TInt ? TIntRange::convertToIntRange($start_int) : null;
+
+        // the next iterations go on from there the same way
+        if ($start_range?->min_bound !== null && $start_range->max_bound !== null
+            && $end_int instanceof TIntRange && $end_int->min_bound !== null && $end_int->max_bound !== null
+        ) {
+            if ($end_int->min_bound >= $start_range->min_bound && $end_int->max_bound > $start_range->max_bound) {
+                return $end_type->setTypes([new TIntRange($end_int->min_bound, null)]);
+            }
+
+            if ($end_int->max_bound <= $start_range->max_bound && $end_int->min_bound < $start_range->min_bound) {
+                return $end_type->setTypes([new TIntRange(null, $end_int->max_bound)]);
+            }
+        }
+
         $start = ['' => $start_type];
         $end = ['' => $end_type];
 
@@ -423,6 +448,19 @@ final class LoopTypeWidener
         return $start_type->hasString() || !$end_type->hasLiteralString()
             ? $end_type
             : self::widenNewLiterals($start_type, $end_type);
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public static function widenFlags(Union $start_type, Union $end_type): Union
+    {
+        $end_type = self::widenArrayValues($start_type, $end_type, self::widenFlags(...));
+
+        return $start_type->allIntLiterals() && $end_type->allIntLiterals()
+            && array_diff_key($end_type->getAtomicTypes(), $start_type->getAtomicTypes()) !== []
+            ? self::getTypeOfFlags($start_type, $end_type)
+            : $end_type;
     }
 
     /**

@@ -15,7 +15,14 @@ use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNonEmptyArray;
+use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
+use Psalm\Type\Atomic\TNonEmptyString;
+use Psalm\Type\Atomic\TNonFalsyNonspecificLiteralString;
+use Psalm\Type\Atomic\TNonFalsyString;
+use Psalm\Type\Atomic\TNonspecificLiteralString;
+use Psalm\Type\Atomic\TString;
 use Psalm\Type\Union;
 
 use function array_any;
@@ -23,9 +30,13 @@ use function array_filter;
 use function array_shift;
 use function array_unshift;
 use function count;
+use function implode;
 use function in_array;
 use function is_numeric;
 use function is_string;
+use function max;
+use function min;
+use function str_starts_with;
 
 /**
  * Tells from the code of a loop what its variables may hold where an iteration starts, before its body is analysed: one
@@ -49,6 +60,15 @@ final class LoopStartTypes
      * @var array<string, DataFlowNode>
      */
     private array $nodes = [];
+
+    /**
+     * Those getStringKind() found
+     *
+     * @var array<string, array{bool, int<0, 2>}>
+     */
+    private array $string_kinds = [];
+
+    private bool $is_finding_string_kind = false;
 
     /**
      * @param array<string, array<int, array{Expr, Expr|null}>> $writes
@@ -237,7 +257,9 @@ final class LoopStartTypes
     private function getWrittenType(?Union $type, Expr $value, array $limits): ?Union
     {
         if ($value instanceof Expr\AssignOp\Concat) {
-            return self::isNeverEmpty($value->expr) ? Type::getNonEmptyString() : Type::getString();
+            return self::getTypeOfString(
+                self::concat($this->getStringKind($value->var), $this->getStringKind($value->expr)),
+            );
         }
 
         $step = match (true) {
@@ -368,7 +390,7 @@ final class LoopStartTypes
             $expr instanceof Expr\Cast\Double => Type::getFloat(),
             $expr instanceof Expr\Cast\String_ => Type::getString(),
             $expr instanceof Expr\BinaryOp\Concat, $expr instanceof Node\Scalar\InterpolatedString
-                => self::isNeverEmpty($expr) ? Type::getNonEmptyString() : Type::getString(),
+                => self::getTypeOfString($this->getStringKind($expr)),
             default => null,
         };
     }
@@ -390,22 +412,186 @@ final class LoopStartTypes
     }
 
     /**
-     * @psalm-mutation-free
+     * What is known of the strings an expression may give: whether they are made of literals only, and whether they may
+     * be empty (0), may be `0` (1) or are neither (2). Those of a variable are what it starts with and what the loop
+     * writes to it.
+     *
+     * @return array{bool, int<0, 2>}
      */
-    private static function isNeverEmpty(Expr $expr): bool
+    private function getStringKind(Expr $expr): array
     {
+        if ($expr instanceof Node\Scalar\String_) {
+            return self::getKindOfLiteral($expr->value);
+        }
+
+        if ($expr instanceof Node\Scalar\Int_) {
+            return [true, 1];
+        }
+
         if ($expr instanceof Expr\BinaryOp\Concat) {
-            return self::isNeverEmpty($expr->left) || self::isNeverEmpty($expr->right);
+            return self::concat($this->getStringKind($expr->left), $this->getStringKind($expr->right));
         }
 
         if ($expr instanceof Node\Scalar\InterpolatedString) {
+            $kind = [true, 0];
+
             foreach ($expr->parts as $part) {
-                if ($part instanceof Node\InterpolatedStringPart) {
-                    return true;
-                }
+                $kind = self::concat($kind, $part instanceof Node\InterpolatedStringPart
+                    ? self::getKindOfLiteral($part->value)
+                    : $this->getStringKind($part));
+            }
+
+            return $kind;
+        }
+
+        $place = self::getPlace($expr);
+
+        if ($place === null) {
+            return [false, 0];
+        }
+
+        $id = implode("\0", $place);
+
+        if (isset($this->string_kinds[$id])) {
+            return $this->string_kinds[$id];
+        }
+
+        $known_kinds = $this->string_kinds;
+        // what it writes to itself adds nothing to what the others do
+        $this->string_kinds[$id] = [true, 2];
+        $is_first = !$this->is_finding_string_kind;
+        $this->is_finding_string_kind = true;
+        $kind = $this->getKindOfPlace($place, $id);
+
+        if ($is_first) {
+            // the others were found without all this one holds
+            $this->string_kinds = $known_kinds + [$id => $kind];
+            $this->is_finding_string_kind = false;
+        } else {
+            $this->string_kinds[$id] = $kind;
+        }
+
+        return $kind;
+    }
+
+    /**
+     * @param non-empty-list<string> $place
+     * @return array{bool, int<0, 2>}
+     */
+    private function getKindOfPlace(array $place, string $id): array
+    {
+        $name = array_shift($place);
+        $type = $this->context->vars_in_scope['$' . $name] ?? null;
+
+        foreach ($place as $key) {
+            $array = $type?->isSingleAtomic() === true ? $type->getSingleAtomic() : null;
+            $type = $array instanceof TKeyedArray ? $array->properties[$key] ?? null : null;
+        }
+
+        // a variable the loop defines only holds what it writes
+        $kind = match (true) {
+            $type !== null => self::getKindOfStrings($type),
+            $place === [] && isset($this->writes[$name]) => [true, 2],
+            default => [false, 0],
+        };
+
+        foreach ($this->writes[$name] ?? [] as [$target, $value]) {
+            $written_id = implode("\0", self::getPlace($target) ?? []);
+
+            if ($written_id === $id && $value !== null) {
+                $written_kind = $value instanceof Expr\AssignOp\Concat
+                    ? self::concat($this->getStringKind($value->var), $this->getStringKind($value->expr))
+                    : $this->getStringKind($value);
+                $kind = [$kind[0] && $written_kind[0], min($kind[1], $written_kind[1])];
+            } elseif ($written_id === '' || str_starts_with("$written_id\0", "$id\0")
+                || str_starts_with("$id\0", "$written_id\0")
+            ) {
+                return [false, 0];
             }
         }
 
-        return $expr instanceof Node\Scalar\String_ && $expr->value !== '';
+        return $kind;
+    }
+
+    /**
+     * The name of a variable and the keys of the item read or written in it, null for anything else
+     *
+     * @return non-empty-list<string>|null
+     * @psalm-mutation-free
+     */
+    private static function getPlace(Expr $expr): ?array
+    {
+        $keys = [];
+
+        while ($expr instanceof Expr\ArrayDimFetch) {
+            if (!$expr->dim instanceof Node\Scalar\String_) {
+                return null;
+            }
+
+            array_unshift($keys, $expr->dim->value);
+            $expr = $expr->var;
+        }
+
+        return $expr instanceof Expr\Variable && is_string($expr->name) ? [$expr->name, ...$keys] : null;
+    }
+
+    /**
+     * @return array{bool, int<0, 2>}
+     * @psalm-mutation-free
+     */
+    private static function getKindOfStrings(Union $type): array
+    {
+        $kind = [true, 2];
+
+        foreach ($type->getAtomicTypes() as $atomic) {
+            $atomic_kind = match (true) {
+                $atomic instanceof TLiteralString => self::getKindOfLiteral($atomic->value),
+                $atomic instanceof TNonFalsyNonspecificLiteralString => [true, 2],
+                $atomic instanceof TNonEmptyNonspecificLiteralString => [true, 1],
+                $atomic instanceof TNonspecificLiteralString => [true, 0],
+                $atomic instanceof TNonFalsyString => [false, 2],
+                $atomic instanceof TNonEmptyString => [false, 1],
+                default => [false, 0],
+            };
+            $kind = [$kind[0] && $atomic_kind[0], min($kind[1], $atomic_kind[1])];
+        }
+
+        return $kind;
+    }
+
+    /**
+     * @return array{true, int<0, 2>}
+     * @psalm-pure
+     */
+    private static function getKindOfLiteral(string $value): array
+    {
+        return [true, $value === '' ? 0 : ($value === '0' ? 1 : 2)];
+    }
+
+    /**
+     * @param array{bool, int<0, 2>} $left
+     * @param array{bool, int<0, 2>} $right
+     * @return array{bool, int<0, 2>}
+     * @psalm-pure
+     */
+    private static function concat(array $left, array $right): array
+    {
+        return [$left[0] && $right[0], $left[1] > 0 && $right[1] > 0 ? 2 : max($left[1], $right[1])];
+    }
+
+    /**
+     * @param array{bool, int<0, 2>} $kind
+     * @psalm-pure
+     */
+    private static function getTypeOfString(array $kind): Union
+    {
+        return new Union([match ($kind) {
+            [true, 2] => new TNonFalsyNonspecificLiteralString(),
+            [true, 1] => new TNonEmptyNonspecificLiteralString(),
+            [true, 0] => new TNonspecificLiteralString(),
+            [false, 2] => new TNonFalsyString(),
+            [false, 1] => new TNonEmptyString(),
+            default => new TString(),
+        }]);
     }
 }

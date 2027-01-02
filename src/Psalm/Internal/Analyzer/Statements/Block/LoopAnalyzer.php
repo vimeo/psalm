@@ -95,6 +95,8 @@ use function substr;
 
 use const ARRAY_FILTER_USE_BOTH;
 use const ARRAY_FILTER_USE_KEY;
+use const PHP_INT_MAX;
+use const PHP_INT_MIN;
 
 /**
  * @internal
@@ -383,6 +385,7 @@ final class LoopAnalyzer
                 && !isset(($carried_vars->writes + $carried_vars->given)[substr($var_id, 1)]);
 
             $clamps = self::getClamps($loop_nodes);
+            $flag_var_ids = self::getFlagVarIds($loop_nodes);
 
             // record all the vars that existed before we did the first pass through the loop
             $pre_loop_context = clone $loop_context;
@@ -843,6 +846,7 @@ final class LoopAnalyzer
                     $carried_vars->tested ?? [],
                     // one of another variable may stop this one too early
                     $i === 0 ? $clamps : null,
+                    $flag_var_ids,
                     $type_variable_tracker,
                     $i > 0,
                     $i > 1,
@@ -947,6 +951,7 @@ final class LoopAnalyzer
                         [],
                         [],
                         null,
+                        $flag_var_ids,
                         $type_variable_tracker,
                         $i > 0,
                         true,
@@ -2691,6 +2696,7 @@ final class LoopAnalyzer
      * @param array<string, array<string, true>> $copies the variables each variable is a copy of
      * @param array<string, true> $tested the variables a condition may narrow before they are copied
      * @param list<int>|null $clamps the ints the loop keeps others below or above
+     * @param array<string, true> $flag_var_ids see getFlagVarIds()
      * @param bool $widens_literals whether the values of a second pass were new too (`$flags = $flags | $flag`)
      * @param bool $widens_nested_arrays false when a pass can still nest them once more (`$node = ['next' => $node]`)
      */
@@ -2701,6 +2707,7 @@ final class LoopAnalyzer
         array $copies,
         array $tested,
         ?array $clamps,
+        array $flag_var_ids,
         TypeVariableTracker $type_variable_tracker,
         bool $widens_literals,
         bool $widens_nested_arrays,
@@ -2771,6 +2778,14 @@ final class LoopAnalyzer
 
         $widened += LoopTypeWidener::getWidenedStrings($vars_at_start, $context->vars_in_scope, true);
 
+        foreach (array_intersect_key($vars_at_start, $flag_var_ids) as $var_id => $start_type) {
+            $type = $context->vars_in_scope[$var_id] ?? null;
+
+            if ($type !== null) {
+                $widened[$var_id] = LoopTypeWidener::widenFlags($start_type, $type);
+            }
+        }
+
         if ($widens_literals) {
             foreach ($vars_at_start as $var_id => $start_type) {
                 $type = $widened[$var_id] ?? $context->vars_in_scope[$var_id] ?? null;
@@ -2788,7 +2803,51 @@ final class LoopAnalyzer
     }
 
     /**
-     * The ints a range that grows is widened to before it is unbounded (`min($i + 1, 10)`), sorted
+     * The variables and properties holding flags the loop sets or clears (`$a['b'] |= 1`, `$a = $a | 1`)
+     *
+     * @param array<PhpParser\Node> $nodes
+     * @return array<string, true>
+     */
+    private static function getFlagVarIds(array $nodes): array
+    {
+        $var_ids = [];
+        $assignments = (new PhpParser\NodeFinder())->find(
+            $nodes,
+            static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\AssignOp\BitwiseOr
+                || $node instanceof PhpParser\Node\Expr\AssignOp\BitwiseXor
+                || $node instanceof PhpParser\Node\Expr\AssignOp\BitwiseAnd
+                || ($node instanceof PhpParser\Node\Expr\Assign
+                    && ($node->expr instanceof PhpParser\Node\Expr\BinaryOp\BitwiseOr
+                        || $node->expr instanceof PhpParser\Node\Expr\BinaryOp\BitwiseXor
+                        || $node->expr instanceof PhpParser\Node\Expr\BinaryOp\BitwiseAnd)),
+        );
+
+        foreach ($assignments as $assignment) {
+            if (!$assignment instanceof PhpParser\Node\Expr\Assign
+                && !$assignment instanceof PhpParser\Node\Expr\AssignOp
+            ) {
+                continue;
+            }
+
+            $target = $assignment->var;
+
+            while ($target instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+                $target = $target->var;
+            }
+
+            $var_id = ExpressionIdentifier::getVarId($target, null);
+
+            if ($var_id !== null) {
+                $var_ids[$var_id] = true;
+            }
+        }
+
+        return $var_ids;
+    }
+
+    /**
+     * The ints a range that grows is widened to before it is unbounded (`min($i + 1, 10)`, `if ($i > 10) break;`),
+     * sorted
      *
      * @param array<PhpParser\Node> $nodes
      * @return list<int>
@@ -2806,18 +2865,46 @@ final class LoopAnalyzer
             }
 
             foreach ($call->getArgs() as $arg) {
-                $is_negative = $arg->value instanceof PhpParser\Node\Expr\UnaryMinus;
-                $value = $arg->value instanceof PhpParser\Node\Expr\UnaryMinus ? $arg->value->expr : $arg->value;
+                $clamps[] = self::getLiteralInt($arg->value);
+            }
+        }
 
-                if ($value instanceof PhpParser\Node\Scalar\Int_) {
-                    $clamps[] = $is_negative ? -$value->value : $value->value;
-                }
+        $clamps = array_filter($clamps, static fn(?int $clamp): bool => $clamp !== null);
+
+        $operations = (new PhpParser\NodeFinder())->findInstanceOf($nodes, PhpParser\Node\Expr\BinaryOp::class);
+
+        foreach ($operations as $comparison) {
+            $sigil = $comparison->getOperatorSigil();
+
+            if (!in_array($sigil, ['<', '<=', '>', '>='], true)) {
+                continue;
+            }
+
+            $right = self::getLiteralInt($comparison->right);
+            $int = $right ?? self::getLiteralInt($comparison->left);
+
+            if ($int !== null && $int > PHP_INT_MIN && $int < PHP_INT_MAX) {
+                $clamps[] = $int;
+                // the int on the other side of the one compared with
+                $clamps[] = in_array($sigil, $right !== null ? ['>', '<='] : ['<', '>='], true) ? $int + 1 : $int - 1;
             }
         }
 
         sort($clamps);
 
         return $clamps;
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private static function getLiteralInt(PhpParser\Node\Expr $expr): ?int
+    {
+        $int = $expr instanceof PhpParser\Node\Expr\UnaryMinus ? $expr->expr : $expr;
+
+        return $int instanceof PhpParser\Node\Scalar\Int_
+            ? ($int === $expr ? $int->value : -$int->value)
+            : null;
     }
 
     /**
@@ -3527,14 +3614,27 @@ final class LoopAnalyzer
      */
     private static function mayDefineItsItems(Union $type, ?Union $start_type): bool
     {
-        if ($start_type?->isEmptyArray() !== true || !$type->isSingleAtomic()) {
+        if ($start_type?->isSingleAtomic() !== true || !$type->isSingleAtomic()) {
             return false;
         }
 
         $array = $type->getSingleAtomic();
 
-        return $array instanceof TKeyedArray
-            && !$array->is_list
+        if (!$array instanceof TKeyedArray || $array->is_list) {
+            return false;
+        }
+
+        $start_array = $start_type->getSingleAtomic();
+
+        // the rest of the shape may already have them
+        if ($start_array instanceof TKeyedArray && $start_array->fallback_params !== null) {
+            return array_any(
+                array_diff_key($array->properties, $start_array->properties),
+                static fn(Union $property): bool => $property->possibly_undefined,
+            );
+        }
+
+        return $start_type->isEmptyArray()
             && array_all(
                 $array->properties,
                 static fn(Union $property): bool => $property->possibly_undefined,

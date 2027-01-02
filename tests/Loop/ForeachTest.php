@@ -2078,6 +2078,110 @@ final class ForeachTest extends TestCase
                     }
                     PHP,
             ],
+            'comparisonThatDoesNotLeaveTheLoopDoesNotBoundACounter' => [
+                'code' => <<<'PHP'
+                    <?php
+                    foreach ([1, 2] as $_) {
+                        $i = $j = 0;
+                        foreach ([1, 2, 3] as $_) {
+                            if ($i === 5000) {
+                                echo "reached";
+                            }
+                            if ($j === -5000) {
+                                echo "reached";
+                            }
+                            if ($i > 10 || -10 >= $j) {
+                                echo "far";
+                            }
+                            $i += rand(1, 3);
+                            $j -= rand(1, 3);
+                        }
+                    }
+                    PHP,
+            ],
+            'flagsAnotherOperationChangesTooAreNotLimitedToTheirBits' => [
+                'code' => <<<'PHP'
+                    <?php
+                    foreach ([1, 2] as $_) {
+                        $flags = 0;
+                        foreach ([1, 2, 3, 4] as $_) {
+                            if ($flags === 48) {
+                                echo "reached";
+                            }
+                            if (rand(0, 1)) {
+                                $flags = $flags | 1;
+                            } elseif (rand(0, 1)) {
+                                $flags += 8;
+                            } else {
+                                $flags = $flags & ~1;
+                            }
+                        }
+                    }
+                    PHP,
+            ],
+            'valuesGrowingOnSomeIterationsMayStayWhatTheyWere' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $skipped = $left = "";
+                    $total = 0;
+                    foreach ([1, 2, 3] as $_) {
+                        if (rand(0, 1)) {
+                            continue;
+                        }
+                        $skipped .= "a";
+                        $total += rand(1, 3);
+                    }
+                    foreach ([1, 2, 3] as $_) {
+                        if (rand(0, 1)) {
+                            break;
+                        }
+                        $left .= "0";
+                    }
+                    PHP,
+                'assertions' => [
+                    '$skipped===' => 'literal-string',
+                    '$left===' => 'literal-string',
+                    '$total===' => 'int<0, max>',
+                ],
+            ],
+            'stringsMadeOfLiteralsInALoopAreLiteralStrings' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param literal-string&non-falsy-string $sql */
+                    function query(string $sql): void {
+                        echo $sql;
+                    }
+
+                    $parts = ["where" => "a = ?"];
+                    $sql = "b";
+                    $copied = "c";
+                    foreach ([1, 2, 3] as $_) {
+                        query($sql);
+                        query($parts["where"]);
+                        $sql = "($sql) or " . $sql;
+                        $parts["where"] = "b = ? AND " . $parts["where"];
+                        $previous = $copied;
+                        $copied = "d" . $previous;
+                    }
+                    query($sql);
+                    query($copied);
+                    PHP,
+            ],
+            'stringsWithAnUnknownPartAreNotLiteralStrings' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $s = $t = "a";
+                    foreach ([1, 2, 3] as $_) {
+                        $s = "b" . $s . (string) getenv("A");
+                        $other = $t;
+                        $t = rand(0, 1) ? "b" . $other : (string) getenv("A");
+                    }
+                    PHP,
+                'assertions' => [
+                    '$s===' => 'non-falsy-string',
+                    '$t===' => 'string',
+                ],
+            ],
             'literalMovedByUnshiftInANestedLoopReachesTheNextItems' => [
                 'code' => <<<'PHP'
                     <?php
