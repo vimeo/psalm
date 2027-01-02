@@ -118,6 +118,14 @@ final class UnusedAssignmentRemover
             if ($var instanceof PhpParser\Node\Expr\Variable
                 && $var->getStartFilePos() === $var_location->raw_file_start
             ) {
+                // binding a reference creates the item or property (`$tree[]` can't even be read without it)
+                if ($assignment instanceof AssignRef
+                    && ($assignment->expr instanceof PhpParser\Node\Expr\ArrayDimFetch
+                        || $assignment->expr instanceof PhpParser\Node\Expr\PropertyFetch)
+                ) {
+                    return;
+                }
+
                 // the fix of the first assignment removes the whole statement
                 if ($assignment !== $stmt->expr && self::isTrivial($stmt->expr, $is_used_write)) {
                     return;

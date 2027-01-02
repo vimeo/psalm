@@ -428,6 +428,27 @@ final class AssignmentAnalyzer
     }
 
     /**
+     * A variable bound to an item or a property whose name Psalm doesn't know (`$node = &$tree[]`) still writes it
+     * when it is assigned, as one bound to a known one does
+     */
+    public static function keepUnanalyzedReference(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\AssignRef $stmt,
+        Context $context,
+    ): void {
+        if (!$stmt->var instanceof PhpParser\Node\Expr\Variable || !is_string($stmt->var->name)) {
+            return;
+        }
+
+        if ($stmt->expr instanceof PropertyFetch) {
+            $context->references_to_external_scope['$' . $stmt->var->name] = true;
+        } elseif ($stmt->expr instanceof ArrayDimFetch) {
+            $context->references_to_external_scope['$' . $stmt->var->name]
+                = self::isItemExternal($statements_analyzer, $stmt->expr->var, $context);
+        }
+    }
+
+    /**
      * What Context::$references_to_external_scope holds for a reference to $expr, null when it holds nothing
      */
     private static function isReferencedExprExternal(

@@ -2722,6 +2722,57 @@ final class UnusedVariableTest extends TestCase
                         return fn(): array => $created;
                     }',
             ],
+            'referenceToANewItemOfAnArrayWritesTheArray' => [
+                'code' => '<?php
+                    /** @return array<array-key, mixed> */
+                    function build(): array {
+                        $tree = [];
+                        $node = &$tree[]["a"];
+                        $node = ["x"];
+
+                        return $tree;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnsupportedReferenceUsage'],
+            ],
+            'referenceToAnItemUnderAComputedKeyWritesTheArray' => [
+                'code' => '<?php
+                    /** @return array<array-key, mixed> */
+                    function build(string $k): array {
+                        $tree = [];
+                        $node = &$tree[strtolower($k)];
+                        $node = 1;
+
+                        return $tree;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnsupportedReferenceUsage'],
+            ],
+            'referenceToAPropertyOfAComputedNameWritesTheProperty' => [
+                'code' => '<?php
+                    function set(stdClass $o, string $name): void {
+                        $node = &$o->{$name . "_x"};
+                        $node = 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnsupportedReferenceUsage', 'MixedAssignment'],
+            ],
+            'pureFunctionBindingANewItemOfALocalArrayIsPure' => [
+                'code' => '<?php
+                    /**
+                     * @return array<array-key, mixed>
+                     * @psalm-pure
+                     */
+                    function build(): array {
+                        $tree = [];
+                        $node = &$tree[]["a"];
+                        $node = ["x"];
+
+                        return $tree;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnsupportedReferenceUsage'],
+            ],
             'valueOverwrittenInATryAndReadInTheCatchStaysUsed' => [
                 'code' => '<?php
                     /** @param list<string> $lines */
@@ -4755,6 +4806,18 @@ final class UnusedVariableTest extends TestCase
                         return $vars;
                     }',
                 'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:25',
+            ],
+            'referenceToANewItemOfAnArrayThatIsNeverWrittenIsUnused' => [
+                'code' => '<?php
+                    /** @return array<array-key, mixed> */
+                    function build(): array {
+                        $tree = [];
+                        $node = &$tree[];
+
+                        return $tree;
+                    }',
+                'error_message' => 'UnusedVariable',
+                'error_levels' => ['UnsupportedReferenceUsage'],
             ],
             'assignmentOverwrittenBeforeAClosureCapturesTheVariableByReferenceIsUnused' => [
                 'code' => '<?php
