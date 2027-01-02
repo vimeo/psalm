@@ -31,10 +31,6 @@ final class RedundantConditionTest extends TestCase
     use ValidCodeAnalysisTestTrait;
     use InvalidCodeAnalysisTestTrait;
 
-    /**
-     * @return iterable<string, array{string, list<string>}>
-     * @psalm-pure
-     */
     public function testCheckOutsideAConditionUnderAnImpossibleConditionIsNotReportedAgain(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
@@ -86,6 +82,10 @@ final class RedundantConditionTest extends TestCase
         );
     }
 
+    /**
+     * @return iterable<string, array{string, list<string>}>
+     * @psalm-pure
+     */
     public static function redundantOperandsOfAnAndProvider(): iterable
     {
         $header = '<?php
