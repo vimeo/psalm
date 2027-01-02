@@ -11,9 +11,11 @@ use Psalm\Internal\Type\Comparator\ClassLikeStringComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\TypeVisitor\ConditionalSubjectReplacer;
+use Psalm\Internal\TypeVisitor\ContainsCallableOrGenericObjectVisitor;
 use Psalm\Internal\TypeVisitor\ContainsConditionalVisitor;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
 use Psalm\Internal\TypeVisitor\DecidedConditionalReplacer;
+use Psalm\Internal\TypeVisitor\RecursionToMixedReplacer;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Internal\TypeVisitor\TypeLocalizer;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
@@ -215,6 +217,18 @@ final class TemplateInferredTypeReplacer
             $writable_type = $type;
         } elseif (!UnionTypeComparator::isContainedBy($codebase, $type, $writable_type)) {
             return null;
+        }
+
+        // a recursive type has no name here, but the types it stands for do. What they hold of it is written as mixed,
+        // which is not wider for the param of a callable or closure or the template of a generic object: types with one
+        // of these keep having no name
+        if ($writable_type->getRecursiveParts() !== null) {
+            $unfolded_type = TypeExpander::unfoldRecursive($writable_type);
+
+            if (!(new ContainsCallableOrGenericObjectVisitor())->isIn($unfolded_type)) {
+                (new RecursionToMixedReplacer())->traverse($unfolded_type);
+                $writable_type = $unfolded_type;
+            }
         }
 
         // a template generated for a mixed parameter is no mixed type before it is replaced
