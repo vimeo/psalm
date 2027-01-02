@@ -2041,7 +2041,7 @@ final class PureAnnotationAdditionTest extends FileManipulationTestCase
                             return $f($s, $v - 1);
                         }
                         return $s;
-                    }',
+                    };',
                 'output' => '<?php
                     $f = /**
                      * @psalm-pure
@@ -2051,7 +2051,7 @@ final class PureAnnotationAdditionTest extends FileManipulationTestCase
                             return $f($s, $v - 1);
                         }
                         return $s;
-                    }',
+                    };',
                 'php_version' => '7.4',
                 'issues_to_fix' => ['MissingPureAnnotation'],
                 'safe_types' => true,

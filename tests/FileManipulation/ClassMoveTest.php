@@ -172,6 +172,31 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                     'Ns\A' => 'Ns\B',
                 ],
             ],
+            'renameClassInAFileWithAParseError' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {}
+
+                    function f(): A {
+                        return new A();
+                    }
+
+                    $i = ;',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class B {}
+
+                    function f(): B {
+                        return new B();
+                    }
+
+                    $i = ;',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
+                ],
+            ],
             'renameClassInPhpStormMetadata' => [
                 'input' => '<?php
                     namespace PHPSTORM_META;
