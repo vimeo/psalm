@@ -5298,6 +5298,15 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     ?? $storage->visibility,
                 $code_location,
                 $storage->suppressed_issues,
+                guide_visibility: $parent_storage->is_trait
+                    ? MethodComparator::getOverriddenTraitMethodVisibility(
+                        $codebase,
+                        $classlike_storage_provider->get($method_id->fq_class_name),
+                        $method_id->method_name,
+                        $overridden_method_id,
+                        $parent_method_storage,
+                    )
+                    : null,
             );
         }
     }
