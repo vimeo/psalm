@@ -4476,6 +4476,22 @@ final class ArrayAccessTest extends TestCase
                         return 0;
                     }',
             ],
+            'optionalKeyAssertedUnderAnIndexNamedLikeThePrefixOfTheArrayIsThereWhenTheIndexIsNarrowed' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a?: array{days: int}, b?: int} $features
+                     * @param "a"|"b" $feature
+                     */
+                    function f(array $features, string $feature): int {
+                        if (array_key_exists($feature, $features)) {
+                            if ($feature === "a") {
+                                return $features[$feature]["days"];
+                            }
+                        }
+
+                        return 0;
+                    }',
+            ],
             'checkOfAnOffsetSaysNothingOnceAnOperandAfterItReassignsTheIndex' => [
                 'code' => '<?php
                     /** @return "foo"|"bar" */

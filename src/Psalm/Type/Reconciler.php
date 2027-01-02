@@ -2061,7 +2061,8 @@ class Reconciler
         $array_type = $types[$array_var_id] ?? null;
         $index_type = $types[$narrowed_var_id] ?? null;
 
-        if (str_contains($array_var_id, $narrowed_var_id)
+        if ($array_var_id === $narrowed_var_id
+            || ExpressionIdentifier::dependsOnVar($array_var_id, $narrowed_var_id)
             || $known_type === null
             || $array_type === null
             || $index_type === null
