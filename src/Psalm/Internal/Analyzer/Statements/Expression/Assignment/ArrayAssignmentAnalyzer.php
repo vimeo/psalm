@@ -81,6 +81,7 @@ use Psalm\Type\Union;
 
 use function array_all;
 use function array_any;
+use function array_column;
 use function array_fill;
 use function array_filter;
 use function array_key_last;
@@ -159,6 +160,54 @@ final class ArrayAssignmentAnalyzer
         if (!$statements_analyzer->node_data->getType($stmt->var) && $var_id) {
             $context->vars_in_scope[$var_id] = Type::getMixed();
         }
+    }
+
+    /**
+     * An unset can remove an item also known under a different offset expression.
+     *
+     * @param Closure(Union, non-empty-list<Union>): Union $update_aliased_container
+     */
+    public static function forgetOffsetsAliasedByUnset(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ArrayDimFetch $stmt,
+        Context $context,
+        Closure $update_aliased_container,
+    ): void {
+        $written_offsets = [];
+
+        while ($stmt instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+            $dim_type = $stmt->dim === null ? null : $statements_analyzer->node_data->getType($stmt->dim);
+
+            if ($dim_type === null) {
+                return;
+            }
+
+            [, $offset_id] = self::getArrayAssignmentOffsetType($statements_analyzer, $stmt, $dim_type);
+            $written_offsets[] = [$offset_id, self::getArrayKeysOfOffsetType($dim_type)];
+            $stmt = $stmt->var;
+        }
+
+        $root_var_id = ExpressionIdentifier::getExtendedVarId(
+            $stmt,
+            $statements_analyzer->getFQCLN(),
+            $statements_analyzer,
+        );
+
+        if ($root_var_id === null) {
+            return;
+        }
+
+        $written_offsets = array_reverse($written_offsets);
+        $codebase = $statements_analyzer->codebase;
+        self::removeAliasedOffsets($codebase, $context, $root_var_id, $written_offsets, $update_aliased_container);
+        self::removeOffsetsOfBoundArrays(
+            $codebase,
+            $context,
+            $root_var_id,
+            array_column($written_offsets, 0),
+            $written_offsets,
+            $update_aliased_container,
+        );
     }
 
     /**
@@ -4300,12 +4349,14 @@ final class ArrayAssignmentAnalyzer
      * @param list<array{string, Union}|null> $written_offsets each written key with the keys it may write to (see
      *     getArrayKeysOfOffsetType()), with the offsets of a string it may write to when what it is written to may
      *     not be an array, null for an appended one
+     * @param (Closure(Union, non-empty-list<Union>): Union)|null $update_aliased_container
      */
     private static function removeAliasedOffsets(
         Codebase $codebase,
         Context $context,
         string $root_var_id,
         array $written_offsets,
+        ?Closure $update_aliased_container = null,
     ): void {
         $key_types = [];
         $vars_in_scope = $context->vars_in_scope;
@@ -4385,6 +4436,20 @@ final class ArrayAssignmentAnalyzer
                 $key = self::getKeyAt($var_id, $position);
 
                 if ($key === null) {
+                    if (!$is_written_path
+                        && $update_aliased_container !== null
+                        && $position === strlen($var_id)
+                        && isset($vars_in_scope[$var_id])
+                    ) {
+                        // Unsetting a nested item can change its container's shape without removing the container.
+                        $path = [$written_key_type, ...array_column(array_slice($written_offsets, $depth + 1), 1)];
+                        $container_type = $update_aliased_container($vars_in_scope[$var_id], $path);
+                        $context->vars_in_scope[$var_id] = $container_type;
+                        $context->releaseKeysBoundToList($var_id);
+                        $context->removeVarFromConflictingClauses($var_id, $container_type);
+                        continue 2;
+                    }
+
                     $is_under_written_offset = false;
                     break;
                 }
@@ -4446,6 +4511,7 @@ final class ArrayAssignmentAnalyzer
      *
      * @param list<string> $var_id_additions
      * @param list<array{string, Union}|null> $written_offsets
+     * @param (Closure(Union, non-empty-list<Union>): Union)|null $update_aliased_container
      */
     private static function removeOffsetsOfBoundArrays(
         Codebase $codebase,
@@ -4453,10 +4519,17 @@ final class ArrayAssignmentAnalyzer
         string $array_id,
         array $var_id_additions,
         array $written_offsets,
+        ?Closure $update_aliased_container = null,
     ): void {
         foreach ($var_id_additions as $depth => $var_id_addition) {
             foreach ($context->getVarsBoundTo($array_id) as $bound_var_id) {
-                self::removeAliasedOffsets($codebase, $context, $bound_var_id, array_slice($written_offsets, $depth));
+                self::removeAliasedOffsets(
+                    $codebase,
+                    $context,
+                    $bound_var_id,
+                    array_slice($written_offsets, $depth),
+                    $update_aliased_container,
+                );
             }
 
             $array_id .= $var_id_addition;
