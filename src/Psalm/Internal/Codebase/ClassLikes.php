@@ -44,11 +44,14 @@ use Psalm\Issue\ClassMustBeFinal;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\MissingImmutableAnnotation;
 use Psalm\Issue\MissingInterfaceImmutableAnnotation;
+use Psalm\Issue\PossiblyUnusedClassConstant;
+use Psalm\Issue\PossiblyUnusedEnumCase;
 use Psalm\Issue\PossiblyUnusedMethod;
 use Psalm\Issue\PossiblyUnusedParam;
 use Psalm\Issue\PossiblyUnusedProperty;
 use Psalm\Issue\PossiblyUnusedReturnValue;
 use Psalm\Issue\UnusedClass;
+use Psalm\Issue\UnusedClassConstant;
 use Psalm\Issue\UnusedConstructor;
 use Psalm\Issue\UnusedMethod;
 use Psalm\Issue\UnusedParam;
@@ -179,17 +182,26 @@ final class ClassLikes
     private const KIND_ENUM = 8;
 
     /**
+     * The mixed member name of a constant or enum case whose name or class is not known: followed by `a::` for any
+     * constant of the class `a`, or by `::NAME` for the constant NAME of any class
+     */
+    public const ANY_CONSTANT = '#';
+
+    /**
      * The issues only consolidateAnalyzedData() reports, which a run of some files skips
      */
     public const CONSOLIDATED_DATA_ISSUES = [
         ClassMustBeFinal::class,
         MissingImmutableAnnotation::class,
         MissingInterfaceImmutableAnnotation::class,
+        PossiblyUnusedClassConstant::class,
+        PossiblyUnusedEnumCase::class,
         PossiblyUnusedMethod::class,
         PossiblyUnusedParam::class,
         PossiblyUnusedProperty::class,
         PossiblyUnusedReturnValue::class,
         UnusedClass::class,
+        UnusedClassConstant::class,
         UnusedConstructor::class,
         UnusedMethod::class,
         UnusedParam::class,
@@ -3312,6 +3324,7 @@ final class ClassLikes
         array $dynamic_entry_nodes,
     ): array {
         $unused_members = [];
+        $classes_by_constant = null;
 
         foreach ($this->getProjectClassLikes() as $fq_class_name_lc => $classlike_storage) {
             if ($classlike_storage->is_trait || $this->isReplacedByAlias($fq_class_name_lc)) {
@@ -3328,6 +3341,10 @@ final class ClassLikes
                 $unused_members[$fq_class_name_lc] = [
                     ...$this->checkMethodReferences($classlike_storage, $methods, $dynamic_entry_nodes),
                     ...$this->checkPropertyReferences($classlike_storage),
+                    ...$this->checkClassConstantReferences(
+                        $classlike_storage,
+                        $classes_by_constant ??= $this->getClassesByConstant(),
+                    ),
                 ];
             }
         }
@@ -3641,6 +3658,201 @@ final class ClassLikes
             && ($visibility === ClassLikeAnalyzer::VISIBILITY_PUBLIC
                 || ($visibility === ClassLikeAnalyzer::VISIBILITY_PROTECTED && !$classlike_storage->final))
             && !($this->config->mark_all_non_internal_code_as_api && $member_internal);
+    }
+
+    /**
+     * The project classes having each constant, declared or inherited, by where the constant is declared
+     *
+     * @return array<string, list<lowercase-string>>
+     * @psalm-mutation-free
+     */
+    private function getClassesByConstant(): array
+    {
+        $classes_by_constant = [];
+
+        foreach ($this->getProjectClassLikes() as $fq_class_name_lc => $classlike_storage) {
+            foreach ($classlike_storage->constants as $const_storage) {
+                if ($const_storage->location !== null) {
+                    $classes_by_constant[self::getDeclarationKey($const_storage->location)][] = $fq_class_name_lc;
+                }
+            }
+        }
+
+        return $classes_by_constant;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function getDeclarationKey(CodeLocation $location): string
+    {
+        return $location->file_path . ':' . $location->raw_file_start;
+    }
+
+    /**
+     * @param array<string, list<lowercase-string>> $classes_by_constant
+     * @return list<UnusedMember>
+     */
+    private function checkClassConstantReferences(
+        ClassLikeStorage $classlike_storage,
+        array $classes_by_constant,
+    ): array {
+        $codebase = ProjectAnalyzer::getInstance()->getCodebase();
+        $unused_members = [];
+        $fq_class_name_lc = strtolower($classlike_storage->name);
+        $ancestors = $classlike_storage->parent_classes
+            + $classlike_storage->class_implements
+            + $classlike_storage->parent_interfaces;
+
+        foreach ($classlike_storage->constants as $const_name => $const_storage) {
+            $location = $const_storage->location;
+
+            // a constant of a parent, an interface or a trait is checked where it is declared, if it is
+            if ($location === null
+                || $classlike_storage->stmt_location === null
+                || $location->file_path !== $classlike_storage->stmt_location->file_path
+                || $location->raw_file_start < $classlike_storage->stmt_location->raw_file_start
+                || $location->raw_file_end > $classlike_storage->stmt_location->raw_file_end
+                || $const_storage->public_api
+                || $this->isPublicApiMember($classlike_storage, $const_storage->visibility, [])
+                || $this->overridesConstant($ancestors, $const_name)
+            ) {
+                continue;
+            }
+
+            // the classes that inherit the constant, which name it to use it
+            $classes = $classes_by_constant[self::getDeclarationKey($location)] ?? [];
+
+            if ($this->isClassConstantUsed($codebase, $classes, $ancestors, $const_name)) {
+                continue;
+            }
+
+            $const_id = $classlike_storage->name . '::' . $const_name;
+            $suppressed_issues = $classlike_storage->suppressed_issues + $const_storage->suppressed_issues;
+
+            $unused_members[] = [
+                $const_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE
+                    ? new UnusedClassConstant(
+                        'Cannot find any references to private constant ' . $const_id,
+                        $location,
+                        $const_id,
+                    )
+                    : new PossiblyUnusedClassConstant(
+                        'Cannot find any references to constant ' . $const_id,
+                        $location,
+                        $const_id,
+                    ),
+                $suppressed_issues,
+                null,
+                null,
+            ];
+        }
+
+        if ($classlike_storage->enum_cases === []
+            || $this->isPublicApiMember($classlike_storage, ClassLikeAnalyzer::VISIBILITY_PUBLIC, [])
+        ) {
+            return $unused_members;
+        }
+
+        // these name every case
+        foreach (['cases', 'from', 'tryfrom'] as $method_name) {
+            $method_node = CodeUseGraph::functionLikeNode($fq_class_name_lc . '::' . $method_name);
+
+            if ($codebase->code_use_graph->isUsed($method_node)
+                || $codebase->code_use_graph->isPossiblyUsed($method_node)
+            ) {
+                return $unused_members;
+            }
+        }
+
+        foreach ($classlike_storage->enum_cases as $case_name => $case_storage) {
+            if ($this->isClassConstantUsed($codebase, [$fq_class_name_lc], $ancestors, $case_name)) {
+                continue;
+            }
+
+            $case_id = $classlike_storage->name . '::' . $case_name;
+
+            $unused_members[] = [
+                new PossiblyUnusedEnumCase(
+                    'Cannot find any references to enum case ' . $case_id,
+                    $case_storage->stmt_location,
+                    $case_id,
+                ),
+                $classlike_storage->suppressed_issues + $case_storage->suppressed_issues,
+                null,
+                null,
+            ];
+        }
+
+        return $unused_members;
+    }
+
+    /**
+     * Whether code uses the constant through one of the classes inheriting it, or may use it through a variable
+     * name. A use that is only possible is not reported either.
+     *
+     * @param list<lowercase-string> $classes
+     * @param array<lowercase-string, string> $ancestors
+     * @psalm-mutation-free
+     */
+    private static function isClassConstantUsed(
+        Codebase $codebase,
+        array $classes,
+        array $ancestors,
+        string $const_name,
+    ): bool {
+        $graph = $codebase->code_use_graph;
+        $analyzer = $codebase->analyzer;
+
+        if ($analyzer->hasMixedMemberName(self::ANY_CONSTANT . '::' . $const_name)) {
+            return true;
+        }
+
+        foreach ($classes as $class_lc) {
+            $node = CodeUseGraph::classConstantNode($class_lc, $const_name);
+
+            if ($graph->isUsed($node)
+                || $graph->isPossiblyUsed($node)
+                || $analyzer->hasMixedMemberName(self::ANY_CONSTANT . $class_lc . '::')
+            ) {
+                return true;
+            }
+        }
+
+        // `static::NAME` and `static::{$name}` in the code of a parent may name the constants of a child
+        foreach ($ancestors as $ancestor_lc => $_) {
+            $node = CodeUseGraph::missingClassConstantNode($ancestor_lc, $const_name);
+
+            if ($graph->isUsed($node)
+                || $graph->isPossiblyUsed($node)
+                || $analyzer->hasMixedMemberName(self::ANY_CONSTANT . $ancestor_lc . '::')
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether the constant overrides one of a parent or an interface, whose uses may read it through `static::`
+     *
+     * @param array<lowercase-string, string> $ancestors
+     * @psalm-mutation-free
+     */
+    private function overridesConstant(array $ancestors, string $const_name): bool
+    {
+        foreach ($ancestors as $ancestor_lc => $_) {
+            $ancestor_constant = $this->getStorageFor($ancestor_lc)->constants[$const_name] ?? null;
+
+            if ($ancestor_constant !== null
+                && $ancestor_constant->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

@@ -1519,7 +1519,9 @@ final class AssignmentAnalyzer
         $removed_taints = 0;
 
         $var_comments = $destructuring_var_comments
-            ?? ($doc_comment ? CommentAnalyzer::getVarComments($doc_comment, $statements_analyzer, $assign_var) : []);
+            ?? ($doc_comment
+                ? CommentAnalyzer::getVarComments($doc_comment, $statements_analyzer, $assign_var, $context)
+                : []);
 
         foreach ($var_comments as $var_comment) {
             if ($var_comment->removed_taints) {
@@ -1682,7 +1684,7 @@ final class AssignmentAnalyzer
 
         $value_type = null;
 
-        foreach (CommentAnalyzer::getVarComments($doc_comment, $statements_analyzer, $stmt) as $var_comment) {
+        foreach (CommentAnalyzer::getVarComments($doc_comment, $statements_analyzer, $stmt, $context) as $var_comment) {
             if (!$var_comment->type) {
                 continue;
             }
@@ -1921,7 +1923,7 @@ final class AssignmentAnalyzer
 
         $types = [];
 
-        foreach (CommentAnalyzer::getVarComments($doc_comment, $statements_analyzer, $stmt) as $var_comment) {
+        foreach (CommentAnalyzer::getVarComments($doc_comment, $statements_analyzer, $stmt, $context) as $var_comment) {
             $var_id = $var_comment->var_id;
             $type = null;
 
@@ -2413,7 +2415,7 @@ final class AssignmentAnalyzer
 
         $doc_comment = $stmt->getDocComment() ?? $from_stmt?->getDocComment();
         if ($doc_comment) {
-            $var_comments = CommentAnalyzer::getVarComments($doc_comment, $statements_analyzer, $stmt);
+            $var_comments = CommentAnalyzer::getVarComments($doc_comment, $statements_analyzer, $stmt, $context);
 
             if ($var_comments !== [] && $var_comments[0]->type !== null && $var_comments[0]->var_id === null) {
                 IssueBuffer::maybeAdd(

@@ -22,6 +22,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallProhibit
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodVisibilityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ClassConstAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ObjectHandOffAnalyzer;
@@ -810,8 +811,8 @@ final class NewAnalyzer extends CallAnalyzer
     }
 
     /**
-     * What the constructor leaves in the context: the globals and the properties of its arguments it writes, then
-     * what it asserts
+     * What the constructor leaves in the context: the globals and the properties of its arguments it writes, the
+     * constant a reflection of one reads, then what it asserts
      */
     private static function applyConstructorEffects(
         StatementsAnalyzer $statements_analyzer,
@@ -832,6 +833,8 @@ final class NewAnalyzer extends CallAnalyzer
             $method_storage,
             $stmt->getArgs(),
         );
+
+        self::addReflectedConstant($statements_analyzer, $context, $stmt->getArgs(), $declaring_method_id);
 
         if (!$method_storage->assertions || !$stmt->class instanceof PhpParser\Node\Name) {
             return;
@@ -1112,6 +1115,60 @@ final class NewAnalyzer extends CallAnalyzer
         }
 
         self::taintNewObject($statements_analyzer, $stmt, $method_id, $fq_class_name, $storage, $context);
+    }
+
+    /**
+     * The constant or enum case a reflection of one reads, or any of the class when its name is not known
+     *
+     * @param list<PhpParser\Node\Arg> $args
+     */
+    private static function addReflectedConstant(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        array $args,
+        MethodIdentifier $declaring_method_id,
+    ): void {
+        if (!in_array(
+            strtolower($declaring_method_id->fq_class_name),
+            ['reflectionclassconstant', 'reflectionenumunitcase', 'reflectionenumbackedcase'],
+            true,
+        )) {
+            return;
+        }
+
+        $codebase = $statements_analyzer->codebase;
+        $class_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, 0, 'class')?->value;
+        $name_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, 1, 'constant')?->value;
+        $class_type = $class_arg !== null ? $statements_analyzer->node_data->getType($class_arg) : null;
+        $name_type = $name_arg !== null ? $statements_analyzer->node_data->getType($name_arg) : null;
+        $const_name = $name_type !== null && $name_type->isSingleStringLiteral()
+            ? $name_type->getSingleStringLiteral()->value
+            : null;
+
+        foreach ($class_type?->getAtomicTypes() ?? [] as $atomic) {
+            $fq_class_name = match (true) {
+                $atomic instanceof TLiteralClassString => $atomic->value,
+                $atomic instanceof TClassString => $atomic->as_type?->value,
+                $atomic instanceof TNamedObject => $atomic->value,
+                default => null,
+            };
+
+            if ($fq_class_name === null) {
+                continue;
+            }
+
+            if ($const_name !== null && $name_arg !== null && $atomic instanceof TLiteralClassString) {
+                $codebase->addReferenceToClassConstant(
+                    strtolower($codebase->classlikes->getUnAliasedName($fq_class_name)),
+                    $const_name,
+                    new CodeLocation($statements_analyzer, $name_arg),
+                    $context,
+                );
+            } else {
+                // a child class of it may have the constant
+                ClassConstAnalyzer::addFetchOfAnyConstant($statements_analyzer, $context, $fq_class_name, null);
+            }
+        }
     }
 
     /**

@@ -1843,6 +1843,7 @@ final class ClassLikeNodeScanner
         $comment = $stmt->getDocComment();
         $var_comment = null;
         $deprecated = false;
+        $public_api = false;
         $description = null;
         $since_php_version_id = null;
         $taint_source_types = 0;
@@ -1856,6 +1857,8 @@ final class ClassLikeNodeScanner
             if (isset($comments->tags['deprecated'])) {
                 $deprecated = true;
             }
+
+            $public_api = isset($comments->tags['psalm-api']) || isset($comments->tags['api']);
 
             $since_php_version_id = $comments->parseSincePhpVersionId($this->file_path);
 
@@ -2013,6 +2016,7 @@ final class ClassLikeNodeScanner
                 $signature_type,
                 $taint_source_types,
                 $this->getValueConstants($const->value, $fq_classlike_name, $storage->parent_class),
+                $public_api,
             );
 
             // a docblock type is declared too: an override is checked against it
@@ -2203,6 +2207,7 @@ final class ClassLikeNodeScanner
         if (!isset($storage->enum_cases[$stmt->name->name])) {
             $deprecated = false;
             $taint_source_types = 0;
+            $suppressed_issues = [];
 
             $attrs = $this->getAttributes($stmt->attrGroups, $storage);
 
@@ -2227,6 +2232,7 @@ final class ClassLikeNodeScanner
                 }
 
                 $taint_source_types = $this->getTaintSources($comments, $storage, $case_location, 'constant') ?? 0;
+                $suppressed_issues = DocblockParser::getSuppressedIssues($comments->tags['psalm-suppress'] ?? []);
             }
             $storage->enum_cases[$stmt->name->name] = new EnumCaseStorage(
                 $enum_value,
@@ -2235,6 +2241,7 @@ final class ClassLikeNodeScanner
                 $attrs,
                 $taint_source_types,
                 $non_literal_value_type,
+                $suppressed_issues,
             );
         } else {
             $this->file_storage->scan_issues[] = new DuplicateEnumCase(

@@ -20,6 +20,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
+use Psalm\Internal\Codebase\ClassLikes;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
@@ -546,7 +547,7 @@ final class ClassConstAnalyzer
 
         $lhs_classes = self::getClassesOfAVariable(
             $statements_analyzer,
-            $codebase,
+            $context,
             $stmt->class,
             $stmt->name,
             $lhs_type,
@@ -641,6 +642,27 @@ final class ClassConstAnalyzer
     }
 
     /**
+     * Notes a fetch that may read any constant or enum case of the class, or any constant named $const_name, so that
+     * none of them is reported as unused. Like `$mixed->$name` for properties, a fetch knowing neither marks nothing.
+     */
+    public static function addFetchOfAnyConstant(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        ?string $fq_class_name,
+        ?string $const_name,
+    ): void {
+        if ($fq_class_name === null && $const_name === null) {
+            return;
+        }
+
+        $statements_analyzer->codebase->analyzer->addMixedMemberName(
+            ClassLikes::ANY_CONSTANT
+                . ($fq_class_name !== null ? strtolower($fq_class_name) . '::' : '::' . $const_name),
+            $context->calling_method_id ?? $statements_analyzer->getFileName(),
+        );
+    }
+
+    /**
      * Gives `$object::class` the class-strings of the objects $object may be
      */
     private static function setClassNameTypeOfExpression(
@@ -707,6 +729,8 @@ final class ClassConstAnalyzer
         $name_type = $statements_analyzer->node_data->getType($name);
 
         if ($name_type === null || !$name_type->allStringLiterals()) {
+            self::addFetchOfAnyConstant($statements_analyzer, $context, $fq_class_name, null);
+
             return true;
         }
 
@@ -714,6 +738,8 @@ final class ClassConstAnalyzer
 
         foreach ($name_type->getAtomicTypes() as $atomic) {
             if (!$atomic instanceof TLiteralString) {
+                self::addFetchOfAnyConstant($statements_analyzer, $context, $fq_class_name, null);
+
                 return true;
             }
 
@@ -1775,19 +1801,20 @@ final class ClassConstAnalyzer
     }
 
     /**
-     * Each class the variable may be an object or a name of, or null when one of its types is none of them. PHP fails
-     * on a constant fetched on null, as on a static call: the null of a union with classes is reported, and the other
-     * classes are checked
+     * Each class the variable may be an object or a name of, or null when one of its types is none of them, where the
+     * fetch may read the constant of that name of any class. PHP fails on a constant fetched on null, as on a static
+     * call: the null of a union with classes is reported, and the other classes are checked
      *
      * @return list<array{string, bool, bool}>|null
      */
     private static function getClassesOfAVariable(
         StatementsAnalyzer $statements_analyzer,
-        Codebase $codebase,
+        Context $context,
         PhpParser\Node\Expr $class,
         PhpParser\Node $name,
         Union $lhs_type,
     ): ?array {
+        $codebase = $statements_analyzer->codebase;
         $lhs_classes = [];
 
         $template_type_map = $statements_analyzer->getTemplateTypeMap() ?? [];
@@ -1812,6 +1839,13 @@ final class ClassConstAnalyzer
             ) {
                 $lhs_classes[] = [ltrim($atomic_type->value, '\\'), true, false];
             } elseif (!$atomic_type instanceof TNull || $lhs_type->isNull()) {
+                self::addFetchOfAnyConstant(
+                    $statements_analyzer,
+                    $context,
+                    null,
+                    $name instanceof PhpParser\Node\Identifier ? $name->name : null,
+                );
+
                 return null;
             }
         }

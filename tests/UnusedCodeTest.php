@@ -1718,6 +1718,397 @@ final class UnusedCodeTest extends TestCase
         $this->assertSame([], IssueBuffer::getIssuesDataForFile($file_path));
     }
 
+    public function testUnusedClassConstantsAndEnumCasesAreReported(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Order {
+                    private const STATUS_NEW = "new";
+                    private const STATUS_PAID = "paid";
+                    public const LIMIT = 10;
+                    private const READ_BY_DEAD_CODE = 1;
+
+                    private function dead(): int {
+                        return self::READ_BY_DEAD_CODE;
+                    }
+
+                    public function status(): string {
+                        return self::STATUS_NEW;
+                    }
+                }
+
+                enum Suit {
+                    case Hearts;
+                    case Spades;
+                }
+
+                interface HasVersion {
+                    public const VERSION = 1;
+                }
+
+                final class Versioned implements HasVersion {}
+
+                /** @api */
+                final class Api {
+                    public const PUBLIC_API = 1;
+                    private const PRIVATE_ONE = 2;
+                }
+
+                final class Suppressed {
+                    /** @psalm-suppress PossiblyUnusedClassConstant */
+                    public const KEPT = 1;
+                }
+
+                echo (new Order())->status(), Suit::Hearts->name;
+                new Versioned();
+                new Api();
+                new Suppressed();',
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $this->assertSame(
+            [
+                ['UnusedMethod', 8],
+                ['UnusedClassConstant', 4],
+                ['PossiblyUnusedClassConstant', 5],
+                ['UnusedClassConstant', 6],
+                ['PossiblyUnusedEnumCase', 19],
+                ['PossiblyUnusedClassConstant', 23],
+                ['UnusedClassConstant', 31],
+            ],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->type, $issue->line_from],
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testClassConstantsAndEnumCasesReadWithoutAFetchInTheCodeAreUsed(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.3', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                // used only by the types and the enum case below
+                final class Limits {
+                    public const MAX = 10;
+                    public const MIN = 1;
+                    public const KIND_A = "a";
+                    public const KIND_B = "b";
+                    public const STEP = 2;
+                }
+
+                enum Size: int {
+                    case Small = Limits::MIN;
+                }
+
+                enum Color {
+                    case Red;
+                    case Blue;
+                }
+
+                enum Shade: string {
+                    case Light = "l";
+                    case Dark = "d";
+                }
+
+                final class Reflected {
+                    public const ONE = 1;
+                }
+
+                final class ByName {
+                    public const ONE = 1;
+                }
+
+                final class ByConcat {
+                    public const ONE = 1;
+                }
+
+                final class ByVariable {
+                    public const ONE = 1;
+                }
+
+                final class OnMixed {
+                    public const NAME = 1;
+                }
+
+                abstract class Kinds {
+                    public const string KIND_BASE = "b";
+
+                    /** @param static::KIND_* $kind */
+                    public function kind(string $kind): string {
+                        return $kind;
+                    }
+                }
+
+                final class MoreKinds extends Kinds {
+                    public const KIND_MORE = "m";
+                }
+
+                final class Shapes {
+                    /** @var Limits::MAX */
+                    public int $max = 10;
+
+                    /**
+                     * @param Limits::KIND_* $kind
+                     * @return value-of<Shade>
+                     */
+                    public function run(string $kind, string $name, mixed $m): string {
+                        /** @var Limits::STEP $step */
+                        $step = strlen($name);
+                        echo $kind, $step, $this->max, Size::Small->value;
+                        echo count(Color::cases()), count((new ReflectionClass(Reflected::class))->getConstants());
+                        echo count([constant("ByName::ONE"), constant(ByConcat::class . "::" . $name)]);
+                        echo count([ByVariable::{$name}, $m::NAME]);
+                        return Shade::from("l")->value;
+                    }
+                }
+
+                echo (new Shapes())->run("a", "x", new OnMixed()), (new MoreKinds())->kind("b");',
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $this->assertSame(
+            [],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->type, $issue->line_from, $issue->message],
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testClassConstantsNamedByConstantOrReflectionAreUsed(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.3', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class BySelf {
+                    private const ONE = 1;
+
+                    public static function one(): mixed {
+                        return constant("self::ONE");
+                    }
+                }
+
+                final class BySelfPrefix {
+                    private const P_A = 1;
+
+                    public static function prefixed(string $name): mixed {
+                        return constant("self::P_" . $name);
+                    }
+                }
+
+                final class ByPrefix {
+                    public const P_A = 1;
+                }
+
+                final class ByInterpolation {
+                    public const A = 1;
+                }
+
+                final class ByInterpolatedClass {
+                    public const A = 1;
+                }
+
+                final class ByDefined {
+                    public const A = 1;
+                }
+
+                final class ByReflection {
+                    public const ONE = 1;
+                }
+
+                enum Suit {
+                    case Hearts;
+                    case Spades;
+                }
+
+                enum Shade: string {
+                    case Light = "l";
+                    case Dark = "d";
+                }
+
+                /** @return list<mixed> */
+                function run(string $name): array {
+                    $class = ByInterpolatedClass::class;
+                    $read = [
+                        BySelf::one(),
+                        BySelfPrefix::prefixed($name),
+                        constant("ByPrefix::P_" . $name),
+                        constant("ByInterpolation::{$name}"),
+                        constant("{$class}::{$name}"),
+                        defined("ByDefined::A"),
+                    ];
+                    echo (new ReflectionClassConstant(ByReflection::class, "ONE"))->getName();
+                    echo (new ReflectionEnumUnitCase(Suit::class, "Hearts"))->getName();
+                    echo (new ReflectionEnumBackedCase(Shade::class, "Light"))->getName();
+
+                    return $read;
+                }
+
+                run("A");',
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $this->assertSame(
+            [
+                ['PossiblyUnusedEnumCase', 40],
+                ['PossiblyUnusedEnumCase', 45],
+            ],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->type, $issue->line_from],
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testEnumCasesReadThroughTheInterfaceOfTheEnumAreUsed(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.3', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                enum Suit: string {
+                    case Hearts = "h";
+                    case Spades = "s";
+                }
+
+                enum Color {
+                    case Red;
+                    case Blue;
+                }
+
+                /**
+                 * @template T of BackedEnum
+                 * @param class-string<T> $class
+                 * @return T
+                 */
+                function make(string $class, string $value): BackedEnum {
+                    return $class::from($value);
+                }
+
+                /** @param class-string<UnitEnum> $class */
+                function countCases(string $class): int {
+                    return count($class::cases());
+                }
+
+                echo make(Suit::class, "h")->value, countCases(Color::class);',
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $this->assertSame(
+            [],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->type, $issue->line_from],
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testClassConstantsNamedInDocblockAnnotationsOrMarkedApiAreUsed(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.3', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Modes {
+                    private const MODE = "a";
+
+                    /** @psalm-assert self::MODE $mode */
+                    public static function check(string $mode): void {
+                        echo $mode;
+                    }
+                }
+
+                final class Outs {
+                    public const OUT = 1;
+
+                    /** @param-out self::OUT $out */
+                    public static function set(mixed &$out): void {
+                        $out = 1;
+                    }
+                }
+
+                /** @template T */
+                abstract class Box {}
+
+                final class Keys {
+                    public const K = 1;
+                }
+
+                /** @extends Box<Keys::K> */
+                final class KeyBox extends Box {}
+
+                /** @property Props::P $p */
+                final class Props {
+                    public const P = 1;
+
+                    public function __get(string $name): mixed {
+                        return 1;
+                    }
+                }
+
+                /** @method Calls::M m() */
+                final class Calls {
+                    public const M = 1;
+
+                    /** @param array<mixed> $args */
+                    public function __call(string $name, array $args): mixed {
+                        return 1;
+                    }
+                }
+
+                final class Api {
+                    /** @api */
+                    public const API = 1;
+                }
+
+                Modes::check("a");
+                Outs::set($x);
+                echo $x;
+                new KeyBox();
+                echo (new Props())->p, (new Calls())->m();
+                new Api();',
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $this->assertSame(
+            [],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->type, $issue->line_from],
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testClassReferencedFromExternalInterfaceOverrideIsUsed(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;

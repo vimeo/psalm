@@ -63,6 +63,7 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
+use Psalm\Internal\TypeVisitor\ClassConstantReferenceCollector;
 use Psalm\Internal\TypeVisitor\GeneratedParamNamer;
 use Psalm\Internal\TypeVisitor\KeyOfListReleaser;
 use Psalm\Internal\TypeVisitor\MissingTypeArgumentsChecker;
@@ -745,6 +746,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     : $cased_method_id,
             );
         }
+
+        $this->addReferencesOfDeclaredTypes($codebase, $storage, $params, $context);
 
         $check_stmts = $this->processParams(
             $statements_analyzer,
@@ -3311,6 +3314,68 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             new DeprecatedSyntax($message, new CodeLocation($this, $node)),
             $this->getSuppressedIssues(),
         );
+    }
+
+    /**
+     * Notes that the code uses the class constants and enum cases that the declared types of its params, their
+     * `@param-out`, its return and its assertions name
+     *
+     * @param list<FunctionLikeParameter> $params
+     */
+    private function addReferencesOfDeclaredTypes(
+        Codebase $codebase,
+        FunctionLikeStorage $storage,
+        array $params,
+        Context $context,
+    ): void {
+        foreach ($params as $param) {
+            $param_location = $param->type_location ?? $param->location;
+
+            foreach ([$param->type, $param->out_type] as $param_type) {
+                if ($param_type !== null && $param_location !== null) {
+                    ClassConstantReferenceCollector::addReferences(
+                        $codebase,
+                        $param_type,
+                        $context->self,
+                        $this->getParentFQCLN(),
+                        $param_location,
+                        $context,
+                    );
+                }
+            }
+        }
+
+        $assertions = [...$storage->assertions, ...$storage->if_true_assertions, ...$storage->if_false_assertions];
+
+        if ($storage->location !== null) {
+            foreach ($assertions as $possibilities) {
+                foreach ($possibilities->rule as $assertion) {
+                    $asserted_type = $assertion->getAtomicType();
+
+                    if ($asserted_type !== null) {
+                        ClassConstantReferenceCollector::addReferences(
+                            $codebase,
+                            new Union([$asserted_type]),
+                            $context->self,
+                            $this->getParentFQCLN(),
+                            $storage->location,
+                            $context,
+                        );
+                    }
+                }
+            }
+        }
+
+        if ($storage->return_type !== null && $storage->return_type_location !== null) {
+            ClassConstantReferenceCollector::addReferences(
+                $codebase,
+                $storage->return_type,
+                $context->self,
+                $this->getParentFQCLN(),
+                $storage->return_type_location,
+                $context,
+            );
+        }
     }
 
     /**

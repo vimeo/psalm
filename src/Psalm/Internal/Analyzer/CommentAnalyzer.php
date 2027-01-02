@@ -9,6 +9,7 @@ use PhpParser;
 use Psalm\Aliases;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
+use Psalm\Context;
 use Psalm\DocComment;
 use Psalm\Exception\DocblockParseException;
 use Psalm\Exception\IncorrectDocblockException;
@@ -23,6 +24,7 @@ use Psalm\Internal\Type\ParseTreeCreator;
 use Psalm\Internal\Type\TypeAlias;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\Type\TypeTokenizer;
+use Psalm\Internal\TypeVisitor\ClassConstantReferenceCollector;
 use Psalm\IssueBuffer;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
@@ -734,7 +736,8 @@ final class CommentAnalyzer
     }
 
     /**
-     * What the docblock of a statement or an expression says of variables. Its errors are reported on $issue_node.
+     * What the docblock of a statement or an expression says of variables. Its errors are reported on $issue_node, and
+     * the class constants its types name are used by the code of $context.
      *
      * @return list<VarDocblockComment>
      */
@@ -742,6 +745,7 @@ final class CommentAnalyzer
         PhpParser\Comment\Doc $doc_comment,
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node $issue_node,
+        Context $context,
     ): array {
         $codebase = $statements_analyzer->codebase;
 
@@ -768,7 +772,7 @@ final class CommentAnalyzer
         // the unknown tags of the docblock of the statement are already reported
         $parsed_docblock = $statements_analyzer->getParsedDocblock($doc_comment);
 
-        return $parsed_docblock !== null
+        $var_comments = $parsed_docblock !== null
             ? self::readDocblock(
                 $codebase,
                 $doc_comment,
@@ -788,5 +792,20 @@ final class CommentAnalyzer
                 $type_aliases,
                 $on_error,
             );
+
+        foreach ($var_comments as $var_comment) {
+            if ($var_comment->type !== null) {
+                ClassConstantReferenceCollector::addReferences(
+                    $codebase,
+                    $var_comment->type,
+                    $statements_analyzer->getFQCLN(),
+                    $statements_analyzer->getParentFQCLN(),
+                    new CodeLocation($statements_analyzer, $issue_node),
+                    $context,
+                );
+            }
+        }
+
+        return $var_comments;
     }
 }

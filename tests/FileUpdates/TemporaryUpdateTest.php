@@ -1876,7 +1876,7 @@ final class TemporaryUpdateTest extends TestCase
                             (new B())->doFoo();',
                     ],
                 ],
-                'error_positions' => [[], []],
+                'error_positions' => [[], [230]],
                 'ignored_issues' => [],
                 'test_save' => false,
                 'check_unused_code' => true,

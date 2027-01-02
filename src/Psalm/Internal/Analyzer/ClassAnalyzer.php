@@ -44,6 +44,7 @@ use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
+use Psalm\Internal\TypeVisitor\ClassConstantReferenceCollector;
 use Psalm\Internal\TypeVisitor\ContainsTemplateExpressionVisitor;
 use Psalm\Internal\TypeVisitor\ExceedsSizeVisitor;
 use Psalm\Internal\TypeVisitor\LiteralValueGeneralizer;
@@ -647,6 +648,32 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             } elseif ($stmt instanceof PhpParser\Node\Stmt\EnumCase) {
                 $case_storage = $storage->enum_cases[$stmt->name->name] ?? null;
 
+                // the value is a constant expression, which is not analysed
+                $fetches = (new NodeFinder())->findInstanceOf(
+                    $stmt->expr === null ? [] : [$stmt->expr],
+                    PhpParser\Node\Expr\ClassConstFetch::class,
+                );
+
+                foreach ($fetches as $fetch) {
+                    if ($fetch->class instanceof PhpParser\Node\Name
+                        && $fetch->name instanceof PhpParser\Node\Identifier
+                    ) {
+                        $fetched_class_lc = strtolower(match ($fetch->class->toLowerString()) {
+                            'self', 'static' => $this->fq_class_name,
+                            default => self::getFQCLNFromNameObject($fetch->class, $this->getAliases()),
+                        });
+                        $fetch_location = new CodeLocation($this, $fetch);
+
+                        $codebase->addReferenceToClass($fetched_class_lc, $fetch_location, $class_context);
+                        $codebase->addReferenceToClassConstant(
+                            $fetched_class_lc,
+                            $fetch->name->name,
+                            $fetch_location,
+                            $class_context,
+                        );
+                    }
+                }
+
                 if ($case_storage !== null) {
                     AttributesAnalyzer::analyze(
                         $this,
@@ -668,6 +695,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         );
 
         ClassConstAnalyzer::analyze($storage, $this->getCodebase());
+
+        $this->addReferencesOfDocblockTypes($storage, $class_context);
 
         if ($this->uses_missing_trait) {
             // the missing trait may have the constructor or a method it calls, and assign any property
@@ -1880,6 +1909,15 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     $suppressed_issues,
                 );
 
+                ClassConstantReferenceCollector::addReferences(
+                    $codebase,
+                    $property_type,
+                    $fq_class_name,
+                    $storage->parent_class,
+                    $property_type_location,
+                    new Context($fq_class_name),
+                );
+
                 // the type of a promoted property is checked as that of the parameter
                 if (!$property_storage->is_promoted
                     && !self::hasTypeOfOverriddenProperty($codebase, $storage, $property_name, $property_type)
@@ -2223,6 +2261,46 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         }
 
         return $this->properties_only_read_under_isset = IssetGuardedProperties::find($stmts);
+    }
+
+    /**
+     * Notes that the class uses the class constants and enum cases that the types of its `@extends`, `@implements`,
+     * `@property` and `@method` annotations name
+     */
+    private function addReferencesOfDocblockTypes(ClassLikeStorage $storage, Context $class_context): void
+    {
+        if ($storage->location === null) {
+            return;
+        }
+
+        $types = [];
+
+        foreach ($storage->template_extended_offsets ?? [] as $type_args) {
+            $types = [...$types, ...$type_args];
+        }
+
+        $types = [...$types, ...$storage->pseudo_property_get_types, ...$storage->pseudo_property_set_types];
+
+        foreach ([...$storage->pseudo_methods, ...$storage->pseudo_static_methods] as $method_storage) {
+            foreach ($method_storage->params as $param) {
+                $types[] = $param->type;
+            }
+
+            $types[] = $method_storage->return_type;
+        }
+
+        foreach ($types as $type) {
+            if ($type !== null) {
+                ClassConstantReferenceCollector::addReferences(
+                    $this->getCodebase(),
+                    $type,
+                    $storage->name,
+                    $storage->parent_class,
+                    $storage->location,
+                    $class_context,
+                );
+            }
+        }
     }
 
     /**

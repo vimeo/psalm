@@ -64,6 +64,7 @@ use function assert;
 use function count;
 use function explode;
 use function filter_var;
+use function in_array;
 use function is_numeric;
 use function reset;
 use function strtolower;
@@ -219,6 +220,11 @@ final class Methods
                 }
             } else {
                 $referenced_method_ids[$declaring_method_id_lc] = true;
+            }
+
+            // they return cases of the enum they are called on: see ClassLikes::checkClassConstantReferences()
+            if ($class_storage->is_enum && in_array($method_name, ['cases', 'from', 'tryfrom'], true)) {
+                $referenced_method_ids[$fq_class_name . '::' . $method_name] = true;
             }
 
             foreach ($referenced_method_ids as $referenced_method_id => $_) {

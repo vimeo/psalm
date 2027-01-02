@@ -475,10 +475,15 @@ final class FixtureTestingEndToEndTest extends FixtureTestingEndToEndTestCase
             'support/functions.php' => "<?php\nenum Suit { case Hearts; }",
         ]);
 
-        $this->assertRun(0, '', $this->runTests(
-            ['--test', '--php-version=7.4'],
-            config: '<stubs><file name="support/functions.php" preloadClasses="true"/></stubs>',
-        ));
+        $this->assertRun(
+            2,
+            'ERROR support/functions.php:2:13 PossiblyUnusedEnumCase: '
+                . "Cannot find any references to enum case Suit::Hearts\n",
+            $this->runTests(
+                ['--test', '--php-version=7.4'],
+                config: '<stubs><file name="support/functions.php" preloadClasses="true"/></stubs>',
+            ),
+        );
     }
 
     public function testRelativeExpectedTypeMismatchShowsResolvedType(): void

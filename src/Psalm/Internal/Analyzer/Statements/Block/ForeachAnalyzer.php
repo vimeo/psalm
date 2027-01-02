@@ -233,7 +233,12 @@ final class ForeachAnalyzer
 
         if ($doc_comment) {
             // reported where the assignment of the value reports it, so that it is reported once
-            $var_comments = CommentAnalyzer::getVarComments($doc_comment, $statements_analyzer, $stmt->valueVar);
+            $var_comments = CommentAnalyzer::getVarComments(
+                $doc_comment,
+                $statements_analyzer,
+                $stmt->valueVar,
+                $context,
+            );
         }
 
         $safe_var_ids = self::getAssignedVarIds($statements_analyzer, $stmt);

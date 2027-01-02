@@ -16,6 +16,7 @@ use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ReturnTypeVariables;
+use Psalm\Internal\Analyzer\Statements\Expression\ClassConstAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
@@ -37,6 +38,7 @@ use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeVariableTracker;
 use Psalm\Internal\TypeVisitor\CallerStaticResolver;
 use Psalm\Internal\TypeVisitor\StaticConstantClassSetter;
+use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\IssueBuffer;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeStorage;
@@ -66,6 +68,15 @@ use function strtolower;
  */
 final class MethodCallReturnTypeFetcher
 {
+    private const CONSTANT_READING_REFLECTION_METHODS = [
+        'getconstants',
+        'getconstant',
+        'getreflectionconstants',
+        'getreflectionconstant',
+        'getcases',
+        'getcase',
+    ];
+
     /**
      * An intersection with a final class can only be that class
      *
@@ -188,6 +199,37 @@ final class MethodCallReturnTypeFetcher
     }
 
     /**
+     * The constants and enum cases that reflection reads: those of the classes it may reflect
+     */
+    private static function addReflectedConstants(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        MethodIdentifier $method_id,
+        Atomic $lhs_type_part,
+    ): void {
+        if (!in_array(strtolower($method_id->fq_class_name), ['reflectionclass', 'reflectionenum'], true)
+            || !in_array($method_id->method_name, self::CONSTANT_READING_REFLECTION_METHODS, true)
+        ) {
+            return;
+        }
+
+        if (!$lhs_type_part instanceof TGenericObject) {
+            return;
+        }
+
+        $reflected_type = TypeVariableResolver::resolveTopLevel(
+            $lhs_type_part->type_params[0],
+            $statements_analyzer->codebase,
+        );
+
+        foreach ($reflected_type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TNamedObject) {
+                ClassConstAnalyzer::addFetchOfAnyConstant($statements_analyzer, $context, $atomic->value, null);
+            }
+        }
+    }
+
+    /**
      * @param  TNamedObject|TTemplateParam|null  $static_type
      * @param list<PhpParser\Node\Arg> $args
      * @param ?non-empty-list<Union> $premixin_type_params the template params of the class of `$premixin_method_id`
@@ -212,6 +254,8 @@ final class MethodCallReturnTypeFetcher
         $method_storage = ($class_storage->methods[$method_id->method_name] ?? null);
         $parent_class = $codebase->methods->getParentClassInSignature($method_id);
         $final_receiver = self::bindsStaticToReceiverClass($codebase, $static_type);
+
+        self::addReflectedConstants($statements_analyzer, $context, $declaring_method_id ?? $method_id, $lhs_type_part);
 
         if ($static_type instanceof TNamedObject && $method_storage !== null && $method_storage->is_static) {
             $static_type = self::getStaticMethodReceiver($static_type);

@@ -29,6 +29,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\NewAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\StaticCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ClassConstAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -293,6 +294,14 @@ final class AtomicStaticCallAnalyzer
         $fq_class_name = $codebase->classlikes->getUnAliasedName($fq_class_name);
 
         $is_mock = ExpressionAnalyzer::isMock($fq_class_name);
+
+        // the enum a call through an interface such as `class-string<BackedEnum>` is made on may have any case
+        if ($stmt->name instanceof PhpParser\Node\Identifier
+            && in_array($stmt->name->toLowerString(), ['cases', 'from', 'tryfrom'], true)
+            && !($codebase->classlikes->getStorageFor($fq_class_name)->is_enum ?? true)
+        ) {
+            ClassConstAnalyzer::addFetchOfAnyConstant($statements_analyzer, $context, $fq_class_name, null);
+        }
 
         if ($stmt->name instanceof PhpParser\Node\Identifier && !$is_mock) {
             $had_existing_method = $has_existing_method;

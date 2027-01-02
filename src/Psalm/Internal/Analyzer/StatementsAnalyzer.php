@@ -1727,7 +1727,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 && !(($stmt instanceof PhpParser\Node\Stmt\Global_ || $stmt instanceof PhpParser\Node\Stmt\Static_)
                     && $docblock === $stmt->getDocComment())
             ) {
-                $var_comments = CommentAnalyzer::getVarComments($docblock, $this, $stmt);
+                $var_comments = CommentAnalyzer::getVarComments($docblock, $this, $stmt, $context);
 
                 if ($stmt instanceof PhpParser\Node\Stmt\ClassConst) {
                     // only the last type counts
