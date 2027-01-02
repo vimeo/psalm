@@ -4320,6 +4320,131 @@ final class IssetTest extends TestCase
                         return $array;
                     }',
             ],
+            'nestedOffsetWithVariableKeysCheckedByIssetIsReadAfterAnEarlyReturn' => [
+                'code' => '<?php
+                    function foo(array $d, string $a, string $b, string $c): string {
+                        if (!isset($d[$a][$b][$c])) {
+                            return "";
+                        }
+
+                        return (string) $d[$a][$b][$c];
+                    }',
+            ],
+            'nestedOffsetWithVariableKeysCheckedByIssetIsReadInTheElse' => [
+                'code' => '<?php
+                    function foo(array $d, string $a, string $b, string $c): string {
+                        if (!isset($d[$a][$b][$c])) {
+                            echo "missing";
+                        } else {
+                            return (string) $d[$a][$b][$c];
+                        }
+
+                        return "";
+                    }',
+            ],
+            'nestedOffsetWithVariableKeysCheckedByIssetIsReadInAnElseif' => [
+                'code' => '<?php
+                    function foo(array $d, string $a, string $b, string $c, bool $z): string {
+                        if (!isset($d[$a][$b][$c])) {
+                            echo "missing";
+                        } elseif ($z) {
+                            return (string) $d[$a][$b][$c];
+                        }
+
+                        return "";
+                    }',
+            ],
+            'nestedOffsetWithVariableKeysCheckedByIssetIsReadInAndAfterAnotherIf' => [
+                'code' => '<?php
+                    function foo(array $d, string $a, string $b, string $c, bool $z): string {
+                        if (!isset($d[$a][$b][$c])) {
+                            return "";
+                        }
+
+                        if ($z) {
+                            echo (string) $d[$a][$b][$c];
+                        }
+
+                        return (string) $d[$a][$b][$c];
+                    }',
+            ],
+            'nestedOffsetWithVariableKeysAssignedWhereItIsNotSetIsReadAfterTheIf' => [
+                'code' => '<?php
+                    /** @param array<array-key, mixed> $a */
+                    function takesArray(array $a): void { echo count($a); }
+
+                    function foo(array $d, string $a, string $b): void {
+                        if (!isset($d[$a][$b]) || !is_array($d[$a][$b])) {
+                            $d[$a][$b] = [];
+                        }
+
+                        takesArray($d[$a][$b]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAssignment'],
+            ],
+            'nestedOffsetWithVariableKeysAssignedANullableValueWhereItIsNotSetIsReadAfterTheIf' => [
+                'code' => '<?php
+                    function findArray(string $k): ?array { return $k === "" ? null : [$k]; }
+
+                    /** @param array<array-key, mixed>|null $a */
+                    function takesNullableArray(?array $a): void { echo $a === null ? 0 : count($a); }
+
+                    function foo(array $d, string $a, string $b): void {
+                        if (!isset($d[$a][$b]) || !is_array($d[$a][$b])) {
+                            $d[$a][$b] = findArray($b);
+                        }
+
+                        takesNullableArray($d[$a][$b]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAssignment'],
+            ],
+            'nestedOffsetWithVariableKeysAssignedInBothBranchesIsReadAfterTheIf' => [
+                'code' => '<?php
+                    /** @param array<array-key, mixed> $a */
+                    function takesArray(array $a): void { echo count($a); }
+
+                    function foo(array $d, string $a, string $b): void {
+                        if (!isset($d[$a][$b]) || !is_array($d[$a][$b])) {
+                            $d[$a][$b] = [];
+                        } else {
+                            $d[$a][$b] = [1];
+                        }
+
+                        takesArray($d[$a][$b]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAssignment'],
+            ],
+            'nestedOffsetWithVariableKeysCheckedByIssetIsReadAfterAnIfInTheElse' => [
+                'code' => '<?php
+                    function foo(array $d, string $a, string $b, string $c, bool $z): string {
+                        if (!isset($d[$a][$b][$c])) {
+                            return "";
+                        } else {
+                            if ($z) {
+                                echo "z";
+                            }
+                        }
+
+                        return (string) $d[$a][$b][$c];
+                    }',
+            ],
+            'nestedOffsetWithVariableKeysCheckedByIssetIsReadAfterAnIfInTheIf' => [
+                'code' => '<?php
+                    function foo(array $d, string $a, string $b, string $c, bool $z): string {
+                        if (isset($d[$a][$b][$c])) {
+                            if ($z) {
+                                echo "z";
+                            }
+
+                            return (string) $d[$a][$b][$c];
+                        }
+
+                        return "";
+                    }',
+            ],
             'issetOnStringArrayShouldInformArrayness' => [
                 'code' => '<?php
                     /**
@@ -7665,6 +7790,46 @@ final class IssetTest extends TestCase
                 'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:36',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'nestedOffsetWithVariableKeysCheckedByIssetIsNotRememberedAfterAnElseThatFallsThrough' => [
+                'code' => '<?php
+                    /** @param array<string, array<string, mixed>> $d */
+                    function foo(array $d, string $a, string $b, string $c): string {
+                        if (!isset($d[$a][$b][$c])) {
+                            echo "missing";
+                        } else {
+                            echo "found";
+                        }
+
+                        return (string) $d[$a][$b][$c];
+                    }',
+                'error_message' => 'MixedArrayAccess',
+            ],
+            'nestedOffsetWithVariableKeysCheckedByIssetIsNotRememberedAfterAnotherIfReassignsItsArray' => [
+                'code' => '<?php
+                    function foo(array $d, string $a, string $b, string $c, bool $z): string {
+                        if (!isset($d[$a][$b][$c])) {
+                            return "";
+                        }
+
+                        if ($z) {
+                            $d[$a] = [];
+                        }
+
+                        return (string) $d[$a][$b][$c];
+                    }',
+                'error_message' => 'MixedArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:41',
+            ],
+            'nestedOffsetWithVariableKeysCheckedByIssetIsNotRememberedWhereItIsNotSet' => [
+                'code' => '<?php
+                    function foo(array $d, string $a, string $b, string $c): string {
+                        if (isset($d[$a][$b][$c])) {
+                            return (string) $d[$a][$b][$c];
+                        }
+
+                        return (string) $d[$a][$b][$c];
+                    }',
+                'error_message' => 'MixedArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:41',
             ],
             'offsetOfAValueThatMayBeMixedIsNotRememberedAfterAnIssetCheck' => [
                 'code' => '<?php
