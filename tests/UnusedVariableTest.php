@@ -4411,6 +4411,116 @@ final class UnusedVariableTest extends TestCase
                     }
                 ',
             ],
+            'assignmentAfterAnArrayLiteralTookAReferenceToTheVariableIsUsed' => [
+                'code' => '<?php
+                    function add(array $post): string
+                    {
+                        $success = false;
+                        $error = "";
+                        $response = ["result" => &$success, "error" => &$error];
+
+                        if (isset($post["id"])) {
+                            $success = true;
+                        } else {
+                            $error = "Required fields are not set";
+                        }
+
+                        return (string) json_encode($response);
+                    }',
+            ],
+            'assignmentAfterANestedArrayLiteralTookAReferenceToTheVariableIsUsed' => [
+                'code' => '<?php
+                    function f(): array {
+                        $x = 1;
+                        $out = ["a" => ["b" => &$x]];
+                        $x = 2;
+                        return $out;
+                    }',
+            ],
+            'assignmentAfterAnArrayLiteralInABranchTookAReferenceToTheVariableIsUsed' => [
+                'code' => '<?php
+                    function f(bool $b): array {
+                        $x = 1;
+                        $out = [];
+                        if ($b) {
+                            $out = [&$x];
+                        }
+                        $x = 2;
+                        return $out;
+                    }',
+            ],
+            'destructuringAndForeachAfterAnArrayLiteralTookAReferenceToTheVariableAreUsed' => [
+                'code' => '<?php
+                    function destructured(): array {
+                        $x = 1;
+                        $out = [&$x];
+                        [$x] = [2];
+                        return $out;
+                    }
+
+                    function iterated(): array {
+                        $x = 1;
+                        $out = [&$x];
+                        foreach ([1, 2] as $x) {
+                            echo "a";
+                        }
+                        return $out;
+                    }',
+            ],
+            'assignmentAfterAnArrayLiteralGivenToACallTookAReferenceToTheVariableIsUsed' => [
+                'code' => '<?php
+                    /** @return ArrayObject<int, mixed> */
+                    function f(): ArrayObject {
+                        $x = 1;
+                        $out = new ArrayObject([&$x]);
+                        $x = 2;
+                        return $out;
+                    }',
+            ],
+            'assignmentToAVariableBoundToOneAnArrayLiteralTookAReferenceToIsUsed' => [
+                'code' => '<?php
+                    function boundBefore(): array {
+                        $x = 1;
+                        $y = &$x;
+                        $out = [&$y];
+                        $x = 2;
+                        return $out;
+                    }
+
+                    function boundAfter(): array {
+                        $x = 1;
+                        $out = [&$x];
+                        $y = &$x;
+                        $y = 2;
+                        return $out;
+                    }',
+            ],
+            'assignmentAfterAnItemOfUnknownKeyWasBoundToTheVariableIsUsed' => [
+                'code' => '<?php
+                    function appended(): array {
+                        $x = 1;
+                        $out = [];
+                        $out[] = &$x;
+                        $x = 2;
+                        return $out;
+                    }
+
+                    function dynamicKey(): array {
+                        $x = 1;
+                        $out = [];
+                        $out[rand()] = &$x;
+                        $x = 2;
+                        return $out;
+                    }
+
+                    function dynamicProperty(stdClass $object, string $name): void {
+                        $x = 1;
+                        $object->$name = &$x;
+                        $x = 2;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnsupportedReferenceUsage'],
+            ],
             'usedPlusInAddition' => [
                 'code' => '<?php
                     function takesAnInt(): void {
@@ -4781,6 +4891,38 @@ final class UnusedVariableTest extends TestCase
                         return $c();
                     }',
                 'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25',
+            ],
+            'assignmentOverwrittenBeforeAnArrayLiteralTakesAReferenceToTheVariableIsUnused' => [
+                'code' => '<?php
+                    function f(): array {
+                        $x = 0;
+                        $x = 1;
+
+                        return [&$x];
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25',
+            ],
+            'assignmentToAnotherVariableAfterAnArrayLiteralTookAReferenceToOneIsUnused' => [
+                'code' => '<?php
+                    function f(): array {
+                        $x = 1;
+                        $out = [&$x];
+                        $y = 2;
+
+                        return $out;
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:25',
+            ],
+            'assignmentAfterAnArrayOnlyReadForItsReferenceIsUnused' => [
+                'code' => '<?php
+                    function f(): ?ReflectionReference {
+                        $x = 1;
+                        $reference = ReflectionReference::fromArrayElement([&$x], 0);
+                        $x = 2;
+
+                        return $reference;
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:25',
             ],
             'assignmentAfterAClosureOnlyWritingTheVariableByReferenceIsUnused' => [
                 'code' => '<?php

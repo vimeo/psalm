@@ -331,6 +331,20 @@ final class AssignmentAnalyzer
     }
 
     /**
+     * An array or an object that can't be tracked holds a reference to the variable: what is assigned later to it, or
+     * to a variable bound to it, is read there
+     */
+    public static function markReadThroughReference(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        string $var_id,
+    ): void {
+        foreach ([$var_id, ...$context->getVarsPossiblyBoundWith($var_id)] as $bound_var_id) {
+            $statements_analyzer->markCapturedByReference($bound_var_id, true);
+        }
+    }
+
+    /**
      * What is written through a reference to a property, or to an item of one, has to be of the type of the property
      */
     private static function constrainReferenceToProperty(
@@ -2471,6 +2485,11 @@ final class AssignmentAnalyzer
                 ArrayAssignmentAnalyzer::taintReferencedArrayKeys($statements_analyzer, $stmt->expr, $context);
             }
 
+            // `$array[] = &$variable`
+            if ($rhs_var_id !== null && $stmt->expr instanceof PhpParser\Node\Expr\Variable) {
+                self::markReadThroughReference($statements_analyzer, $context, $rhs_var_id);
+            }
+
             return false;
         }
 
@@ -2601,6 +2620,9 @@ final class AssignmentAnalyzer
         $context->references_in_scope[$lhs_var_id] = $rhs_var_id;
         $context->referenced_counts[$rhs_var_id] = ($context->referenced_counts[$rhs_var_id] ?? 0) + 1;
         $context->forgetReferencesReleasedFromBoundOnes($lhs_var_id);
+        if ($statements_analyzer->isReadThroughReference($rhs_var_id)) {
+            $statements_analyzer->markCapturedByReference($lhs_var_id, true);
+        }
         self::constrainReferenceToProperty(
             $statements_analyzer,
             $stmt,
@@ -4557,7 +4579,8 @@ final class AssignmentAnalyzer
                 if (($graph = $statements_analyzer->data_flow_graph)
                     && $assign_value_type->parent_nodes
                 ) {
-                    // a closure capturing the variable by reference reads what is assigned to it later
+                    // a closure capturing the variable by reference, or an array holding one to it, reads what is
+                    // assigned to it later
                     if ($statements_analyzer->isReadThroughReference($var_id)) {
                         $graph->addPath(
                             DataFlowNode::getForAssignment(
