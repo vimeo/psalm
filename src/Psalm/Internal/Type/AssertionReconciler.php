@@ -863,6 +863,35 @@ final class AssertionReconciler extends Reconciler
             }
         }
 
+        return self::reconcileWithAtomic(
+            $statements_analyzer,
+            $assertion,
+            $new_type_part,
+            $existing_var_type,
+            $key,
+            $negated,
+            $code_location,
+            $suppressed_issues,
+            $failed_reconciliation,
+        );
+    }
+
+    /**
+     * @param string[] $suppressed_issues
+     * @param Reconciler::RECONCILIATION_* $failed_reconciliation
+     * @param-out Reconciler::RECONCILIATION_* $failed_reconciliation
+     */
+    private static function reconcileWithAtomic(
+        StatementsAnalyzer $statements_analyzer,
+        Assertion $assertion,
+        Atomic $new_type_part,
+        Union $existing_var_type,
+        ?string $key,
+        bool $negated,
+        ?CodeLocation $code_location,
+        array $suppressed_issues,
+        int &$failed_reconciliation,
+    ): Union {
         if ($existing_var_type->hasMixed()) {
             if ($assertion instanceof IsLooselyEqual
                 && $new_type_part instanceof Scalar
@@ -871,7 +900,7 @@ final class AssertionReconciler extends Reconciler
             }
 
             if ($new_type_part instanceof TNamedObject) {
-                $new_type_part = $new_type_part->setFromMixed(true);
+                $new_type_part = $new_type_part->setFromMixed(!$new_type_part->from_docblock);
             }
 
             return new Union([$new_type_part]);
@@ -889,23 +918,9 @@ final class AssertionReconciler extends Reconciler
             $failed_reconciliation,
         );
 
-        // an object of a value known only as `object` may be of any class too
-        if ($new_type_part instanceof TNamedObject
-            && !array_any(
-                $existing_var_type->getAtomicTypes(),
-                static fn(Atomic $part): bool => $part instanceof TNamedObject || $part instanceof TTemplateParam,
-            )
-        ) {
-            $refined_parts = [];
-            foreach ($refined_type->getAtomicTypes() as $part) {
-                $refined_parts[] = $part instanceof TNamedObject ? $part->setFromMixed(true) : $part;
-            }
-            $refined_type = $refined_type->setTypes($refined_parts);
-        }
-
         return TypeExpander::expandUnion(
-            $codebase,
-            $refined_type,
+            $statements_analyzer->codebase,
+            self::withRuntimeClass($existing_var_type, $refined_type, $new_type_part, $assertion),
             null,
             null,
             null,
@@ -914,6 +929,49 @@ final class AssertionReconciler extends Reconciler
             false,
             true,
         );
+    }
+
+    /**
+     * An object of a value known only as `object` may be of any class with the asserted one as a parent, unless its own
+     * class is compared or the class is written in a docblock
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function withRuntimeClass(
+        Union $existing_type,
+        Union $refined_type,
+        Atomic $asserted_type,
+        Assertion $assertion,
+    ): Union {
+        $is_class_equal = $assertion instanceof IsClassEqual;
+
+        if (!$asserted_type instanceof TNamedObject
+            || (!$is_class_equal && ($asserted_type->from_docblock || array_any(
+                $existing_type->getAtomicTypes(),
+                static fn(Atomic $part): bool => $part instanceof TNamedObject || $part instanceof TTemplateParam,
+            )))
+        ) {
+            return $refined_type;
+        }
+
+        $refined_parts = [];
+        foreach ($refined_type->getAtomicTypes() as $part) {
+            if ($is_class_equal
+                && $part instanceof TGenericObject
+                && $part->from_mixed
+                && !$existing_type->from_docblock
+            ) {
+                // the `*` of a runtime check stands for the children too
+                $part = $part->setProjections(array_map(
+                    static fn(TypeArgumentProjection $projection): TypeArgumentProjection
+                        => $projection === TypeArgumentProjection::Star ? TypeArgumentProjection::Omitted : $projection,
+                    $part->getProjections(),
+                ));
+            }
+            $refined_parts[] = $part instanceof TNamedObject ? $part->setFromMixed(!$is_class_equal) : $part;
+        }
+
+        return $refined_type->setTypes($refined_parts);
     }
 
     /**
@@ -2325,7 +2383,7 @@ final class AssertionReconciler extends Reconciler
             $child->is_static,
             $child->extra_types,
             $child->from_docblock,
-        ))->setProjections($projections);
+        ))->setProjections($projections)->setFromMixed($parent->from_mixed);
 
         // a `*` passed down holds the bound of the child's template, with the child's other arguments applied
         return StarProjection::resolve(

@@ -46,6 +46,7 @@ use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\PatternCharacters;
 use Psalm\Internal\Type\PatternGroups;
 use Psalm\Internal\Type\SimpleAssertionReconciler;
+use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\InvalidDocblock;
 use Psalm\Issue\RedundantIdentityWithTrue;
@@ -2517,9 +2518,17 @@ final class AssertionFinder
                             $atomic_type->getTemplateParam(),
                         );
                     } elseif ($atomic_type instanceof TClassString && $atomic_type->as !== 'object') {
-                        $literal_class_strings[] = new IsIdentical(
-                            $atomic_type->as_type ?: new TNamedObject($atomic_type->as),
-                        );
+                        $bound = $atomic_type->as_type ?: new TNamedObject($atomic_type->as);
+                        if ($bound instanceof TGenericObject) {
+                            $bound = $bound->setProjections(array_map(
+                                static fn(TypeArgumentProjection $projection): TypeArgumentProjection
+                                    => $projection === TypeArgumentProjection::Omitted
+                                        ? TypeArgumentProjection::Star
+                                        : $projection,
+                                $bound->getProjections(),
+                            ));
+                        }
+                        $literal_class_strings[] = new IsIdentical($bound);
                     } elseif ($atomic_type instanceof TNamedObject) {
                         // the class of the object, or one of its subclasses
                         $literal_class_strings[] = new IsIdentical(new TNamedObject($atomic_type->value));

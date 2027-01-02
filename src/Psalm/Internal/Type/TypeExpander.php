@@ -1852,8 +1852,10 @@ final class TypeExpander
             ))->setProjections(array_fill(
                 0,
                 PurityArguments::countTypeTemplates($container_class_storage),
-                TypeArgumentProjection::Omitted,
-            ))->setIsStatic($return_type->is_static, $return_type->is_static_resolved);
+                $return_type->from_mixed ? TypeArgumentProjection::Star : TypeArgumentProjection::Omitted,
+            ))
+                ->setIsStatic($return_type->is_static, $return_type->is_static_resolved)
+                ->setFromMixed($return_type->from_mixed);
         }
 
         return null;

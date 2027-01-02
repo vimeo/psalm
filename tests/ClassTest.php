@@ -3760,7 +3760,7 @@ final class ClassTest extends TestCase
                         public function test(object $object): void {
                             if ($object instanceof static) {
                                 $b = box($object)->same()->same();
-                                /** @psalm-check-type-exact $b = Box<IntCollection<int>&static> */;
+                                /** @psalm-check-type-exact $b = Box<IntCollection<*>&static> */;
                             }
                         }
                     }
