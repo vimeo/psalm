@@ -618,22 +618,22 @@ final class TernaryAnalyzer
             $lhs_type = $if_return_type_reconciled;
         }
 
-        if ($lhs_type && ($stmt_else_type = $statements_analyzer->node_data->getType($stmt->else))) {
-            $stmt_type = match (true) {
-                $stmt_cond_type?->isAlwaysFalsy() => $stmt_else_type,
-                $stmt_cond_type?->isAlwaysTruthy() => $lhs_type,
-                default => Type::combineUnionTypes($lhs_type, $stmt_else_type),
-            };
+        // the value of a branch without a type is unknown, the one of the other branch is still used
+        $lhs_type ??= Type::getMixed();
+        $stmt_else_type = $statements_analyzer->node_data->getType($stmt->else) ?? Type::getMixed();
 
-            if ($stmt_cond_type?->isFromTypeVariable()) {
-                // its type doesn't tell which of them the value is
-                $stmt_type = $stmt_type->addParentNodes([
-                    ...($stmt->if ? $lhs_type : $stmt_cond_type)->parent_nodes,
-                    ...$stmt_else_type->parent_nodes,
-                ])->setFromTypeVariable(true);
-            }
-        } else {
-            $stmt_type = Type::getMixed();
+        $stmt_type = match (true) {
+            $stmt_cond_type?->isAlwaysFalsy() => $stmt_else_type,
+            $stmt_cond_type?->isAlwaysTruthy() => $lhs_type,
+            default => Type::combineUnionTypes($lhs_type, $stmt_else_type),
+        };
+
+        if ($stmt_cond_type?->isFromTypeVariable()) {
+            // its type doesn't tell which of them the value is
+            $stmt_type = $stmt_type->addParentNodes([
+                ...($stmt->if ? $lhs_type : $stmt_cond_type)->parent_nodes,
+                ...$stmt_else_type->parent_nodes,
+            ])->setFromTypeVariable(true);
         }
 
         $statements_analyzer->node_data->setType($stmt, $stmt_type);

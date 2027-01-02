@@ -25889,6 +25889,24 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintInATernaryWhoseOtherBranchHasNoType' => [
+                'code' => '<?php
+                    /** @psalm-suppress UndefinedFunction, MixedAssignment, MixedArgument */
+                    function show(bool $b): void {
+                        $value = $b ? undefined_function() : (string) $_GET["x"];
+                        echo $value;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintInTheConditionOfAShortTernaryWhoseElseHasNoType' => [
+                'code' => '<?php
+                    /** @psalm-suppress UndefinedFunction, MixedAssignment, MixedArgument */
+                    function show(): void {
+                        $value = (string) $_GET["x"] ?: undefined_function();
+                        echo $value;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintOfATotalThatATryMakesMixed' => [
                 'code' => '<?php
                     /** @psalm-taint-source input */
