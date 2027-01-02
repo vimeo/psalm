@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Psalm\Internal\Analyzer\Statements\Expression\Call;
 
 use PhpParser;
-use PhpParser\NodeFinder;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
@@ -25,6 +24,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ThrowAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Analyzer\UnanalyzedCodeReferences;
 use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\ReceiverPropertyTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
@@ -178,6 +178,8 @@ final class StaticCallAnalyzer extends CallAnalyzer
                     : null;
 
                 if ($parent_class === null) {
+                    self::analyzeCallOfMissingClass($statements_analyzer, $stmt, $context);
+
                     return !IssueBuffer::acceptsOrRecords(
                         new ParentNotFound(
                             'Cannot call method on parent as this class does not extend another',
@@ -202,6 +204,8 @@ final class StaticCallAnalyzer extends CallAnalyzer
                     }
                 }
             } else {
+                self::analyzeCallOfMissingClass($statements_analyzer, $stmt, $context);
+
                 return !IssueBuffer::acceptsOrRecords(
                     new NonStaticSelfCall(
                         'Cannot use ' . $stmt->class->getFirst() . ' outside class context',
@@ -397,24 +401,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
             return;
         }
 
-        if (!$statements_analyzer->data_flow_graph) {
-            return;
-        }
-
-        // not evaluated, but written: the variables its arguments name are used by it
-        foreach ((new NodeFinder())->findInstanceOf($args, PhpParser\Node\Expr\Variable::class) as $variable) {
-            $variable_type = is_string($variable->name)
-                ? $context->vars_in_scope['$' . $variable->name] ?? null
-                : null;
-
-            foreach ($variable_type->parent_nodes ?? [] as $parent_node) {
-                $statements_analyzer->data_flow_graph->addPath(
-                    $parent_node,
-                    DataFlowNode::getForVariableUse(),
-                    'variable-use',
-                );
-            }
-        }
+        UnanalyzedCodeReferences::addArguments($statements_analyzer, $args, $context);
     }
 
     /**

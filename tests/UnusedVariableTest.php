@@ -28,6 +28,72 @@ final class UnusedVariableTest extends TestCase
     use ValidCodeAnalysisTestTrait;
     use InvalidCodeAnalysisTestTrait;
 
+    public function testArgumentsOfANewAbstractClassAreNotEvaluated(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                abstract class A {}
+
+                function f(): int {
+                    $x = 1;
+
+                    try {
+                        new A($x = "changed");
+                    } catch (Error) {
+                    }
+
+                    return $x;
+                }
+
+                echo f();',
+        );
+
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            ['AbstractInstantiation'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testNewAbstractClassReportsOnlyTheInstantiationWhenItsArgumentUsesAVariable(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                abstract class A {
+                    public function __construct(string $foo) {
+                        echo $foo;
+                    }
+                }
+
+                $foo = "foo";
+
+                new A($foo);',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            ['AbstractInstantiation'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testStaticCallOnUndefinedClassReportsOnlyTheClassWhenItsArgumentUsesAVariable(): void
     {
         $this->testConfig->throw_exception = false;
@@ -553,6 +619,201 @@ final class UnusedVariableTest extends TestCase
                     echo f("x");',
                 'assertions' => [],
                 'ignored_issues' => ['UndefinedClass', 'MixedReturnStatement', 'MixedInferredReturnType'],
+            ],
+            'variableUsedInArgumentOfAParentCallWithoutParent' => [
+                'code' => '<?php
+                    final class NoParent {
+                        public function go(): void {
+                            $foo = "foo";
+
+                            parent::config(["foo" => $foo]);
+                        }
+                    }
+
+                    (new NoParent())->go();',
+                'assertions' => [],
+                'ignored_issues' => ['ParentNotFound'],
+                'php_version' => '8.1',
+            ],
+            'variableUsedInAClosureGivenToAParentCallWithoutParent' => [
+                'code' => '<?php
+                    final class NoParent {
+                        public function go(): void {
+                            $foo = "foo";
+                            $bar = "bar";
+
+                            parent::config(fn(): string => $foo, function () use ($bar): string { return $bar; });
+                        }
+                    }
+
+                    (new NoParent())->go();',
+                'assertions' => [],
+                'ignored_issues' => ['ParentNotFound'],
+                'php_version' => '8.1',
+            ],
+            'variableCompactedInArgumentOfAParentCallWithoutParent' => [
+                'code' => '<?php
+                    final class NoParent {
+                        public function go(): void {
+                            $foo = "foo";
+
+                            parent::config(implode(",", compact("foo")));
+                        }
+                    }
+
+                    (new NoParent())->go();',
+                'assertions' => [],
+                'ignored_issues' => ['ParentNotFound'],
+                'php_version' => '8.1',
+            ],
+            'variableUsedAsMethodNameOfAParentCallWithoutParent' => [
+                'code' => '<?php
+                    final class NoParent {
+                        public function go(): void {
+                            $name = "config";
+
+                            parent::{$name}();
+                        }
+                    }
+
+                    (new NoParent())->go();',
+                'assertions' => [],
+                'ignored_issues' => ['ParentNotFound'],
+                'php_version' => '8.1',
+            ],
+            'variableUsedAsMethodNameOfAParentFirstClassCallableWithoutParent' => [
+                'code' => '<?php
+                    final class NoParent {
+                        public function go(): void {
+                            $name = "config";
+
+                            echo get_debug_type(parent::{$name}(...));
+                        }
+                    }
+
+                    (new NoParent())->go();',
+                'assertions' => [],
+                'ignored_issues' => ['ParentNotFound'],
+                'php_version' => '8.1',
+            ],
+            'variableUsedInArgumentOfAParentCallOfATraitUsedByAClassWithoutParent' => [
+                'code' => '<?php
+                    class Base {
+                        public static function config(string $foo): void {
+                            echo $foo;
+                        }
+                    }
+
+                    trait Configures {
+                        public static function configure(): void {
+                            $foo = "foo";
+
+                            parent::config($foo);
+                        }
+                    }
+
+                    final class WithParent extends Base {
+                        use Configures;
+                    }
+
+                    final class WithoutParent {
+                        use Configures;
+                    }
+
+                    WithParent::configure();
+                    WithoutParent::configure();',
+                'assertions' => [],
+                'ignored_issues' => ['ParentNotFound'],
+                'php_version' => '8.1',
+            ],
+            'variableUsedInArgumentOfASelfCallOutsideAClass' => [
+                'code' => '<?php
+                    function f(): void {
+                        $foo = "foo";
+
+                        self::config($foo);
+                    }
+
+                    f();',
+                'assertions' => [],
+                'ignored_issues' => ['NonStaticSelfCall'],
+                'php_version' => '8.1',
+            ],
+            'variableUsedInArgumentOfNewParentWithoutParent' => [
+                'code' => '<?php
+                    final class NoParent {
+                        public function go(): void {
+                            $foo = "foo";
+
+                            new parent($foo);
+                        }
+                    }
+
+                    (new NoParent())->go();',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'variableUsedInArgumentOfNewSelfOutsideAClass' => [
+                'code' => '<?php
+                    function f(): void {
+                        $foo = "foo";
+
+                        new self($foo);
+                    }
+
+                    f();',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'argumentsOfAMissingClassAreNotEvaluated' => [
+                'code' => '<?php
+                    interface I {}
+
+                    final class NoParent {
+                        public function newInterface(): int {
+                            $x = 1;
+
+                            try {
+                                new I($x = "changed");
+                            } catch (Error) {
+                            }
+
+                            return $x;
+                        }
+
+                        public function newParent(): int {
+                            $x = 1;
+
+                            try {
+                                new parent($x = "changed");
+                            } catch (Error) {
+                            }
+
+                            return $x;
+                        }
+                    }
+
+                    echo (new NoParent())->newInterface() + (new NoParent())->newParent();',
+                'assertions' => [],
+                'ignored_issues' => ['InterfaceInstantiation'],
+                'php_version' => '8.1',
+            ],
+            'variableUsedInArgumentOfANewInterface' => [
+                'code' => '<?php
+                    interface I {}
+
+                    function f(): void {
+                        $foo = "foo";
+
+                        new I($foo);
+                    }
+
+                    f();',
+                'assertions' => [],
+                'ignored_issues' => ['InterfaceInstantiation'],
+                'php_version' => '8.1',
             ],
             'paramWrittenToAnArrayInAnImpossibleBranchIsUsed' => [
                 'code' => '<?php

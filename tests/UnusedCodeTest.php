@@ -3983,6 +3983,28 @@ final class UnusedCodeTest extends TestCase
 
                     createFoo(Foo::class)->baz();',
             ],
+            'methodsUsedInArgumentsThatAreNotEvaluated' => [
+                'code' => '<?php
+                    interface I {}
+
+                    final class NoParent {
+                        public function go(): void {
+                            parent::config($this->forParent());
+                            new I($this->forInterface());
+                        }
+
+                        private function forParent(): int {
+                            return 1;
+                        }
+
+                        private function forInterface(): int {
+                            return 2;
+                        }
+                    }
+
+                    (new NoParent())->go();',
+                'ignored_issues' => ['ParentNotFound', 'InterfaceInstantiation'],
+            ],
             'usedInterfaceConstructorInstantiatedFromClassString' => [
                 'code' => '<?php
                     interface I {
