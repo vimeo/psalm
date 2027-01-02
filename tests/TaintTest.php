@@ -19487,6 +19487,108 @@ final class TaintTest extends TestCase
                         render($s);
                     }',
             ],
+            'numericArrayItemConcatenatedAfterSql' => [
+                'code' => '<?php
+                    /** @param array<string, string> $input */
+                    function search(PDO $pdo, array $input): void {
+                        if (is_numeric($input["min"])) {
+                            $pdo->query("SELECT * FROM t WHERE a > " . $input["min"]);
+                        }
+                    }
+
+                    search(new PDO("sqlite::memory:"), ["min" => (string) $_GET["min"]]);',
+            ],
+            'numericArrayItemConcatenatedBeforeSql' => [
+                'code' => '<?php
+                    /** @param array<string, string> $input */
+                    function search(PDO $pdo, array $input): void {
+                        if (is_numeric($input["min"])) {
+                            $pdo->query($input["min"] . " UNION SELECT 1");
+                        }
+                    }
+
+                    search(new PDO("sqlite::memory:"), ["min" => (string) $_GET["min"]]);',
+            ],
+            'numericArrayItemOrADefaultConcatenatedToSql' => [
+                'code' => '<?php
+                    /** @param array<string, string> $input */
+                    function search(PDO $pdo, array $input): void {
+                        if (!isset($input["min"]) || is_numeric($input["min"])) {
+                            $pdo->query("SELECT * FROM t WHERE a > " . ($input["min"] ?? "0"));
+                        }
+                    }
+
+                    search(new PDO("sqlite::memory:"), ["min" => (string) $_GET["min"]]);',
+            ],
+            'arrayItemConcatenatedToSqlWhereATernaryChecksIt' => [
+                'code' => '<?php
+                    /** @param array<string, string> $input */
+                    function search(PDO $pdo, array $input): void {
+                        $pdo->query("SELECT * FROM t WHERE a > " . (is_numeric($input["min"]) ? $input["min"] : "0"));
+                    }
+
+                    search(new PDO("sqlite::memory:"), ["min" => (string) $_GET["min"]]);',
+            ],
+            'numericPropertyConcatenatedToSql' => [
+                'code' => '<?php
+                    final class Filter {
+                        public string $value = "";
+
+                        public function query(PDO $pdo): void {
+                            if (is_numeric($this->value)) {
+                                $pdo->query("SELECT * FROM t WHERE a > " . $this->value);
+                            }
+                        }
+                    }
+
+                    $filter = new Filter();
+                    $filter->value = (string) $_GET["min"];
+                    $filter->query(new PDO("sqlite::memory:"));',
+            ],
+            'numericStaticPropertyConcatenatedToSql' => [
+                'code' => '<?php
+                    final class Filter {
+                        public static string $value = "";
+                    }
+
+                    function search(PDO $pdo): void {
+                        if (is_numeric(Filter::$value)) {
+                            $pdo->query("SELECT * FROM t WHERE a > " . Filter::$value);
+                        }
+                    }
+
+                    Filter::$value = (string) $_GET["min"];
+                    search(new PDO("sqlite::memory:"));',
+            ],
+            'numericNullsafePropertyConcatenatedToSql' => [
+                'code' => '<?php
+                    final class Filter {
+                        public string $value = "";
+                    }
+
+                    function search(PDO $pdo, ?Filter $filter): void {
+                        if ($filter === null || is_numeric($filter->value)) {
+                            $pdo->query("SELECT * FROM t WHERE a > " . $filter?->value);
+                        }
+                    }
+
+                    $filter = new Filter();
+                    $filter->value = (string) $_GET["min"];
+                    search(new PDO("sqlite::memory:"), $filter);',
+            ],
+            'numericPropertyThatIsATaintSourceConcatenatedToSql' => [
+                'code' => '<?php
+                    final class Filter {
+                        /** @psalm-taint-source input */
+                        public string $value = "";
+                    }
+
+                    function search(PDO $pdo, Filter $filter): void {
+                        if (is_numeric($filter->value)) {
+                            $pdo->query("SELECT * FROM t WHERE a > " . $filter->value);
+                        }
+                    }',
+            ],
             'sleepSinkNotTaintedByLiteralNarrowing' => [
                 'code' => '<?php
                     /** @psalm-taint-sink sleep $s */
@@ -57111,6 +57213,100 @@ final class TaintTest extends TestCase
                         shell_exec("echo " . $value . " done");
                     }',
                 'error_message' => 'TaintedShell',
+            ],
+            'shellSurvivesConcatenatingANumericArrayItem' => [
+                'code' => '<?php
+                    /** @param array<string, string> $input */
+                    function run(array $input): void {
+                        // "1\n" is numeric
+                        if (is_numeric($input["n"])) {
+                            shell_exec("echo " . $input["n"]);
+                        }
+                    }
+
+                    run(["n" => (string) $_GET["n"]]);',
+                'error_message' => 'TaintedShell',
+            ],
+            'concatenatedArrayItemThatIsNotNarrowed' => [
+                'code' => '<?php
+                    /** @param array<string, string> $input */
+                    function search(PDO $pdo, array $input): void {
+                        if (is_numeric($input["max"])) {
+                            $pdo->query("SELECT * FROM t WHERE a > " . $input["min"]);
+                        }
+                    }
+
+                    search(new PDO("sqlite::memory:"), ["min" => (string) $_GET["min"], "max" => "1"]);',
+                'error_message' => 'TaintedSql',
+            ],
+            'numericArrayItemTaintedThroughAReference' => [
+                'code' => '<?php
+                    function fill(mixed &$value): void {
+                        $value = (string) $_GET["min"];
+                    }
+
+                    /** @param array<string, string> $input */
+                    function search(PDO $pdo, array $input): void {
+                        if (is_numeric($input["min"])) {
+                            fill($input["min"]);
+                        }
+                        $pdo->query("SELECT * FROM t WHERE a > " . implode(", ", $input));
+                    }
+
+                    search(new PDO("sqlite::memory:"), ["min" => "1"]);',
+                'error_message' => 'TaintedSql',
+            ],
+            'numericArrayItemTaintedInALoop' => [
+                'code' => '<?php
+                    /** @param array<string, string> $input */
+                    function search(PDO $pdo, array $input): void {
+                        $input["min"] = "1";
+                        while (rand(0, 1)) {
+                            $pdo->query("SELECT * FROM t WHERE a > " . $input["min"]);
+                            $input["min"] = (string) $_GET["min"];
+                        }
+                    }
+
+                    search(new PDO("sqlite::memory:"), []);',
+                'error_message' => 'TaintedSql',
+            ],
+            'literalsOnlyADocblockGivesInANestedConcatenation' => [
+                'code' => '<?php
+                    /** @param "asc"|"desc" $dir */
+                    function order(PDO $pdo, string $dir, string $limit): void {
+                        $pdo->query("SELECT * FROM t ORDER BY a " . $dir . " LIMIT " . $limit);
+                    }
+
+                    order(new PDO("sqlite::memory:"), (string) $_GET["dir"], "10");',
+                'error_message' => 'TaintedSql',
+            ],
+            'concatenatedArrayItemThatIsAnIntOnlyInADocblock' => [
+                'code' => '<?php
+                    /** @param array<string, int> $input */
+                    function search(PDO $pdo, $input): void {
+                        $pdo->query("SELECT * FROM t WHERE a > " . $input["min"]);
+                    }
+
+                    search(new PDO("sqlite::memory:"), ["min" => $_GET["min"]]);',
+                'error_message' => 'TaintedSql',
+            ],
+            'concatenatedNumericStringOrObjectWithATaintedToString' => [
+                'code' => '<?php
+                    final class Value {
+                        public function __construct(private string $value) {}
+
+                        public function __toString(): string {
+                            return $this->value;
+                        }
+                    }
+
+                    /** @param numeric-string|Value $value */
+                    function search(PDO $pdo, string|Value $value): void {
+                        $pdo->query("SELECT * FROM t WHERE a > " . $value);
+                    }
+
+                    search(new PDO("sqlite::memory:"), new Value((string) $_GET["min"]));',
+                'error_message' => 'TaintedSql',
             ],
             'shellSurvivesNumericParam' => [
                 'code' => '<?php
