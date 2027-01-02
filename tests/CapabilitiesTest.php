@@ -17071,6 +17071,91 @@ final class CapabilitiesTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testWithoutRememberedPropertiesAStaticCallOnAPureClassOrAnyClassStringForgetsPropertyRefinements(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('NullableReturnStatement - somefile.php:13:28');
+        Config::getInstance()->remember_property_assignments_after_call = false;
+        Config::getInstance()->setCustomErrorLevel('MixedMethodCall', Config::REPORT_SUPPRESS);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Child {}
+                final class Owner { public ?Child $child = null; }
+                /** @psalm-pure */
+                final class PureService {
+                    /** @psalm-pure */
+                    public static function sq(): int { return 1; }
+                }
+                /** @param PureService|class-string $s */
+                function f(Owner $o, $s): Child {
+                    if ($o->child === null) { return new Child(); }
+                    $s::sq();
+                    return $o->child;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testWithoutRememberedPropertiesAStaticCallOnAPureClassOrAClassWithoutTheMethodForgetsRefinements(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('NullableReturnStatement - somefile.php:14:28');
+        Config::getInstance()->remember_property_assignments_after_call = false;
+        Config::getInstance()->setCustomErrorLevel('UndefinedMethod', Config::REPORT_SUPPRESS);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Child {}
+                final class Owner { public ?Child $child = null; }
+                /** @psalm-pure */
+                final class PureService {
+                    /** @psalm-pure */
+                    public static function sq(): int { return 1; }
+                }
+                class Service {}
+                /** @param PureService|class-string<Service> $s */
+                function f(Owner $o, $s): Child {
+                    if ($o->child === null) { return new Child(); }
+                    $s::sq();
+                    return $o->child;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testWithoutRememberedPropertiesAStaticCallOnPureClassesOneWithoutTheMethodKeepsRefinements(): void
+    {
+        Config::getInstance()->remember_property_assignments_after_call = false;
+        Config::getInstance()->setCustomErrorLevel('UndefinedMethod', Config::REPORT_SUPPRESS);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Child {}
+                final class Owner { public ?Child $child = null; }
+                /** @psalm-pure */
+                final class PureService {
+                    /** @psalm-pure */
+                    public static function sq(): int { return 1; }
+                }
+                /** @psalm-pure */
+                class OtherPureService {}
+                /** @param PureService|class-string<OtherPureService> $s */
+                function f(Owner $o, $s): Child {
+                    if ($o->child === null) { return new Child(); }
+                    $s::sq();
+                    return $o->child;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testWithoutRememberedPropertiesACallOfAMethodOfASuppressedMissingClassForgetsPropertyRefinements(): void
     {
         $this->expectException(CodeException::class);
