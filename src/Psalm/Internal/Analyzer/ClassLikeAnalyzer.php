@@ -13,12 +13,15 @@ use Psalm\Aliases;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\DocComment;
 use Psalm\FileManipulation;
+use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\MixinLookup;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Type\Comparator\LowerBoundProof;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\PurityArguments;
@@ -30,6 +33,7 @@ use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\ContainsClassLikeVisitor;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
+use Psalm\Internal\TypeVisitor\TypeChecker;
 use Psalm\Issue\DeprecatedClass;
 use Psalm\Issue\DeprecatedInterface;
 use Psalm\Issue\DeprecatedSyntax;
@@ -46,6 +50,7 @@ use Psalm\Issue\TooManyTemplateParams;
 use Psalm\Issue\UndefinedAttributeClass;
 use Psalm\Issue\UndefinedClass;
 use Psalm\Issue\UndefinedDocblockClass;
+use Psalm\Issue\UnsafeStaticAccess;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\AfterClassLikeExistenceCheckEvent;
 use Psalm\StatementsSource;
@@ -72,6 +77,7 @@ use function gettype;
 use function implode;
 use function in_array;
 use function preg_match;
+use function reset;
 use function str_starts_with;
 use function strlen;
 use function strtolower;
@@ -273,7 +279,42 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
      */
     private static function analyzeCalledMethod(MethodAnalyzer $method_analyzer, Context $context): void
     {
+        // the code calling the method may use its result, which says nothing of the calls the method makes
+        $inside_use = [
+            $context->inside_assignment,
+            $context->inside_return,
+            $context->inside_call,
+            $context->inside_general_use,
+            $context->inside_conditional,
+            $context->inside_throw,
+            $context->inside_isset,
+        ];
+
+        $context->inside_assignment = false;
+        $context->inside_return = false;
+        $context->inside_call = false;
+        $context->inside_general_use = false;
+        $context->inside_conditional = false;
+        $context->inside_throw = false;
+        $context->inside_isset = false;
+
+        // the offset of a branch of the calling code means nothing in the method
+        $caller_branch_point = $context->branch_point;
+        $context->branch_point = null;
+
         $method_analyzer->analyze($context, new NodeDataProvider(), null, true);
+
+        $context->branch_point = $caller_branch_point;
+
+        [
+            $context->inside_assignment,
+            $context->inside_return,
+            $context->inside_call,
+            $context->inside_general_use,
+            $context->inside_conditional,
+            $context->inside_throw,
+            $context->inside_isset,
+        ] = $inside_use;
 
         if ($method_analyzer->mayReturn()) {
             $context->has_returned = false;
@@ -555,6 +596,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     {
         $class_context = new Context($this->fq_class_name);
         $class_context->parent = $this->parent_fq_class_name;
+        // the imported trait methods have this context too, wherever the trait is declared
+        $class_context->in_cli_only_class = CliOutput::isCliOnlyLoaded($this->getCodebase(), $this->fq_class_name);
 
         if (!$global_context) {
             return $class_context;
@@ -710,7 +753,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             $location,
             $context,
             $statements_source->getSuppressedIssues(),
-            new ClassLikeNameOptions(true, from_docblock: $type->from_docblock),
+            new ClassLikeNameOptions(true, from_docblock: $type->from_docblock, of_a_value: true),
         ) === false;
     }
 
@@ -726,9 +769,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         ?ClassLikeNameOptions $options = null,
         bool $check_classes = true,
     ): ?bool {
-        if ($options === null) {
-            $options = new ClassLikeNameOptions();
-        }
+        $options ??= new ClassLikeNameOptions();
 
         $codebase = $statements_source->getCodebase();
         if ($fq_class_name === '') {
@@ -838,6 +879,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         // Attributes are a PHP 8.0 feature: below 8.0 an `#[...]` is an inert comment that
         // references no class, so attribute-class availability is not reported there.
         if ($check_classes
+            && !$options->of_a_value
             && !$class_storage->user_defined
             && $class_storage->since_php_version_id !== null
             && ($codebase->getGuardedPhpVersionId($branch_context) ?? $codebase->analysis_php_version_id)
@@ -1093,6 +1135,43 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * `static::` may be a subclass, which has no private member of the class, or one of its own
+     *
+     * @param string $member the member of the class, as written after `self::`
+     */
+    public static function checkPrivateMemberThroughStatic(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node $class,
+        string $kind,
+        string $member,
+    ): void {
+        if (!$class instanceof PhpParser\Node\Name
+            || $class->toLowerString() !== 'static'
+            || $context->self === null
+        ) {
+            return;
+        }
+
+        $class_storage = $statements_analyzer->codebase->classlike_storage_provider->get($context->self);
+
+        // `@final` classes and enums are final too
+        if ($class_storage->final || $class_storage->anonymous) {
+            return;
+        }
+
+        IssueBuffer::maybeAdd(
+            new UnsafeStaticAccess(
+                'Private ' . $kind . ' ' . $class_storage->name . '::' . $member
+                    . ' is used through static::, which may be a subclass: use self::' . $member,
+                new CodeLocation($statements_analyzer, $class),
+                $class_storage->name,
+            ),
+            $statements_analyzer->getSuppressedIssues(),
+        );
+    }
+
+    /**
      * @param  string[]         $suppressed_issues
      */
     public static function checkPropertyVisibility(
@@ -1207,6 +1286,11 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         // a property redeclared by a subclass or its trait is the one of the class that had it first, from a trait or
         // not
         foreach ($codebase->classlike_storage_provider->get($appearing_class)->parent_classes as $parent_class) {
+            // a parent that does not exist is reported where the class extends it
+            if (!$codebase->classlike_storage_provider->has($parent_class)) {
+                continue;
+            }
+
             $parent_property = $codebase->properties->findStorage($parent_class . '::$' . $property_name);
 
             if ($parent_property !== null
@@ -1225,19 +1309,37 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
      * naming undefined classes or outside their bounds, which can only be checked once the codebase is populated.
      *
      * @param array<string> $suppressed_issues
+     * @param array<PhpParser\Node\Stmt\TraitUse> $trait_uses
      */
     protected static function reportDocblockIssues(
         StatementsSource $source,
         ClassLikeStorage $storage,
         array $suppressed_issues,
+        array $trait_uses = [],
     ): void {
+        $trait_use_suppressed_issues = [];
+
+        foreach ($trait_uses as $trait_use) {
+            $trait_use_suppressed_issues[$trait_use->getStartFilePos()]
+                = self::getSuppressedIssuesOfTraitUse($trait_use);
+        }
+
         foreach ($storage->docblock_issues as $docblock_issue) {
-            IssueBuffer::maybeAdd($docblock_issue, $suppressed_issues);
+            IssueBuffer::maybeAdd(
+                $docblock_issue,
+                ($trait_use_suppressed_issues[$docblock_issue->code_location->raw_file_start] ?? [])
+                    + $suppressed_issues,
+            );
         }
 
         $location = $storage->location;
 
-        foreach ($storage->type_aliases as $alias_name => $_) {
+        foreach ($storage->type_aliases as $alias_name => $type_alias) {
+            // reported on the import
+            if ($type_alias->import !== null) {
+                continue;
+            }
+
             $error = TypeExpander::getRecursiveAliasError($source->getCodebase(), $storage->name, $alias_name);
 
             if ($error !== null && $location !== null) {
@@ -1245,6 +1347,12 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                     new InvalidDocblock('Invalid type alias ' . $alias_name . ' provided: ' . $error, $location),
                     $suppressed_issues,
                 );
+            }
+        }
+
+        if ($location !== null) {
+            foreach ($storage->template_types ?? [] as $bounds) {
+                TypeChecker::checkIntMasks(reset($bounds), $source, $location, $suppressed_issues);
             }
         }
 
@@ -1547,14 +1655,34 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         }
     }
 
+    /**
+     * The issues the docblock of the `use` statement of a trait suppresses, by offset
+     *
+     * @return array<int, string>
+     */
+    protected static function getSuppressedIssuesOfTraitUse(PhpParser\Node\Stmt\TraitUse $stmt): array
+    {
+        $docblock = $stmt->getDocComment();
+
+        return $docblock !== null
+            ? DocblockParser::getSuppressedIssues(
+                DocComment::parsePreservingLength($docblock, true)->tags['psalm-suppress'] ?? [],
+            )
+            : [];
+    }
+
+    /**
+     * @param array<int, string> $statement_suppressed_issues those of the statement naming the parent
+     */
     protected function checkTemplateParams(
         ClassLikeStorage $parent_storage,
         CodeLocation $code_location,
         int $given_param_count,
+        array $statement_suppressed_issues = [],
     ): void {
         $codebase = $this->getCodebase();
         $storage = $this->storage;
-        $suppressed_issues = $storage->suppressed_issues + $this->getSuppressedIssues();
+        $suppressed_issues = $statement_suppressed_issues + $storage->suppressed_issues + $this->getSuppressedIssues();
 
         $written_type_args = $storage->template_extended_offsets[strtolower($parent_storage->name)] ?? null;
         [$type_args, $purity_args] = PurityArguments::split($written_type_args ?? []);

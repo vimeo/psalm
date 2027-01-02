@@ -9,9 +9,6 @@ use Psalm\Tests\TestConfig;
 
 use function dirname;
 
-/**
- * @psalm-immutable
- */
 final class ParamTypeManipulationTest extends FileManipulationTestCase
 {
     /**
@@ -241,6 +238,21 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MismatchingDocblockParamType'],
                 'safe_types' => true,
             ],
+            'keepDeclaredFalseWhenFixingMismatchingDocblockParamType82' => [
+                'input' => '<?php
+                    /**
+                     * @param int $a
+                     */
+                    function foo(false $a): void {}',
+                'output' => '<?php
+                    /**
+                     * @param false $a
+                     */
+                    function foo(false $a): void {}',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MismatchingDocblockParamType'],
+                'safe_types' => true,
+            ],
             'fixNamespacedMismatchingDocblockParamsType70' => [
                 'input' => '<?php
                     namespace Foo\Bar {
@@ -408,6 +420,35 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                     function pass(array $values): bool {
                         (new C)->fooFoo($values);
                         return $values !== [];
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'boolParamTypeFromTheBoundOfAConditionalParam80' => [
+                'input' => '<?php
+                    class C {
+                        public function fooFoo($a): void {}
+                    }
+
+                    /**
+                     * @return ($x is false ? true : bool)
+                     */
+                    function pass(string|false $x): bool {
+                        (new C)->fooFoo($x);
+                        return $x === false;
+                    }',
+                'output' => '<?php
+                    class C {
+                        public function fooFoo(string|bool $a): void {}
+                    }
+
+                    /**
+                     * @return ($x is false ? true : bool)
+                     */
+                    function pass(string|false $x): bool {
+                        (new C)->fooFoo($x);
+                        return $x === false;
                     }',
                 'php_version' => '8.0',
                 'issues_to_fix' => ['MissingParamType'],
@@ -913,11 +954,116 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                     (new C)->fooFoo(true);',
                 'output' => '<?php
                     class C {
-                        public function fooFoo(true|null $a = null): void {}
+                        public function fooFoo(bool|null $a = null): void {}
                     }
 
                     (new C)->fooFoo(true);',
                 'php_version' => '8.2',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => true,
+            ],
+            'boolParamTypeWithFalseDefault82' => [
+                'input' => '<?php
+                    final class Config {
+                        public function get(string $key, $default = false): mixed {
+                            return $default;
+                        }
+                    }
+
+                    (new Config())->get("a", false);',
+                'output' => '<?php
+                    final class Config {
+                        public function get(string $key, bool $default = false): mixed {
+                            return $default;
+                        }
+                    }
+
+                    (new Config())->get("a", false);',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => true,
+            ],
+            'boolParamTypeWhenOnlyTrueOrOnlyFalseIsPassed81' => [
+                'input' => '<?php
+                    final class C {
+                        public function foo($a): void {}
+                        public function bar($b): void {}
+                    }
+
+                    (new C)->foo(true);
+                    (new C)->bar(false);',
+                'output' => '<?php
+                    final class C {
+                        public function foo(bool $a): void {}
+                        public function bar(bool $b): void {}
+                    }
+
+                    (new C)->foo(true);
+                    (new C)->bar(false);',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => true,
+            ],
+            'boolParamTypeInAUnionWhenFalseIsPassed80' => [
+                'input' => '<?php
+                    final class C {
+                        public function foo($a): void {}
+                    }
+
+                    (new C)->foo("a");
+                    (new C)->foo(false);',
+                'output' => '<?php
+                    final class C {
+                        /**
+                         * @psalm-param \'a\'|bool $a
+                         */
+                        public function foo(string|bool $a): void {}
+                    }
+
+                    (new C)->foo("a");
+                    (new C)->foo(false);',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => true,
+            ],
+            'noScalarParamTypeWhenStringIntFloatAndFalseArePassed80' => [
+                'input' => '<?php
+                    final class C {
+                        public function foo($a): void {}
+                    }
+
+                    function pass(string|int|float|false $x): void {
+                        (new C)->foo($x);
+                    }',
+                'output' => '<?php
+                    final class C {
+                        public function foo(float|int|string|bool $a): void {}
+                    }
+
+                    function pass(string|int|float|false $x): void {
+                        (new C)->foo($x);
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => true,
+            ],
+            'boolDocblockParamTypeWhenFalseIsPassed56' => [
+                'input' => '<?php
+                    class C {
+                        public function fooFoo($a): void {}
+                    }
+
+                    (new C)->fooFoo(false);',
+                'output' => '<?php
+                    class C {
+                        /**
+                         * @param bool $a
+                         */
+                        public function fooFoo($a): void {}
+                    }
+
+                    (new C)->fooFoo(false);',
+                'php_version' => '5.6',
                 'issues_to_fix' => ['MissingParamType'],
                 'safe_types' => true,
             ],
@@ -962,6 +1108,91 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
 
                     (new C)->fooFoo(new stdClass());
                     (new C)->fooFoo((object) ["a" => 1]);',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'addOnlyTheDocblockOfAMissingClassPassed80' => [
+                'input' => '<?php
+                    final class Form
+                    {
+                        public function setValue($value): void
+                        {
+                        }
+                    }
+
+                    (new Form())->setValue(new Missing());',
+                'output' => '<?php
+                    final class Form
+                    {
+                        /**
+                         * @param Missing $value
+                         */
+                        public function setValue($value): void
+                        {
+                        }
+                    }
+
+                    (new Form())->setValue(new Missing());',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'addOnlyTheDocblockOfADocblockWordPassed80' => [
+                'input' => '<?php
+                    final class Pager
+                    {
+                        /** @var Missing */
+                        private $size = 10;
+
+                        /** @var Return */
+                        private $mode = "a";
+
+                        public function run(): int
+                        {
+                            return $this->page($this->size) + $this->mode($this->mode);
+                        }
+
+                        private function page($number): int
+                        {
+                            return (int) $number;
+                        }
+
+                        private function mode($mode): int
+                        {
+                            return strlen((string) $mode);
+                        }
+                    }',
+                'output' => '<?php
+                    final class Pager
+                    {
+                        /** @var Missing */
+                        private $size = 10;
+
+                        /** @var Return */
+                        private $mode = "a";
+
+                        public function run(): int
+                        {
+                            return $this->page($this->size) + $this->mode($this->mode);
+                        }
+
+                        /**
+                         * @param Missing $number
+                         */
+                        private function page($number): int
+                        {
+                            return (int) $number;
+                        }
+
+                        /**
+                         * @param Return $mode
+                         */
+                        private function mode($mode): int
+                        {
+                            return strlen((string) $mode);
+                        }
+                    }',
                 'php_version' => '8.0',
                 'issues_to_fix' => ['MissingParamType'],
                 'safe_types' => false,
@@ -1662,6 +1893,228 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingParamType'],
                 'safe_types' => true,
             ],
+            'boolTypeOfVariadicAndByRefParamsPassedFalse82' => [
+                'input' => '<?php
+                    final class C {
+                        public function foo(&$a): void {}
+                        public function bar(...$a): void {}
+                    }
+
+                    $b = false;
+                    (new C)->foo($b);
+                    (new C)->bar(false);',
+                'output' => '<?php
+                    final class C {
+                        public function foo(bool &$a): void {}
+                        public function bar(bool ...$a): void {}
+                    }
+
+                    $b = false;
+                    (new C)->foo($b);
+                    (new C)->bar(false);',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => true,
+            ],
+            'variadicParamTypeFromAllArguments' => [
+                'input' => '<?php
+                    final class Logger
+                    {
+                        public function log(...$parts): string
+                        {
+                            return json_encode($parts);
+                        }
+                    }
+
+                    echo (new Logger())->log([\'total\'], \'a\');',
+                'output' => '<?php
+                    final class Logger
+                    {
+                        /**
+                         * @param string|string[] ...$parts
+                         *
+                         * @psalm-param \'a\'|list{\'total\'} ...$parts
+                         */
+                        public function log(array|string ...$parts): string
+                        {
+                            return json_encode($parts);
+                        }
+                    }
+
+                    echo (new Logger())->log([\'total\'], \'a\');',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => true,
+            ],
+            'variadicParamTypeFromLiteralArguments' => [
+                'input' => '<?php
+                    final class Logger
+                    {
+                        public function log(...$parts): string
+                        {
+                            return json_encode($parts);
+                        }
+                    }
+
+                    echo (new Logger())->log(\'a\', \'b\');',
+                'output' => '<?php
+                    final class Logger
+                    {
+                        /**
+                         * @psalm-param \'a\'|\'b\' ...$parts
+                         */
+                        public function log(string ...$parts): string
+                        {
+                            return json_encode($parts);
+                        }
+                    }
+
+                    echo (new Logger())->log(\'a\', \'b\');',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => true,
+            ],
+            'variadicParamTypeFromNamedArgumentAfterAPositionalOne' => [
+                'input' => '<?php
+                    final class Logger
+                    {
+                        public function log(...$parts): string
+                        {
+                            return json_encode($parts);
+                        }
+                    }
+
+                    echo (new Logger())->log(\'a\', parts: 5);',
+                'output' => '<?php
+                    final class Logger
+                    {
+                        /**
+                         * @psalm-param \'a\'|5 ...$parts
+                         */
+                        public function log(string|int ...$parts): string
+                        {
+                            return json_encode($parts);
+                        }
+                    }
+
+                    echo (new Logger())->log(\'a\', parts: 5);',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => true,
+            ],
+            'variadicParamTypeFromUnpackedArgumentAfterAPositionalOne' => [
+                'input' => '<?php
+                    final class Logger
+                    {
+                        public function log(...$parts): string
+                        {
+                            return json_encode($parts);
+                        }
+                    }
+
+                    echo (new Logger())->log(\'a\', ...[5, \'b\']);',
+                'output' => '<?php
+                    final class Logger
+                    {
+                        /**
+                         * @psalm-param \'a\'|\'b\'|5 ...$parts
+                         */
+                        public function log(string|int ...$parts): string
+                        {
+                            return json_encode($parts);
+                        }
+                    }
+
+                    echo (new Logger())->log(\'a\', ...[5, \'b\']);',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => true,
+            ],
+            'variadicParamTypeFromArgumentsOfSeveralCalls' => [
+                'input' => '<?php
+                    final class Logger
+                    {
+                        public function log(...$parts): string
+                        {
+                            return json_encode($parts);
+                        }
+                    }
+
+                    $l = new Logger();
+                    echo $l->log(\'a\');
+                    echo $l->log(5, 6.5);',
+                'output' => '<?php
+                    final class Logger
+                    {
+                        /**
+                         * @psalm-param \'a\'|5|float ...$parts
+                         */
+                        public function log(string|int|float ...$parts): string
+                        {
+                            return json_encode($parts);
+                        }
+                    }
+
+                    $l = new Logger();
+                    echo $l->log(\'a\');
+                    echo $l->log(5, 6.5);',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => true,
+            ],
+            'noVariadicParamTypeWhenALaterArgumentIsMixed' => [
+                'input' => '<?php
+                    final class Logger
+                    {
+                        public function log(...$parts): string
+                        {
+                            return json_encode($parts);
+                        }
+                    }
+
+                    function f(mixed $m): void { (new Logger())->log(\'a\', $m); }',
+                'output' => '<?php
+                    final class Logger
+                    {
+                        public function log(...$parts): string
+                        {
+                            return json_encode($parts);
+                        }
+                    }
+
+                    function f(mixed $m): void { (new Logger())->log(\'a\', $m); }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => true,
+            ],
+            'variadicParamTypeAfterATypedParam' => [
+                'input' => '<?php
+                    final class Logger
+                    {
+                        public function log(string $level, ...$parts): string
+                        {
+                            return $level . json_encode($parts);
+                        }
+                    }
+
+                    echo (new Logger())->log(\'info\', \'a\', 5);',
+                'output' => '<?php
+                    final class Logger
+                    {
+                        /**
+                         * @psalm-param \'a\'|5 ...$parts
+                         */
+                        public function log(string $level, string|int ...$parts): string
+                        {
+                            return $level . json_encode($parts);
+                        }
+                    }
+
+                    echo (new Logger())->log(\'info\', \'a\', 5);',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => true,
+            ],
             'addMissingParamTypeAfterTheAttributes' => [
                 'input' => '<?php
                     class C {
@@ -1746,6 +2199,28 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                     }
 
                     (new C)->foo(["hello"]);',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => true,
+            ],
+            'keepFalseNestedInAListParamType82' => [
+                'input' => '<?php
+                    final class C {
+                        public function foo($a): void {}
+                    }
+
+                    (new C)->foo([false]);',
+                'output' => '<?php
+                    final class C {
+                        /**
+                         * @param false[] $a
+                         *
+                         * @psalm-param list{false} $a
+                         */
+                        public function foo(array $a): void {}
+                    }
+
+                    (new C)->foo([false]);',
                 'php_version' => '8.2',
                 'issues_to_fix' => ['MissingParamType'],
                 'safe_types' => true,

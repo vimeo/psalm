@@ -11,10 +11,15 @@ use PhpParser\Node\Expr\AssignOp;
 use PhpParser\Node\Expr\AssignRef;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
+use Psalm\Context;
 use Psalm\FileManipulation;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\AssertionsFromInheritanceResolver;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\PhpVisitor\CheckTrivialExprVisitor;
+use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\MethodStorage;
 
 use function preg_match;
 use function rtrim;
@@ -27,6 +32,62 @@ use function substr;
  */
 final class UnusedAssignmentRemover
 {
+    /**
+     * Whether a call can be removed with the assignment of its result, see markCall()
+     */
+    public const REMOVABLE_CALL_ATTRIBUTE = 'removable_call';
+
+    /**
+     * Records whether an analysis of the call found that it does nothing but return a value. The same call is analysed
+     * for each pass of a loop and each path to a `finally`: one analysis where it may have an effect is enough to keep
+     * it.
+     */
+    public static function markCall(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr\FuncCall|PhpParser\Node\Expr\MethodCall|PhpParser\Node\Expr\New_ $call,
+        bool $may_have_effect,
+    ): void {
+        // collecting initializations doesn't look at the purity of the calls
+        if (!$statements_analyzer->codebase->alter_code || $context->collect_initializations) {
+            return;
+        }
+
+        $callee = $call instanceof PhpParser\Node\Expr\New_ ? $call->class : $call->name;
+
+        // `if ($f !== null) { $f(); }` in the first pass of a loop that sets `$f` later: the call doesn't run
+        if ($callee instanceof PhpParser\Node\Expr
+            && $statements_analyzer->node_data->getType($callee)?->isNever()
+        ) {
+            return;
+        }
+
+        $call->setAttribute(
+            self::REMOVABLE_CALL_ATTRIBUTE,
+            !$may_have_effect && $call->getAttribute(self::REMOVABLE_CALL_ATTRIBUTE, true),
+        );
+    }
+
+    /**
+     * Whether a method or constructor that changes nothing may still be called for something else than its result: to
+     * write an argument passed by reference, to stop there, or to check its arguments
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @psalm-capabilities read-props
+     */
+    public static function isCalledForAnEffect(
+        Codebase $codebase,
+        MethodStorage $method_storage,
+        ClassLikeStorage $class_storage,
+        array $args,
+    ): bool {
+        return $method_storage->throws !== []
+            || $method_storage->return_type?->isNever()
+            || $method_storage->signature_return_type?->isNever()
+            || AssertionsFromInheritanceResolver::resolve($codebase, $method_storage, $class_storage)[0] !== []
+            || ArgumentsAnalyzer::passesByReference($method_storage->params, $args);
+    }
+
     /**
      * Removes the assignment to the unused variable at $var_location: the whole statement if its value has no side
      * effect, otherwise only the `$var = ` before the value. An assignment that is neither a statement nor the value
@@ -49,6 +110,23 @@ final class UnusedAssignmentRemover
         }
 
         $assignment = $stmt->expr;
+
+        // the value an increment or a decrement gives the variable is all the statement does
+        if (($assignment instanceof PhpParser\Node\Expr\PreInc
+                || $assignment instanceof PhpParser\Node\Expr\PostInc
+                || $assignment instanceof PhpParser\Node\Expr\PreDec
+                || $assignment instanceof PhpParser\Node\Expr\PostDec)
+            && $assignment->var instanceof PhpParser\Node\Expr\Variable
+            && $assignment->var->getStartFilePos() === $var_location->raw_file_start
+        ) {
+            FileManipulationBuffer::add($var_location->file_path, [self::getStatementRemoval(
+                $codebase->file_provider->getContents($var_location->file_path),
+                $stmt,
+            )]);
+
+            return;
+        }
+
         $is_value_used = false;
 
         while (self::isAssignment($assignment)) {
@@ -64,11 +142,22 @@ final class UnusedAssignmentRemover
 
                 $contents = $codebase->file_provider->getContents($var_location->file_path);
 
+                if ($assignment === $stmt->expr) {
+                    $statement_removal = self::getStatementRemoval($contents, $stmt);
+
+                    if (self::isTrivial($assignment->expr, $is_used_write)) {
+                        FileManipulationBuffer::add($var_location->file_path, [$statement_removal]);
+
+                        return;
+                    }
+
+                    // for another class using the trait, the value may have no effect
+                    FileManipulationBuffer::veto($var_location->file_path, $statement_removal);
+                }
+
                 FileManipulationBuffer::add(
                     $var_location->file_path,
-                    $assignment === $stmt->expr && self::isTrivial($assignment->expr, $is_used_write)
-                        ? [self::getStatementRemoval($contents, $stmt)]
-                        : self::getVariableRemoval($contents, $assignment, $is_value_used),
+                    self::getVariableRemoval($contents, $assignment, $is_value_used),
                 );
 
                 return;

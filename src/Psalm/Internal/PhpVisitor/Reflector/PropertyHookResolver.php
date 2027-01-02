@@ -8,6 +8,8 @@ use PhpParser;
 use Psalm\Aliases;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
+use Psalm\Internal\Analyzer\Statements\Expression\SyntaxVersionAnalyzer;
+use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Issue\ParseError;
 use Psalm\Storage\ClassLikeStorage;
@@ -36,7 +38,21 @@ final class PropertyHookResolver
         FileStorage $file_storage,
         Aliases $aliases,
         CodeLocation $property_location,
+        string $property_id,
     ): void {
+        $hints_php_version_id = StatementsProvider::getPhpVersionIdOfFile($codebase, $file_storage->file_path);
+        $message = $hooks === [] ? null : SyntaxVersionAnalyzer::getMessage(
+            SyntaxVersionAnalyzer::PROPERTY_HOOKS,
+            $hints_php_version_id,
+        );
+
+        if ($message !== null) {
+            $class_storage->docblock_issues[] = new ParseError(
+                $message . ', but ' . $property_id . ' uses it',
+                $property_location,
+            );
+        }
+
         foreach ($hooks as $hook) {
             $hook_name = strtolower($hook->name->toString());
 
@@ -60,7 +76,7 @@ final class PropertyHookResolver
                     $file_storage,
                     $class_storage,
                     $aliases,
-                    TypeHintResolver::getPhpVersionIdOfHints($codebase, $file_storage->file_path),
+                    $hints_php_version_id,
                 );
             }
 

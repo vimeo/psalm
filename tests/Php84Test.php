@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
@@ -207,6 +208,23 @@ final class Php84Test extends TestCase
                     $lazyProxy = $reflectionClass->newLazyProxy(fn() => new Foo);',
                 'assertions' => [
                     '$lazyProxy' => 'Foo',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'hooksOfAReflectionPropertyAreReflectionMethodsKeyedByGetAndSet' => [
+                'code' => '<?php
+                    final class User {
+                        public string $name = "" {
+                            get => ucfirst($this->name);
+                        }
+                    }
+                    $hooks = (new ReflectionProperty(User::class, "name"))->getHooks();
+                    $get = $hooks["get"] ?? null;
+                    $doc = $get?->getDocComment();',
+                'assertions' => [
+                    '$hooks===' => 'array{get?: ReflectionMethod, set?: ReflectionMethod}',
+                    '$get===' => 'ReflectionMethod|null',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.4',
@@ -1473,6 +1491,90 @@ final class Php84Test extends TestCase
 
         $this->expectException(CodeException::class);
         $this->expectExceptionMessage('PossiblyFalseArgument');
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testInterfacePropertyDocblockTypeMustFitItsNativeType(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.4', 'tests');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                interface I {
+                    /** @var string */
+                    public int $mismatch { get; }
+                }',
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('MismatchingDocblockPropertyType');
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testInterfacePropertyDocblockIntersectionMustBePossible(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.4', 'tests');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                interface I {
+                    public const string S = "a";
+
+                    /** @var self::S&int */
+                    public mixed $inter { get; }
+                }',
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('InvalidDocblock');
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testInterfacePropertyDocblockMissingTypeArgumentsIsReported(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.4', 'tests');
+        $this->project_analyzer->getConfig()->setCustomErrorLevel('MissingTypeArguments', Config::REPORT_ERROR);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /**
+                 * @template TKey of array-key
+                 * @template TValue
+                 */
+                interface Coll {}
+
+                interface I {
+                    public Coll $raw { get; }
+                }',
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('MissingTypeArguments');
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testInterfacePropertyDocblockIssuesHonourStatementSuppression(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.4', 'tests');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @psalm-suppress MismatchingDocblockPropertyType */
+                if (rand(0, 1) === 1) {
+                    interface I {
+                        /** @var string */
+                        public int $a { get; }
+                    }
+                }',
+        );
 
         $this->analyzeFile('somefile.php', new Context());
     }

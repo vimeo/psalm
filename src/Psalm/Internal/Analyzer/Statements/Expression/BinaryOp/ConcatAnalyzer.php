@@ -256,6 +256,61 @@ final class ConcatAnalyzer
     }
 
     /**
+     * Whether $right, appended to $left, only adds URL-encoded values to a query: `$url . '?q=' . urlencode($value)`.
+     * Whatever $url is, they can't change the server, unlike a raw value: `/resource=http://evil.example` does after
+     * `php://filter/read=x?`. They can still choose a local file: libxml decodes its path.
+     */
+    public static function isEncodedQuery(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $left,
+        PhpParser\Node\Expr $right,
+    ): bool {
+        return self::getContextAfterEncodedQuery(
+            $statements_analyzer,
+            StringContext::getForExpression($statements_analyzer, $left),
+            $right,
+        ) !== null;
+    }
+
+    /**
+     * Where $expr embedded at $context ends, null if it has anything else than literals and URL-encoded values of a
+     * query
+     */
+    private static function getContextAfterEncodedQuery(
+        StatementsAnalyzer $statements_analyzer,
+        StringContext $context,
+        PhpParser\Node\Expr $expr,
+    ): ?StringContext {
+        if ($expr instanceof PhpParser\Node\Expr\BinaryOp\Concat) {
+            $context = self::getContextAfterEncodedQuery($statements_analyzer, $context, $expr->left);
+
+            return $context === null
+                ? null
+                : self::getContextAfterEncodedQuery($statements_analyzer, $context, $expr->right);
+        }
+
+        if ($expr instanceof PhpParser\Node\Scalar\String_) {
+            return $context->afterLiterals([$expr->value]);
+        }
+
+        return $context->isUrlQueryValue() && self::isUrlEncoded($statements_analyzer, $expr)
+            ? $context->afterValue()
+            : null;
+    }
+
+    public static function isUrlEncoded(StatementsAnalyzer $statements_analyzer, PhpParser\Node\Expr $value): bool
+    {
+        return $value instanceof PhpParser\Node\Expr\FuncCall
+            && $value->name instanceof PhpParser\Node\Name
+            && !$value->isFirstClassCallable()
+            && $statements_analyzer->codebase->functions->getCalledFunctionAmong(
+                $value->name,
+                $statements_analyzer,
+                ['urlencode', 'rawurlencode'],
+            ) !== null;
+    }
+
+    /**
      * The literal ints a small bounded int range stands for, so it concatenates like them.
      *
      * @psalm-pure
@@ -716,13 +771,11 @@ final class ConcatAnalyzer
      */
     public static function hasNonStringTemplateParam(Union $type): bool
     {
-        foreach (self::getAtomicTypesOfTemplatesWithABound(array_values($type->getAtomicTypes())) as $atomic_type) {
-            if ($atomic_type instanceof TTemplateParam && !$atomic_type->as->isString()) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any(
+            self::getAtomicTypesOfTemplatesWithABound(array_values($type->getAtomicTypes())),
+            static fn(Atomic $atomic_type): bool => $atomic_type instanceof TTemplateParam
+                && !$atomic_type->as->isString(),
+        );
     }
 
     /**
@@ -835,7 +888,7 @@ final class ConcatAnalyzer
         if ($operand_type->isNull()) {
             IssueBuffer::maybeAdd(
                 new NullOperand(
-                    'Cannot concatenate with a ' . $operand_type,
+                    'Cannot concatenate with a ' . (string) $operand_type,
                     new CodeLocation($statements_analyzer, $operand),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -847,7 +900,7 @@ final class ConcatAnalyzer
         if ($operand_type->isFalse()) {
             IssueBuffer::maybeAdd(
                 new FalseOperand(
-                    'Cannot concatenate with a ' . $operand_type,
+                    'Cannot concatenate with a ' . (string) $operand_type,
                     new CodeLocation($statements_analyzer, $operand),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -859,7 +912,7 @@ final class ConcatAnalyzer
         if ($operand_type->isNullable() && !$operand_type->ignore_nullable_issues) {
             IssueBuffer::maybeAdd(
                 new PossiblyNullOperand(
-                    'Cannot concatenate with a possibly null ' . $operand_type,
+                    'Cannot concatenate with a possibly null ' . (string) $operand_type,
                     new CodeLocation($statements_analyzer, $operand),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -869,7 +922,7 @@ final class ConcatAnalyzer
         if ($operand_type->isFalsable() && !$operand_type->ignore_falsable_issues) {
             IssueBuffer::maybeAdd(
                 new PossiblyFalseOperand(
-                    'Cannot concatenate with a possibly false ' . $operand_type,
+                    'Cannot concatenate with a possibly false ' . (string) $operand_type,
                     new CodeLocation($statements_analyzer, $operand),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -960,7 +1013,7 @@ final class ConcatAnalyzer
         }
 
         if ($has_invalid_type) {
-            $message = 'Cannot concatenate with a ' . $operand_type;
+            $message = 'Cannot concatenate with a ' . (string) $operand_type;
             $location = new CodeLocation($statements_analyzer, $operand);
 
             IssueBuffer::maybeAdd(

@@ -35,6 +35,7 @@ use Psalm\Internal\PhpVisitor\FuncGetArgsVisitor;
 use Psalm\Internal\PhpVisitor\KeptReferenceVisitor;
 use Psalm\Internal\PhpVisitor\ThisReturnVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Internal\Scanner\FunctionDocblockComment;
 use Psalm\Internal\Scanner\ParsedDocblock;
@@ -237,13 +238,15 @@ final class FunctionLikeNodeScanner
 
         if ($stmt instanceof PhpParser\Node\Stmt\ClassMethod
             && $storage instanceof MethodStorage
-            && $stmt->stmts
+            && $stmt->stmts !== null
+            && $stmt->stmts !== []
         ) {
             $this->inferFromMethodBody($stmt, $stmt->stmts, $storage, $classlike_storage);
         }
 
         if (($stmt instanceof PhpParser\Node\Stmt\Function_ || $stmt instanceof PhpParser\Node\Stmt\ClassMethod)
-            && $stmt->stmts
+            && $stmt->stmts !== null
+            && $stmt->stmts !== []
             && str_starts_with($stmt->name->name, 'assert')
         ) {
             $storage->assertions = $this->inferAssertions($stmt->stmts, $storage, $existing_params);
@@ -607,7 +610,7 @@ final class FunctionLikeNodeScanner
                 );
             }
 
-            $hints_php_version_id = TypeHintResolver::getPhpVersionIdOfHints($this->codebase, $this->file_path);
+            $hints_php_version_id = StatementsProvider::getPhpVersionIdOfFile($this->codebase, $this->file_path);
 
             if ($hints_php_version_id < 8_00_00) {
                 $classlike_storage->docblock_issues[] = new ParseError(
@@ -635,6 +638,7 @@ final class FunctionLikeNodeScanner
                 $this->file_storage,
                 $this->aliases,
                 $param_location,
+                $property_id,
             );
 
             if ($property_storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE) {
@@ -732,7 +736,7 @@ final class FunctionLikeNodeScanner
             $this->file_storage,
             $this->classlike_storage,
             $this->aliases,
-            TypeHintResolver::getPhpVersionIdOfHints($this->codebase, $this->file_path),
+            StatementsProvider::getPhpVersionIdOfFile($this->codebase, $this->file_path),
             $stmt instanceof PhpParser\Node\Expr\Closure || $stmt instanceof PhpParser\Node\Expr\ArrowFunction,
         );
     }
@@ -856,6 +860,15 @@ final class FunctionLikeNodeScanner
             $storage->docblock_issues,
             $this->file_storage->scan_issues,
         );
+    }
+
+    private static function isDeprecated(PhpParser\Node\Param $param): bool
+    {
+        $doc_comment = $param->getDocComment();
+
+        return $doc_comment !== null
+            && str_contains($doc_comment->getText(), '@deprecated')
+            && isset(DocComment::parsePreservingLength($doc_comment, true)->tags['deprecated']);
     }
 
     /**
@@ -1295,7 +1308,7 @@ final class FunctionLikeNodeScanner
 
         foreach ($node->getSubNodeNames() as $name) {
             /** @var mixed $sub_node a sub node, a list of them or a scalar */
-            $sub_node = $node->$name;
+            $sub_node = $node->{$name};
 
             /** @var mixed $item */
             foreach (is_array($sub_node) ? $sub_node : [$sub_node] as $item) {
@@ -1329,7 +1342,7 @@ final class FunctionLikeNodeScanner
 
             foreach ($node->getSubNodeNames() as $name) {
                 /** @var mixed $sub_node a sub node, a list of them or a scalar */
-                $sub_node = $node->$name;
+                $sub_node = $node->{$name};
                 $sub_nodes = [];
 
                 /** @var mixed $item */
@@ -1353,7 +1366,7 @@ final class FunctionLikeNodeScanner
         MethodStorage $storage,
         ClassLikeStorage $classlike_storage,
     ): void {
-        if (!$stmt->stmts) {
+        if ($stmt->stmts === null || $stmt->stmts === []) {
             return;
         }
 
@@ -1601,7 +1614,8 @@ final class FunctionLikeNodeScanner
                 return $this->createMethodStorage($stmt);
             }
 
-            $storage = $this->storage = new MethodStorage();
+            $storage = new MethodStorage();
+            $this->storage = $storage;
             $storage->stubbed = $this->codebase->register_stub_files
                 && $this->codebase->scanner->isStubFile($this->file_path);
             $storage->defining_fqcln = '';
@@ -1750,7 +1764,8 @@ final class FunctionLikeNodeScanner
             }
         }
 
-        $storage = $this->storage = new FunctionStorage();
+        $storage = new FunctionStorage();
+        $this->storage = $storage;
 
         return [$cased_function_id, $storage, $function_id, false, null];
     }
@@ -1820,7 +1835,8 @@ final class FunctionLikeNodeScanner
                 }
             }
 
-            $storage = $this->storage = $declared_storage;
+            $storage = $declared_storage;
+            $this->storage = $declared_storage;
             MethodSignatureInheritor::resetMethod($storage);
 
             // the `$this` return and the overloads refine the return type, so a docblock declaring the result
@@ -1832,7 +1848,8 @@ final class FunctionLikeNodeScanner
                 $storage->overloads = [];
             }
         } else {
-            $storage = $this->storage = new MethodStorage();
+            $storage = new MethodStorage();
+            $this->storage = $storage;
         }
 
         // a real file can be scanned during stub registration (a stub extending one of its classes)
@@ -1946,6 +1963,7 @@ final class FunctionLikeNodeScanner
             // the docblock of a promoted parameter is its property's, see addPromotedProperties()
             if (!$param->isPromoted()) {
                 $param_storage->taint_source_types = $this->getTaintSources($param, $storage) ?? 0;
+                $param_storage->deprecated = self::isDeprecated($param);
             }
 
             if (isset($overridden_params[$param_storage->name])) {
@@ -1955,6 +1973,7 @@ final class FunctionLikeNodeScanner
                 $param_storage->key_sinks = $overridden_param->key_sinks;
                 $param_storage->declares_sinks = $overridden_param->declares_sinks;
                 $param_storage->assert_untainted = $overridden_param->assert_untainted;
+                $param_storage->deprecated = $param_storage->deprecated || $overridden_param->deprecated;
             }
 
             $param_storage->attributes = $this->getAttributes($param->attrGroups);

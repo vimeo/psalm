@@ -102,6 +102,13 @@ final class InternalCallMapHandler
     private static ?array $call_map = null;
 
     /**
+     * The CallMaps loaded so far, by their version (e.g. 80): the tests switch between the PHP versions often
+     *
+     * @var array<int, non-empty-array<lowercase-string, array<int|string, string>>>
+     */
+    private static array $call_maps = [];
+
+    /**
      * @var array<string, non-empty-list<TCallable>>|null
      */
     private static ?array $call_map_callables = [];
@@ -606,9 +613,15 @@ final class InternalCallMapHandler
             $codebase->getMinorAnalysisPhpVersion(),
         );
 
-        /** @var non-empty-array<lowercase-string, array<int|string, string>> */
-        $call_map = require(dirname(__DIR__, 4) . "/dictionaries/CallMap_$analyzer_version_int.php");
+        /**
+         * @var non-empty-array<lowercase-string, array<int|string, string>>
+         * @psalm-suppress ImpureStaticProperty Used for caching
+         */
+        $call_map = self::$call_maps[$analyzer_version_int]
+            ?? require(dirname(__DIR__, 4) . "/dictionaries/CallMap_$analyzer_version_int.php");
 
+        /** @psalm-suppress ImpureStaticProperty Used for caching */
+        self::$call_maps[$analyzer_version_int] = $call_map;
         self::$call_map = $call_map;
         // the callables of the CallMap of another version
         self::$call_map_callables = [];

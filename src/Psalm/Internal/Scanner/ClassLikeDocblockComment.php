@@ -7,7 +7,6 @@ namespace Psalm\Internal\Scanner;
 use Psalm\Exception\DocblockParseException;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\NamedArguments;
-use Psalm\Storage\TemplateVariance;
 
 /**
  * @internal
@@ -50,23 +49,9 @@ final class ClassLikeDocblockComment
     public array $mixins = [];
 
     /**
-     * @var array<int, array{string, ?string, ?string, TemplateVariance, int}>
+     * @var list<TemplateTag>
      */
     public array $templates = [];
-
-    /**
-     * The default of each type template that has one (`@template T of Bound = Default`), and its line.
-     *
-     * @var array<string, array{type: string, line_number: int}>
-     */
-    public array $template_defaults = [];
-
-    /**
-     * The lower bound of each template that has one (`@template T super Lower`), and its line.
-     *
-     * @var array<string, array{type: string, line_number: int}>
-     */
-    public array $template_lower_bounds = [];
 
     /**
      * The names of the templates declared with `@psalm-purity-template`, whose values are
@@ -124,7 +109,13 @@ final class ClassLikeDocblockComment
 
     public ?bool $sealed_properties = null;
 
+    /** Whether $sealed_properties comes from `@seal-properties` or `@psalm-seal-properties` */
+    public bool $explicitly_sealed_properties = false;
+
     public ?bool $sealed_methods = null;
+
+    /** Whether $sealed_methods comes from `@seal-methods` or `@psalm-seal-methods` */
+    public bool $explicitly_sealed_methods = false;
 
     public bool $override_property_visibility = false;
 
@@ -179,6 +170,9 @@ final class ClassLikeDocblockComment
      */
     public array $implementation_requirements = [];
 
+    /**
+     * @var non-falsy-string|null
+     */
     public ?string $description = null;
 
     public bool $public_api = false;

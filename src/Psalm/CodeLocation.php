@@ -232,7 +232,7 @@ class CodeLocation
         $location->preview_start = $raw_file_start;
 
         foreach ($state as $name => $value) {
-            $location->$name = $value;
+            $location->{$name} = $value;
         }
 
         return $location;

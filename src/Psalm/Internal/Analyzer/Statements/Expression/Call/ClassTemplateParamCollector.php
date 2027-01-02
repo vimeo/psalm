@@ -27,6 +27,7 @@ use Psalm\Type\Union;
 
 use function array_keys;
 use function reset;
+use function strtolower;
 
 /**
  * @internal
@@ -118,6 +119,17 @@ final class ClassTemplateParamCollector
         foreach ($template_types as $template_name => $type_map) {
             // the templates of the classes documenting the method resolve against the receiver as well
             foreach ($candidate_class_storages as $candidate_class_storage) {
+                // the receiver's class has the `@method` that refines the method: its templates are its own
+                if ($candidate_class_storage === $static_class_storage && $candidate_class_storage !== $class_storage) {
+                    $own_type = $own_template_params[$template_name][$static_class_storage->name] ?? null;
+
+                    if ($own_type !== null) {
+                        $class_template_params[$template_name][$static_class_storage->name] = $own_type;
+                    }
+
+                    continue;
+                }
+
                 $extended_type = self::getExtendedType(
                     $static_class_storage,
                     $candidate_class_storage->name,
@@ -202,13 +214,32 @@ final class ClassTemplateParamCollector
 
         if ($method_name !== null && ($static_class_storage->template_extended_params ?? []) !== []) {
             $non_trait_class_storage = $class_storage->is_trait ? $static_class_storage : $class_storage;
+            $ancestor_method_ids = $non_trait_class_storage->overridden_method_ids[$method_name] ?? [];
 
-            foreach ($non_trait_class_storage->overridden_method_ids[$method_name] ?? [] as $overridden_method_id) {
+            // a constructor overrides none: the one a class inherits is found where it is declared. A trait's method is
+            // the class's own, written with the templates the class gives the trait
+            $declaring_method_id = $non_trait_class_storage->declaring_method_ids[$method_name] ?? null;
+
+            if ($declaring_method_id !== null
+                && strtolower($declaring_method_id->fq_class_name) !== strtolower($non_trait_class_storage->name)
+                && !$codebase->classlike_storage_provider->get($declaring_method_id->fq_class_name)->is_trait
+            ) {
+                $ancestor_method_ids[] = $declaring_method_id;
+            }
+
+            // the types of a `@method` that refines the method are written with the templates of its class
+            if (isset($static_class_storage->declaring_pseudo_method_ids[$method_name])) {
+                $ancestor_method_ids[] = $static_class_storage->declaring_pseudo_method_ids[$method_name];
+            }
+
+            foreach ($ancestor_method_ids as $overridden_method_id) {
                 $overridden_class_storage = $codebase->classlike_storage_provider->get(
                     $overridden_method_id->fq_class_name,
                 );
 
-                if ($overridden_class_storage->template_types !== null) {
+                if ($overridden_class_storage !== $class_storage
+                    && $overridden_class_storage->template_types !== null
+                ) {
                     $template_types += $overridden_class_storage->template_types;
                     $candidate_class_storages[] = $overridden_class_storage;
                 }
@@ -399,7 +430,7 @@ final class ClassTemplateParamCollector
      *
      * @psalm-external-mutation-free
      */
-    private static function getExtendedType(
+    public static function getExtendedType(
         ClassLikeStorage $static_class_storage,
         string $defining_class,
         string $template_name,

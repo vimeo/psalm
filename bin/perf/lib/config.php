@@ -7,7 +7,6 @@ declare(strict_types=1);
  */
 function runConfig(array $args): int
 {
-    $libraryPlugins = !in_array('--no-library-plugins', $args, true);
     $options = parseOptions(array_values(array_diff($args, ['--no-library-plugins'])), ['corpus', 'project']);
     requireOptions($options, ['corpus', 'project']);
     $corpus = readJsonFile($options['corpus']);
@@ -16,6 +15,7 @@ function runConfig(array $args): int
         throw new RuntimeException("unknown project '{$options['project']}'");
     }
 
+    $libraryPlugins = !in_array('--no-library-plugins', $args, true) || ($project['library_plugins'] ?? false) === true;
     echo buildConfig($project, $libraryPlugins);
 
     return 0;

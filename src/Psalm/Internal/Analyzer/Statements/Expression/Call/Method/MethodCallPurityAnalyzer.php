@@ -23,6 +23,8 @@ use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ObjectHandOffAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer;
+use Psalm\Internal\Analyzer\Statements\UnusedAssignmentRemover;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\AssertionsFromInheritanceResolver;
 use Psalm\Internal\MethodIdentifier;
@@ -58,6 +60,7 @@ use function count;
 use function explode;
 use function preg_match;
 use function str_starts_with;
+use function strlen;
 use function strrpos;
 use function strtolower;
 use function substr;
@@ -91,8 +94,7 @@ final class MethodCallPurityAnalyzer
             return false;
         }
 
-        return $statements_analyzer->node_data->isPureCompatible($var)
-            || $var->getAttribute('external_mutation_free', false);
+        return $statements_analyzer->node_data->isPureCompatible($var);
     }
 
     /**
@@ -586,6 +588,7 @@ final class MethodCallPurityAnalyzer
             $statements_analyzer,
             $context,
             $args,
+            $method_storage->params,
             $method_capabilities,
             ImpureMethodCall::class,
             'method ' . $cased_method_id,
@@ -634,8 +637,6 @@ final class MethodCallPurityAnalyzer
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
-                } elseif (!$method_storage->mutation_free_assumed) {
-                    $stmt->setAttribute('pure', true);
                 }
             }
         }
@@ -644,7 +645,6 @@ final class MethodCallPurityAnalyzer
             $context,
             $method_storage,
             $stmt->isFirstClassCallable(),
-            $class_storage,
         )) {
             IssueBuffer::maybeAdd(
                 new UnusedMethodCall(
@@ -670,10 +670,25 @@ final class MethodCallPurityAnalyzer
             );
         }
 
+        CallAnalyzer::forgetStaticPropertiesWrittenByOverrides(
+            $statements_analyzer,
+            $context,
+            $method_storage,
+            $class_storage->name,
+        );
+
         $this_property_mutations = ParamPropertyMutationResolver::getThisPropertyMutations(
             $statements_analyzer,
             $method_storage,
+            $class_storage,
         ) ?? self::getBuiltinPropertyMutations($method_storage, $class_storage, $callee_capabilities);
+
+        $result->target_capabilities = $method_storage->writes_only_this_properties
+            && ($this_property_mutations ?? []) === []
+            && !$method_storage->overridden_downstream
+            && !$method_storage->abstract
+                ? Capabilities::NONE
+                : $method_capabilities;
 
         if (!$config->remember_property_assignments_after_call) {
             // a method that cannot write properties may still write static ones
@@ -699,15 +714,22 @@ final class MethodCallPurityAnalyzer
             // nothing is known of the properties of a receiver without a var id
             if ($lhs_var_id !== null && $this_property_mutations !== null && $this_property_mutations !== []) {
                 self::resetWrittenProperties(
+                    $statements_analyzer,
+                    $stmt,
                     $codebase,
                     $context,
                     $result,
                     $lhs_var_id,
-                    $method_storage,
                     $this_property_mutations,
+                    ParamPropertyMutationResolver::getThisPropertyItemMutations(
+                        $codebase,
+                        $method_storage,
+                        $class_storage,
+                    ),
                     ParamPropertyMutationResolver::getThisPropertyMutationsOfCalls(
                         $statements_analyzer,
                         $method_storage,
+                        $class_storage,
                     ),
                     $class_storage,
                     $class_template_params,
@@ -723,7 +745,13 @@ final class MethodCallPurityAnalyzer
             }
         }
 
-        CallAnalyzer::forgetArgumentPropertiesWrittenByCallee($statements_analyzer, $context, $method_storage, $args);
+        CallAnalyzer::forgetArgumentPropertiesWrittenByCallee(
+            $statements_analyzer,
+            $context,
+            $method_storage,
+            $args,
+            called_class: $class_storage->name,
+        );
     }
 
     /**
@@ -734,6 +762,7 @@ final class MethodCallPurityAnalyzer
      */
     public static function forgetWhatAncestorMethodWrites(
         StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\StaticCall $stmt,
         Codebase $codebase,
         Context $context,
         MethodIdentifier $method_id,
@@ -747,6 +776,7 @@ final class MethodCallPurityAnalyzer
         $this_property_mutations = ParamPropertyMutationResolver::getThisPropertyMutations(
             $statements_analyzer,
             $method_storage,
+            $class_storage,
         ) ?? self::getBuiltinPropertyMutations($method_storage, $ancestor_storage, $method_storage->capabilities);
 
         self::forgetMemoizedCalls(
@@ -768,13 +798,24 @@ final class MethodCallPurityAnalyzer
         // a builtin given `$this` changes what the methods return, not the properties user code declares
         unset($this_property_mutations[ParamPropertyMutationResolver::UNKNOWN_PROPERTY]);
 
+        $written_by_overrides = [];
+
+        foreach (ParamPropertyMutationResolver::getThisPropertyMutationsOfOverrides(
+            $statements_analyzer,
+            $method_storage,
+            $class_storage,
+        ) as $path => $_) {
+            $written_by_overrides[explode('->', $path, 2)[0]] = true;
+        }
+
         foreach ($this_property_mutations ?? [] as $path => $writes_last) {
             $name = explode('->', $path, 2)[0];
 
             // nothing is known of a property the caller does not declare, and a read of it is still undefined
             if ((!isset($class_storage->declaring_property_ids[$name])
                     && !isset($context->vars_in_scope['$this->' . $name]))
-                || self::isPrivateToAncestor($codebase, $ancestor_storage, $class_storage, $name)
+                || (!isset($written_by_overrides[$name])
+                    && self::isPrivateToAncestor($codebase, $ancestor_storage, $class_storage, $name))
             ) {
                 unset($this_property_mutations[$path]);
 
@@ -804,13 +845,19 @@ final class MethodCallPurityAnalyzer
         }
 
         self::resetWrittenProperties(
+            $statements_analyzer,
+            $stmt,
             $codebase,
             $context,
             new AtomicMethodCallAnalysisResult(),
             '$this',
-            $method_storage,
             $this_property_mutations,
-            ParamPropertyMutationResolver::getThisPropertyMutationsOfCalls($statements_analyzer, $method_storage),
+            ParamPropertyMutationResolver::getThisPropertyItemMutations($codebase, $method_storage, $class_storage),
+            ParamPropertyMutationResolver::getThisPropertyMutationsOfCalls(
+                $statements_analyzer,
+                $method_storage,
+                $class_storage,
+            ),
             $class_storage,
             [],
             null,
@@ -824,7 +871,7 @@ final class MethodCallPurityAnalyzer
      *
      * @psalm-capabilities read-props
      */
-    private static function isPrivateToAncestor(
+    public static function isPrivateToAncestor(
         Codebase $codebase,
         ClassLikeStorage $ancestor_storage,
         ClassLikeStorage $class_storage,
@@ -919,8 +966,11 @@ final class MethodCallPurityAnalyzer
             $lhs_var_id,
             $method_storage,
             $class_storage,
-            ParamPropertyMutationResolver::getThisPropertyMutations($statements_analyzer, $method_storage)
-                ?? self::getBuiltinPropertyMutations($method_storage, $class_storage, $callee_capabilities),
+            ParamPropertyMutationResolver::getThisPropertyMutations(
+                $statements_analyzer,
+                $method_storage,
+                $class_storage,
+            ) ?? self::getBuiltinPropertyMutations($method_storage, $class_storage, $callee_capabilities),
             $callee_capabilities,
         );
     }
@@ -971,6 +1021,19 @@ final class MethodCallPurityAnalyzer
             return;
         }
 
+        if ($codebase->alter_code
+            // a subclass may override the getter, or redeclare its property with a hook
+            && !$method_storage->mutation_free_assumed
+            && !UnusedAssignmentRemover::isCalledForAnEffect(
+                $codebase,
+                $method_storage,
+                $class_storage,
+                $stmt->getArgs(),
+            )
+        ) {
+            $result->target_may_have_effect = false;
+        }
+
         $containing_class_capabilities = $method_storage->containing_class_capabilities;
 
         // the storage of a trait's method is shared by the classes using it, and holds the trait's capabilities only,
@@ -1006,12 +1069,9 @@ final class MethodCallPurityAnalyzer
                 && !$method_storage->assertions
                 && !$method_storage->if_true_assertions
                 && !$result->has_unmemoizable_call
+                && ExpressionIdentifier::getRememberedMethodCallArgumentsId($stmt, $context, $codebase) !== null
             ) {
                 $stmt->setAttribute('memoizable', true);
-
-                if ($class_is_mutation_free) {
-                    $stmt->setAttribute('pure', true);
-                }
             }
 
             $result->can_memoize = true;
@@ -1125,17 +1185,20 @@ final class MethodCallPurityAnalyzer
      * Resets what is known of the properties of the receiver the method writes, and of what they hold
      *
      * @param array<string, bool> $this_property_mutations
+     * @param array<string, array<string, bool>> $this_property_item_mutations
      * @param array<string, bool> $mutations_of_calls those of them that calls the method makes write: what these write
      *                                                of an object passed whole is not recorded
      * @param array<string, array<string, Union>> $class_template_params
      */
     private static function resetWrittenProperties(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $stmt,
         Codebase $codebase,
         Context $context,
         AtomicMethodCallAnalysisResult $result,
         string $lhs_var_id,
-        MethodStorage $method_storage,
         array $this_property_mutations,
+        array $this_property_item_mutations,
         array $mutations_of_calls,
         ClassLikeStorage $class_storage,
         array $class_template_params,
@@ -1159,10 +1222,30 @@ final class MethodCallPurityAnalyzer
 
             if ($runs_on_mixin) {
                 $context->forgetAssignedProperty($mutation_var_id);
+                $result->properties_to_read_again[$mutation_var_id] = true;
 
                 continue;
             }
-            $item_mutations = $method_storage->this_property_item_mutations[$name] ?? [];
+
+            $is_hidden = self::isPropertyHidden(
+                $statements_analyzer,
+                $stmt,
+                $context,
+                $lhs_var_id,
+                $class_storage,
+                $name,
+            );
+
+            if ($is_hidden && !isset($class_storage->pseudo_property_get_types['$' . $name])) {
+                // a read here doesn't reach what the method writes: it is analysed as a read from here, which calls
+                // `__get()` or reports the property it can't access
+                $context->forgetAssignedProperty($mutation_var_id);
+                $result->properties_to_read_again[$mutation_var_id] = true;
+
+                continue;
+            }
+
+            $item_mutations = $this_property_item_mutations[$name] ?? [];
 
             foreach ($item_mutations_of_calls[$name] ?? [] as $sub_path => $writes_last) {
                 $item_mutations[$sub_path] = $writes_last || ($item_mutations[$sub_path] ?? false);
@@ -1187,6 +1270,7 @@ final class MethodCallPurityAnalyzer
                     $name,
                     $class_template_params,
                     $receiver_type,
+                    $is_hidden,
                 );
 
                 foreach ($item_mutations as $sub_path => $writes_last) {
@@ -1229,6 +1313,7 @@ final class MethodCallPurityAnalyzer
                     $name,
                     $class_template_params,
                     $receiver_type,
+                    $is_hidden,
                 ) ?? Type::getMixed();
 
                 if (!$writes_property && $existing_type !== null) {
@@ -1268,11 +1353,19 @@ final class MethodCallPurityAnalyzer
      * Of a receiver of several types, a property the method of some of them does not write keeps what it held
      */
     public static function keepPropertiesNotWrittenForEveryReceiverType(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\MethodCall $stmt,
         Codebase $codebase,
         Context $context,
         AtomicMethodCallAnalysisResult $result,
     ): void {
         foreach ($result->property_types_after_call as $property_id => $type) {
+            // the call writes it for another type of the receiver too, which only forgets it: what it held before the
+            // call may be gone
+            if (isset($result->properties_to_read_again[$property_id])) {
+                continue;
+            }
+
             if ($result->property_writer_counts[$property_id] >= count($result->analysed_receiver_classes)) {
                 continue;
             }
@@ -1286,7 +1379,8 @@ final class MethodCallPurityAnalyzer
             }
 
             // what it held is what any of the receiver types declares it to hold
-            $name = substr($property_id, (int) strrpos($property_id, '->') + 2);
+            $lhs_var_id = substr($property_id, 0, (int) strrpos($property_id, '->'));
+            $name = substr($property_id, strlen($lhs_var_id) + 2);
 
             foreach ($result->analysed_receiver_classes as [$class_storage, $template_params, $receiver_type]) {
                 $declared_type = self::getDeclaredPropertyType(
@@ -1295,6 +1389,7 @@ final class MethodCallPurityAnalyzer
                     $name,
                     $template_params,
                     $receiver_type,
+                    self::isPropertyHidden($statements_analyzer, $stmt, $context, $lhs_var_id, $class_storage, $name),
                 );
 
                 if ($declared_type === null) {
@@ -1311,10 +1406,72 @@ final class MethodCallPurityAnalyzer
     }
 
     /**
+     * Whether the receiver has a property of that name that the code of the current class doesn't see, so a read there
+     * calls `__get()`, or reports the property it can't access. A private property of a parent class is seen only by
+     * the code of that class
+     */
+    private static function isPropertyHidden(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $stmt,
+        Context $context,
+        string $lhs_var_id,
+        ClassLikeStorage $class_storage,
+        string $name,
+    ): bool {
+        if (!isset($class_storage->declaring_property_ids[$name])) {
+            $parent_storage = self::getParentDeclaringProperty(
+                $statements_analyzer->getCodebase(),
+                $class_storage,
+                $name,
+            );
+
+            return $parent_storage !== null
+                && ($context->self === null || strtolower($context->self) !== strtolower($parent_storage->name));
+        }
+
+        return PropertyAccessAnalyzer::isInaccessibleFromOutside(
+            $statements_analyzer,
+            $stmt,
+            $context,
+            $class_storage->name . '::$' . $name,
+            $class_storage->name,
+            $lhs_var_id,
+            false,
+        );
+    }
+
+    /**
+     * The parent class that declares a private property of that name, there or in a trait it uses, which the receiver
+     * doesn't have
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getParentDeclaringProperty(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        string $name,
+    ): ?ClassLikeStorage {
+        foreach ($class_storage->parent_classes as $parent_class) {
+            if (!$codebase->classlike_storage_provider->has($parent_class)) {
+                continue;
+            }
+
+            $parent_storage = $codebase->classlike_storage_provider->get($parent_class);
+
+            if (isset($parent_storage->declaring_property_ids[$name])) {
+                return $parent_storage;
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * The type a property of the receiver is declared to hold, with the template types of the receiver (`T` of a
-     * `Box<int>` is `int`)
+     * `Box<int>` is `int`), as a read in the code of the current class gives it
      *
      * @param array<string, array<string, Union>> $class_template_params
+     * @param bool $is_hidden whether the code of the current class doesn't see the property (`isPropertyHidden()`)
      */
     private static function getDeclaredPropertyType(
         Codebase $codebase,
@@ -1322,8 +1479,9 @@ final class MethodCallPurityAnalyzer
         string $name,
         array $class_template_params,
         ?TGenericObject $receiver_type,
+        bool $is_hidden,
     ): ?Union {
-        if ($receiver_type !== null) {
+        if (!$is_hidden && $receiver_type !== null) {
             $property_id = $class_storage->name . '::$' . $name;
             $declaring_class = $codebase->properties->getDeclaringClassForProperty($property_id, true);
             $declaring_class_storage = $declaring_class !== null
@@ -1351,43 +1509,48 @@ final class MethodCallPurityAnalyzer
             }
         }
 
-        $declared_type = AssignmentAnalyzer::getExpandedPropertyType(
-            $codebase,
-            $class_storage->name,
-            $name,
-            $class_storage,
-        );
+        $declared_type = null;
 
-        if ($declared_type === null && !isset($class_storage->declaring_property_ids[$name])) {
-            // a private property of a parent class, declared there or in a trait it uses, which a method of the parent
-            // class writes
-            foreach ($class_storage->parent_classes as $parent_class) {
-                $parent_storage = $codebase->classlike_storage_provider->get($parent_class);
+        if (!$is_hidden) {
+            $declared_type = AssignmentAnalyzer::getExpandedPropertyType(
+                $codebase,
+                $class_storage->name,
+                $name,
+                $class_storage,
+            );
 
-                if (isset($parent_storage->declaring_property_ids[$name])) {
-                    $declared_type = AssignmentAnalyzer::getExpandedPropertyType(
-                        $codebase,
-                        $parent_storage->name,
-                        $name,
-                        $parent_storage,
-                    );
+            $parent_storage = $declared_type === null && !isset($class_storage->declaring_property_ids[$name])
+                ? self::getParentDeclaringProperty($codebase, $class_storage, $name)
+                : null;
 
-                    // the template types of the parent class are not those of the receiver
-                    return $declared_type?->hasTemplate() ? null : $declared_type;
-                }
-            }
-
-            if (isset($class_storage->pseudo_property_get_types['$' . $name])) {
-                // a property of `@property` or `@property-read`, written through `__set`: a read gives the type
-                // the docblock declares
-                $declared_type = TypeExpander::expandUnion(
+            if ($parent_storage !== null) {
+                // a private property of a parent class, which a method of the parent class writes, read by the code of
+                // that class
+                $declared_type = AssignmentAnalyzer::getExpandedPropertyType(
                     $codebase,
-                    $class_storage->pseudo_property_get_types['$' . $name],
-                    $class_storage->name,
-                    $class_storage->name,
-                    $class_storage->parent_class,
+                    $parent_storage->name,
+                    $name,
+                    $parent_storage,
                 );
+
+                // the template types of the parent class are not those of the receiver
+                return $declared_type?->hasTemplate() ? null : $declared_type;
             }
+        }
+
+        if ($declared_type === null
+            && ($is_hidden || !isset($class_storage->declaring_property_ids[$name]))
+            && isset($class_storage->pseudo_property_get_types['$' . $name])
+        ) {
+            // a property of `@property` or `@property-read`, written through `__set`, or one the code here reads
+            // through `__get()` as it doesn't see the property: a read gives the type the docblock declares
+            $declared_type = TypeExpander::expandUnion(
+                $codebase,
+                $class_storage->pseudo_property_get_types['$' . $name],
+                $class_storage->name,
+                $class_storage->name,
+                $class_storage->parent_class,
+            );
         }
 
         if ($declared_type === null || !$class_template_params) {

@@ -10,15 +10,28 @@ use PhpParser\Node\Stmt\ClassConst;
 use PhpParser\Node\Stmt\Trait_;
 use Psalm\Aliases;
 use Psalm\CodeLocation;
+use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Type;
+use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
+
+use function array_keys;
+use function array_pop;
+use function array_push;
+use function strtolower;
 
 /**
  * @internal
  */
 final class TraitAnalyzer extends ClassLikeAnalyzer
 {
+    /**
+     * @var array<lowercase-string, array<lowercase-string, string>>|null the classes using each trait, also through
+     *                                                                   other traits
+     */
+    private static ?array $users_of_traits = null;
+
     /** @var array<string, array<string, Union>> */
     private array $using_class_template_types = [];
 
@@ -89,6 +102,160 @@ final class TraitAnalyzer extends ClassLikeAnalyzer
         return [];
     }
 
+    /**
+     * Whether each part of `$this` is of a class that the class the trait is analysed for can't be, and that another
+     * class using the trait is, extends or is extended by: `Invoice` or `Order&Invoice` after
+     * `$this instanceof Invoice` in a trait used by `Order` and by `Invoice`, analysed for `Order`
+     *
+     * @psalm-capabilities read-props|read-globals|write-globals
+     */
+    public function isOfAnotherUser(Codebase $codebase, Union $this_type, string $self): bool
+    {
+        foreach ($this_type->getAtomicTypes() as $this_atomic) {
+            if (!$this_atomic instanceof TNamedObject) {
+                return false;
+            }
+
+            $is_of_another_user = false;
+
+            foreach ([$this_atomic, ...$this_atomic->extra_types] as $part) {
+                if ($part instanceof TNamedObject
+                    && self::isClass($codebase, $part->value)
+                    && !self::areRelatedClasses($codebase, $self, $part->value)
+                    && $this->isUsedByAClassRelatedTo($codebase, $part->value)
+                ) {
+                    $is_of_another_user = true;
+                    break;
+                }
+            }
+
+            if (!$is_of_another_user) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Whether a class using the trait is the class, or extends it, or is extended by it: code of the trait for the
+     * class runs there
+     *
+     * @psalm-capabilities read-props|read-globals|write-globals
+     */
+    public function isUsedByAClassRelatedTo(Codebase $codebase, string $fq_class_name): bool
+    {
+        foreach (self::getUsers($codebase, $this->getFQCLN()) as $user) {
+            if (self::areRelatedClasses($codebase, $user, $fq_class_name)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The classes using the trait that aren't instances of the class or interface
+     *
+     * @return list<string>
+     * @psalm-capabilities read-props|read-globals|write-globals
+     */
+    public function getUsersNotOf(Codebase $codebase, string $fq_class_name): array
+    {
+        $class_lc = strtolower($fq_class_name);
+        $users = [];
+
+        foreach (self::getUsers($codebase, $this->getFQCLN()) as $user_lc => $user) {
+            $user_storage = $codebase->classlike_storage_provider->get($user_lc);
+
+            if ($user_lc !== $class_lc
+                && !isset($user_storage->parent_classes[$class_lc])
+                && !isset($user_storage->class_implements[$class_lc])
+            ) {
+                $users[] = $user;
+            }
+        }
+
+        return $users;
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function isClass(Codebase $codebase, string $fq_class_name): bool
+    {
+        if (!$codebase->classlike_storage_provider->has($fq_class_name)) {
+            return false;
+        }
+
+        $storage = $codebase->classlike_storage_provider->get($fq_class_name);
+
+        return !$storage->is_interface && !$storage->is_trait && !$storage->is_enum;
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function areRelatedClasses(Codebase $codebase, string $class, string $other_class): bool
+    {
+        $class_lc = strtolower($class);
+        $other_class_lc = strtolower($other_class);
+
+        return $class_lc === $other_class_lc
+            || ($codebase->classlike_storage_provider->has($class_lc)
+                && isset($codebase->classlike_storage_provider->get($class_lc)->parent_classes[$other_class_lc]))
+            || ($codebase->classlike_storage_provider->has($other_class_lc)
+                && isset($codebase->classlike_storage_provider->get($other_class_lc)->parent_classes[$class_lc]));
+    }
+
+    /**
+     * @return array<lowercase-string, string> the classes using the trait, by their lowercase names
+     * @psalm-capabilities read-props|read-globals|write-globals
+     */
+    private static function getUsers(Codebase $codebase, string $trait): array
+    {
+        if (self::$users_of_traits === null) {
+            $users_of_traits = [];
+
+            foreach ($codebase->classlike_storage_provider::getAll() as $storage) {
+                if ($storage->is_trait) {
+                    continue;
+                }
+
+                $queue = array_keys($storage->used_traits);
+                $seen = [];
+
+                while (($trait_lc = array_pop($queue)) !== null) {
+                    if (isset($seen[$trait_lc])) {
+                        continue;
+                    }
+
+                    $seen[$trait_lc] = true;
+                    $users_of_traits[$trait_lc][strtolower($storage->name)] = $storage->name;
+
+                    if ($codebase->classlike_storage_provider->has($trait_lc)) {
+                        array_push(
+                            $queue,
+                            ...array_keys($codebase->classlike_storage_provider->get($trait_lc)->used_traits),
+                        );
+                    }
+                }
+            }
+
+            self::$users_of_traits = $users_of_traits;
+        }
+
+        return self::$users_of_traits[strtolower($trait)] ?? [];
+    }
+
+    /**
+     * @psalm-capabilities write-globals
+     */
+    public static function clearCache(): void
+    {
+        self::$users_of_traits = null;
+    }
+
     public static function analyze(StatementsAnalyzer $statements_analyzer, Trait_ $stmt, Context $context): void
     {
         $codebase = $statements_analyzer->codebase;
@@ -138,6 +305,7 @@ final class TraitAnalyzer extends ClassLikeAnalyzer
             $statements_analyzer,
             $storage,
             $suppressed_issues,
+            $stmt->getTraitUses(),
         );
 
         ClassAnalyzer::checkPropertiesOfUsedTraits($statements_analyzer, $storage);

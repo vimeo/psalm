@@ -147,7 +147,7 @@ The PHPDoc `@method` annotation normally only applies to classes with a `__call`
   usePhpDocPropertiesWithoutMagicCall="[bool]"
 >
 ```
-The PHPDoc `@property`, `@property-read` and `@property-write` annotations normally only apply to classes with `__get`/`__set` methods. Setting this to `true` allows you to use the `@property`, `@property-read` and `@property-write` annotations to override property existence checks and resulting property types. Defaults to `false`.
+The PHPDoc `@property`, `@property-read` and `@property-write` annotations normally only apply to classes with `__get`/`__set` methods, with `#[AllowDynamicProperties]`, or that extend `ArrayObject` or `ArrayIterator` (Psalm doesn't check that the object is created with `ARRAY_AS_PROPS`). Setting this to `true` allows you to use the `@property`, `@property-read` and `@property-write` annotations to override property existence checks and resulting property types. Defaults to `false`.
 
 #### disableVarParsing
 
@@ -553,7 +553,7 @@ function name(Lib $lib): string
   loadLibraryStubs="[bool]"
 >
 ```
-When `true`, Psalm loads the stubs it ships for the libraries your code uses (in `stubs/libraries`), which declare how their methods pass taints along and what they may do (their [capabilities](../annotating_code/purity_model.md)). A stub is only loaded when the scan finds one of the classes it declares, or the scanned code (e.g. the files your autoloader includes) declares one of its functions, and it only refines what it declares of them. Defaults to `true`.
+When `true`, Psalm loads the stubs it ships for the libraries your code uses (in `stubs/libraries`), which declare how their methods pass taints along and what they may do (their [capabilities](../annotating_code/purity_model.md)). A stub is only loaded when the scan finds one of the classes it declares, or the scanned code (e.g. the files your autoloader includes) declares one of its functions, and it only refines what it declares of them. A stub targeting a specific major version is skipped when the project's `installed.json` or `composer.lock` declares a different major version of that package. Defaults to `true`.
 
 #### loadLibraryPlugins
 ```xml
@@ -588,6 +588,14 @@ Set the php version Psalm should assume when checking and/or fixing the project.
 ```
 
 This can be overridden on the command-line using the `--php-version=` flag which takes the highest precedence over both the `phpVersion` setting and the version derived from `composer.json`.
+
+The version applies to the files of `projectFiles`. Psalm reads the other files of a `vendor` directory in the newest PHP version it supports, since an installed package may need a newer version than the oldest one the project supports:
+
+```php
+<?php // phpVersion="7.4"
+// vendor/lib/Level.php: enum Level { case Low; }  // no issue, Level exists
+// src/Level.php:        enum Level { case Low; }  // ParseError
+```
 
 Psalm reads the `composer.json` next to the config file, or else the nearest one above it. The plugins and the extensions of the project come from the same file:
 
@@ -625,7 +633,7 @@ When `true`, Psalm will treat all classes as if they had sealed methods, meaning
 >
 ```
 
-When `true`, Psalm will treat all classes as if they had sealed properties, meaning that Psalm will disallow getting and setting any properties not contained in a list of `@property` (or `@property-read`/`@property-write`) annotations and not explicitly defined as a `property`. Defaults to true.
+When `true`, Psalm will treat all classes as if they had sealed properties, meaning that Psalm will disallow getting and setting any properties not contained in a list of `@property` (or `@property-read`/`@property-write`) annotations and not explicitly defined as a `property`. A class with `#[AllowDynamicProperties]` is not sealed by this setting. Defaults to true.
 
 #### runTaintAnalysis
 
@@ -733,7 +741,7 @@ Whether or not to report issues only for files that were passed explicitly as ar
   cacheDirectory="[string]"
 >
 ```
-The directory used to store Psalm's cache data. Psalm creates it recursively when initializing the cache. When it is inside the `<projectFiles>` or `<extraFiles>` directories, Psalm doesn't look for files in it.
+The directory used to store Psalm's cache data. Psalm creates it recursively when initializing the cache. When it is inside the `<projectFiles>` or `<extraFiles>` directories, Psalm doesn't look for files in it. See [Caching](caching.md) for what it holds and what Psalm deletes from it.
 
 Except on Windows, the PHP process Psalm restarts in keeps the compiled code of Psalm in its `opcache` subdirectory (`opcache.file_cache`), unless the cache is off (`--no-cache`, `noCache`).
 
@@ -769,7 +777,7 @@ Defaults to `false`.
 ```
 Whether or not to process files after the first `require_once()` or `include_once()` call.  
 
-By default, Psalm treats `require_once()` and `include_once()` calls as if they were `require()` or `include()` calls in an attempt to consider all possible permutations of file include order.  Respecting `require_once()` and `include_once()` behavior can significantly speed up scans on codebases with circular `require_once()` or `include_once()` calls.  While potentially less comprehensive, this setting aims to more closely mimic PHP's runtime behavior.
+By default, Psalm treats `require_once()` and `include_once()` calls as if they were `require()` or `include()` calls in an attempt to consider all possible permutations of file include order, except for files whose top-level code only declares functions and classes or includes other files.  Respecting `require_once()` and `include_once()` behavior can significantly speed up scans on codebases with circular `require_once()` or `include_once()` calls.  While potentially less comprehensive, this setting aims to more closely mimic PHP's runtime behavior.
 
 Defaults to `false`.
 
@@ -789,7 +797,7 @@ Allows you to hard-code a serializer for Psalm to use when caching data. By defa
 ```
 Allows you to hard-code a compressor for Psalm's cache. The default is `auto`: `ext-zstd` (version 0.15.0 or later) if it's enabled, otherwise `ext-zlib` deflate if it's enabled, otherwise no compression.
 If the extension of the compressor you ask for is missing, Psalm warns and uses `auto`.
-Caches are stored per compressor, so to restore a cache built on another machine (for example on CI), set the compressor explicitly.
+Each compressor has its own cache. A cache restored on another machine is only used if the PHP extensions, the project path and [the other inputs of the cache](caching.md#what-starts-a-new-cache) are the same too.
 
 #### threads
 ```xml
@@ -851,6 +859,14 @@ assert(count($d) < 500); // $d: list<int>
 
 `array_merge()` and `array_replace()` also return a shape of up to this many keys when they add no item under a new int key,
 and so does `array_fill()` with literal arguments.
+
+`MissingPropertyType` and `--alter` suggest a shorter type for an array that holds more types than this, nested ones included:
+```php
+class A {
+    private $small = ["a" => 1, "b" => 2];  // consider array{a: int, b: int}
+    private $big = [1, 2, /* ... */ 300];   // consider list<int>
+}
+```
 
 Please note that changing this setting might introduce unwanted side effects and those side effects won't be considered as bugs.
 

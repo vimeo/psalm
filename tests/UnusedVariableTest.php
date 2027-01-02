@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
@@ -15,8 +16,10 @@ use function array_filter;
 use function array_map;
 use function array_values;
 use function implode;
+use function in_array;
 use function range;
 use function str_repeat;
+use function str_starts_with;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -77,6 +80,83 @@ final class UnusedVariableTest extends TestCase
 
         self::assertCount(1, $mixed_assignments);
         self::assertNull($mixed_assignments[0]->other_references);
+    }
+
+    /**
+     * Analysing taints, the key of an item bound by reference flows into the array: this must not hide the uses of the
+     * array the binding creates
+     */
+    #[DataProvider('providerArrayCreatedByAReferenceUnderAComputedKey')]
+    public function testArrayCreatedByAReferenceUnderAComputedKeyIsUsed(string $binding): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Keys {
+                    public const FIRST = "first";
+                    public string $name = "name";
+                    public function get(string $key): string { return $this->name . $key; }
+                }
+
+                /**
+                 * @param array{key: string} $row
+                 * @param list<string> $list
+                 */
+                function f(string $p, Keys $o, array $row, array $list): int {
+                    $unused = 1;
+                    ' . $binding . '
+
+                    return count($created);
+                }',
+        );
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $messages = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if (!in_array($issue->type, ['UnsupportedReferenceUsage', 'UnusedParam'], true)
+                && !str_starts_with($issue->message, '$bound ')
+            ) {
+                $messages[] = $issue->type . ': ' . $issue->message;
+            }
+        }
+
+        self::assertSame(['UnusedVariable: $unused is never referenced or the value is not used'], $messages);
+    }
+
+    /**
+     * @return array<string, array{string}>
+     * @psalm-pure
+     */
+    public static function providerArrayCreatedByAReferenceUnderAComputedKey(): array
+    {
+        return [
+            'functionCall' => ['$bound = &$created[strtolower($p)]; $bound = 1;'],
+            'concatenation' => ['$bound = &$created[$p . "x"]; $bound = 1;'],
+            'interpolation' => ['$bound = &$created["x$p"]; $bound = 1;'],
+            'methodCall' => ['$bound = &$created[$o->get($p)]; $bound = 1;'],
+            'ternary' => ['$bound = &$created[$p === "" ? "empty" : $p]; $bound = 1;'],
+            'cast' => ['$bound = &$created[(int) $p]; $bound = 1;'],
+            'property' => ['$bound = &$created[$o->name]; $bound = 1;'],
+            'constant' => ['$bound = &$created[Keys::FIRST]; $bound = 1;'],
+            'arrayItem' => ['$bound = &$created[$row["key"]]; $bound = 1;'],
+            'underALiteralKey' => ['$bound = &$created["x"][strtolower($p)]; $bound = 1;'],
+            'aboveALiteralKey' => ['$bound = &$created[strtolower($p)]["x"]; $bound = 1;'],
+            'underAnotherComputedKey' => ['$bound = &$created[$p . "x"][$p . "y"]; $bound = 1;'],
+            'underAnAppendedItem' => ['$bound = &$created[][strtolower($p)]; $bound = 1;'],
+            'definedInABranch' => [
+                'if ($p !== "") { $created = ["x" => 1]; } $bound = &$created[strtolower($p)]; $bound = 1;',
+            ],
+            'createdInALoop' => [
+                'foreach ($list as $key) { $bound = &$created[strtolower($key)]; $bound = 1; echo count($created); }
+                $created = [];',
+            ],
+        ];
     }
 
     #[Override]
@@ -252,6 +332,36 @@ final class UnusedVariableTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment', 'MixedReturnStatement'],
             ],
+            'variableAssignedTheResultOfAVoidFunctionIsUsedWhereItIsRead' => [
+                'code' => '<?php
+                    /** @return void */
+                    function bookmark() {}
+
+                    function run(): string {
+                        $type = bookmark();
+                        return $type === null ? "none" : "some";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['AssignmentToVoid', 'TypeDoesNotContainType'],
+            ],
+            'variableAssignedTheResultOfAVoidMethodInALoopIsUsedWhereItIsRead' => [
+                'code' => '<?php
+                    final class Page {
+                        /** @return void */
+                        public function before() {}
+
+                        public function run(int $n): void {
+                            for ($i = 0; $i < $n; $i++) {
+                                $result = $this->before();
+                                if ($result === false) {
+                                    return;
+                                }
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['AssignmentToVoid', 'TypeDoesNotContainType', 'DocblockTypeContradiction'],
+            ],
             'varAnnotationOnForeachInsideAnotherLoopIsNotUnnecessary' => [
                 'code' => '<?php
                     /** @param list<iterable<int, array<array-key, string|null>>> $sets */
@@ -329,6 +439,20 @@ final class UnusedVariableTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
+            ],
+            'varAnnotationInACatchOnAVariableOfTheTryIsNotUnnecessary' => [
+                'code' => '<?php
+                    function parse(): int { return 1; }
+
+                    function convert(): void {
+                        try {
+                            $input = parse();
+                            parse();
+                        } catch (Exception $_) {
+                            /** @var int $input */
+                            echo $input;
+                        }
+                    }',
             ],
             'varAnnotationOnNestedDestructuringForeachNarrowsPreviousDefinition' => [
                 'code' => '<?php
@@ -1666,6 +1790,17 @@ final class UnusedVariableTest extends TestCase
                     }
                     example("a");',
             ],
+            'variableNamingAGlobalIsUsed' => [
+                'code' => '<?php
+                    function bindByParam(string $name): void {
+                        global $$name;
+                    }
+
+                    function bindByExpression(): void {
+                        $prefix = "x";
+                        global ${$prefix . "y"};
+                    }',
+            ],
             'globalReadInAFileWithANamespace' => [
                 'code' => '<?php
                     namespace Foo;
@@ -2065,6 +2200,22 @@ final class UnusedVariableTest extends TestCase
                         return $n;
                     }',
             ],
+            'prefixIncrementInTheFirstOperandOfAndIsUsedThroughItsResult' => [
+                'code' => '<?php
+                    function f(int $a): void {
+                        if (++$a && rand(0, 1) === 1) {
+                            echo "a";
+                        }
+                    }',
+            ],
+            'prefixDecrementInALaterOperandOfAndIsUsedThroughItsResult' => [
+                'code' => '<?php
+                    function f(int $a): void {
+                        if (rand(0, 1) === 1 && --$a) {
+                            echo "a";
+                        }
+                    }',
+            ],
             'prefixIncrementOfAStringIsUsedThroughItsResult' => [
                 'code' => '<?php
                     /** @param numeric-string $s */
@@ -2344,6 +2495,8 @@ final class UnusedVariableTest extends TestCase
                             }
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['UnsafeStaticAccess'],
             ],
             'usedAsStaticPropertyFetch' => [
                 'code' => '<?php
@@ -2358,6 +2511,8 @@ final class UnusedVariableTest extends TestCase
                             }
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['UnsafeStaticAccess'],
             ],
             'usedAsStaticPropertyFetchOnAClassKnownByClassExists' => [
                 'code' => '<?php
@@ -2532,6 +2687,40 @@ final class UnusedVariableTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['MixedArrayAccess', 'ReferenceReusedFromConfusingScope'],
+            ],
+            'arrayCreatedByAReferenceToAnItemUnderAVariableKeyIsUsed' => [
+                'code' => '<?php
+                    function bound(string $p): array {
+                        $n = &$created[$p];
+                        $n = 1;
+
+                        return $created;
+                    }
+
+                    function nested(string $p): array {
+                        $n = &$created["a"][$p];
+                        $n = 1;
+
+                        return $created;
+                    }
+
+                    /** @param list<string> $list */
+                    function loop(array $list): array {
+                        foreach ($list as $p) {
+                            $n = &$created[$p];
+                            $n = 1;
+                            unset($n);
+                        }
+
+                        return $created ?? [];
+                    }
+
+                    function captured(string $p): Closure {
+                        $n = &$created[$p];
+                        $n = 1;
+
+                        return fn(): array => $created;
+                    }',
             ],
             'valueOverwrittenInATryAndReadInTheCatchStaysUsed' => [
                 'code' => '<?php
@@ -3241,6 +3430,23 @@ final class UnusedVariableTest extends TestCase
                         }
 
                         echo $s;
+                    }',
+            ],
+            'finallyAssignmentUsedAfterABreakOutOfASwitch' => [
+                'code' => '<?php
+                    function f(string $s): void {
+                        switch ($s) {
+                            case "A":
+                                try {
+                                    break;
+                                } finally {
+                                    $fin = 1;
+                                }
+                            default:
+                                $fin = 2;
+                        }
+
+                        echo $fin;
                     }',
             ],
             'divAssignOp' => [
@@ -4085,6 +4291,15 @@ final class UnusedVariableTest extends TestCase
                     echo $b;
                 ',
             ],
+            'referencedVariableBoundToItselfIsUsedThroughItsReference' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = &$a;
+                    $a = &$a;
+                    $b = 2;
+                    echo $a;
+                ',
+            ],
             'referenceAssignmentToNonReferenceCountsAsUse' => [
                 'code' => '<?php
                     $b = &$a;
@@ -4510,6 +4725,17 @@ final class UnusedVariableTest extends TestCase
                         return $vars;
                     }',
                 'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25',
+            ],
+            'variableAssignedTheResultOfAVoidFunctionAndNeverReadIsUnused' => [
+                'code' => '<?php
+                    /** @return void */
+                    function bookmark() {}
+
+                    function run(): void {
+                        $type = bookmark();
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:25',
+                'error_levels' => ['AssignmentToVoid'],
             ],
             'variableThatCompactDoesNotNameInItsArrayIsUnused' => [
                 'code' => '<?php
@@ -5342,6 +5568,19 @@ final class UnusedVariableTest extends TestCase
                     echo $a;',
                 'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:21',
             ],
+            'doWhileOverwrittenBeforeABreakAndABodyThatThrows' => [
+                'code' => '<?php
+                    $a = 5;
+                    do {
+                        if (rand(0, 1)) {
+                            $a = 6;
+                            break;
+                        }
+                        throw new Exception();
+                    } while (rand(0, 1));
+                    echo $a;',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:21',
+            ],
             'loopAssignmentAfterReferenceWithBreak' => [
                 'code' => '<?php
                     $a = 0;
@@ -6109,6 +6348,13 @@ final class UnusedVariableTest extends TestCase
                     }
                 ',
                 'error_message' => 'UnusedVariable',
+            ],
+            'undefinedVariableNamingAGlobal' => [
+                'code' => '<?php
+                    function bind(): void {
+                        global $$missing;
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:33 - Cannot find referenced variable $missing',
             ],
             'unusedLocalVariableNamedLikeAGlobal' => [
                 'code' => '<?php

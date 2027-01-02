@@ -22,6 +22,27 @@ final class AssertAnnotationTest extends TestCase
     use ValidCodeAnalysisTestTrait;
     use InvalidCodeAnalysisTestTrait;
 
+    public function testAssertionOnPhpDocPropertyWithConfigOption(): void
+    {
+        Config::getInstance()->use_phpdoc_property_without_magic_or_parent = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @property ?string $maybe */
+                class Bag {}
+
+                /** @psalm-assert-if-true !null $a->maybe */
+                function hasValue(Bag $a): bool { return $a->maybe !== null; }
+
+                function readValue(Bag $a): string {
+                    return hasValue($a) ? $a->maybe : "";
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testDontForgetAssertionAfterMutationFreeCall(): void
     {
         Config::getInstance()->remember_property_assignments_after_call = false;
@@ -503,6 +524,56 @@ final class AssertAnnotationTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'negatedEqualityAssertionOfNullOrABoolNarrowsMixed' => [
+                'code' => '<?php
+                    /** @psalm-assert-if-true !=null $value */
+                    function filled(mixed $value): bool {
+                        return $value !== null && $value !== "";
+                    }
+
+                    /** @psalm-assert !=false $value */
+                    function assertNotFalse(mixed $value): void {}
+
+                    /** @psalm-assert !=true $value */
+                    function assertNotTrue(mixed $value): void {}
+
+                    /** @param array<string, mixed> $data */
+                    function length(array $data): int {
+                        $name = $data["name"] ?? null;
+
+                        return filled($name) ? strlen($name) : 0;
+                    }
+
+                    /** @param non-empty-mixed|null $value */
+                    function isFilled(mixed $value): bool {
+                        if (filled($value)) {
+                            return true;
+                        }
+
+                        return false;
+                    }
+
+                    /** @var array<string, mixed> $data */
+                    $data = [];
+
+                    $notNull = $data["a"] ?? null;
+                    if (!filled($notNull)) {
+                        exit;
+                    }
+
+                    $notFalse = $data["b"] ?? false;
+                    assertNotFalse($notFalse);
+
+                    $notTrue = $data["c"] ?? true;
+                    assertNotTrue($notTrue);',
+                'assertions' => [
+                    '$notNull===' => 'mixed',
+                    '$notFalse===' => 'mixed',
+                    '$notTrue===' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedArgument', 'MixedAssignment'],
+                'php_version' => '8.0',
             ],
             'assertingTheClassWithNarrowerTypeArgumentsNarrowsThemInsteadOfIntersecting' => [
                 'code' => '<?php
@@ -5764,6 +5835,135 @@ final class AssertAnnotationTest extends TestCase
                         echo count($a->getArray());
                     }',
             ],
+            'assertIfTrueOnAMethodCallGivenAParameter' => [
+                'code' => '<?php
+                    final class Translations {
+                        /** @param array<string, string> $translations */
+                        public function __construct(private array $translations) {}
+
+                        /** @psalm-capabilities read-props */
+                        public function get(string $locale): ?string {
+                            return $this->translations[$locale] ?? null;
+                        }
+
+                        /**
+                         * @psalm-capabilities read-props
+                         * @psalm-assert-if-true !null $this->get($locale)
+                         */
+                        public function has(string $locale): bool {
+                            return isset($this->translations[$locale]);
+                        }
+
+                        /**
+                         * @psalm-capabilities read-props
+                         * @psalm-assert-if-true !null $this->get("en")
+                         */
+                        public function hasEnglish(): bool {
+                            return isset($this->translations["en"]);
+                        }
+
+                        public function set(string $locale, string $text): void {
+                            $this->translations[$locale] = $text;
+                        }
+                    }
+
+                    function getLocale(): string {
+                        return "en";
+                    }
+
+                    $t = new Translations(["en" => "Hello"]);
+                    $locale = getLocale();
+                    $en = $t->has($locale) ? $t->get($locale) : "none";
+                    $de = $t->has($locale) ? $t->get("de") : "none";
+                    $fr = $t->has("fr") ? $t->get("fr") : "none";
+                    $english = $t->hasEnglish() ? $t->get("en") : "none";',
+                'assertions' => [
+                    '$en===' => 'string',
+                    '$de===' => 'null|string',
+                    '$fr===' => 'string',
+                    '$english===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'assertIfTrueOnAMethodCallGivenAParameterHoldsForANamedArgument' => [
+                'code' => '<?php
+                    final class Translations {
+                        /** @param array<string, array<string, string>> $translations */
+                        public function __construct(private array $translations) {}
+
+                        /** @psalm-capabilities read-props */
+                        public function get(string $locale): ?string {
+                            return $this->translations[$locale]["default"] ?? null;
+                        }
+
+                        /**
+                         * @psalm-capabilities read-props
+                         * @psalm-assert-if-true !null $this->get($locale)
+                         */
+                        public function hasIn(string $domain, string $locale): bool {
+                            return isset($this->translations[$locale][$domain]);
+                        }
+                    }
+
+                    $t = new Translations(["en" => ["default" => "Hello"]]);
+                    $named = $t->hasIn(locale: "en", domain: "default") ? $t->get("en") : "none";
+                    $positional = $t->hasIn("default", "en") ? $t->get("en") : "none";
+                    $other = $t->hasIn(locale: "en", domain: "default") ? $t->get("default") : "none";',
+                'assertions' => [
+                    '$named===' => 'string',
+                    '$positional===' => 'string',
+                    '$other===' => 'null|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'assertIfTrueOnAMethodCallGivenParametersWrittenWithSpaces' => [
+                'code' => '<?php
+                    final class Store {
+                        /** @param array<string, array<string, string>> $values */
+                        public function __construct(private array $values) {}
+
+                        /** @psalm-capabilities read-props */
+                        public function get(string $ns, string $key): ?string {
+                            return $this->values[$ns][$key] ?? null;
+                        }
+
+                        /**
+                         * @psalm-capabilities read-props
+                         * @psalm-assert-if-true !null $this->get($ns, $key)
+                         */
+                        public function has(string $ns, string $key): bool {
+                            return isset($this->values[$ns][$key]);
+                        }
+
+                        /**
+                         * @psalm-capabilities read-props
+                         * @psalm-assert-if-true !null $this->get(\'my app\', $key)
+                         */
+                        public function hasInMyApp(string $key): bool {
+                            return isset($this->values["my app"][$key]);
+                        }
+                    }
+
+                    function getName(): string {
+                        return "a";
+                    }
+
+                    $s = new Store([]);
+                    $a = getName();
+                    $b = getName();
+                    $same = $s->has($a, $b) ? $s->get($a, $b) : "";
+                    $swapped = $s->has($a, $b) ? $s->get($b, $a) : "";
+                    $app = $s->hasInMyApp($b) ? $s->get("my app", $b) : "";',
+                'assertions' => [
+                    '$same===' => 'string',
+                    '$swapped===' => 'null|string',
+                    '$app===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'preventErrorWhenAssertingOnArrayUnion' => [
                 'code' => '<?php
                     /**
@@ -7300,6 +7500,277 @@ final class AssertAnnotationTest extends TestCase
                     function requiresString(string $_str): void {}
                 ',
             ],
+            'assertionOnPhpDocPropertyWithAllowDynamicProperties' => [
+                'code' => '<?php
+                    /** @property ?string $maybe */
+                    #[\AllowDynamicProperties]
+                    class Bag {}
+
+                    /** @psalm-assert-if-true !null $a->maybe */
+                    function hasValue(Bag $a): bool { return $a->maybe !== null; }
+
+                    function readValue(Bag $a): string {
+                        return hasValue($a) ? $a->maybe : "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'assertionOnPhpDocPropertyWithInheritedAllowDynamicProperties' => [
+                'code' => '<?php
+                    #[\AllowDynamicProperties]
+                    class ParentBag {}
+
+                    /** @property ?string $maybe */
+                    class Bag extends ParentBag {}
+
+                    /** @psalm-assert-if-true !null $a->maybe */
+                    function hasValue(Bag $a): bool { return $a->maybe !== null; }
+
+                    function readValue(Bag $a): string {
+                        return hasValue($a) ? $a->maybe : "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'assertionOnPhpDocPropertyWithCountableIntersection' => [
+                'code' => '<?php
+                    /** @property ?string $maybe */
+                    #[\AllowDynamicProperties]
+                    class Bag {}
+
+                    /** @psalm-assert-if-true !null $a->maybe */
+                    function hasValue(Bag&Countable $a): bool { return $a->maybe !== null; }
+
+                    function readValue(Bag&Countable $a): string {
+                        return hasValue($a) ? $a->maybe : "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'assertionOnPhpDocPropertyOfArrayObject' => [
+                'code' => '<?php
+                    /**
+                     * @property ?string $maybe
+                     * @extends ArrayObject<string, string|null>
+                     */
+                    class Bag extends ArrayObject {}
+
+                    /** @psalm-assert-if-true !null $a->maybe */
+                    function hasValue(Bag $a): bool { return $a->maybe !== null; }
+
+                    function readValue(Bag $a): string {
+                        return hasValue($a) ? $a->maybe : "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ImmutableDependency'],
+            ],
+            'assertionOnMagicPropertyWithInheritedMutationFreeGet' => [
+                'code' => '<?php
+                    class ParentBag {
+                        /** @psalm-capabilities read-props */
+                        public function __get(string $key): ?string { return null; }
+                    }
+
+                    /** @property ?string $maybe */
+                    class Bag extends ParentBag {}
+
+                    /** @psalm-assert-if-true !null $a->maybe */
+                    function hasValue(Bag $a): bool { return $a->maybe !== null; }
+
+                    function readValue(Bag $a): string {
+                        return hasValue($a) ? $a->maybe : "";
+                    }',
+            ],
+            'assertionOnAPropertyTheCallerCannotSeeIsDroppedWithoutAnIssue' => [
+                'code' => '<?php
+                    final class Token
+                    {
+                        private ?string $value = null;
+
+                        public function set(string $v): void { $this->value = $v; }
+
+                        /** @psalm-assert-if-true !null $t->value */
+                        public static function isFilled(Token $t): bool { return $t->value !== null; }
+
+                        /** @psalm-assert !null $t->value */
+                        public static function assertFilled(Token $t): void {
+                            if ($t->value === null) {
+                                throw new RuntimeException();
+                            }
+                        }
+
+                        public static function length(Token $t): int
+                        {
+                            return self::isFilled($t) ? strlen($t->value) : 0;
+                        }
+                    }
+
+                    function describe(Token $t): string
+                    {
+                        return Token::isFilled($t) ? "filled" : "empty";
+                    }
+
+                    function check(Token $t): void
+                    {
+                        Token::assertFilled($t);
+                    }
+
+                    final class WithGet
+                    {
+                        protected ?string $value = null;
+
+                        public function __get(string $name): ?string {
+                            return rand(0, 1) ? "a" : null;
+                        }
+
+                        /** @psalm-assert-if-true !null $t->value */
+                        public static function isFilled(WithGet $t): bool { return $t->value !== null; }
+                    }
+
+                    function describeWithGet(WithGet $t): string
+                    {
+                        return WithGet::isFilled($t) ? "filled" : "empty";
+                    }',
+            ],
+            'assertionOnAPropertyTheCallerSeesOrReadsThroughAMutationFreeGet' => [
+                'code' => '<?php
+                    /** @property ?string $maybe */
+                    class Bag {
+                        protected ?string $maybe = null;
+
+                        /** @psalm-capabilities read-props */
+                        public function __get(string $key): ?string { return null; }
+
+                        /** @psalm-assert-if-true !null $a->maybe */
+                        public static function hasValue(Bag $a): bool { return $a->maybe !== null; }
+
+                        public function readInside(Bag $a): string {
+                            return self::hasValue($a) ? $a->maybe : "";
+                        }
+                    }
+
+                    final class ChildBag extends Bag {
+                        public function readInChild(Bag $a): string {
+                            return self::hasValue($a) ? $a->maybe : "";
+                        }
+                    }
+
+                    function readOutside(Bag $a): string {
+                        return Bag::hasValue($a) ? $a->maybe : "";
+                    }',
+            ],
+            'assertionOnMagicPropertyWithTraitMutationFreeGet' => [
+                'code' => '<?php
+                    trait BagGetter {
+                        /** @psalm-capabilities read-props */
+                        public function __get(string $key): ?string { return null; }
+                    }
+
+                    /** @property ?string $maybe */
+                    class Bag {
+                        use BagGetter;
+                    }
+
+                    /** @psalm-assert-if-true !null $a->maybe */
+                    function hasValue(Bag $a): bool { return $a->maybe !== null; }
+
+                    function readValue(Bag $a): string {
+                        return hasValue($a) ? $a->maybe : "";
+                    }',
+            ],
+            'assertionOnMagicPropertyWithMutationFreeGetOfInterface' => [
+                'code' => '<?php
+                    interface Getter {
+                        /** @psalm-mutation-free */
+                        public function __get(string $key): ?string;
+                    }
+
+                    /** @property ?string $maybe */
+                    abstract class Bag implements Getter {}
+
+                    /** @psalm-assert-if-true !null $a->maybe */
+                    function hasValue(Bag $a): bool { return $a->maybe !== null; }
+
+                    function readValue(Bag $a): string {
+                        return hasValue($a) ? $a->maybe : "";
+                    }',
+            ],
+            'assertionOnMagicPropertyWithMutationFreeGetOfIntersection' => [
+                'code' => '<?php
+                    interface Getter {
+                        /** @psalm-mutation-free */
+                        public function __get(string $key): ?string;
+                    }
+
+                    /** @property ?string $maybe */
+                    #[\AllowDynamicProperties]
+                    class Bag {}
+
+                    /** @psalm-assert-if-true !null $a->maybe */
+                    function hasValue(Bag&Getter $a): bool { return $a->maybe !== null; }
+
+                    function readValue(Bag&Getter $a): string {
+                        return hasValue($a) ? $a->maybe : "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'assertionOnMagicPropertyWithPureAndImpureGetOfIntersection' => [
+                'code' => '<?php
+                    interface Getter {
+                        public function __get(string $key): ?string;
+                    }
+
+                    /** @property ?string $maybe */
+                    class Bag {
+                        /** @psalm-mutation-free */
+                        public function __get(string $key): ?string { return null; }
+                    }
+
+                    /** @psalm-assert-if-true !null $a->maybe */
+                    function hasValue(Bag&Getter $a): bool { return $a->maybe !== null; }
+
+                    function readValue(Bag&Getter $a): string {
+                        return hasValue($a) ? $a->maybe : "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'assertionOnMagicPropertyWithMutationFreeGetAndTemplateIntersection' => [
+                'code' => '<?php
+                    interface Getter {
+                        public function __get(string $key): ?string;
+                    }
+
+                    /** @property ?string $maybe */
+                    class Bag {
+                        /** @psalm-mutation-free */
+                        public function __get(string $key): ?string { return null; }
+                    }
+
+                    /**
+                     * @template T of Getter
+                     * @param Bag&T $a
+                     * @psalm-assert-if-true !null $a->maybe
+                     */
+                    function hasValue(Bag $a): bool { return $a->maybe !== null; }
+
+                    /**
+                     * @template T of Getter
+                     * @param Bag&T $a
+                     */
+                    function readValue(Bag $a): string {
+                        return hasValue($a) ? $a->maybe : "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
             'assertionOnPropertyReturnedByMethod' => [
                 'code' => '<?php
                     class a {
@@ -8093,6 +8564,286 @@ final class AssertAnnotationTest extends TestCase
                             return $x->count();
                         }
                         return 0;
+                    }',
+            ],
+            'negatedInstanceofClosedInheritanceKeepsTheTypeArguments' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @psalm-inheritors Leaf|Tree
+                     */
+                    interface Node {
+                        /** @return T */
+                        public function getValue(): mixed;
+                    }
+                    /**
+                     * @template T
+                     * @implements Node<T>
+                     */
+                    final class Leaf implements Node {
+                        /** @param T $value */
+                        public function __construct(private mixed $value) {}
+                        public function getValue(): mixed { return $this->value; }
+                    }
+                    /**
+                     * @template T
+                     * @implements Node<T>
+                     */
+                    final class Tree implements Node {
+                        /** @param T $value */
+                        public function __construct(private mixed $value) {}
+                        public function getValue(): mixed { return $this->value; }
+                    }
+
+                    /** @param Node<int> $node */
+                    function f(Node $node): int {
+                        if (!$node instanceof Tree) {
+                            /** @psalm-check-type-exact $node = Leaf<int> */
+                            return $node->getValue();
+                        }
+                        return 0;
+                    }
+
+                    /** @param Node<int>&Countable $node */
+                    function g(Node $node): void {
+                        if (!$node instanceof Tree) {
+                            /** @psalm-check-type-exact $node = Leaf<int>&Countable */;
+                        }
+                    }
+
+                    /** @param Node<*> $node */
+                    function h(Node $node): void {
+                        if (!$node instanceof Tree) {
+                            /** @psalm-check-type-exact $node = Leaf<*> */;
+                        }
+                    }
+
+                    function i(Node $node): void {
+                        if (!$node instanceof Tree) {
+                            /** @psalm-check-type-exact $node = Leaf */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTemplateParam'],
+                'php_version' => '8.0',
+            ],
+            'negatedInstanceofClosedInheritanceMapsTheTypeArgumentsToTheTemplatesOfTheInheritor' => [
+                'code' => '<?php
+                    /**
+                     * @template K
+                     * @template V
+                     * @psalm-inheritors Swapped|Fewer|More|Wrapped|Fixed|Indirect|None
+                     */
+                    interface Map {}
+                    /**
+                     * @template V
+                     * @template K
+                     * @implements Map<K, V>
+                     */
+                    final class Swapped implements Map {}
+                    /**
+                     * @template V
+                     * @implements Map<int, V>
+                     */
+                    class Fewer implements Map {}
+                    /**
+                     * @template K
+                     * @template Extra
+                     * @template V
+                     * @implements Map<K, V>
+                     */
+                    final class More implements Map {}
+                    /**
+                     * @template K
+                     * @template V
+                     * @implements Map<K, list<V>>
+                     */
+                    final class Wrapped implements Map {}
+                    /**
+                     * @template Extra
+                     * @implements Map<int, string>
+                     */
+                    final class Fixed implements Map {}
+                    /**
+                     * @template T
+                     * @extends Fewer<T>
+                     */
+                    final class Indirect extends Fewer {}
+                    /** @implements Map<int, string> */
+                    final class None implements Map {}
+
+                    final class Other {}
+
+                    /** @param Map<int, string>|Other $map */
+                    function f(object $map): void {
+                        if (!$map instanceof Other) {
+                            /** @psalm-check-type-exact $map = Fewer<string>|Fixed|Indirect<string>|More|None|Swapped<string, int>|Wrapped */;
+                        }
+                    }',
+            ],
+            'negatedInstanceofClosedInheritanceKeepsAnInheritorWhoseTypeArgumentsAreNotAllKnown' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @psalm-inheritors ListHolder
+                     */
+                    interface Holder {}
+                    /**
+                     * @template U of object
+                     * @implements Holder<list<U>>
+                     */
+                    final class ListHolder implements Holder {}
+
+                    final class Other {}
+
+                    /** @param Holder<list<object>> $_holder */
+                    function takesHolder(Holder $_holder): void {}
+
+                    /** @param Holder<list<object>>|Other $value */
+                    function f(object $value): void {
+                        if (!$value instanceof Other) {
+                            takesHolder($value);
+                        }
+                    }',
+            ],
+            'negatedInstanceofClosedInheritanceKeepsTheTypeArgumentsTheListWrites' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @psalm-inheritors Leaf<T>|Tree|Fixed<string>
+                     */
+                    interface Node {}
+                    /**
+                     * @template T
+                     * @implements Node<T>
+                     */
+                    final class Leaf implements Node {}
+                    /**
+                     * @template T
+                     * @implements Node<T>
+                     */
+                    final class Tree implements Node {}
+                    /**
+                     * @template T
+                     * @implements Node<T>
+                     */
+                    final class Fixed implements Node {}
+
+                    final class Other {}
+
+                    /** @param Node<int>|Other $node */
+                    function f(object $node): void {
+                        if (!$node instanceof Other) {
+                            /** @psalm-check-type-exact $node = Fixed<string>|Leaf<int>|Tree<int> */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InheritorViolation'],
+            ],
+            'negatedInstanceofClosedInheritanceOfAClassKeepsTheTypeArguments' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @psalm-inheritors A|B
+                     */
+                    class Base {}
+                    /**
+                     * @template T
+                     * @extends Base<T>
+                     */
+                    final class A extends Base {}
+                    /**
+                     * @template T
+                     * @extends Base<T>
+                     */
+                    final class B extends Base {}
+
+                    /** @param Base<int> $base */
+                    function f(Base $base): void {
+                        if (!$base instanceof A) {
+                            /** @psalm-check-type-exact $base = B<int>|Base<int> */;
+                        }
+                    }',
+            ],
+            'negatedInstanceofClosedInheritanceKeepsAnInferredTypeArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @psalm-inheritors Leaf|Tree
+                     */
+                    interface Node {}
+                    /**
+                     * @template T
+                     * @implements Node<T>
+                     */
+                    final class Leaf implements Node {}
+                    /**
+                     * @template T
+                     * @implements Node<T>
+                     */
+                    final class Tree implements Node {}
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return Node<T>
+                     */
+                    function make($value): Node {
+                        throw new Exception((string) json_encode($value));
+                    }
+
+                    /** @param Node<int|string> $_node */
+                    function takesWider(Node $_node): void {}
+
+                    function notNull(int $i): void {
+                        $node = $i ? make($i) : null;
+                        if ($node !== null) {
+                            takesWider($node);
+                        }
+                    }
+
+                    function notTree(int $i): void {
+                        $node = make($i);
+                        if (!$node instanceof Tree) {
+                            takesWider($node);
+                        }
+                    }',
+            ],
+            'instanceofAnInheritorKeepsAnInferredTypeArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @psalm-inheritors Leaf|Tree
+                     */
+                    interface Node {}
+                    /**
+                     * @template T
+                     * @implements Node<T>
+                     */
+                    final class Leaf implements Node {}
+                    /**
+                     * @template T
+                     * @implements Node<T>
+                     */
+                    final class Tree implements Node {}
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return Node<T>
+                     */
+                    function make($value): Node {
+                        throw new Exception((string) json_encode($value));
+                    }
+
+                    /** @param Node<int|string> $_node */
+                    function takesWider(Node $_node): void {}
+
+                    function isLeaf(int $i): void {
+                        $node = make($i);
+                        if ($node instanceof Leaf) {
+                            takesWider($node);
+                        }
                     }',
             ],
             'assertArrayListIfTrueFalseCompareTrue' => [
@@ -11665,6 +12416,140 @@ final class AssertAnnotationTest extends TestCase
                     }',
                 'error_message' => 'InvalidScalarArgument',
             ],
+            'assertIfTrueOnAMethodCallGivenAParameterIsForgottenWhenTheArgumentChanges' => [
+                'code' => '<?php
+                    final class Translations {
+                        /** @param array<string, string> $translations */
+                        public function __construct(private array $translations) {}
+
+                        /** @psalm-capabilities read-props */
+                        public function get(string $locale): ?string {
+                            return $this->translations[$locale] ?? null;
+                        }
+
+                        /**
+                         * @psalm-capabilities read-props
+                         * @psalm-assert-if-true !null $this->get($locale)
+                         */
+                        public function has(string $locale): bool {
+                            return isset($this->translations[$locale]);
+                        }
+
+                        public function set(string $locale, string $text): void {
+                            $this->translations[$locale] = $text;
+                        }
+                    }
+
+                    function f(Translations $t, string $locale): string {
+                        if ($t->has($locale)) {
+                            $locale = "de";
+                            return $t->get($locale);
+                        }
+                        return "none";
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'assertIfTrueOnAMethodCallGivenAParameterIsForgottenWhenTheObjectChanges' => [
+                'code' => '<?php
+                    final class Translations {
+                        /** @param array<string, string> $translations */
+                        public function __construct(private array $translations) {}
+
+                        /** @psalm-capabilities read-props */
+                        public function get(string $locale): ?string {
+                            return $this->translations[$locale] ?? null;
+                        }
+
+                        /**
+                         * @psalm-capabilities read-props
+                         * @psalm-assert-if-true !null $this->get($locale)
+                         */
+                        public function has(string $locale): bool {
+                            return isset($this->translations[$locale]);
+                        }
+
+                        public function set(string $locale, string $text): void {
+                            $this->translations[$locale] = $text;
+                        }
+                    }
+
+                    function f(Translations $t, string $locale): string {
+                        if ($t->has($locale)) {
+                            $t->set("de", "Hallo");
+                            return $t->get($locale);
+                        }
+                        return "none";
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'assertOnAMethodCallGivenAnArgumentThatIsNotAParameter' => [
+                'code' => '<?php
+                    final class Translations {
+                        /** @psalm-capabilities read-props */
+                        public function get(string $locale): ?string {
+                            return $locale === "" ? null : $locale;
+                        }
+
+                        /**
+                         * @psalm-capabilities read-props
+                         * @psalm-assert-if-true !null $this->get($language)
+                         */
+                        public function has(string $locale): bool {
+                            return $locale !== "";
+                        }
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:25 - Assertion on $this->get($language) needs each argument to be a parameter or a literal',
+            ],
+            'assertIfTrueOnAMethodCallOnAParameterOfAMethodIsReported' => [
+                'code' => '<?php
+                    final class Box {
+                        /** @psalm-mutation-free */
+                        public function get(string $k): ?string {
+                            return $k === "a" ? "x" : null;
+                        }
+                    }
+
+                    final class Checker {
+                        /**
+                         * @psalm-pure
+                         * @psalm-assert-if-true !null $c->get($k)
+                         */
+                        public function has(Box $c, string $k): bool {
+                            return $c->get($k) !== null;
+                        }
+                    }
+
+                    function f(Checker $checker, Box $c, string $k): ?string {
+                        return $checker->has($c, $k) ? $c->get($k) : "";
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:20:32 - Property get($k) is not defined on variable c so the assertion cannot be applied',
+            ],
+            'assertIfTrueOnAMethodCallOnAParameterOfAFunctionIsReportedWithTheParameter' => [
+                'code' => '<?php
+                    final class Box {
+                        /** @psalm-mutation-free */
+                        public function get(string $k): ?string {
+                            return $k === "a" ? "x" : null;
+                        }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @psalm-assert-if-true !null $c->get($k)
+                     */
+                    function has(Box $c, string $k): bool {
+                        return $c->get($k) !== null;
+                    }
+
+                    function f(Box $c, string $k): ?string {
+                        return has($c, $k) ? $c->get($k) : "";
+                    }',
+                'error_message' => 'Property get($k) is not defined on variable c so the assertion cannot be applied',
+            ],
             'assertIfStaticTrueMethodCall' => [
                 'code' => '<?php
                     class C {
@@ -12061,6 +12946,116 @@ final class AssertAnnotationTest extends TestCase
                     function requiresString(string $_str): void {}
                 ',
                 'error_message' => 'A::__get needs more than read-props',
+            ],
+            'assertionOnMagicPropertyWithInheritedImpureGet' => [
+                'code' => '<?php
+                    class ParentBag {
+                        public function __get(string $key): ?string { return null; }
+                    }
+
+                    /** @property ?string $maybe */
+                    #[\AllowDynamicProperties]
+                    class Bag extends ParentBag {}
+
+                    /** @psalm-assert-if-true !null $a->maybe */
+                    function hasValue(Bag $a): bool { return $a->maybe !== null; }
+
+                    function readValue(Bag $a): bool { return hasValue($a); }',
+                'error_message' => 'Bag::__get needs more than read-props, so the assertion cannot be applied',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'assertionOnMagicPropertyWithImpureGetOfInterface' => [
+                'code' => '<?php
+                    interface Getter {
+                        public function __get(string $key): ?string;
+                    }
+
+                    /** @property ?string $maybe */
+                    #[\AllowDynamicProperties]
+                    abstract class Bag implements Getter {}
+
+                    /** @psalm-assert-if-true !null $a->maybe */
+                    function hasValue(Bag $a): bool { return $a->maybe !== null; }
+
+                    function readValue(Bag $a): bool { return hasValue($a); }',
+                'error_message' => 'Bag::__get needs more than read-props, so the assertion cannot be applied',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'assertionOnMagicPropertyWithImpureGetOfIntersection' => [
+                'code' => '<?php
+                    interface Getter {
+                        public function __get(string $key): ?string;
+                    }
+
+                    /** @property ?string $maybe */
+                    #[\AllowDynamicProperties]
+                    class Bag {}
+
+                    /** @psalm-assert-if-true !null $a->maybe */
+                    function hasValue(Bag&Getter $a): bool { return $a->maybe !== null; }
+
+                    function readValue(Bag&Getter $a): bool { return hasValue($a); }',
+                'error_message' => 'Getter::__get needs more than read-props, so the assertion cannot be applied',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'assertionOnAProtectedPropertyReadThroughAnImpureGet' => [
+                'code' => '<?php
+                    /** @property ?string $p */
+                    final class Own {
+                        protected ?string $p = null;
+
+                        public function __get(string $name): ?string {
+                            return rand(0, 1) ? "a" : null;
+                        }
+                    }
+
+                    /** @psalm-assert-if-true !null $a->p */
+                    function has(Own $a): bool {
+                        return $a->p !== null;
+                    }
+
+                    function f(Own $a): string {
+                        return has($a) ? $a->p : "";
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'assertionOnAPrivatePropertyOfAParentReadFromAChildThroughAnImpureGet' => [
+                'code' => '<?php
+                    /** @property ?string $p */
+                    class Own {
+                        private ?string $p = null;
+
+                        public function __get(string $name): ?string {
+                            return rand(0, 1) ? "a" : null;
+                        }
+
+                        /** @psalm-assert-if-true !null $a->p */
+                        public static function has(Own $a): bool {
+                            return $a->p !== null;
+                        }
+                    }
+
+                    final class Child extends Own {
+                        public function read(Own $a): string {
+                            return self::has($a) ? $a->p : "";
+                        }
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'assertionOnPhpDocPropertyWithoutGetterOrPermission' => [
+                'code' => '<?php
+                    /** @property ?string $maybe */
+                    class Bag {}
+
+                    /** @psalm-assert-if-true !null $a->maybe */
+                    function hasValue(Bag $a): bool { return isset($a->maybe); }
+
+                    function readValue(Bag $a): bool { return hasValue($a); }',
+                'error_message' => 'Bag has no __get(), and the @property is only readable'
+                    . ' with #[AllowDynamicProperties] or usePhpDocPropertiesWithoutMagicCall',
             ],
             'randomValueFromMagicGetterIsNotMutationFree' => [
                 'code' => '<?php

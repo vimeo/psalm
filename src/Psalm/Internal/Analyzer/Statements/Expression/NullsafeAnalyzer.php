@@ -7,6 +7,7 @@ namespace Psalm\Internal\Analyzer\Statements\Expression;
 use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\NewAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Issue\RedundantNullsafeOperator;
@@ -21,6 +22,7 @@ use Psalm\Node\Expr\VirtualPropertyFetch;
 use Psalm\Node\Expr\VirtualTernary;
 use Psalm\Node\Expr\VirtualVariable;
 use Psalm\Node\VirtualName;
+use Psalm\Storage\Capabilities;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
@@ -40,6 +42,9 @@ use function substr;
  */
 final class NullsafeAnalyzer
 {
+    /** Marks the null check of a `?->`, which the user did not write as a condition */
+    public const NULL_CHECK_ATTRIBUTE = 'nullsafeCheck';
+
     private const ISSET_CHAIN_ATTRIBUTE = 'issetChain';
 
     private const TEMPORARY_VAR_PREFIX = '$__tmp_nullsafe__';
@@ -54,13 +59,19 @@ final class NullsafeAnalyzer
 
     /**
      * The id of a variable as issue messages show it: the temporary variable of a receiver is shown as the code of
-     * the receiver
+     * the receiver, and methods are named as the file writes them
      *
      * @return ($var_id is null ? null : string)
      */
     public static function getDisplayName(?string $var_id, string $file_path): ?string
     {
-        if ($var_id === null || !str_starts_with($var_id, self::TEMPORARY_VAR_PREFIX)) {
+        if ($var_id === null) {
+            return null;
+        }
+
+        $var_id = ExpressionIdentifier::nameMethodsAsWritten($var_id, $file_path);
+
+        if (!str_starts_with($var_id, self::TEMPORARY_VAR_PREFIX)) {
             return $var_id;
         }
 
@@ -555,7 +566,7 @@ final class NullsafeAnalyzer
         return new VirtualIdentical(
             $expr,
             new VirtualConstFetch(new VirtualName('null'), $attributes),
-            $attributes,
+            [...$attributes, self::NULL_CHECK_ATTRIBUTE => true],
         );
     }
 
@@ -641,6 +652,10 @@ final class NullsafeAnalyzer
 
         if ($stmt instanceof PhpParser\Node\Expr\NullsafeMethodCall) {
             self::copyIfTrueAssertions($statements_analyzer, $fetch_or_call, $stmt);
+            NewAnalyzer::addCalleeCapabilities(
+                $stmt,
+                NewAnalyzer::getCalleeCapabilities($fetch_or_call) ?? Capabilities::ALL,
+            );
         }
 
         // a non-null receiver never short-circuits: the null branch is dead

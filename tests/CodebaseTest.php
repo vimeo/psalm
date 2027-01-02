@@ -42,7 +42,6 @@ use function array_keys;
 use function array_map;
 use function array_values;
 use function debug_zval_dump;
-use function get_class;
 use function getcwd;
 use function ob_get_clean;
 use function ob_start;
@@ -137,13 +136,13 @@ final class CodebaseTest extends TestCase
 
         $this->assertTrue(
             $expected_key_type->equals($actual[0]),
-            'Expected ' . $input->getId() . ' to have ' . $expected_key_type
+            'Expected ' . $input->getId() . ' to have ' . (string) $expected_key_type
             . ' but got ' . $actual[0]->getId(),
         );
 
         $this->assertTrue(
             $expected_value_type->equals($actual[1]),
-            'Expected ' . $input->getId() . ' to have ' . $expected_value_type
+            'Expected ' . $input->getId() . ' to have ' . (string) $expected_value_type
             . ' but got ' . $actual[1]->getId(),
         );
     }
@@ -468,6 +467,9 @@ final class CodebaseTest extends TestCase
                 class D extends P implements I {
                     public function m(): void {}
                 }
+                class E extends D {
+                    public function m(): void {}
+                }
                 class Q {
                     public int $x = 0;
                 }
@@ -484,6 +486,13 @@ final class CodebaseTest extends TestCase
         $a = $provider->get('Psalm\CurrentTest\A');
         $c = $provider->get('Psalm\CurrentTest\C');
 
+        // A and D override the same methods, E overrides another one of the same name
+        self::assertGreaterThan(self::refcount($c->overridden_method_ids), self::refcount($a->overridden_method_ids));
+        self::assertSame(['Psalm\CurrentTest\I'], array_keys($a->overridden_method_ids['m']));
+        self::assertSame(
+            ['Psalm\CurrentTest\D', 'Psalm\CurrentTest\I'],
+            array_keys($provider->get('Psalm\CurrentTest\E')->overridden_method_ids['m']),
+        );
         // A shares its tables of overridden members with B, its other tables with D; C's are its own
         self::assertGreaterThan(
             self::refcount($c->overridden_method_ids['count']),
@@ -622,7 +631,7 @@ final class CodebaseTest extends TestCase
             }
         };
         (new PluginRegistrationSocket($this->codebase->config, $this->codebase))
-            ->registerHooksFromClass(get_class($hook));
+            ->registerHooksFromClass($hook::class);
 
         $this->addFile(
             'somefile.php',
@@ -732,12 +741,8 @@ final class CodebaseTest extends TestCase
             ',
         );
         $hook = new class implements AfterClassLikeVisitInterface {
-            /**
-             * @return void
-             * @phpcsSuppress SlevomatCodingStandard.TypeHints.ReturnTypeHint
-             */
             #[Override]
-            public static function afterClassLikeVisit(AfterClassLikeVisitEvent $event)
+            public static function afterClassLikeVisit(AfterClassLikeVisitEvent $event): void
             {
                 $stmt = $event->getStmt();
                 $storage = $event->getStorage();
@@ -760,7 +765,7 @@ final class CodebaseTest extends TestCase
             }
         };
         (new PluginRegistrationSocket($this->codebase->config, $this->codebase))
-            ->registerHooksFromClass(get_class($hook));
+            ->registerHooksFromClass($hook::class);
         $this->codebase->classlike_storage_provider->cache = new ClassLikeStorageCacheProvider($this->codebase->config, '', CacheMode::Memory);
 
         $this->analyzeFile('somefile.php', new Context);
@@ -1002,7 +1007,9 @@ final class CodebaseTest extends TestCase
                 }
                 if ($issue instanceof InvalidReturnStatement && $event->isFixable() === false) {
                     return false;
-                } elseif ($issue instanceof InvalidReturnType && $event->isFixable() === true) {
+                }
+
+                if ($issue instanceof InvalidReturnType && $event->isFixable() === true) {
                     return false;
                 }
                 return null;
@@ -1010,7 +1017,7 @@ final class CodebaseTest extends TestCase
         };
 
         (new PluginRegistrationSocket($this->codebase->config, $this->codebase))
-            ->registerHooksFromClass(get_class($eventHandler));
+            ->registerHooksFromClass($eventHandler::class);
 
         $this->analyzeFile('somefile.php', new Context);
         self::assertSame(0, IssueBuffer::getErrorCount());
@@ -1034,7 +1041,7 @@ final class CodebaseTest extends TestCase
         };
 
         (new PluginRegistrationSocket($this->codebase->config, $this->codebase))
-            ->registerHooksFromClass(get_class($eventHandler));
+            ->registerHooksFromClass($eventHandler::class);
 
         $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
         $this->addFile($file_path, '<?php');
@@ -1089,7 +1096,9 @@ final class CodebaseTest extends TestCase
                 }
                 if ($issue instanceof InvalidReturnStatement && $event->isFixable() === false) {
                     return false;
-                } elseif ($issue instanceof InvalidReturnType && $event->isFixable() === true) {
+                }
+
+                if ($issue instanceof InvalidReturnType && $event->isFixable() === true) {
                     return false;
                 }
                 return null;
@@ -1097,7 +1106,7 @@ final class CodebaseTest extends TestCase
         };
 
         (new PluginRegistrationSocket($this->codebase->config, $this->codebase))
-            ->registerHooksFromClass(get_class($eventHandler));
+            ->registerHooksFromClass($eventHandler::class);
 
         $this->analyzeFile(
             (string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'somefile.php',

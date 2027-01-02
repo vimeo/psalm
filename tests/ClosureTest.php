@@ -3567,6 +3567,21 @@ final class ClosureTest extends TestCase
                         $run();
                     }',
             ],
+            'nullCapturedByRefThenAssignedAnArrowFunctionIsCalled' => [
+                'code' => '<?php
+                    function f(): int {
+                        $expression = null;
+                        $parenthesis = function () use (&$expression): int {
+                            /** @var int */
+                            return $expression();
+                        };
+                        $expression = fn(): int => 1;
+
+                        return $parenthesis();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullFunctionCall'],
+            ],
             'nullCapturedByRefInTheValueItIsThenAssigned' => [
                 'code' => '<?php
                     /** @param callable():void $callback */
@@ -3628,6 +3643,180 @@ final class ClosureTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'nullCapturedByRefThenPassedToTheCallWhoseResultIsUsedDoesNotBecomeMixed' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function name(): string {
+                            return "a";
+                        }
+                    }
+
+                    function make(?string $name): Foo {
+                        echo $name ?? "";
+
+                        return new Foo();
+                    }
+
+                    function f(Foo $foo): void {
+                        $name = null;
+                        $show = function () use (&$name): void {
+                            echo make($name)->name();
+                        };
+                        $name = $foo->name();
+                        $show();
+                    }',
+            ],
+            'nullCapturedByRefWhoseNameAFunctionInTheClosureUsesForAnotherVariableDoesNotBecomeMixed' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function name(): string {
+                            return "a";
+                        }
+                    }
+
+                    /** @param list<Foo> $list */
+                    function f(Foo $foo, array $list): void {
+                        $a = null;
+                        $arrow = function () use (&$a, $list): ?string {
+                            echo implode(",", array_map(fn(Foo $a): string => $a->name(), $list));
+
+                            return $a;
+                        };
+                        $closure = function () use (&$a, $list): ?string {
+                            echo implode(",", array_map(function (Foo $a): string {
+                                return $a->name();
+                            }, $list));
+
+                            return $a;
+                        };
+                        $a = $foo->name();
+                        echo $arrow() ?? "", $closure() ?? "";
+                    }',
+            ],
+            'nullCapturedByRefThatACallInTheClosureFillsDoesNotBecomeMixed' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function name(): string {
+                            return "a";
+                        }
+
+                        public function self(): self {
+                            return $this;
+                        }
+                    }
+
+                    /** @param-out Foo $foo */
+                    function init(?Foo &$foo): void {
+                        $foo ??= new Foo();
+                    }
+
+                    function f(Foo $foo): void {
+                        $a = null;
+                        $run = function () use (&$a): void {
+                            init($a);
+                            echo $a->name();
+                        };
+                        $a = $foo->self();
+                        $run();
+                    }',
+            ],
+            'nullCapturedByRefThatTheClosureGivesAnOffsetDoesNotBecomeMixed' => [
+                'code' => '<?php
+                    function f(): void {
+                        $errors = null;
+                        $run = function () use (&$errors): void {
+                            $errors[] = "a";
+
+                            foreach ($errors as $error) {
+                                echo $error;
+                            }
+                        };
+                        $errors[] = "b";
+                        $run();
+                    }',
+            ],
+            'nullCapturedByRefThatTheClosureOnlyGivesAnOffsetDoesNotBecomeMixed' => [
+                'code' => '<?php
+                    function f(): void {
+                        $errors = null;
+                        $add = function () use (&$errors): int {
+                            $errors["a"] = 1;
+
+                            return $errors["a"];
+                        };
+                        $errors = ["b" => 2];
+                        echo $add();
+                    }',
+            ],
+            'nullCapturedByRefWhoseOffsetTheClosureUnsetsDoesNotBecomeMixed' => [
+                'code' => '<?php
+                    final class Foo {
+                        /** @return array<string, string> */
+                        public function all(): array {
+                            return ["a" => "b"];
+                        }
+                    }
+
+                    function f(Foo $foo): void {
+                        $a = null;
+                        $run = function () use (&$a): ?array {
+                            unset($a["k"], $a["j"]);
+
+                            return $a;
+                        };
+                        $a = $foo->all();
+                        $run();
+                    }',
+            ],
+            'nullCapturedByRefWhoseOffsetACallInTheClosureFillsDoesNotBecomeMixed' => [
+                'code' => '<?php
+                    final class Foo {
+                        /** @return array<string, array<string>> */
+                        public function all(): array {
+                            return [];
+                        }
+                    }
+
+                    function f(Foo $foo, string $s): void {
+                        $a = null;
+                        $run = function () use (&$a, $s): void {
+                            preg_match("/x/", $s, $a["m"]);
+                        };
+                        $a = $foo->all();
+                        $run();
+                    }',
+            ],
+            'nullCapturedByRefWhoseCopyIsWrittenBeforeItIsUsedDoesNotBecomeMixed' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function name(): string {
+                            return "a";
+                        }
+                    }
+
+                    /** @param list<Foo> $list */
+                    function f(Foo $foo, array $list): void {
+                        $a = null;
+                        $run = function () use (&$a, $foo, $list): ?string {
+                            $assigned = function () use ($a, $foo): string {
+                                $a = $foo;
+
+                                return $a->name();
+                            };
+                            $iterated = function () use ($a, $list): void {
+                                foreach ($list as $a) {
+                                    echo $a->name();
+                                }
+                            };
+                            $iterated();
+                            echo $assigned();
+
+                            return $a;
+                        };
+                        $a = $foo->name();
+                        echo $run() ?? "";
+                    }',
             ],
             'nullCapturedByRefThatTheClosureFillsItselfDoesNotBecomeMixed' => [
                 'code' => '<?php
@@ -5784,6 +5973,31 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => ['MixedArgument'],
                 'php_version' => '8.1',
             ],
+            'FirstClassCallable:NamedFunction:SignatureTakingTheArgumentsOfACallback' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param list<string> $versions */
+                    function sortVersions(array $versions): void {
+                        usort($versions, version_compare(...));
+                        usort($versions, 'version_compare');
+                        $compare = version_compare(...);
+                        usort($versions, $compare);
+                    }
+
+                    /** @param callable(string, array<string, string>): string $replacer */
+                    function replace(callable $replacer): string {
+                        return $replacer("a", ["a" => "b"]);
+                    }
+
+                    function replaceAll(): string {
+                        $replacer = strtr(...);
+                        return replace($replacer) . replace(strtr(...)) . replace('strtr');
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'FirstClassCallable:InstanceMethod:InheritedReturnType' => [
                 'code' => '<?php
                     interface Counter {
@@ -6319,7 +6533,7 @@ final class ClosureTest extends TestCase
                     takesIntToHolder(C::create(...));',
                 'assertions' => [],
                 'ignored_issues' => [],
-                'php_version' => '8.0',
+                'php_version' => '8.1',
             ],
             'FirstClassCallable:WithArrayMap' => [
                 'code' => '<?php
@@ -6998,6 +7212,9 @@ final class ClosureTest extends TestCase
                 'code' => '<?php
                     /** @psalm-suppress UndefinedFunction */
                     unknown(...);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'reconcileClosure' => [
                 'code' => '<?php
@@ -8104,6 +8321,273 @@ final class ClosureTest extends TestCase
                         $get();
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:33',
+            ],
+            'nullCapturedByRefThenAssignedHasAMethodCalled' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 1;
+
+                        public function increment(): void {
+                            $this->count++;
+                        }
+                    }
+
+                    function f(): void {
+                        $counter = null;
+                        $run = function () use (&$counter): void {
+                            $counter->increment();
+                        };
+                        $counter = new Counter();
+                        $run();
+                    }',
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:39',
+            ],
+            'nullCapturedByRefThenAssignedHasAPropertyRead' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 1;
+
+                        public function increment(): void {
+                            $this->count++;
+                        }
+                    }
+
+                    function f(): void {
+                        $counter = null;
+                        $run = function () use (&$counter): void {
+                            echo $counter->count;
+                        };
+                        $counter = new Counter();
+                        $run();
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:34',
+            ],
+            'nullCapturedByRefThatNothingAssignsHasAMethodCalled' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 1;
+
+                        public function increment(): void {
+                            $this->count++;
+                        }
+                    }
+
+                    function f(): void {
+                        $counter = null;
+                        $run = function () use (&$counter): void {
+                            $counter->increment();
+                        };
+                        $run();
+                    }',
+                'error_message' => 'NullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:39',
+            ],
+            'nullCapturedByRefThenAssignedHasAPropertyWritten' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 1;
+                    }
+
+                    function f(): void {
+                        $counter = null;
+                        $run = function () use (&$counter): void {
+                            $counter->count = 2;
+                        };
+                        $counter = new Counter();
+                        $run();
+                    }',
+                'error_message' => 'PossiblyNullPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:29',
+            ],
+            'nullCapturedByRefThenAssignedHasAStaticPropertyRead' => [
+                'code' => '<?php
+                    final class Foo {
+                        public static int $total = 1;
+                    }
+
+                    function f(): void {
+                        $a = null;
+                        $run = function () use (&$a): void {
+                            echo $a::$total;
+                        };
+                        $a = new Foo();
+                        $run();
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:34',
+            ],
+            'nullCapturedByRefThenAssignedIsCloned' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function name(): string {
+                            return "a";
+                        }
+                    }
+
+                    function f(): void {
+                        $a = null;
+                        $run = function () use (&$a): void {
+                            echo (clone $a)->name();
+                        };
+                        $a = new Foo();
+                        $run();
+                    }',
+                'error_message' => 'PossiblyInvalidClone - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:35',
+            ],
+            'nullCapturedByRefThenAssignedHasAnOffsetRead' => [
+                'code' => '<?php
+                    function f(): void {
+                        $a = null;
+                        $run = function () use (&$a): void {
+                            echo $a[0];
+                        };
+                        $a = ["a"];
+                        $run();
+                    }',
+                'error_message' => 'PossiblyNullArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:34',
+            ],
+            'nullCapturedByRefThenAssignedIsIterated' => [
+                'code' => '<?php
+                    function f(): void {
+                        $a = null;
+                        $run = function () use (&$a): void {
+                            foreach ($a as $item) {
+                                echo $item;
+                            }
+                        };
+                        $a = ["a"];
+                        $run();
+                    }',
+                'error_message' => 'PossiblyNullIterator - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:38',
+            ],
+            'nullCapturedByRefThenAssignedHasAMethodCalledInAnArrowFunction' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function name(): string {
+                            return "a";
+                        }
+                    }
+
+                    function f(): void {
+                        $a = null;
+                        $run = function () use (&$a): void {
+                            $name = fn(): string => $a->name();
+                            echo $name();
+                        };
+                        $a = new Foo();
+                        $run();
+                    }',
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:57',
+            ],
+            'nullCapturedByRefThenAssignedHasAMethodCalledInAClosureWithACopy' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function name(): string {
+                            return "a";
+                        }
+                    }
+
+                    function f(): void {
+                        $a = null;
+                        $run = function () use (&$a): void {
+                            $name = function () use ($a): string {
+                                return $a->name();
+                            };
+                            echo $name();
+                        };
+                        $a = new Foo();
+                        $run();
+                    }',
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:44',
+            ],
+            'nullCapturedByRefThenAssignedAnUnknownValueHasAMethodCalledBeforeItIsPassedByValue' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function name(): string {
+                            return "a";
+                        }
+
+                        public function self(): self {
+                            return $this;
+                        }
+                    }
+
+                    function show(?Foo $foo): void {
+                        echo $foo === null ? "" : $foo->name();
+                    }
+
+                    function f(Foo $foo): void {
+                        $a = null;
+                        $run = function () use (&$a): void {
+                            echo $a->name();
+                            show($a);
+                        };
+                        $a = $foo->self();
+                        $run();
+                    }',
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:38',
+            ],
+            'nullCapturedByRefThenAssignedHasAMethodCalledAfterACopyIsWritten' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function name(): string {
+                            return "a";
+                        }
+                    }
+
+                    function f(): void {
+                        $a = null;
+                        $run = function () use (&$a): void {
+                            $copy = fn(): Foo => $a = new Foo();
+                            echo $copy()->name();
+                            $items = ["a" => 1];
+                            unset($items[$a->name()]);
+                        };
+                        $a = new Foo();
+                        $run();
+                    }',
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:46',
+            ],
+            'nullCapturedByRefOnlyAssignedInTheCopyOfAFunctionHasAMethodCalled' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function name(): string {
+                            return "a";
+                        }
+                    }
+
+                    function f(): void {
+                        $a = null;
+                        $run = function () use (&$a): void {
+                            echo $a->name();
+                        };
+                        $arrow = fn(): Foo => $a = new Foo();
+                        $closure = function () use ($a): Foo {
+                            $a = new Foo();
+
+                            return $a;
+                        };
+                        $run();
+                        echo $arrow()->name(), $closure()->name();
+                    }',
+                'error_message' => 'NullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:38',
+            ],
+            'nullCapturedByRefOnlyPassedByValueHasAMethodCalled' => [
+                'code' => '<?php
+                    final class Counter {
+                        public function increment(): void {}
+                    }
+
+                    function show(?Counter $counter): void {
+                        echo $counter === null ? "none" : "some";
+                    }
+
+                    function f(): void {
+                        $counter = null;
+                        $run = function () use (&$counter): void {
+                            $counter->increment();
+                        };
+                        show($counter);
+                        $run();
+                    }',
+                'error_message' => 'NullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:39',
             ],
             'emptyArrayCapturedByRefThatNothingElseWrites' => [
                 'code' => '<?php
@@ -9783,6 +10267,30 @@ final class ClosureTest extends TestCase
                     };',
                 'error_message' => 'MissingClosureReturnType',
             ],
+            'missingClosureReturnTypeShowsTheTypeArgumentsOfANewObject' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var list<T> */
+                        private array $items = [];
+
+                        /** @param T ...$items */
+                        public function __construct(mixed ...$items) { $this->items = array_values($items); }
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return list<T> */
+                        public function all(): array { return $this->items; }
+                    }
+
+                    $box = function() {
+                        return new Box(1);
+                    };',
+                'error_message' => 'Closure does not have a return type, expecting Box<1',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'returnsTypedClosureWithBadReturnType' => [
                 'code' => '<?php
                     /**
@@ -10342,6 +10850,34 @@ final class ClosureTest extends TestCase
                         function f(): void {}
                     PHP,
                 'error_message' => 'ParseError - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:7 - Cannot create Closure as attribute argument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'FirstClassCallable:NamedFunction:SignatureNotTakingTheArguments' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param callable(int): int $cb */
+                    function takeInts(callable $cb): void {}
+
+                    function f(): void {
+                        takeInts(version_compare(...));
+                    }
+                    PHP,
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'FirstClassCallable:NamedFunction:SignatureNotTakingExcessArguments' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param callable(string, string, string, string): string $cb */
+                    function takes4(callable $cb): void {}
+
+                    function f(): void {
+                        takes4(strtr(...));
+                    }
+                    PHP,
+                'error_message' => 'InvalidArgument',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
