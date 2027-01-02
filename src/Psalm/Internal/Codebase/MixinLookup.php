@@ -172,10 +172,10 @@ final class MixinLookup
                 // a `@mixin T` the receiver binds to what doesn't have the member (`Host<A|B>`, `Host<Tagged&Reader>`)
                 // is looked up through T's bound next, at its place among the mixins, then through the bound of that
                 // bound if it is a template (`T of U`), and so on
-                $mixin_types = $mixin instanceof TTemplateParam ? self::getTypesToBind($mixin) : [null];
+                $mixin_types = $mixin instanceof TTemplateParam ? self::getTypesToBind($mixin) : [new Union([$mixin])];
 
                 foreach ($mixin_types as $mixin_type) {
-                    $bound_mixin = $mixin instanceof TTemplateParam && $mixin_type !== null
+                    $bound_mixin = $mixin instanceof TTemplateParam
                         ? self::bindTemplate(
                             $this->codebase,
                             $mixin,
