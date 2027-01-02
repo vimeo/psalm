@@ -4279,6 +4279,139 @@ final class RedundantConditionTest extends TestCase
                         return $s->r;
                     }',
             ],
+            'propertyOfADeclaredObjectShapeOfAStdClassThatAFunctionWritesHasItsDeclaredType' => [
+                'code' => '<?php
+                    function change(object $o): void {
+                        $o->a = null;
+                    }
+
+                    /** @return object{a: ?int}&stdClass */
+                    function make(): object {
+                        return (object) ["a" => 1];
+                    }
+
+                    $o = make();
+
+                    if ($o->a === null) {
+                        exit;
+                    }
+
+                    change($o);
+                    $r = $o->a;',
+                'assertions' => [
+                    '$r===' => 'int|null',
+                ],
+            ],
+            'propertyOfADeclaredObjectShapeOfAStdClassInEitherOrderThatAFunctionWritesIsNullable' => [
+                'code' => '<?php
+                    function change(object $o): void {
+                        $o->a = null;
+                    }
+
+                    /** @param object{a: ?int}&stdClass $o */
+                    function shapeAndClass(object $o): ?int {
+                        if ($o->a === null) {
+                            return 0;
+                        }
+
+                        change($o);
+
+                        return $o->a;
+                    }
+
+                    /** @param stdClass&object{a: ?int} $o */
+                    function classAndShape(object $o): ?int {
+                        if ($o->a === null) {
+                            return 0;
+                        }
+
+                        change($o);
+
+                        return $o->a;
+                    }',
+            ],
+            'propertyOfAnObjectCastFromAnArrayAndDeclaredByAVarThatACallWritesHasItsDeclaredType' => [
+                'code' => '<?php
+                    function change(object $o): void {
+                        $o->a = null;
+                    }
+
+                    /** @var object{a: ?int}&stdClass $o */
+                    $o = (object) ["a" => 1];
+
+                    if ($o->a === null) {
+                        exit;
+                    }
+
+                    change($o);
+                    $r = $o->a;',
+                'assertions' => [
+                    '$r===' => 'int|null',
+                ],
+            ],
+            'propertyOfADeclaredObjectShapeOfAStdClassThatAFunctionWritesWithoutACheckHasItsDeclaredType' => [
+                'code' => '<?php
+                    function change(object $o): void {
+                        $o->a = null;
+                    }
+
+                    /** @return object{a: ?int}&stdClass */
+                    function make(): object {
+                        return (object) ["a" => 1];
+                    }
+
+                    $o = make();
+                    change($o);
+                    $r = $o->a;',
+                'assertions' => [
+                    '$r===' => 'int|null',
+                ],
+            ],
+            'propertyOfADeclaredObjectShapeOfAStdClassAssignedBeforeACallWritesItHasItsDeclaredType' => [
+                'code' => '<?php
+                    function change(object $o): void {
+                        $o->a = null;
+                    }
+
+                    /** @param object{a: ?int}&stdClass $o */
+                    function f(object $o): ?int {
+                        $o->a = 5;
+                        /** @psalm-check-type-exact $o->a = 5 */;
+                        change($o);
+
+                        return $o->a;
+                    }',
+            ],
+            'propertyOfAnObjectCastFromAnArrayCheckedBeforeACallWritesItIsMixed' => [
+                'code' => '<?php
+                    function change(object $o): void {
+                        $o->a = null;
+                    }
+
+                    function f(?int $x): void {
+                        $o = (object) ["a" => $x];
+
+                        if ($o->a === null) {
+                            return;
+                        }
+
+                        change($o);
+                        /** @psalm-check-type-exact $o = object{a: mixed}&stdClass */;
+                    }',
+            ],
+            'propertyOfAnObjectCastFromAnArrayOfADocblockTypedValueThatACallWritesIsMixed' => [
+                'code' => '<?php
+                    function change(object $o): void {
+                        $o->a = "s";
+                    }
+
+                    /** @param ?int $x */
+                    function f($x): void {
+                        $o = (object) ["a" => $x];
+                        change($o);
+                        /** @psalm-check-type-exact $o = object{a: mixed}&stdClass */;
+                    }',
+            ],
             'propertyOfAnArgumentThatAMethodOfAnotherObjectWrites' => [
                 'code' => '<?php
                     final class Counter {

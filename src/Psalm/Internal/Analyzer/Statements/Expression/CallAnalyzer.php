@@ -814,8 +814,9 @@ abstract class CallAnalyzer
     /**
      * The type with what the property holds forgotten in the object shapes that a write changes, replaced by the type
      * written when it is known: a shape of an object of a class that takes any property, as `(object) [...]` gives,
-     * which records what the object held when it was created, and a shape whose property is unset, or may be unset
-     * (`a?: int`) when the type written is known, which a write sets
+     * which records what the object held when it was created (a docblock intersecting a shape with the class declares
+     * the properties), and a shape whose property is unset, or may be unset (`a?: int`) when the type written is known,
+     * which a write sets
      *
      * @psalm-mutation-free
      */
@@ -834,6 +835,7 @@ abstract class CallAnalyzer
                     || array_any(
                         $atomic->getIntersectionTypes(),
                         static fn(Atomic $intersection_type): bool => $intersection_type instanceof TNamedObject
+                            && !$intersection_type->from_docblock
                             && $codebase->classlikes->isUniversalObjectCrate($intersection_type->value, $name),
                     )
                 ) {
