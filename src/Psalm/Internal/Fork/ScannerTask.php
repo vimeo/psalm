@@ -16,12 +16,12 @@ use Throwable;
  * @internal
  * @implements Task<null, array{id: int|null, count: int}, string>
  */
-final class ScannerTask implements Task
+final readonly class ScannerTask implements Task
 {
     /**
      * @psalm-mutation-free
      */
-    public function __construct(private readonly string $file)
+    public function __construct(private string $file)
     {
     }
     #[Override]

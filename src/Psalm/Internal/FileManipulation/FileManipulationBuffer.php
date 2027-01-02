@@ -138,7 +138,7 @@ final class FileManipulationBuffer
 
     /**
      * @param CodeMigration[] $code_migrations
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals|write-globals
      */
     public static function addCodeMigrations(array $code_migrations): void
     {
@@ -147,7 +147,7 @@ final class FileManipulationBuffer
 
     /**
      * @return array{int, int}
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|read-globals
      */
     private static function getCodeOffsets(
         string $source_file_path,
@@ -310,7 +310,7 @@ final class FileManipulationBuffer
 
     /**
      * @return FileManipulation[]
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals
      */
     public static function getManipulationsForFile(string $file_path): array
     {
@@ -319,7 +319,7 @@ final class FileManipulationBuffer
 
     /**
      * @return array<string, FileManipulation[]>
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-capabilities read-props|write-props|read-globals
      */
     public static function getMigrationManipulations(FileProvider $file_provider): array
     {
@@ -332,13 +332,9 @@ final class FileManipulationBuffer
                 $code_migration->source_end,
             );
 
-            if (!isset($code_migration_manipulations[$code_migration->source_file_path])) {
-                $code_migration_manipulations[$code_migration->source_file_path] = [];
-            }
+            $code_migration_manipulations[$code_migration->source_file_path] ??= [];
 
-            if (!isset($code_migration_manipulations[$code_migration->destination_file_path])) {
-                $code_migration_manipulations[$code_migration->destination_file_path] = [];
-            }
+            $code_migration_manipulations[$code_migration->destination_file_path] ??= [];
 
             $delete_file_manipulation = new FileManipulation(
                 $code_migration->source_start + $start_offset,
@@ -373,7 +369,7 @@ final class FileManipulationBuffer
 
     /**
      * @return array<string, FileManipulation[]>
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals
      */
     public static function getAll(): array
     {

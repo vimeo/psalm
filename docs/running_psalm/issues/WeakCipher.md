@@ -15,6 +15,23 @@ openssl_encrypt('data', 'aes-256-ecb', 'key'); // WeakCipher: ECB encrypts equal
 openssl_encrypt('data', 'aes-256-gcm', 'key', 0, random_bytes(12), $tag); // no issue
 ```
 
+The value of any case of an enum is not reported when one of its cases is a strong cipher:
+
+```php
+<?php
+
+enum Cipher: string {
+    case Des = 'des-ede3-cbc';
+    case Aes = 'aes-256-cbc';
+}
+
+function encrypt(string $data, string $key, string $iv, Cipher $cipher): string {
+    return (string) openssl_encrypt($data, $cipher->value, $key, 0, $iv); // no issue
+}
+
+openssl_encrypt('data', Cipher::Des->value, 'key', 0, '12345678'); // WeakCipher
+```
+
 ## How to fix
 
 Use an authenticated cipher such as `aes-256-gcm` or `chacha20-poly1305`, or `sodium_crypto_secretbox()`.

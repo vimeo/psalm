@@ -294,6 +294,18 @@ Every run checks all files. Diff mode, which checked only the files changed sinc
 
 Psalm keeps data of the last run in a cache. Preserve it between runs on a build server, see [Caching](caching.md).
 
+## Memory limit
+
+Psalm runs without a memory limit unless you give one with `--memory-limit` or the `PSALM_MEMORY_LIMIT` environment variable:
+
+```bash
+export PSALM_MEMORY_LIMIT=4G
+./vendor/bin/psalm                   # 4G
+./vendor/bin/psalm --memory-limit=8G # 8G, the option wins
+```
+
+The limit applies to each process, so a run with N workers can use more than that in total. `--use-ini-defaults` ignores the variable.
+
 ## Reviewing issues in your IDE of choice
 
 Psalm now offers a `psalm-review` tool which allows you to manually review issues one by one in your favorite IDE.  

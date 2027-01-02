@@ -20,6 +20,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\IncludeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
+use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\PhpVisitor\FuncGetArgsVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
@@ -47,7 +48,9 @@ use function defined;
 use function explode;
 use function implode;
 use function in_array;
+use function is_numeric;
 use function is_string;
+use function ltrim;
 use function preg_match;
 use function str_contains;
 use function str_starts_with;
@@ -438,6 +441,13 @@ final class ExpressionScanner
     {
         $storage->global_variables += $closure_storage->global_variables;
 
+        if ($storage instanceof MethodStorage || $storage instanceof FunctionStorage) {
+            foreach ($closure_storage->static_property_mutations ?? [] as $id => $writes_property) {
+                $storage->static_property_mutations[$id] = $writes_property
+                    || ($storage->static_property_mutations[$id] ?? false);
+            }
+        }
+
         foreach ($closure_storage->called_function_like_ids as $callee_id => $_) {
             // in a method, the method called may be one of `$this`, whose writes of its properties would be taken for
             // done when the method returns: the closure may run later
@@ -556,7 +566,7 @@ final class ExpressionScanner
      * others write no global and no property of their arguments.
      *
      * @return list<lowercase-string>
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * @psalm-capabilities read-props|read-globals|write-globals
      */
     private static function getCalleeIds(
         Codebase $codebase,
@@ -570,6 +580,7 @@ final class ExpressionScanner
             foreach (self::getFunctionIds($node->name, $aliases) as $function_id) {
                 if (!InternalCallMapHandler::inCallMap($function_id)
                     || ParamPropertyMutationResolver::isBuiltinWritingItsArguments($function_id)
+                    || isset(GlobalAnalyzer::FUNCTIONS_RUNNING_HANDLERS[$function_id])
                 ) {
                     $function_ids[] = $function_id;
                 }
@@ -717,7 +728,9 @@ final class ExpressionScanner
                 $var = $var->var;
             }
 
-            if ($var instanceof PhpParser\Node\Expr\StaticPropertyFetch && $storage instanceof MethodStorage) {
+            if ($var instanceof PhpParser\Node\Expr\StaticPropertyFetch
+                && ($storage instanceof MethodStorage || $storage instanceof FunctionStorage)
+            ) {
                 $static_property_id = self::getWrittenStaticPropertyId($var);
 
                 if ($static_property_id === null) {
@@ -981,14 +994,14 @@ final class ExpressionScanner
                 $statement_doc_comment,
             );
         } elseif ($function_id === 'array_map') {
-            self::queueClassOfCallback($codebase, $file_scanner, $args[0]->value ?? null);
+            self::queueClassOfCallback($codebase, $file_storage, $file_scanner, $args[0]->value ?? null);
         } elseif (in_array($function_id, ArgumentsAnalyzer::ARRAY_FILTERLIKE, true)) {
-            self::queueClassOfCallback($codebase, $file_scanner, $args[1]->value ?? null);
+            self::queueClassOfCallback($codebase, $file_storage, $file_scanner, $args[1]->value ?? null);
         } elseif ($function_id === 'is_a' || $function_id === 'is_subclass_of') {
             $class = $args[1]->value ?? null;
 
             if ($class instanceof PhpParser\Node\Scalar\String_) {
-                $codebase->scanner->queueClassLikeForScanning($class->value);
+                self::queueClassNamedByString($codebase, $file_storage, $class->value);
             }
         } elseif ($function_id === 'class_alias') {
             $class_name = isset($args[0]) ? AssertionFinder::getLiteralClassName($args[0]->value) : null;
@@ -997,6 +1010,10 @@ final class ExpressionScanner
             if ($class_name !== null && $alias_name !== null && !$skip_if_descendants) {
                 $codebase->classlikes->addClassAlias($class_name, $alias_name);
                 $file_storage->classlike_aliases[$alias_name] = $class_name;
+
+                if ($functionlike_storage !== null) {
+                    $file_storage->has_declarations_in_bodies = true;
+                }
             }
         } elseif ($functionlike_storage && in_array($function_id, FuncGetArgsVisitor::FUNCTIONS, true)) {
             $functionlike_storage->variadic = true;
@@ -1073,6 +1090,10 @@ final class ExpressionScanner
             && isset(DocComment::parsePreservingLength($statement_doc_comment, true)->tags['deprecated']);
 
         if ($defined_in_file) {
+            if ($functionlike_storage !== null) {
+                $file_storage->has_declarations_in_bodies = true;
+            }
+
             $file_storage->constants[$const_name] = $stored_const_type;
             $file_storage->declaring_constants[$const_name] = $file_storage->file_path;
 
@@ -1106,6 +1127,7 @@ final class ExpressionScanner
      */
     private static function queueClassOfCallback(
         Codebase $codebase,
+        FileStorage $file_storage,
         FileScanner $file_scanner,
         ?PhpParser\Node\Expr $callback,
     ): void {
@@ -1122,9 +1144,25 @@ final class ExpressionScanner
             if ($method_name !== null
                 && !in_array(strtolower($fq_class_name), ['self', 'parent', 'static'], true)
             ) {
-                $codebase->scanner->queueClassLikeForScanning($fq_class_name);
+                self::queueClassNamedByString($codebase, $file_storage, $fq_class_name);
             }
         }
+    }
+
+    private static function queueClassNamedByString(
+        Codebase $codebase,
+        FileStorage $file_storage,
+        string $fq_class_name,
+    ): void {
+        $fq_class_name = ltrim($fq_class_name, '\\');
+
+        // no class has such a name, and the array key would be an int: is_a($value, '123')
+        if ($fq_class_name === '' || is_numeric($fq_class_name)) {
+            return;
+        }
+
+        $codebase->scanner->queueClassLikeForScanning($fq_class_name);
+        $file_storage->referenced_classlikes[strtolower($fq_class_name)] = $fq_class_name;
     }
 
     public static function visitInclude(
@@ -1144,10 +1182,14 @@ final class ExpressionScanner
         foreach (self::getIncludablePathExprs($stmt->expr) as $path_expr) {
             $path_to_file = IncludeAnalyzer::getIncludedFilePath($path_expr, null, $file_storage->file_path, $config);
 
-            if ($path_to_file === null
-                || $file_storage->file_path === $path_to_file
-                || !$codebase->fileExists($path_to_file)
-            ) {
+            if ($path_to_file === null || $file_storage->file_path === $path_to_file) {
+                continue;
+            }
+
+            if (!$codebase->fileExists($path_to_file)) {
+                // the include has to be found once the file is there
+                $codebase->scanner->doNotCacheCurrentFile();
+
                 continue;
             }
 
@@ -1167,7 +1209,7 @@ final class ExpressionScanner
      * @return list<PhpParser\Node\Expr>
      * @psalm-mutation-free
      */
-    private static function getIncludablePathExprs(PhpParser\Node\Expr $expr): array
+    public static function getIncludablePathExprs(PhpParser\Node\Expr $expr): array
     {
         if ($expr instanceof PhpParser\Node\Expr\Ternary) {
             return [

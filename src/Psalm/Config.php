@@ -19,8 +19,15 @@ use InvalidArgumentException;
 use LogicException;
 use OutOfBoundsException;
 use PhpParser\ErrorHandler\Collecting;
+use PhpParser\Node;
 use PhpParser\Node\Stmt\ClassLike;
+use PhpParser\Node\Stmt\Class_;
+use PhpParser\Node\Stmt\Else_;
+use PhpParser\Node\Stmt\Enum_;
 use PhpParser\Node\Stmt\Function_;
+use PhpParser\Node\Stmt\If_;
+use PhpParser\Node\Stmt\Interface_;
+use PhpParser\Node\Stmt\Namespace_;
 use PhpParser\NodeFinder;
 use PhpParser\NodeTraverser;
 use PhpParser\NodeVisitor\NameResolver;
@@ -31,7 +38,6 @@ use Psalm\Config\ProjectFileFilter;
 use Psalm\Config\TaintAnalysisFileFilter;
 use Psalm\Exception\ConfigException;
 use Psalm\Exception\ConfigNotFoundException;
-use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\CliUtils;
@@ -44,6 +50,7 @@ use Psalm\Internal\GzipSerializer;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Lz4Serializer;
 use Psalm\Internal\Perf;
+use Psalm\Internal\PhpVisitor\Reflector\ExpressionResolver;
 use Psalm\Internal\PluginFileReadSet;
 use Psalm\Internal\Provider\AddRemoveTaints\HtmlFunctionTainter;
 use Psalm\Internal\Provider\AddRemoveTaints\JsonFunctionTainter;
@@ -171,6 +178,7 @@ use function strtolower;
 use function substr;
 use function substr_count;
 use function sys_get_temp_dir;
+use function trim;
 use function unlink;
 use function usleep;
 use function version_compare;
@@ -187,6 +195,7 @@ use const PHP_EOL;
 use const PHP_MAJOR_VERSION;
 use const PHP_MINOR_VERSION;
 use const PHP_VERSION_ID;
+use const PREG_OFFSET_CAPTURE;
 use const PSALM_VERSION;
 use const SCANDIR_SORT_NONE;
 
@@ -213,7 +222,7 @@ final class Config
         return static::INIT_PROJECT_FILES_NOW;
     }
 
-    final public const DEFAULT_BASELINE_NAME = 'psalm-baseline.xml';
+    public const DEFAULT_BASELINE_NAME = 'psalm-baseline.xml';
     private const ZSTD_MINIMUM_VERSION = '0.15.0';
 
     private const DEFAULT_FILE_NAMES = [
@@ -221,10 +230,10 @@ final class Config
         'psalm.xml.dist',
         'psalm.dist.xml',
     ];
-    final public const CONFIG_NAMESPACE = 'https://getpsalm.org/schema/config';
-    final public const REPORT_INFO = 'info';
-    final public const REPORT_ERROR = 'error';
-    final public const REPORT_SUPPRESS = 'suppress';
+    public const CONFIG_NAMESPACE = 'https://getpsalm.org/schema/config';
+    public const REPORT_INFO = 'info';
+    public const REPORT_ERROR = 'error';
+    public const REPORT_SUPPRESS = 'suppress';
 
     /**
      * The packages whose Psalm plugin is enabled when they are installed (see loadLibraryPlugins)
@@ -633,8 +642,9 @@ final class Config
     public ?string $library_stubs_dir = null;
 
     /**
-     * @var array<string, array<string, array{list<string>, list<lowercase-string>}>> the library stubs of each set of
-     *     stub files, by the hash of their paths and contents, with their class-likes and functions
+     * @var array<string, array<string, array{list<string>, list<lowercase-string>, ?string}>> the library
+     *     stubs of each set of stub files, by the hash of their paths and contents, with their class-likes, functions
+     *     and optional package version constraint
      */
     private static array $library_stubs = [];
 
@@ -826,9 +836,13 @@ final class Config
 
     /**
      * The packages installed in the project (in its installed.json or composer.lock), by lowercase name: the
-     * packages they require and the extensions they provide or replace.
+     * packages they require, the extensions they provide or replace, and their installed version if known.
      *
-     * @var array<lowercase-string, array{require: list<lowercase-string>, extensions: array<string, true>}>
+     * @var array<lowercase-string, array{
+     *     require: list<lowercase-string>,
+     *     extensions: array<string, true>,
+     *     version: ?string,
+     * }>
      */
     private array $installed_composer_packages = [];
 
@@ -866,11 +880,17 @@ final class Config
         "gmp" => null,
         "ibm_db2" => null,
         "imagick" => null,
+        "inotify" => null,
+        "interbase" => null,
         "intl" => null,
         "ldap" => null,
+        "lz4" => null,
+        "mcrypt" => null,
+        "memcache" => null,
         "memcached" => null,
         "mongodb" => null,
         "mysqli" => null,
+        "oci8" => null,
         "openssl" => null,
         "pdo" => null,
         "pgsql" => null,
@@ -879,8 +899,12 @@ final class Config
         "rdkafka" => null,
         "redis" => null,
         "simplexml" => null,
+        "snmp" => null,
         "soap" => null,
+        "sqlite" => null,
+        "sqlsrv" => null,
         "xdebug" => null,
+        "xhprof" => null,
         "zip" => null,
         "zstd" => null,
     ];
@@ -1054,6 +1078,7 @@ final class Config
     /**
      * Searches up a folder hierarchy for the most immediate config.
      *
+     * @return non-falsy-string|null
      * @throws ConfigException
      */
     public static function locateConfigFile(string $path): ?string
@@ -1355,12 +1380,15 @@ final class Config
         self $config,
         string $config_path,
     ): void {
-        $line = $deprecated_element_xml->getLineNo();
-        assert($line > 0);
-
-        $offset = self::lineNumberToByteOffset($file_contents, $line);
-        $element_start = strpos($file_contents, $deprecated_element_xml->localName, $offset) ?: 0;
-        $element_end = $element_start + strlen($deprecated_element_xml->localName) - 1;
+        // getLineNo() is the line where the start tag ends, so the tag is searched, outside of the comments
+        preg_match(
+            '/<!--.*?-->(*SKIP)(*FAIL)|<\K' . preg_quote($deprecated_element_xml->tagName, '/') . '\b/s',
+            $file_contents,
+            $matches,
+            PREG_OFFSET_CAPTURE,
+        );
+        $element_start = $matches[0][1] ?? 0;
+        $element_end = $element_start + strlen($deprecated_element_xml->tagName) - 1;
 
         $config->config_issues[] = new ConfigIssue(
             'Element "' . $deprecated_element_xml->localName . '" is deprecated '
@@ -1418,8 +1446,11 @@ final class Config
      * packages they require.
      *
      * @param array<array-key, mixed> $composer_json
-     * @param array<lowercase-string, array{require: list<lowercase-string>, extensions: array<string, true>}>
-     *     $installed_packages
+     * @param array<lowercase-string, array{
+     *     require: list<lowercase-string>,
+     *     extensions: array<string, true>,
+     *     version: ?string,
+     * }> $installed_packages
      * @return array<string, true>
      * @psalm-pure
      */
@@ -1469,10 +1500,14 @@ final class Config
 
     /**
      * The packages installed in a project, from its installed.json, or else its composer.lock, by lowercase name,
-     * and by the names of the packages they provide or replace: the packages they require and the extensions they
-     * provide or replace.
+     * and by the names of the packages they provide or replace: the packages they require, the extensions they
+     * provide or replace, and their installed version if known.
      *
-     * @return array<lowercase-string, array{require: list<lowercase-string>, extensions: array<string, true>}>
+     * @return array<lowercase-string, array{
+     *     require: list<lowercase-string>,
+     *     extensions: array<string, true>,
+     *     version: ?string,
+     * }>
      */
     private static function readComposerPackages(string $base_dir, string $vendor_dir): array
     {
@@ -1505,6 +1540,13 @@ final class Config
                     continue;
                 }
 
+                $version = null;
+                if (isset($package['version_normalized']) && is_string($package['version_normalized'])) {
+                    $version = $package['version_normalized'];
+                } elseif (isset($package['version']) && is_string($package['version'])) {
+                    $version = $package['version'];
+                }
+
                 $require = [];
                 if (isset($package['require']) && is_array($package['require'])) {
                     foreach (array_keys($package['require']) as $name) {
@@ -1520,19 +1562,26 @@ final class Config
                     }
 
                     foreach (array_keys($package[$key]) as $name) {
-                        $name = strtolower((string) $name);
-                        if (str_starts_with($name, 'ext-')) {
-                            $extensions[substr($name, 4)] = true;
+                        $lower = strtolower((string) $name);
+                        if (str_starts_with($lower, 'ext-')) {
+                            $extensions[substr($lower, 4)] = true;
                         } else {
-                            $aliases[] = $name;
+                            $aliases[$lower] = $package[$key][$name] === 'self.version' ? $version : null;
                         }
                     }
                 }
 
-                $entry = ['require' => $require, 'extensions' => $extensions];
-                $by_name[strtolower($package['name'])] = $entry;
-                foreach ($aliases as $alias) {
-                    $by_alias[$alias] ??= $entry;
+                $by_name[strtolower($package['name'])] = [
+                    'require' => $require,
+                    'extensions' => $extensions,
+                    'version' => $version,
+                ];
+                foreach ($aliases as $alias => $alias_version) {
+                    $by_alias[$alias] ??= [
+                        'require' => $require,
+                        'extensions' => $extensions,
+                        'version' => $alias_version,
+                    ];
                 }
             }
 
@@ -1686,7 +1735,7 @@ final class Config
 
         foreach ($booleanAttributes as $xmlName => $internalName) {
             if (isset($config_xml[$xmlName])) {
-                $config->$internalName = self::isTrue($config_xml[$xmlName]);
+                $config->{$internalName} = self::isTrue($config_xml[$xmlName]);
             }
         }
     }
@@ -1842,7 +1891,7 @@ final class Config
 
             if (!in_array($attribute_text, [1, 2, 3, 4, 5, 6, 7, 8], true)) {
                 throw new ConfigException(
-                    'Invalid error level ' . $config_xml['errorLevel'],
+                    'Invalid error level ' . (string) $config_xml['errorLevel'],
                 );
             }
 
@@ -2739,7 +2788,7 @@ final class Config
         [$vendor, $name] = explode('/', $package_name, 2) + [1 => ''];
         $name = (string) preg_replace('/^(?:(?:plugin|psalm)-)+|(?:-(?:plugin|psalm))+$/', '', $name);
 
-        return $name === '' || $name === 'plugin' || $name === 'psalm' ? $package_name : $vendor . '/' . $name;
+        return in_array($name, ['', 'plugin', 'psalm'], true) ? $package_name : $vendor . '/' . $name;
     }
 
     public function processPluginFileExtensions(ProjectAnalyzer $projectAnalyzer): void
@@ -2876,27 +2925,11 @@ final class Config
         }
 
         foreach ($this->filetype_scanner_paths as $extension => $path) {
-            $fq_class_name = $this->getPluginClassForPath(
-                $codebase,
-                $path,
-                FileScanner::class,
-            );
-
-            self::requirePath($path);
-
-            $this->filetype_scanners[$extension] = $fq_class_name;
+            $this->filetype_scanners[$extension] = self::getPluginClassForPath($codebase, $path, FileScanner::class);
         }
 
         foreach ($this->filetype_analyzer_paths as $extension => $path) {
-            $fq_class_name = $this->getPluginClassForPath(
-                $codebase,
-                $path,
-                FileAnalyzer::class,
-            );
-
-            self::requirePath($path);
-
-            $this->filetype_analyzers[$extension] = $fq_class_name;
+            $this->filetype_analyzers[$extension] = self::getPluginClassForPath($codebase, $path, FileAnalyzer::class);
         }
 
         foreach ($this->plugin_paths as $path) {
@@ -2906,11 +2939,7 @@ final class Config
                 $plugin($socket);
 
                 if ($perf_start !== 0) {
-                    $declared = array_values(ClassLikeAnalyzer::getClassesForFile(
-                        $codebase,
-                        str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $path),
-                    ));
-                    Perf\Collector::pluginInit($declared[0] ?? $path, $perf_start);
+                    Perf\Collector::pluginInit($this->file_plugin_classes[$path] ?? $path, $perf_start);
                 }
             } catch (Throwable $e) {
                 throw new ConfigException('Failed to load plugin ' . $path, 0, $e);
@@ -2931,7 +2960,11 @@ final class Config
         }
     }
 
-    private function loadPlugin(?ProjectAnalyzer $projectAnalyzer, string $pluginClassName): PluginInterface
+    /**
+     * @internal
+     * @throws ConfigException
+     */
+    public function loadPlugin(?ProjectAnalyzer $projectAnalyzer, string $pluginClassName): PluginInterface
     {
         if (isset($this->plugins[$pluginClassName])) {
             return $this->plugins[$pluginClassName];
@@ -2990,39 +3023,30 @@ final class Config
     }
 
     /**
+     * Loads the file of a plugin and gives the class it declares, which extends the class: checked before the code of
+     * the file runs
+     *
      * @template T
      * @param  T::class $must_extend
      * @return class-string<T>
      */
-    private function getPluginClassForPath(Codebase $codebase, string $path, string $must_extend): string
+    private static function getPluginClassForPath(Codebase $codebase, string $path, string $must_extend): string
     {
-        $file_storage = $codebase->createFileStorageForPath($path);
-        $file_to_scan = new FileScanner($path, $this->shortenFileName($path), true);
-        $file_to_scan->scan(
-            $codebase,
-            $file_storage,
-        );
+        $fq_class_name = FileBasedPluginAdapter::getDeclaredClass($codebase, $path, $parent);
 
-        $declared_classes = ClassLikeAnalyzer::getClassesForFile($codebase, $path);
-
-        if (!count($declared_classes)) {
+        if ($fq_class_name === null) {
             throw new InvalidArgumentException(
-                'Plugins must have at least one class in the file - ' . $path . ' has ' .
-                    count($declared_classes),
+                'Plugins must have at least one class in the file - ' . $path . ' has 0',
             );
         }
 
-        $fq_class_name = reset($declared_classes);
-
-        if (!$codebase->classlikes->classExtends(
-            $fq_class_name,
-            $must_extend,
-        )
-        ) {
+        if ($parent === null || strtolower($parent) !== strtolower($must_extend)) {
             throw new InvalidArgumentException(
                 'This plugin must extend ' . $must_extend . ' - ' . $path . ' does not',
             );
         }
+
+        self::requirePath($path);
 
         /**
          * @var class-string<T>
@@ -3109,6 +3133,21 @@ final class Config
         }
 
         return true;
+    }
+
+    /**
+     * Whether finding the issues of the type is useless: the config suppresses them everywhere, and no plugin is told
+     * about them (BeforeAddIssueEvent)
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function isIssueDisabled(string $issue_type): bool
+    {
+        return isset($this->issue_handlers[$issue_type])
+            && $this->issue_handlers[$issue_type]->suppressesEverywhere()
+            && $this->isSuppressible($issue_type)
+            && !$this->eventDispatcher->hasBeforeAddIssueHandlers();
     }
 
     /**
@@ -3292,6 +3331,17 @@ final class Config
     }
 
     /**
+     * Whether the file is in a vendor directory of the project, and not one of the files Psalm analyses
+     */
+    public function isLibraryFile(string $file_path): bool
+    {
+        // the shortened name has a vendor directory only if the path has one
+        return str_contains('/' . str_replace('\\', '/', $file_path), '/vendor/')
+            && !$this->isInProjectDirs($file_path)
+            && str_contains('/' . str_replace('\\', '/', $this->shortenFileName($file_path)), '/vendor/');
+    }
+
+    /**
      * @psalm-mutation-free
      */
     public function isInExtraDirs(string $file_path): bool
@@ -3316,6 +3366,32 @@ final class Config
     {
         return !$this->taint_analysis_ignored_files
             || $this->taint_analysis_ignored_files->allows($file_path);
+    }
+
+    /**
+     * Leaves the files of a directory out of the taint analysis, as `<taintAnalysis><ignoreFiles>` does: for a plugin
+     * that knows code no production process runs, e.g. the tests. To be called before the analysis starts.
+     *
+     * @param string $directory a path as in the config: absolute or relative, with wildcards or without. One that
+     *                          doesn't exist is skipped.
+     * @throws ConfigException if it isn't a directory
+     */
+    public function ignoreTaintsInDirectory(string $directory): void
+    {
+        if ($directory === '') {
+            throw new ConfigException('An empty path is not a directory');
+        }
+
+        $filter = clone ($this->taint_analysis_ignored_files ?? new TaintAnalysisFileFilter(false));
+        $added = TaintAnalysisFileFilter::loadFromArray(
+            ['allowMissingFiles' => true, 'directory' => [['name' => $directory]]],
+            $this->base_dir,
+            false,
+        );
+        foreach ($added->getDirectories() as $path) {
+            $filter->addDirectory($path);
+        }
+        $this->taint_analysis_ignored_files = $filter;
     }
 
     public function getReportingLevelForIssue(CodeIssue $e): string
@@ -3660,17 +3736,15 @@ final class Config
         }
 
         // Genuinely-new classes from every version live in PhpVersionedClasses.phpstub (always
-        // loaded via internal_stubs). When the running PHP is older than the newest of them, its
-        // reflection cannot provide them, so preload the file too.
-        if (PHP_VERSION_ID < 8_06_00) {
-            $versioned_classes_path = dirname(__DIR__, 2) . '/stubs/PhpVersionedClasses.phpstub';
+        // loaded via internal_stubs). Reflection cannot provide those newer than the running PHP, nor
+        // the version of the others, which tells a polyfill from a duplicate, so preload the file too.
+        $versioned_classes_path = dirname(__DIR__, 2) . '/stubs/PhpVersionedClasses.phpstub';
 
-            if (!file_exists($versioned_classes_path)) {
-                throw new UnexpectedValueException('Cannot locate versioned PHP classes');
-            }
-
-            $core_generic_files[] = $versioned_classes_path;
+        if (!file_exists($versioned_classes_path)) {
+            throw new UnexpectedValueException('Cannot locate versioned PHP classes');
         }
+
+        $core_generic_files[] = $versioned_classes_path;
 
         if (PHP_VERSION_ID < 8_06_00 && $codebase->analysis_php_version_id >= 8_01_00) {
             $core_generic_files[] = dirname(__DIR__, 2) . '/stubs/PhpVersionedEnums.phpstub';
@@ -3678,23 +3752,20 @@ final class Config
 
         $stub_files = array_merge($core_generic_files, $this->preloaded_stub_files);
 
-        if ($stub_files === []) {
-            return;
-        }
-
         // what a preloaded stub overrides is scanned first, as it is before the other stubs: the original isn't scanned
         // once the stub declared it
         $overridden = false;
-        foreach ($this->preloaded_stub_files as $file_path) {
-            foreach (self::getOverridingClassLikes($file_path) as $fq_classlike_name) {
-                $codebase->scanner->queueClassLikeForScanning($fq_classlike_name, false, false);
-                $overridden = true;
-            }
+        $classlikes = self::getClassLikesOfStubs($codebase, $this->preloaded_stub_files);
+        foreach (self::getOverridingClassLikes($classlikes) as $fq_classlike_name) {
+            $codebase->scanner->queueClassLikeForScanning($fq_classlike_name, false, false);
+            $overridden = true;
         }
 
         if ($overridden) {
             $codebase->scanFiles(1, 'scan.stubs');
         }
+
+        self::scanParentsOfStubs($codebase, $classlikes);
 
         $user_stub_paths = [];
         foreach ($stub_files as $file_path) {
@@ -3753,7 +3824,10 @@ final class Config
                 $codebase->statements_provider->parser_cache_provider,
             )
             : [];
-        foreach ($available_library_stubs as $library_stub => [$classlikes, $functions]) {
+        foreach ($available_library_stubs as $library_stub => [$classlikes, $functions, $version_constraint]) {
+            if (!$this->libraryStubMatchesInstalledVersion($library_stub, $version_constraint)) {
+                continue;
+            }
             if (array_any(
                 $classlikes,
                 static fn(string $classlike): bool => $codebase->classlike_storage_provider->has($classlike),
@@ -3773,8 +3847,6 @@ final class Config
         if ($library_stubs !== []) {
             $codebase->scanFiles(1, 'scan.stubs');
         }
-
-        $codebase->register_stub_files = true;
 
         $stubsDir = $dir_lvl_2 . DIRECTORY_SEPARATOR . 'stubs' . DIRECTORY_SEPARATOR;
         $this->internal_stubs = [
@@ -3880,6 +3952,8 @@ final class Config
             }
         }
 
+        self::scanParentsOfStubs($codebase, self::getClassLikesOfStubs($codebase, $this->stub_files));
+
         $user_stub_paths = [];
         $this->extension_stub_paths = [];
         foreach ($stub_files as $original_path) {
@@ -3895,6 +3969,8 @@ final class Config
         }
 
         $progress->debug('Registering stub files' . "\n");
+
+        $codebase->register_stub_files = true;
 
         $codebase->scanFiles(1, 'scan.stubs');
 
@@ -3935,10 +4011,10 @@ final class Config
     }
 
     /**
-     * The library stubs of $dir, `<vendor>/<package>.phpstub`, with the class-likes and the functions each of them
-     * declares
+     * The library stubs of $dir, `<vendor>/<package>.phpstub` or `<vendor>/<package>@<suffix>.phpstub`, with their
+     * class-likes, functions and `@psalm-package-version` constraints
      *
-     * @return array<string, array{list<string>, list<lowercase-string>}>
+     * @return array<string, array{list<string>, list<lowercase-string>, ?string}>
      */
     private static function getLibraryStubs(string $dir, ?ParserCacheProvider $parser_cache_provider): array
     {
@@ -3996,7 +4072,13 @@ final class Config
                 }
             }
 
-            $library_stubs[$path] = [$classlikes, $functions];
+            $version_constraint = preg_match(
+                '/^\s*\/\/\s*@psalm-package-version\s+(\S[^\r\n]*)/m',
+                $file_contents,
+                $match,
+            ) === 1 ? trim($match[1]) : null;
+
+            $library_stubs[$path] = [$classlikes, $functions, $version_constraint];
         }
 
         $parser_cache_provider?->saveLibraryStubIndex($dir, $hash, $library_stubs);
@@ -4005,22 +4087,211 @@ final class Config
     }
 
     /**
-     * The class-likes a stub marks `@psalm-stub-override`, itself or one of its methods
+     * A suffixed stub can add methods that only exist in some versions. Load it only with a confirmed version match.
+     * Unsuffixed stubs also load when the package version is unknown.
+     */
+    private function libraryStubMatchesInstalledVersion(string $stub_path, ?string $version_constraint): bool
+    {
+        $name_parts = explode('@', basename($stub_path, '.phpstub'), 2);
+        $allow_unknown_version = !isset($name_parts[1]);
+        if ($version_constraint === null) {
+            return $allow_unknown_version;
+        }
+
+        $package = strtolower(basename(dirname($stub_path)) . '/' . $name_parts[0]);
+        $installed_version = $this->installed_composer_packages[$package]['version'] ?? null;
+        if ($installed_version === null) {
+            return $allow_unknown_version;
+        }
+
+        $version_parser = new VersionParser();
+        try {
+            $normalized = $version_parser->normalize($installed_version);
+            if (!preg_match('/^\d+\./', $normalized)) {
+                return $allow_unknown_version;
+            }
+
+            return $version_parser->parseConstraints($version_constraint)
+                ->matches(new Constraint('==', $normalized));
+        } catch (UnexpectedValueException) {
+            return $allow_unknown_version;
+        }
+    }
+
+    /**
+     * Scans the parents, interfaces and traits of the class-likes of the stubs before the stubs. The scan of the stubs
+     * queues them too, but scans them last: if the file of a parent also declares a class-like of a stub, that
+     * declaration would replace the one of the stub.
      *
+     * @param list<ClassLike> $classlikes those of the stubs
+     */
+    private static function scanParentsOfStubs(Codebase $codebase, array $classlikes): void
+    {
+        $declared = [];
+        // each parent => whether its file is scanned deep (see ClassLikeNodeScanner)
+        $parents = [];
+
+        foreach ($classlikes as $classlike) {
+            if ($classlike->namespacedName !== null) {
+                $declared[$classlike->namespacedName->toLowerString()] = true;
+            }
+
+            $interfaces = match (true) {
+                $classlike instanceof Interface_ => $classlike->extends,
+                $classlike instanceof Class_, $classlike instanceof Enum_ => $classlike->implements,
+                default => [],
+            };
+
+            foreach ($interfaces as $interface) {
+                $parents[$interface->toString()] ??= false;
+            }
+
+            if ($classlike instanceof Class_ && $classlike->extends !== null) {
+                $parents[$classlike->extends->toString()] = true;
+            }
+
+            foreach ($classlike->getTraitUses() as $trait_use) {
+                foreach ($trait_use->traits as $trait) {
+                    $parents[$trait->toString()] = true;
+                }
+            }
+        }
+
+        $queued = false;
+
+        foreach ($parents as $parent => $analyze_too) {
+            // the stub is the file of a parent that a stub declares
+            if (!isset($declared[strtolower($parent)])) {
+                $codebase->scanner->queueClassLikeForScanning(
+                    $codebase->classlikes->getUnAliasedName($parent),
+                    $analyze_too,
+                    false,
+                );
+                $queued = true;
+            }
+        }
+
+        if ($queued) {
+            // the functions and constants of these files are known in every file, like those of the stubs
+            $codebase->register_autoload_files = true;
+            $codebase->scanFilesWithoutPopulating(1, 'scan.stubs');
+            $codebase->register_autoload_files = false;
+        }
+    }
+
+    /**
+     * @param array<string, string> $stub_files
+     * @return list<ClassLike>
+     */
+    private static function getClassLikesOfStubs(Codebase $codebase, array $stub_files): array
+    {
+        $classlikes = [];
+        foreach ($stub_files as $stub_file) {
+            $classlikes = [...$classlikes, ...self::getClassLikesOfStub($codebase, $stub_file)];
+        }
+
+        return $classlikes;
+    }
+
+    /**
+     * The class-likes a stub declares, with resolved names
+     *
+     * @return list<ClassLike>
+     */
+    private static function getClassLikesOfStub(Codebase $codebase, string $file_path): array
+    {
+        $file_path = self::normalizeStubPath($file_path);
+
+        // a plugin may add a stub that doesn't exist, which the scan skips
+        if (!$codebase->file_provider->fileExists($file_path) || $codebase->file_provider->isDirectory($file_path)) {
+            return [];
+        }
+
+        $stmts = $codebase->statements_provider->getStatementsForFile(
+            $file_path,
+            $codebase->analysis_php_version_id,
+            $codebase->diff_methods || $codebase->diff_run || $codebase->language_server,
+            is_stub_file: true,
+            is_user_stub: true,
+        );
+        // as when the stub is scanned, an invalid import doesn't stop it
+        $stmts = (new NodeTraverser(new NameResolver(new Collecting())))->traverse($stmts);
+        // the scan of the stub reads the statements again, without what the resolver changed
+        $codebase->statements_provider->evictStatements($file_path);
+
+        $declared = [];
+
+        return self::findScannedClassLikes($codebase, $file_path, $stmts, $declared);
+    }
+
+    /**
+     * Leaves out the class-likes of the branches the scan skips (see ReflectorVisitor::enterBranch())
+     *
+     * @param array<Node> $stmts
+     * @param array<lowercase-string, 'class'|'interface'|'enum'> $declared what the stub declares before the
+     *      statements, outside of any condition
+     * @return list<ClassLike>
+     */
+    private static function findScannedClassLikes(
+        Codebase $codebase,
+        string $file_path,
+        array $stmts,
+        array &$declared,
+        bool $in_condition = false,
+    ): array {
+        $classlikes = [];
+
+        foreach ($stmts as $stmt) {
+            if ($stmt instanceof Namespace_) {
+                $found = self::findScannedClassLikes($codebase, $file_path, $stmt->stmts, $declared);
+                $classlikes = [...$classlikes, ...$found];
+            } elseif ($stmt instanceof If_) {
+                foreach ([$stmt, ...$stmt->elseifs, ...($stmt->else ? [$stmt->else] : [])] as $branch) {
+                    $enter = $branch instanceof Else_
+                        ? true
+                        : ExpressionResolver::enterConditional($codebase, $file_path, $branch->cond, $declared);
+
+                    if ($enter !== false) {
+                        $found = self::findScannedClassLikes($codebase, $file_path, $branch->stmts, $declared, true);
+                        $classlikes = [...$classlikes, ...$found];
+                    }
+
+                    if ($enter === true) {
+                        break;
+                    }
+                }
+            } else {
+                if (!$in_condition && $stmt instanceof ClassLike && $stmt->namespacedName !== null) {
+                    $kind = match (true) {
+                        $stmt instanceof Interface_ => 'interface',
+                        $stmt instanceof Enum_ => 'enum',
+                        $stmt instanceof Class_ => 'class',
+                        default => null,
+                    };
+
+                    if ($kind !== null) {
+                        $declared[$stmt->namespacedName->toLowerString()] = $kind;
+                    }
+                }
+
+                $found = (new NodeFinder())->findInstanceOf([$stmt], ClassLike::class);
+                $classlikes = [...$classlikes, ...array_values($found)];
+            }
+        }
+
+        return $classlikes;
+    }
+
+    /**
+     * The class-likes marked `@psalm-stub-override`, themselves or one of their methods
+     *
+     * @param list<ClassLike> $classlikes those of the stubs
      * @return list<string>
      */
-    private static function getOverridingClassLikes(string $file_path): array
+    private static function getOverridingClassLikes(array $classlikes): array
     {
-        $stmts = (new NodeTraverser(new NameResolver()))->traverse(
-            // as when the stub is scanned, a syntax error leaves what parses
-            (new ParserFactory())->createForHostVersion()->parse(
-                (string) file_get_contents($file_path),
-                new Collecting(),
-            ) ?? [],
-        );
-
-        $classlikes = [];
-        foreach ((new NodeFinder())->findInstanceOf($stmts, ClassLike::class) as $classlike) {
+        $overriding = [];
+        foreach ($classlikes as $classlike) {
             if ($classlike->namespacedName === null) {
                 continue;
             }
@@ -4032,24 +4303,36 @@ final class Config
                     // an unknown `@psalm-` tag is reported when the stub is scanned
                     && isset(DocComment::parsePreservingLength($doc_comment, true)->tags['psalm-stub-override'])
                 ) {
-                    $classlikes[] = $classlike->namespacedName->toString();
+                    $overriding[] = $classlike->namespacedName->toString();
                     break;
                 }
             }
         }
 
-        return $classlikes;
+        return $overriding;
     }
 
     /**
-     * Reports again the docblock issues of the stubs the config and the plugins add, which a scan of changed files
-     * doesn't visit
+     * Reports again the docblock issues and parse errors of the stubs the config and the plugins add, which a scan
+     * of changed files doesn't visit
      *
      * @internal
      */
-    public function reportUserStubDocblockIssues(Codebase $codebase): void
+    public function reportUserStubIssues(Codebase $codebase): void
     {
-        self::reportStubDocblockIssues($codebase, array_keys($this->user_stub_paths));
+        $file_paths = array_keys($this->user_stub_paths);
+
+        self::reportStubDocblockIssues($codebase, $file_paths);
+
+        foreach ($file_paths as $file_path) {
+            // a plugin may add a stub that doesn't exist, which the scan skips
+            if ($codebase->file_provider->fileExists($file_path)
+                && !$codebase->file_provider->isDirectory($file_path)
+            ) {
+                // docblock issues are stored, but parse errors are only reported while the statements are read
+                $codebase->getStatementsForFile($file_path);
+            }
+        }
     }
 
     /**
@@ -4228,8 +4511,8 @@ final class Config
 
     /**
      * The install paths of the Composer packages, in Psalm's process or in the project's vendor directory, that the
-     * project doesn't depend on, like the polyfills Psalm itself requires: their functions don't exist when the
-     * project runs.
+     * project doesn't depend on, like the polyfills Psalm itself requires, or that Psalm has in a version of its own:
+     * their functions don't exist when the project runs.
      *
      * @return array<string, true> canonical paths
      */
@@ -4248,17 +4531,23 @@ final class Config
             }
         }
 
+        $project_paths = [];
         $composer_dir = $this->getProjectVendorDir() . DIRECTORY_SEPARATOR . 'composer';
         foreach (self::readInstalledPackages($this->getProjectInstalledJsonPath()) as $package) {
             if ($package['install_path'] !== null) {
-                $install_paths[] = [$package['name'], Path::makeAbsolute($package['install_path'], $composer_dir)];
+                $path = Path::makeAbsolute($package['install_path'], $composer_dir);
+                $install_paths[] = [$package['name'], $path];
+                $project_paths[strtolower($package['name'])] = realpath($path);
             }
         }
 
         $project_packages = $this->project_packages ??= $this->readProjectPackageNames();
         $paths = [];
         foreach ($install_paths as [$name, $path]) {
-            if (!isset($project_packages[strtolower($name)])) {
+            $project_path = $project_paths[strtolower($name)] ?? false;
+            if (!isset($project_packages[strtolower($name)])
+                || ($project_path !== false && $project_path !== realpath($path))
+            ) {
                 $paths[Path::canonicalize($path)] = true;
             }
         }
@@ -4976,6 +5265,7 @@ final class Config
      * `config.platform` installs the dependencies for
      *
      * @param array<array-key, mixed> $composer_json
+     * @return non-falsy-string|null
      * @psalm-suppress MixedAssignment
      * @psalm-suppress MixedArrayAccess
      */
@@ -5125,6 +5415,9 @@ final class Config
         ];
     }
 
+    /**
+     * @return non-falsy-string|null
+     */
     public function getPHPVersionFromComposerJson(): ?string
     {
         $composer_json = $this->readValidProjectComposerJson();

@@ -12,7 +12,6 @@ use Psalm\Config;
 use Psalm\Tests\TemporaryDirectory;
 use Symfony\Component\Process\Process;
 
-use function file_exists;
 use function file_get_contents;
 use function file_put_contents;
 use function json_decode;
@@ -219,7 +218,7 @@ final class PsalmTimeoutEndToEndTest extends TestCase
         );
 
         $this->assertSame(124, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
-        $this->assertFalse(file_exists($report_file));
+        $this->assertFileDoesNotExist($report_file);
         $this->assertStringContainsString(
             'Results not sent to Shepherd: the analysis stopped at its --timeout',
             $process->getErrorOutput(),

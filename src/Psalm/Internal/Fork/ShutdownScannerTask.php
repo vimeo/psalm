@@ -52,6 +52,7 @@ final class ShutdownScannerTask implements Task
             'deletion_ranges' => $statements_provider->getDeletionRanges(),
             'errors' => $statements_provider->getErrors(),
             'classlike_storage' => $class_storages,
+            'duplicate_classlikes' => $codebase->classlike_storage_provider->getDuplicates(),
             'file_storage' => $file_storages,
             'taint_data' => $codebase->taint_flow_graph,
             'global_constants' => InitScannerTask::withoutInherited('constants', $codebase->getAllStubbedConstants()),

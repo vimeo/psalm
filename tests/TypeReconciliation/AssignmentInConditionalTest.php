@@ -1737,6 +1737,48 @@ final class AssignmentInConditionalTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['RiskyTruthyFalsyComparison'],
             ],
+            'noParadoxicalConditionWhenAnAndOperandAssignsAgainAVariableTestedBefore' => [
+                'code' => '<?php
+                    function findNumber(string $a, string $b, bool $flag): string {
+                        if (preg_match("/a(\w+)/", $a, $match)) {
+                            return $match[1];
+                        }
+
+                        if ($flag && preg_match("/b(\w+)/", $b, $match)) {
+                            return $match[1];
+                        }
+
+                        return "";
+                    }
+
+                    function fetch(): ?int {
+                        return rand(0, 1) ? 1 : null;
+                    }
+
+                    function reassigned(?int $x, bool $flag): int {
+                        if ($x === null) {
+                            return 0;
+                        }
+
+                        if ($flag && ($x = fetch()) === null) {
+                            return 1;
+                        }
+
+                        return 2;
+                    }
+
+                    final class A {}
+
+                    function objectReassigned(?A $a, ?A $b): void {
+                        if ($a && $b) {
+                            return;
+                        }
+
+                        if ($a && ($b = new A())) {
+                            echo "reached";
+                        }
+                    }',
+            ],
             'assignmentInIf' => [
                 'code' => '<?php
                     if ($row = (rand(0, 10) ? [5] : null)) {
@@ -2445,6 +2487,58 @@ final class AssignmentInConditionalTest extends TestCase
                         /** @psalm-check-type-exact $b = int|null */
                     }',
             ],
+            'variableReassignedAfterTheSameCheckInAnOrIsNarrowedInNextAndOperand' => [
+                'code' => '<?php
+                    function get(): ?string { return rand(0, 1) ? "a" : null; }
+
+                    function f(?string $a, bool $z): void {
+                        if ($a === null || ((($a = get()) !== null && strlen($a) > 0) || $z)) {
+                        }
+                    }',
+            ],
+            'propertyAssignedByAnOperandNeverEvaluatedKeepsItsTypeInNegatedCondition' => [
+                'code' => '<?php
+                    final class A {
+                        public string $p = "";
+                    }
+                    function s(): string {
+                        return "s";
+                    }
+                    function f(A $a, bool $b, bool $c): void {
+                        echo strlen($a->p);
+                        if (!((($a instanceof A || ($a->p = s())) && $b) || $c) || $b) {
+                            echo strlen($a->p);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainType', 'NoValue', 'RiskyTruthyFalsyComparison'],
+            ],
+            'variableCheckedByANestedOrThatExitsOtherwiseIsNarrowedInIf' => [
+                'code' => '<?php
+                    function f(?string $a, bool $b): void {
+                        if ((is_string($a) || exit()) || $b) {
+                            echo strlen($a);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantCondition'],
+            ],
+            'offsetAssignedInRightOperandOfOrHasItsNewTypeInIf' => [
+                'code' => '<?php
+                    /** @return int|string|null */
+                    function get() { return [1, "a", null][rand(0, 2)]; }
+
+                    /** @var array{k: string|null} $l */
+                    $l = ["k" => null];
+                    $in_if = null;
+
+                    if (rand(0, 1) === 1 || ($l["k"] = get()) !== null) {
+                        $in_if = $l;
+                    }',
+                'assertions' => [
+                    '$in_if' => 'array{k: int|null|string}|null',
+                ],
+            ],
             'variableAssignedInAMiddleOperandOfALogicalOrChainIsTypedInTheNextOperands' => [
                 'code' => '<?php
                     final class User {
@@ -2503,6 +2597,21 @@ final class AssignmentInConditionalTest extends TestCase
                         echo $x;
                     }',
                 'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:30',
+            ],
+            'operandContradictedByAnEarlierConditionBeforeTheConditionAssignsItIsStillReported' => [
+                'code' => '<?php
+                    final class A {}
+
+                    function f(?A $a, ?A $b): void {
+                        if ($a && $b) {
+                            return;
+                        }
+
+                        if ($b && $a && ($b = new A())) {
+                            echo "unreachable";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:35',
             ],
             'elseifTestsAgainAVariableNoOperandAssigns' => [
                 'code' => '<?php
@@ -2978,6 +3087,46 @@ final class AssignmentInConditionalTest extends TestCase
                         return ($d || check($x = $s)) && $b && $x === "a";
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'checkKeptInAVariableASkippedOperandOfOrReassignsSaysNothingInNextAndOperand' => [
+                'code' => '<?php
+                    function f(?string $c, bool $z): void {
+                        $has_c = $c !== null;
+
+                        if (($z || ($has_c = rand(0, 1) === 1)) && $has_c && strlen($c) > 0) {
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'variableCheckedByANegatedOrThatSkipsItIsNotNarrowedAfterIf' => [
+                'code' => '<?php
+                    function f(?string $a, bool $b, bool $c): void {
+                        if (!(($a !== null && rand(0, 1)) || $b) || $c) {
+                            echo 1;
+                        }
+                        echo strlen($a);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'variableCheckedByANegatedOrThatSkipsItIsNotNarrowedInElse' => [
+                'code' => '<?php
+                    function f(?string $a, bool $b, bool $c): void {
+                        if (!(($a !== null && rand(0, 1)) || $b) || $c) {
+                            echo 1;
+                        } else {
+                            echo strlen($a);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'variableCheckedByASkippedOrThatExitsOtherwiseIsNotNarrowedInIf' => [
+                'code' => '<?php
+                    function f(?string $a, bool $b, bool $c): void {
+                        if (($b && (is_string($a) || exit())) || $c) {
+                            echo strlen($a);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
             ],
             'variableAssignedInRightAndOperandIsPossiblyUndefinedAfterIt' => [
                 'code' => '<?php

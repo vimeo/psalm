@@ -55,18 +55,15 @@ final class IsIdentical extends Assertion
     }
 
     #[Override]
-    public function getAtomicType(): ?Atomic
+    public function getAtomicType(): Atomic
     {
         return $this->type;
     }
 
-    /**
-     * @return static
-     */
     #[Override]
-    public function setAtomicType(Atomic $type): self
+    public function setAtomicType(Atomic $type): static
     {
-        return new static($type, $this->comparand, $this->of_operands, $this->is_negatable);
+        return new self($type, $this->comparand, $this->of_operands, $this->is_negatable);
     }
 
     #[Override]

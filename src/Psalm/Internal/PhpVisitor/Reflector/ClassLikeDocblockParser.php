@@ -146,6 +146,9 @@ final class ClassLikeDocblockParser
             }
         }
 
+        $info->explicitly_sealed_properties = $info->sealed_properties === true;
+        $info->explicitly_sealed_methods = $info->sealed_methods === true;
+
         $inheritors = $read_types($parsed_docblock->combined_tags['psalm-inheritors'] ?? []);
         $info->inheritors = $inheritors[count($inheritors) - 1] ?? null;
 
@@ -275,7 +278,7 @@ final class ClassLikeDocblockParser
     {
         $property_bag = trim($tag_text);
 
-        if (preg_match('/^\$([A-Za-z_]\w*)$/', $property_bag, $matches) !== 1 || !isset($matches[1])) {
+        if (preg_match('/^\$([A-Za-z_]\w*)$/', $property_bag, $matches) !== 1) {
             throw new IncorrectDocblockException(
                 '@psalm-taint-property-bag "' . $property_bag . '" does not name a property, like $properties',
             );

@@ -33,6 +33,7 @@ use Psalm\Internal\Analyzer\Statements\TypeMismatch\TypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\FileManipulation\FunctionDocblockManipulator;
+use Psalm\Internal\PhpVisitor\ReturnVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -73,6 +74,7 @@ use Psalm\Type\Union;
 
 use function array_any;
 use function array_diff;
+use function array_diff_key;
 use function array_filter;
 use function array_values;
 use function count;
@@ -134,7 +136,7 @@ final class ReturnTypeAnalyzer
             null,
         );
 
-        foreach ($codebase->classlike_storage_provider->getAll() as $class_storage) {
+        foreach ($codebase->classlike_storage_provider->getAllWithMethod($method_name) as $class_storage) {
             // the override may come from a trait the class uses
             $declaring_method_id = $class_storage->declaring_method_ids[$method_name] ?? null;
             $override = $declaring_method_id !== null && strtolower((string) $declaring_method_id) !== $method_id
@@ -197,7 +199,7 @@ final class ReturnTypeAnalyzer
                 $defining_class_storage->name,
             );
 
-        foreach ($codebase->classlike_storage_provider->getAll() as $class_storage) {
+        foreach ($codebase->classlike_storage_provider->getAllWithMethod($method_name) as $class_storage) {
             $declaring_method_id = $class_storage->declaring_method_ids[$method_name] ?? null;
 
             if ($declaring_method_id === null) {
@@ -542,11 +544,39 @@ final class ReturnTypeAnalyzer
         }
 
         // Psalter can be given a path with ignored files, and a method may come from an ignored trait
-        $write_return_type = static fn(
+        $write_return_type = static function (
             Union $type,
             bool $docblock_only = false,
-        ): bool => $codebase->config->mustBeIgnored($source->getFilePath())
-            || self::addOrUpdateReturnType(
+        ) use (
+            $codebase,
+            $function,
+            $function_like_storage,
+            $function_stmts,
+            $has_yield,
+            $project_analyzer,
+            $source,
+            $unsafe_return_type,
+        ): bool {
+            if ($codebase->config->mustBeIgnored($source->getFilePath())) {
+                return true;
+            }
+
+            // PHP checks the returns that are never reached too. One with a value often means that a wrong docblock
+            // elsewhere makes it unreachable, so void and never are not written in the docblock either.
+            if (!$has_yield) {
+                $returns = ReturnVisitor::visit($function_stmts);
+
+                if ($returns->returns_a_value
+                    // PHP accepts never for an arrow function, whose body is a return here
+                    && ($type->isVoid() || ($type->isNever() && !$function instanceof ArrowFunction))
+                ) {
+                    return false;
+                }
+
+                $docblock_only = $docblock_only || ($returns->returns_without_value && !$type->isVoid());
+            }
+
+            return self::addOrUpdateReturnType(
                 $function,
                 $project_analyzer,
                 $type,
@@ -554,6 +584,7 @@ final class ReturnTypeAnalyzer
                 $docblock_only || self::isDocblockOnlyFix($project_analyzer, $unsafe_return_type, $type),
                 $function_like_storage,
             );
+        };
 
         if (!$return_type) {
             if ($function instanceof Closure || $function instanceof ArrowFunction) {
@@ -680,8 +711,10 @@ final class ReturnTypeAnalyzer
                 return;
             }
 
+            // without a return the function gives null, which a docblock type that is nullable or mixed allows
             if (!$declared_return_type->isVoid()
-                && (!$declared_return_type->from_docblock || !$declared_return_type->isNullable())
+                && (!$declared_return_type->from_docblock
+                    || (!$declared_return_type->isNullable() && !$declared_return_type->isVanillaMixed()))
             ) {
                 IssueBuffer::maybeAdd(
                     new InvalidReturnType(
@@ -1493,7 +1526,8 @@ final class ReturnTypeAnalyzer
 
     /**
      * @param Closure|Function_|ClassMethod|ArrowFunction $function
-     * @return bool false if PHP would not load the class with the type, which is not written then
+     * @return bool false if the type is not written: PHP would not load the class with it, or it names a class that
+     *              does not exist and contradicts the native type
      */
     private static function addOrUpdateReturnType(
         FunctionLike $function,
@@ -1504,6 +1538,11 @@ final class ReturnTypeAnalyzer
         ?FunctionLikeStorage $function_like_storage = null,
         ?Union $signature_return_type = null,
     ): bool {
+        if ($function->getAttribute(ClassAnalyzer::PROPERTY_HOOK_ATTRIBUTE) !== null) {
+            // a property hook cannot declare a return type
+            return false;
+        }
+
         $codebase = $project_analyzer->getCodebase();
         $inferred_return_type = TemplateInferredTypeReplacer::getWritableType($inferred_return_type, $codebase);
 
@@ -1535,6 +1574,16 @@ final class ReturnTypeAnalyzer
                 $codebase->analysis_php_version_id,
             );
 
+            $names_missing_class = $php_type !== null && self::namesMissingClass(
+                $codebase,
+                self::getNativeType($codebase, $inferred_return_type, $fqcln),
+                $signature_return_type,
+            );
+
+            if ($names_missing_class) {
+                $php_type = null;
+            }
+
             // an empty string removes the native type
             if ($php_type === null
                 && !self::isAcceptedAsIs(
@@ -1544,8 +1593,20 @@ final class ReturnTypeAnalyzer
                     $source,
                 )
             ) {
+                if ($names_missing_class && $signature_return_type !== null) {
+                    return false;
+                }
+
                 $php_type = '';
             }
+
+            [$php_type, $native_type] = self::checkMagicMethodReturnType(
+                $function,
+                $codebase,
+                $source,
+                $inferred_return_type,
+                $php_type,
+            );
 
             if ($function_like_storage instanceof MethodStorage
                 && $php_type !== null
@@ -1553,7 +1614,7 @@ final class ReturnTypeAnalyzer
                 && !self::canDeclareNativeType(
                     $codebase,
                     $function_like_storage,
-                    $php_type === '' ? null : self::getNativeType($codebase, $inferred_return_type, $fqcln),
+                    $native_type,
                 )
             ) {
                 return false;
@@ -1593,6 +1654,49 @@ final class ReturnTypeAnalyzer
     }
 
     /**
+     * @return array{?string, ?Union} the declaration to write and the type to check against other methods
+     */
+    private static function checkMagicMethodReturnType(
+        FunctionLike $function,
+        Codebase $codebase,
+        StatementsSource $source,
+        Union $inferred_return_type,
+        ?string $php_type,
+    ): array {
+        if (!$function instanceof ClassMethod || $php_type === null || $php_type === '') {
+            return [$php_type, null];
+        }
+
+        $name = $function->name->toLowerString();
+        $php_version = $codebase->analysis_php_version_id;
+        if ($name === '__destruct' || ($name === '__clone' && $php_version < 8_00_00)) {
+            return [null, null];
+        }
+
+        // PHP 8.0 added the checks of the other magic methods
+        $required_type = $php_version < 8_00_00 ? null : match ($name) {
+            '__isset' => Type::getBool(),
+            '__unset', '__set', '__unserialize', '__wakeup', '__clone' => Type::getVoid(),
+            '__tostring' => Type::getString(),
+            '__serialize', '__sleep' => Type::getArray(),
+            '__debuginfo' => new Union([Type::getArrayAtomic(), new TNull()]),
+            '__set_state' => Type::getObject(),
+            default => null,
+        };
+
+        $native_type = self::getNativeType($codebase, $inferred_return_type, $source->getFQCLN());
+        if ($required_type === null || self::isAcceptedAsIs($codebase, $native_type, $required_type, $source)) {
+            return [$php_type, $native_type];
+        }
+
+        if (self::isAcceptedAsIs($codebase, $inferred_return_type, $required_type, $source)) {
+            return [$required_type->toPhpString(null, [], null, $php_version), $required_type];
+        }
+
+        return [null, null];
+    }
+
+    /**
      * The native type written for $type, which may be wider: `array` for a `list<int>`
      */
     public static function getNativeType(Codebase $codebase, Union $type, ?string $fqcln): Union
@@ -1603,6 +1707,47 @@ final class ReturnTypeAnalyzer
             TypeTokenizer::getFullyQualifiedTokens($php_type, new Aliases()),
             $codebase->analysis_php_version_id,
         );
+    }
+
+    /**
+     * Whether the native type $type names a class that does not exist, as `number` in a docblock does, and that the
+     * current native type $signature_type does not name
+     */
+    public static function namesMissingClass(Codebase $codebase, Union $type, ?Union $signature_type = null): bool
+    {
+        $classes = array_diff_key(
+            self::getClassNames($type),
+            ['self' => true, 'static' => true],
+            $signature_type === null ? [] : self::getClassNames($signature_type),
+        );
+
+        return array_any(
+            $classes,
+            static fn(string $class): bool => !$codebase->classlikes->classOrInterfaceOrEnumExists($class),
+        );
+    }
+
+    /**
+     * @return array<lowercase-string, string>
+     * @psalm-pure
+     */
+    private static function getClassNames(Union $native_type): array
+    {
+        $classes = [];
+
+        foreach ($native_type->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type instanceof TNamedObject) {
+                continue;
+            }
+
+            foreach ([$atomic_type, ...array_values($atomic_type->extra_types)] as $part) {
+                if ($part instanceof TNamedObject) {
+                    $classes[strtolower($part->value)] = $part->value;
+                }
+            }
+        }
+
+        return $classes;
     }
 
     /**

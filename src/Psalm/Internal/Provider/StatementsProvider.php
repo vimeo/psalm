@@ -40,8 +40,6 @@ use function hash;
 use function ini_set;
 use function max;
 use function serialize;
-use function str_contains;
-use function str_replace;
 use function str_starts_with;
 use function strlen;
 use function unserialize;
@@ -90,6 +88,11 @@ final class StatementsProvider
      */
     private const MAX_KEPT_NESTING = 128;
 
+    /**
+     * May be ahead of the newest version php-parser supports: Psalm reads some of the newer syntax itself
+     */
+    private const NEWEST_PHP_VERSION_ID = 8_06_00;
+
     /** @var array<int, Parser> */
     private static array $parsers = [];
 
@@ -137,12 +140,16 @@ final class StatementsProvider
         bool $do_diff,
         ?Progress $progress = null,
         bool $is_stub_file = false,
+        bool $is_library_file = false,
+        bool $is_user_stub = false,
     ): array {
         unset($this->errors[$file_path]);
 
         $analysed_php_version_id = $analysis_php_version_id;
 
-        if ($is_stub_file) {
+        $is_read_in_newest_version = $is_stub_file || $is_library_file;
+
+        if ($is_read_in_newest_version) {
             $analysis_php_version_id = self::getPhpVersionIdOfStubs($analysis_php_version_id);
         }
 
@@ -157,10 +164,7 @@ final class StatementsProvider
         // stubs are parsed again on every run, so they go to the parser cache even from a vendor directory
         if (!$this->parser_cache_provider
             || (!$is_stub_file
-                // the shortened name has a vendor directory only if the path has one
-                && str_contains('/' . str_replace('\\', '/', $file_path), '/vendor/')
-                && !$config->isInProjectDirs($file_path)
-                && str_contains('/' . str_replace('\\', '/', $config->shortenFileName($file_path)), '/vendor/'))
+                && $config->isLibraryFile($file_path))
         ) {
             // ProjectAnalyzer::getMethodMutations() asks for the same vendor parent classes over and over. Without a
             // parser cache provider every project file comes this way too, and keeping all of them is what made the
@@ -182,13 +186,18 @@ final class StatementsProvider
 
             $parse_errors = [];
 
-            $stmts = self::parseFile($file_contents, $analysed_php_version_id, $is_stub_file, $parse_errors);
+            $stmts = self::parseFile(
+                $file_contents,
+                $analysed_php_version_id,
+                $is_read_in_newest_version,
+                $parse_errors,
+            );
 
             if (Perf\Collector::$enabled) {
                 Perf\Collector::parsed();
             }
 
-            self::reportParseErrors($parse_errors, $file_contents, $file_path);
+            self::reportParseErrors($parse_errors, $file_contents, $file_path, $is_user_stub);
 
             // most vendor files are only requested by the scanner, so they are kept from their second request on
             if ($parsed_from !== null && $parse_errors === []) {
@@ -206,7 +215,13 @@ final class StatementsProvider
         $cached = $this->loadCachedStatements($file_path, $file_contents, $analysis_php_version_id);
 
         if ($cached !== null) {
-            return $this->useCachedStatements($file_path, $file_contents, ...$cached);
+            return $this->useCachedStatements(
+                $file_path,
+                $file_contents,
+                $cached[0],
+                $cached[1],
+                $is_user_stub,
+            );
         }
 
         $progress->debug("Parsing $file_path because the cache is absent or outdated\n");
@@ -229,7 +244,13 @@ final class StatementsProvider
 
             // Race condition, another thread wrote the same data we already have
             if ($existing_file_contents === $file_contents && $existing !== null) {
-                return $this->useCachedStatements($file_path, $file_contents, ...$existing);
+                return $this->useCachedStatements(
+                    $file_path,
+                    $file_contents,
+                    $existing[0],
+                    $existing[1],
+                    $is_user_stub,
+                );
             }
 
             if ($existing_statements !== null && $existing_file_contents !== null) {
@@ -263,7 +284,7 @@ final class StatementsProvider
             $existing_errors,
         );
 
-        if ($is_stub_file) {
+        if ($is_read_in_newest_version) {
             $stmts = self::parseStubInAnalysedVersion(
                 $file_contents,
                 $analysed_php_version_id,
@@ -277,7 +298,7 @@ final class StatementsProvider
             Perf\Collector::parsed();
         }
 
-        self::reportParseErrors($parse_errors, $file_contents, $file_path);
+        self::reportParseErrors($parse_errors, $file_contents, $file_path, $is_user_stub);
 
         if ($existing_file_contents !== null && $existing_statements !== null && ($parse_errors === [] || $stmts)) {
             [, $unchanged_signature_members, $changed_members, $diff_map, $deletion_ranges]
@@ -553,12 +574,13 @@ final class StatementsProvider
         string $file_contents,
         array $stmts,
         array $parse_errors,
+        bool $is_user_stub,
     ): array {
         if (Perf\Collector::$enabled) {
             Perf\Collector::parserCacheHit();
         }
 
-        self::reportParseErrors($parse_errors, $file_contents, $file_path);
+        self::reportParseErrors($parse_errors, $file_contents, $file_path, $is_user_stub);
 
         if ($parse_errors !== [] && !$stmts) {
             $this->errors[$file_path] = true;
@@ -574,8 +596,12 @@ final class StatementsProvider
      *
      * @param list<PhpParser\Error> $parse_errors
      */
-    private static function reportParseErrors(array $parse_errors, string $file_contents, string $file_path): void
-    {
+    private static function reportParseErrors(
+        array $parse_errors,
+        string $file_contents,
+        string $file_path,
+        bool $is_user_stub,
+    ): void {
         if ($parse_errors === []) {
             return;
         }
@@ -584,17 +610,20 @@ final class StatementsProvider
 
         foreach ($parse_errors as $error) {
             if ($error->hasColumnInfo()) {
-                IssueBuffer::maybeAdd(
-                    new ParseError(
-                        $error->getMessage(),
-                        new ParseErrorLocation(
-                            $error,
-                            $file_contents,
-                            $file_path,
-                            $config->shortenFileName($file_path),
-                        ),
+                $issue = new ParseError(
+                    $error->getMessage(),
+                    new ParseErrorLocation(
+                        $error,
+                        $file_contents,
+                        $file_path,
+                        $config->shortenFileName($file_path),
                     ),
                 );
+                if ($is_user_stub) {
+                    IssueBuffer::maybeAddStubIssue($issue);
+                } else {
+                    IssueBuffer::maybeAdd($issue);
+                }
             }
         }
     }
@@ -688,7 +717,7 @@ final class StatementsProvider
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities write-globals
      */
     public static function clearParser(): void
     {
@@ -696,8 +725,8 @@ final class StatementsProvider
     }
 
     /**
-     * A stub written for the newest version may use a name that was valid in an older one (`Match`, `enum`):
-     * where the newest version can't parse it, it is read in the analysed version as before
+     * A stub or a library may use a name that was valid in an older version (`Match`, `enum`): where the newest version
+     * can't parse it, it is read in the analysed version
      *
      * @param list<Stmt> $stmts
      * @param list<PhpParser\Error> $parse_errors
@@ -736,10 +765,10 @@ final class StatementsProvider
     public static function parseFile(
         string $file_contents,
         int $analysis_php_version_id,
-        bool $is_stub_file,
+        bool $is_read_in_newest_version,
         array &$parse_errors,
     ): array {
-        if (!$is_stub_file) {
+        if (!$is_read_in_newest_version) {
             return self::parseStatements($file_contents, $analysis_php_version_id, $parse_errors);
         }
 
@@ -756,10 +785,24 @@ final class StatementsProvider
 
     /**
      * A stub declares code for every PHP version psalm analyses, so it is read in the newest one: its `object` or
-     * `mixed` is the type, not a class of that name
+     * `mixed` is the type, not a class of that name. So is the code of a library: the installed release may need a
+     * newer version than the oldest one the project supports.
+     *
+     * @psalm-pure
      */
     public static function getPhpVersionIdOfStubs(int $analysis_php_version_id): int
     {
-        return max($analysis_php_version_id, PhpVersion::getNewestSupported()->id);
+        return max($analysis_php_version_id, self::NEWEST_PHP_VERSION_ID);
+    }
+
+    /**
+     * The PHP version the file is read in, which has the syntax the file may use
+     */
+    public static function getPhpVersionIdOfFile(Codebase $codebase, string $file_path): int
+    {
+        return ($codebase->register_stub_files && $codebase->scanner->isStubFile($file_path))
+            || $codebase->scanner->isLibraryFile($file_path)
+            ? self::getPhpVersionIdOfStubs($codebase->analysis_php_version_id)
+            : $codebase->analysis_php_version_id;
     }
 }

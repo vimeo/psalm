@@ -655,6 +655,49 @@ final class EnumTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'casesOfTheEnumOfAnInstanceAreNotEmpty' => [
+                'code' => '<?php
+                    interface HasLabel extends UnitEnum {}
+
+                    /**
+                     * @template T of UnitEnum
+                     * @param T $template
+                     * @param class-string<UnitEnum> $class
+                     */
+                    function listCases(
+                        UnitEnum $unit,
+                        BackedEnum $backed,
+                        HasLabel $labelled,
+                        UnitEnum&Countable $countable,
+                        ?UnitEnum $maybe,
+                        $template,
+                        string $class,
+                    ): void {
+                        $unitCases = $unit->cases();
+                        /** @psalm-check-type-exact $unitCases = non-empty-list<UnitEnum> */
+                        $backedCases = $backed->cases();
+                        /** @psalm-check-type-exact $backedCases = non-empty-list<BackedEnum> */
+                        $labelledCases = $labelled->cases();
+                        /** @psalm-check-type-exact $labelledCases = non-empty-list<HasLabel> */
+                        $countableCases = $countable->cases();
+                        /** @psalm-check-type-exact $countableCases = non-empty-list<UnitEnum&Countable> */
+                        $maybeCases = $maybe?->cases();
+                        /** @psalm-check-type-exact $maybeCases = non-empty-list<UnitEnum>|null */
+                        $templateCases = $template->cases();
+                        /** @psalm-check-type-exact $templateCases = non-empty-list<T> */
+                        $staticCases = $unit::cases();
+                        /** @psalm-check-type-exact $staticCases = non-empty-list<UnitEnum> */
+                        $templateStaticCases = $template::cases();
+                        /** @psalm-check-type-exact $templateStaticCases = non-empty-list<T> */
+                        $first = $labelled::cases()[0];
+                        /** @psalm-check-type-exact $first = HasLabel */
+                        $classCases = $class::cases();
+                        /** @psalm-check-type-exact $classCases = list<UnitEnum> */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'inheritedMethodReturningBinaryEnumValue' => [
                 'code' => self::BINARY_ENUM_CODE,
                 'assertions' => [],
@@ -792,6 +835,244 @@ final class EnumTest extends TestCase
                     '$name===' => "'A'|'B'|'One'",
                     '$maybeValue===' => "'1'|'a'|'b'|'none'",
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'enumValueReadBeforeItsCasesAreNarrowed' => [
+                'code' => '<?php
+                    enum Algo: string {
+                        case Md5 = "md5";
+                        case Sha256 = "sha256";
+                        case Sha512 = "sha512";
+                    }
+
+                    function f(Algo $a): void {
+                        $before = $a->value;
+                        if ($a === Algo::Md5) {
+                            return;
+                        }
+                        $after = $a->value;
+                        /** @psalm-check-type-exact $before = "md5"|"sha256"|"sha512" */;
+                        /** @psalm-check-type-exact $after = "sha256"|"sha512" */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'enumNameReadBeforeItsCasesAreNarrowed' => [
+                'code' => '<?php
+                    enum Suit {
+                        case Hearts;
+                        case Spades;
+                        case Clubs;
+                    }
+
+                    function f(Suit $s): void {
+                        echo $s->name;
+                        if ($s !== Suit::Hearts) {
+                            $other = $s->name;
+                            /** @psalm-check-type-exact $other = "Spades"|"Clubs" */;
+                        } else {
+                            $hearts = $s->name;
+                            /** @psalm-check-type-exact $hearts = "Hearts" */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'intEnumValueReadBeforeItsCasesAreNarrowed' => [
+                'code' => '<?php
+                    enum Level: int {
+                        case Low = 1;
+                        case Mid = 2;
+                        case High = 3;
+                    }
+
+                    function f(Level $l): void {
+                        echo $l->value;
+                        if ($l !== Level::Low) {
+                            $value = $l->value;
+                            /** @psalm-check-type-exact $value = 2|3 */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'enumValueReadBeforeAMatchOnTheEnum' => [
+                'code' => '<?php
+                    enum Algo: string {
+                        case Md5 = "md5";
+                        case Sha256 = "sha256";
+                        case Sha512 = "sha512";
+                    }
+
+                    /** @param "sha256"|"sha512" $s */
+                    function takesSha(string $s): string {
+                        return $s;
+                    }
+
+                    function f(Algo $a): string {
+                        echo $a->value;
+                        return match ($a) {
+                            Algo::Md5 => "",
+                            default => takesSha($a->value),
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'enumValueReadBeforeASwitchOnTheEnum' => [
+                'code' => '<?php
+                    enum Algo: string {
+                        case Md5 = "md5";
+                        case Sha256 = "sha256";
+                        case Sha512 = "sha512";
+                    }
+
+                    function f(Algo $a): void {
+                        echo $a->value;
+                        switch ($a) {
+                            case Algo::Md5:
+                                $md5 = $a->value;
+                                /** @psalm-check-type-exact $md5 = "md5" */;
+                                break;
+                            default:
+                                $sha = $a->value;
+                                /** @psalm-check-type-exact $sha = "sha256"|"sha512" */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'enumValueReadBeforeInArrayOfItsCases' => [
+                'code' => '<?php
+                    enum Algo: string {
+                        case Md5 = "md5";
+                        case Sha256 = "sha256";
+                        case Sha512 = "sha512";
+                    }
+
+                    function f(Algo $a): void {
+                        echo $a->value;
+                        if (in_array($a, [Algo::Sha256, Algo::Sha512], true)) {
+                            $sha = $a->value;
+                            /** @psalm-check-type-exact $sha = "sha256"|"sha512" */;
+                        } else {
+                            $md5 = $a->value;
+                            /** @psalm-check-type-exact $md5 = "md5" */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'valueOfAnEnumPropertyReadBeforeItsCasesAreNarrowed' => [
+                'code' => '<?php
+                    enum Algo: string {
+                        case Md5 = "md5";
+                        case Sha256 = "sha256";
+                        case Sha512 = "sha512";
+                    }
+
+                    final class Hasher {
+                        public function __construct(private Algo $algo) {}
+
+                        public function set(Algo $algo): void {
+                            $this->algo = $algo;
+                        }
+
+                        public function run(): void {
+                            echo $this->algo->value;
+                            if ($this->algo === Algo::Md5) {
+                                return;
+                            }
+                            $value = $this->algo->value;
+                            /** @psalm-check-type-exact $value = "sha256"|"sha512" */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'narrowedEnumValueStaysNarrowedWhenTheEnumIsNarrowed' => [
+                'code' => '<?php
+                    enum Algo: string {
+                        case Md5 = "md5";
+                        case Sha256 = "sha256";
+                        case Sha512 = "sha512";
+                    }
+
+                    function f(Algo $a): void {
+                        echo $a->value;
+                        if ($a->value === "md5") {
+                            $md5 = $a->value;
+                            /** @psalm-check-type-exact $md5 = "md5" */;
+                            return;
+                        }
+                        $sha = $a->value;
+                        /** @psalm-check-type-exact $sha = "sha256"|"sha512" */;
+                        if ($a !== Algo::Sha256) {
+                            $sha512 = $a->value;
+                            /** @psalm-check-type-exact $sha512 = "sha512" */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'enumValueReadInABranchDoesNotNarrowItAfterTheBranch' => [
+                'code' => '<?php
+                    enum Algo: string {
+                        case Md5 = "md5";
+                        case Sha256 = "sha256";
+                        case Sha512 = "sha512";
+                    }
+
+                    function branches(Algo $a): void {
+                        echo $a->value;
+                        if ($a === Algo::Md5) {
+                            echo $a->value;
+                        }
+                        $afterIf = $a->value;
+                        /** @psalm-check-type-exact $afterIf = "md5"|"sha256"|"sha512" */;
+                        echo $a === Algo::Md5 ? $a->value : "";
+                        $afterTernary = $a->value;
+                        /** @psalm-check-type-exact $afterTernary = "md5"|"sha256"|"sha512" */;
+                    }
+
+                    function loop(Algo $a): void {
+                        while (rand(0, 1)) {
+                            $inLoop = $a->value;
+                            /** @psalm-check-type-exact $inLoop = "md5"|"sha256"|"sha512" */;
+                            if ($a === Algo::Md5) {
+                                continue;
+                            }
+                            echo $a->value;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'valuePropertyOfAnObjectThatIsNotAnEnumKeepsItsType' => [
+                'code' => '<?php
+                    class A {
+                        public string $value = "";
+                    }
+                    final class B extends A {}
+
+                    function f(A $a): void {
+                        $a->value = "x";
+                        if ($a instanceof B) {
+                            $value = $a->value;
+                            /** @psalm-check-type-exact $value = "x" */;
+                        }
+                    }',
+                'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
@@ -1646,7 +1927,7 @@ final class EnumTest extends TestCase
                     $c = $i::tryFrom(2);
                 ',
                 'assertions' => [
-                    '$a===' => 'list<I>',
+                    '$a===' => 'non-empty-list<I>',
                     '$b===' => 'I',
                     '$c===' => 'I|null',
                 ],
@@ -1835,6 +2116,376 @@ final class EnumTest extends TestCase
                         /** @psalm-check-type-exact $_name='BIKE'|'BOAT'|'CAR' */;
                     }
                     PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'enumValueAfterAnEarlyReturnOnIt' => [
+                'code' => '<?php
+                    enum Algo: string {
+                        case Md5 = "md5";
+                        case Sha256 = "sha256";
+                        case Sha512 = "sha512";
+                    }
+
+                    function f(Algo $a): void {
+                        if ($a->value === "md5") {
+                            return;
+                        }
+                        $rest = $a->value;
+                        /** @psalm-check-type-exact $rest = "sha256"|"sha512" */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'enumNameAfterAnEarlyReturnOnIt' => [
+                'code' => '<?php
+                    enum Algo: string {
+                        case Md5 = "md5";
+                        case Sha256 = "sha256";
+                        case Sha512 = "sha512";
+                    }
+
+                    function f(Algo $a): void {
+                        if ($a->name === "Md5") {
+                            return;
+                        }
+                        $rest = $a->name;
+                        /** @psalm-check-type-exact $rest = "Sha256"|"Sha512" */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'enumValueReadBeforeAnEarlyReturnOnIt' => [
+                'code' => '<?php
+                    enum Algo: string {
+                        case Md5 = "md5";
+                        case Sha256 = "sha256";
+                        case Sha512 = "sha512";
+                    }
+
+                    function f(Algo $a): void {
+                        echo $a->value;
+                        if ($a->value === "md5") {
+                            return;
+                        }
+                        $rest = $a->value;
+                        /** @psalm-check-type-exact $rest = "sha256"|"sha512" */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'intEnumValueAfterAnEarlyReturnOnIt' => [
+                'code' => '<?php
+                    enum Level: int {
+                        case Low = 1;
+                        case High = 2;
+                    }
+
+                    function f(Level $l): void {
+                        if ($l->value === 1) {
+                            return;
+                        }
+                        $rest = $l->value;
+                        /** @psalm-check-type-exact $rest = 2 */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'nameOfAPureEnumAfterAnEarlyReturnOnIt' => [
+                'code' => '<?php
+                    enum Suit {
+                        case Hearts;
+                        case Spades;
+                        case Clubs;
+                    }
+
+                    function f(Suit $s): void {
+                        if ($s->name === "Hearts") {
+                            return;
+                        }
+                        $rest = $s->name;
+                        /** @psalm-check-type-exact $rest = "Spades"|"Clubs" */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'nameOfAnEnumWithoutCasesAfterAnEarlyReturnOnIt' => [
+                'code' => '<?php
+                    enum None {}
+
+                    function f(None $n): void {
+                        if ($n->name === "A") {
+                            return;
+                        }
+                        $rest = $n->name;
+                        /** @psalm-check-type-exact $rest = non-empty-string */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'valueOfAUnionOfEnumsAfterAnEarlyReturnOnIt' => [
+                'code' => '<?php
+                    enum Algo: string {
+                        case Md5 = "md5";
+                        case Sha256 = "sha256";
+                        case Sha512 = "sha512";
+                    }
+
+                    enum Level: int {
+                        case Low = 1;
+                        case High = 2;
+                    }
+
+                    function f(Algo|Level $e): void {
+                        if ($e->value === "md5") {
+                            return;
+                        }
+                        $rest = $e->value;
+                        /** @psalm-check-type-exact $rest = "sha256"|"sha512"|1|2 */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'valueOfAnEnumOrAnObjectAfterAnEarlyReturnOnIt' => [
+                'code' => '<?php
+                    enum Algo: string {
+                        case Md5 = "md5";
+                        case Sha256 = "sha256";
+                        case Sha512 = "sha512";
+                    }
+
+                    final class Box {
+                        public int $value = 0;
+                    }
+
+                    function f(Algo|Box $e): void {
+                        if ($e->value === "md5") {
+                            return;
+                        }
+                        $rest = $e->value;
+                        /** @psalm-check-type-exact $rest = "sha256"|"sha512"|int */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'valueOfANullableEnumAfterAnEarlyReturnOnIt' => [
+                'code' => '<?php
+                    enum Algo: string {
+                        case Md5 = "md5";
+                        case Sha256 = "sha256";
+                        case Sha512 = "sha512";
+                    }
+
+                    function f(?Algo $a): void {
+                        if ($a === null || $a->value === "md5") {
+                            return;
+                        }
+                        $rest = $a->value;
+                        /** @psalm-check-type-exact $rest = "sha256"|"sha512" */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'valueAndNameOfSomeCasesAfterAnEarlyReturnOnThem' => [
+                'code' => '<?php
+                    enum Algo: string {
+                        case Md5 = "md5";
+                        case Sha256 = "sha256";
+                        case Sha512 = "sha512";
+                    }
+
+                    function f(Algo $a): void {
+                        if ($a === Algo::Sha512) {
+                            return;
+                        }
+                        if ($a->value === "md5" || $a->name === "Md5") {
+                            return;
+                        }
+                        $value = $a->value;
+                        $name = $a->name;
+                        /** @psalm-check-type-exact $value = "sha256" */;
+                        /** @psalm-check-type-exact $name = "Sha256" */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'enumValueAfterAnEarlyReturnUnlessItIsAnother' => [
+                'code' => '<?php
+                    enum Algo: string {
+                        case Md5 = "md5";
+                        case Sha256 = "sha256";
+                        case Sha512 = "sha512";
+                    }
+
+                    function f(Algo $a): void {
+                        if (!($a->value !== "md5")) {
+                            return;
+                        }
+                        $rest = $a->value;
+                        /** @psalm-check-type-exact $rest = "sha256"|"sha512" */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'enumValueAfterAnEarlyReturnOnInArrayOfIt' => [
+                'code' => '<?php
+                    enum Algo: string {
+                        case Md5 = "md5";
+                        case Sha256 = "sha256";
+                        case Sha512 = "sha512";
+                    }
+
+                    function f(Algo $a): void {
+                        if (in_array($a->value, ["md5", "sha256"], true)) {
+                            return;
+                        }
+                        $rest = $a->value;
+                        /** @psalm-check-type-exact $rest = "sha512" */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'enumValueInTheDefaultArmOfAMatchOnIt' => [
+                'code' => '<?php
+                    enum Algo: string {
+                        case Md5 = "md5";
+                        case Sha256 = "sha256";
+                        case Sha512 = "sha512";
+                    }
+
+                    /** @param "sha256"|"sha512" $s */
+                    function takesSha(string $s): string {
+                        return $s;
+                    }
+
+                    function f(Algo $a): string {
+                        return match ($a->value) {
+                            "md5" => "",
+                            default => takesSha($a->value),
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'valueOfAnEnumTemplateAfterAnEarlyReturnOnIt' => [
+                'code' => '<?php
+                    enum Algo: string {
+                        case Md5 = "md5";
+                        case Sha256 = "sha256";
+                        case Sha512 = "sha512";
+                    }
+
+                    /**
+                     * @template T of Algo
+                     * @param T $a
+                     */
+                    function f(Algo $a): void {
+                        if ($a->value === "md5") {
+                            return;
+                        }
+                        $rest = $a->value;
+                        /** @psalm-check-type-exact $rest = "sha256"|"sha512" */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'valueOfAnEnumPropertyAfterAnEarlyReturnOnIt' => [
+                'code' => '<?php
+                    enum Algo: string {
+                        case Md5 = "md5";
+                        case Sha256 = "sha256";
+                        case Sha512 = "sha512";
+                    }
+
+                    final class Hasher {
+                        public function __construct(private Algo $algo) {}
+
+                        public function set(Algo $algo): void {
+                            $this->algo = $algo;
+                        }
+
+                        public function run(): void {
+                            if ($this->algo->value === "md5") {
+                                return;
+                            }
+                            $rest = $this->algo->value;
+                            /** @psalm-check-type-exact $rest = "sha256"|"sha512" */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'enumPropertyOfAVariableNameAfterAnEarlyReturnOnIt' => [
+                'code' => '<?php
+                    enum Level: int {
+                        case Low = 1;
+                        case High = 2;
+                    }
+
+                    /** @param "value"|"name" $property */
+                    function f(Level $l, string $property): void {
+                        if ($l->{$property} === 1) {
+                            return;
+                        }
+                        $rest = $l->{$property};
+                        /** @psalm-check-type-exact $rest = 2|"Low"|"High" */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'pureMethodOfAnEnumAfterAnEarlyReturnOnIt' => [
+                'code' => '<?php
+                    enum Suit {
+                        case Hearts;
+                        case Spades;
+
+                        /** @psalm-pure */
+                        public function label(): ?string {
+                            return null;
+                        }
+                    }
+
+                    function f(Suit $s): void {
+                        if ($s->label() === null) {
+                            return;
+                        }
+                        $rest = $s->label();
+                        /** @psalm-check-type-exact $rest = string */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'valuePropertyOfAClassAfterAnEarlyReturnOnIt' => [
+                'code' => '<?php
+                    final class Box {
+                        public string $value = "";
+                    }
+
+                    function f(Box $b): void {
+                        if ($b->value === "md5") {
+                            return;
+                        }
+                        $rest = $b->value;
+                        /** @psalm-check-type-exact $rest = string */;
+                    }',
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -2770,6 +3421,23 @@ final class EnumTest extends TestCase
                     }
 
                     echo Suit::Hearts->value;',
+                'error_message' => 'UndefinedPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'valueOfAPureEnumInAnEarlyReturn' => [
+                'code' => '<?php
+                    enum Suit {
+                        case Hearts;
+                        case Spades;
+                        case Clubs;
+                    }
+
+                    function f(Suit $s): void {
+                        if ($s->value === "hearts") {
+                            return;
+                        }
+                    }',
                 'error_message' => 'UndefinedPropertyFetch',
                 'error_levels' => [],
                 'php_version' => '8.1',

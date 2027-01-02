@@ -814,21 +814,25 @@ final class TKeyedArray extends Atomic
 
         // the items of a list whose first ones are known all are items of this one
         if ($input_array?->is_list && !$input_array->isGenericList() && $this->isGenericList()) {
-            $replaced_list_type = $this
-                ->getGenericArrayType()
-                ->replaceTemplateTypesWithStandins(
-                    $template_result,
-                    $codebase,
-                    $statements_analyzer,
-                    $input_array->getGenericArrayType(),
-                    $input_arg_offset,
-                    $calling_class,
-                    $calling_function,
-                    $replace,
-                    $add_lower_bound,
-                    $depth,
-                )
-                ->type_params[1]
+            $array_type = $this->getGenericArrayType();
+            $replaced_array_type = $array_type->replaceTemplateTypesWithStandins(
+                $template_result,
+                $codebase,
+                $statements_analyzer,
+                $input_array->getGenericArrayType(),
+                $input_arg_offset,
+                $calling_class,
+                $calling_function,
+                $replace,
+                $add_lower_bound,
+                $depth,
+            );
+
+            if ($replaced_array_type === $array_type) {
+                return $this;
+            }
+
+            $replaced_list_type = $replaced_array_type->type_params[1]
                 ->setPossiblyUndefined(!$this->isNonEmpty());
 
             if ($replaced_list_type->isNever()) {
@@ -1331,7 +1335,7 @@ final class TKeyedArray extends Atomic
                     ? '"' . str_replace('*/', '*\\057', (string) preg_replace_callback(
                         '/[\x00-\x1f\x7f\\\\"$]/',
                         static function (array $match): string {
-                            $char = $match[0] ?? '';
+                            $char = $match[0];
 
                             return match ($char) {
                                 "\n" => '\n',

@@ -129,7 +129,7 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
                 return;
             }
 
-            throw new LogicException('Declaring method for ' . $original_method_id . ' should not be null');
+            throw new LogicException('Declaring method for ' . (string) $original_method_id . ' should not be null');
         }
 
         if ($codebase_methods->getStorage($method_id, true)->is_static) {
@@ -240,7 +240,7 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
 
     /**
      * @param  string[]     $suppressed_issues
-     * @param  lowercase-string|null  $calling_method_id
+     * @param  lowercase-string&non-falsy-string|null  $calling_method_id
      * @param  CodeLocation|null  $reference_location where the reference to the method is, if not at $code_location,
      *                                                the location of the issues
      */
@@ -279,7 +279,7 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
         if ($with_pseudo) {
             if (IssueBuffer::accepts(
                 new UndefinedMagicMethod(
-                    'Magic method ' . $method_id . ' does not exist',
+                    'Magic method ' . (string) $method_id . ' does not exist',
                     $code_location,
                     (string) $method_id,
                 ),
@@ -289,7 +289,11 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
             }
         } else {
             if (IssueBuffer::accepts(
-                new UndefinedMethod('Method ' . $method_id . ' does not exist', $code_location, (string) $method_id),
+                new UndefinedMethod(
+                    'Method ' . (string) $method_id . ' does not exist',
+                    $code_location,
+                    (string) $method_id,
+                ),
                 $suppressed_issues,
             )) {
                 return false;

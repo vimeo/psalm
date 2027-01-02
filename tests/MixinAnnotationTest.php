@@ -335,6 +335,110 @@ final class MixinAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'propertyAMethodOfTheMixinOfOneOfSeveralReceiverTypesWritesIsForgotten' => [
+                'code' => '<?php
+                    interface Template {}
+
+                    final class A implements Template {}
+
+                    final class B implements Template {}
+
+                    final class Control {
+                        public Template $template;
+
+                        public function __construct() {
+                            $this->template = new A();
+                        }
+
+                        public function flash(): void {
+                            $this->template = new B();
+                        }
+                    }
+
+                    /** @method void flash() */
+                    final class MagicControl {
+                        public Template $template;
+
+                        public function __construct() {
+                            $this->template = new A();
+                        }
+
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): void {
+                            $this->template = new B();
+                        }
+                    }
+
+                    /** @mixin Control */
+                    interface Host {}
+
+                    /** @mixin MagicControl */
+                    interface MagicHost {}
+
+                    final class Page {
+                        public A $template;
+
+                        public function __construct() {
+                            $this->template = new A();
+                        }
+
+                        public function flash(): void {
+                            $this->template = new A();
+                        }
+                    }
+
+                    /** @param Page|Host $c */
+                    function afterMethod(object $c): void {
+                        if (!$c->template instanceof A) {
+                            return;
+                        }
+
+                        $c->flash();
+
+                        if ($c->template instanceof B) {
+                            echo "b";
+                        }
+                    }
+
+                    /** @param Host|Page $c */
+                    function afterMethodOfHostFirst(object $c): void {
+                        if (!$c->template instanceof A) {
+                            return;
+                        }
+
+                        $c->flash();
+
+                        if ($c->template instanceof B) {
+                            echo "b";
+                        }
+                    }
+
+                    /** @param Page|MagicHost $c */
+                    function afterPseudoMethod(object $c): void {
+                        if (!$c->template instanceof A) {
+                            return;
+                        }
+
+                        $c->flash();
+
+                        if ($c->template instanceof B) {
+                            echo "b";
+                        }
+                    }
+
+                    /** @param MagicHost|Page $c */
+                    function afterPseudoMethodOfHostFirst(object $c): void {
+                        if (!$c->template instanceof A) {
+                            return;
+                        }
+
+                        $c->flash();
+
+                        if ($c->template instanceof B) {
+                            echo "b";
+                        }
+                    }',
+            ],
             'staticCallOnAUnionOfClassStringsHasTheTypesOfEachMixin' => [
                 'code' => '<?php
                     final class IntMixin {
@@ -1493,6 +1597,39 @@ final class MixinAnnotationTest extends TestCase
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'staticParamOfAClosureGivenToAMixinMethodIsTheMixin' => [
+                'code' => '<?php
+                    class Builder {
+                        /** @param Closure(static): mixed $callback */
+                        public function where(Closure $callback): void {}
+
+                        public function limit(int $limit): void {}
+                    }
+
+                    /** @mixin Builder */
+                    class Relation {
+                        /** @return mixed */
+                        public function __call(string $name, array $arguments) {
+                            return null;
+                        }
+                    }
+
+                    /** @mixin Builder */
+                    class Scope {}
+
+                    class User {
+                        public function run(Relation $relation, Scope $scope): void {
+                            $relation->where(function ($query): void {
+                                /** @psalm-check-type-exact $query = Builder&static */;
+                                $query->limit(1);
+                            });
+                            $scope->where(function ($query): void {
+                                /** @psalm-check-type-exact $query = Builder&static */;
+                                $query->limit(1);
+                            });
+                        }
+                    }',
             ],
             'mixinOfASubclassOfTheParentKeepsStaticTheClass' => [
                 'code' => '<?php
@@ -6113,6 +6250,28 @@ final class MixinAnnotationTest extends TestCase
                     (new Host())->run("first", 2);',
                 'error_message' => 'InvalidArgument',
             ],
+            'closureGivenToAMixinMethodWhoseParamTakesNoMixinIsInvalid' => [
+                'code' => '<?php
+                    class Builder {
+                        /** @param Closure(static): mixed $callback */
+                        public function where(Closure $callback): void {}
+                    }
+
+                    /** @mixin Builder */
+                    class Relation {
+                        /** @return mixed */
+                        public function __call(string $name, array $arguments) {
+                            return null;
+                        }
+                    }
+
+                    class User {
+                        public function run(Relation $relation): void {
+                            $relation->where(fn(User $user): int => 1);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:46 - Argument 1 of Builder::where expects Closure[impure](Builder&static):mixed, but Closure[pure](User):1 provided',
+            ],
             'mixinMethodChargesTheCallOfTheClassUsingTheMixin' => [
                 'code' => '<?php
                     final class Connection {
@@ -6320,6 +6479,18 @@ final class MixinAnnotationTest extends TestCase
                 'error_message' => 'UndefinedMagicMethod',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'mixinCallbackIsAClass' => [
+                'code' => '<?php
+                    /** @mixin callback */
+                    class A {}',
+                'error_message' => 'UndefinedDocblockClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:27 - Docblock-defined class, interface or enum named callback does not exist',
+            ],
+            'mixinBooleanIsAClass' => [
+                'code' => '<?php
+                    /** @mixin Boolean */
+                    class A {}',
+                'error_message' => 'UndefinedDocblockClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:27 - Docblock-defined class, interface or enum named Boolean does not exist',
             ],
             'undefinedMixinClassWithPropertyAssignment' => [
                 'code' => '<?php

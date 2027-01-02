@@ -633,6 +633,69 @@ final class AnalysisStopTest extends TestCase
                     }',
                 ['UndefinedClass 9', 'UnanalyzedCode 10'],
             ],
+            'variableBoundByReferenceWrittenByExtractAfterAStopInALoop' => [
+                '<?php
+                    function f(array $a): void {
+                        $b = &$a;
+                        for ($i = 0; $i < 3; $i++) {
+                            new Missing();
+                            extract($a);
+                        }
+                    }',
+                ['UndefinedClass 5', 'UnanalyzedCode 6'],
+            ],
+            'variableBoundByReferenceWrittenByIncludeAfterAStopInALoop' => [
+                '<?php
+                    /** @param list<int> $l */
+                    function f(array $l, array $a): void {
+                        $b = &$a;
+                        foreach ($l as $_) {
+                            new Missing();
+                            include "a.php";
+                        }
+                    }',
+                ['UndefinedClass 6', 'UnanalyzedCode 7'],
+            ],
+            'variableBoundByReferenceWrittenByAVariableVariableAfterAStopInALoop' => [
+                '<?php
+                    function f(array $a, string $name): void {
+                        $b = &$a;
+                        while (rand(0, 1)) {
+                            new Missing();
+                            $$name = 1;
+                        }
+                    }',
+                ['UndefinedClass 5', 'UnanalyzedCode 6'],
+            ],
+            'variableBoundByReferenceInAMethodWrittenByExtractAfterAStopInALoop' => [
+                '<?php
+                    final class A {
+                        public ?int $p = null;
+                        public function f(array $a): void {
+                            $b = null;
+                            $c = &$b;
+                            for ($i = 0; $i < 3; $i++) {
+                                if ($b !== null) { echo 1; }
+                                if ($c !== null) { echo 1; }
+                                $this->p = 1;
+                                new Missing();
+                                extract($a);
+                            }
+                        }
+                    }',
+                ['UndefinedClass 11', 'UnanalyzedCode 12'],
+            ],
+            'variableBoundByReferenceWrittenByExtractAfterAStopInTheLastExpressionsOfAFor' => [
+                '<?php
+                    function f(array $a): void {
+                        $b = &$a;
+                        for ($i = 0; $i < 3; $i++, new Missing(), extract($a)) {
+                            echo $i;
+                        }
+                        echo 1;
+                    }',
+                ['UndefinedClass 4', 'UnanalyzedCode 7'],
+            ],
             'matchOnAVariableAssignedAfterAStopInALoop' => [
                 '<?php
                     /** @param list<int> $l */
@@ -679,6 +742,7 @@ final class AnalysisStopTest extends TestCase
                     'UndefinedClass 5',
                     'UndefinedClass 6',
                 ],
+                '8.3',
             ],
             'cloneOfAnObjectOfAMissingClassStops' => [
                 '<?php
@@ -914,6 +978,7 @@ final class AnalysisStopTest extends TestCase
                     'NullReference 9',
                     'InvalidArgument 10',
                 ],
+                '8.1',
             ],
             'propertyOfNullIsNull' => [
                 '<?php
@@ -1617,6 +1682,7 @@ final class AnalysisStopTest extends TestCase
                     'UndefinedClass 34', 'UndefinedClass 35', 'UnanalyzedCode 36',
                     'UndefinedClass 40', 'UndefinedClass 41', 'UnanalyzedCode 42',
                 ],
+                '8.3',
             ],
             'callOfAnObjectThatMayBeOfAMissingClassThatIsSuppressedDoesNotStop' => [
                 '<?php
@@ -1851,6 +1917,7 @@ final class AnalysisStopTest extends TestCase
                     'UndefinedDocblockClass 20', 'InvalidArgument 21',
                     'InvalidArgument 26', 'InvalidArgument 31', 'InvalidArgument 36', 'InvalidArgument 41',
                 ],
+                '8.3',
             ],
             'memberTheMissingClassOfAnIntersectionMayHaveInAnyOrderStops' => [
                 '<?php
@@ -1904,6 +1971,7 @@ final class AnalysisStopTest extends TestCase
                     'UndefinedDocblockClass 35', 'UnanalyzedCode 36',
                     'UndefinedDocblockClass 40', 'UnanalyzedCode 41',
                 ],
+                '8.3',
             ],
             'staticMemberOfAnIntersectionKnownInAnyOrderDoesNotStop' => [
                 '<?php
@@ -1952,6 +2020,7 @@ final class AnalysisStopTest extends TestCase
                     'UndefinedDocblockClass 9', 'UndefinedDocblockClass 11', 'InvalidArgument 16', 'InvalidArgument 21',
                     'InvalidArgument 26', 'InvalidArgument 31', 'InvalidArgument 36', 'InvalidArgument 41',
                 ],
+                '8.3',
             ],
             'pseudoStaticMethodOfAnIntersectionKnownInAnyOrderDoesNotStop' => [
                 '<?php
@@ -2205,6 +2274,63 @@ final class AnalysisStopTest extends TestCase
                         }
                     }',
                 ['UndefinedClass 2', 'MissingDependency 3', 'UnanalyzedCode 4'],
+            ],
+            'methodWritingAPropertyOfAMissingAncestorIsCalled' => [
+                '<?php
+                    class A extends Missing {
+                        public function f(): void {
+                            $this->p = [];
+                        }
+                    }
+                    /** @psalm-suppress MissingDependency */
+                    function g(): void {
+                        $a = new A();
+                        $a->f();
+                        echo strlen([]);
+                    }',
+                ['InvalidArgument 11', 'UndefinedClass 2', 'UnanalyzedCode 3'],
+            ],
+            'staticPropertyOfATraitUsedByATraitOfAClassWithAMissingAncestorIsAssigned' => [
+                '<?php
+                    trait T {
+                        public static ?string $s = null;
+                    }
+                    trait U {
+                        use T;
+                    }
+                    class A extends Missing {
+                        use U;
+                    }
+                    class B extends A {}
+                    /** @psalm-suppress MissingDependency */
+                    function g(): void {
+                        B::$s = "a";
+                        A::$s = "b";
+                        echo strlen([]);
+                    }',
+                ['InvalidArgument 16', 'UndefinedClass 8', 'UnanalyzedCode 9', 'MissingDependency 11'],
+            ],
+            'magicPropertyOfAClassWithAMissingAncestorIsReadInATrait' => [
+                '<?php
+                    class A extends Missing {
+                        private ?string $p = null;
+                        public function __get(string $name): ?string {
+                            return $this->p;
+                        }
+                    }
+                    trait T {
+                        /** @psalm-suppress MissingDependency */
+                        public function f(A $a): void {
+                            if ($a->p !== null) {
+                                return;
+                            }
+                            echo strlen([]);
+                        }
+                    }
+                    final class B {
+                        use T;
+                    }',
+                ['UndefinedClass 2', 'UnanalyzedCode 3', 'InaccessibleProperty 11', 'InvalidArgument 14'],
             ],
             'classWithoutAnAbstractMethodIsAnalysed' => [
                 '<?php
@@ -2627,13 +2753,148 @@ final class AnalysisStopTest extends TestCase
                     }',
                 ['UndefinedClass 2', 'UnanalyzedCode 3'],
             ],
-            'functionWithAMissingClassInItsDocblockIsNotAnalysed' => [
+            'functionWithAMissingClassInTheDocblockOfAParameterIsAnalysedWithItsNativeType' => [
                 '<?php
-                    /** @param Missing $m */
-                    function f(object $m): void {
+                    /** @param Missing $d */
+                    function f(DateTime $d): void {
+                        echo strlen([]);
+                        echo $d->format("Y");
+                        $d->missing();
+                    }
+                    /** @param list<Missing> $l */
+                    function generic(array $l): void {
+                        echo $l[0];
+                    }
+                    /** @param Missing|string $u */
+                    function union(int|string $u): void {
+                        echo strlen($u);
+                    }
+                    /** @param array{a: MISSING_*} $a */
+                    function constant_type(array $a): void {
+                        echo $a["a"];
+                    }
+                    final class A {
+                        public function __construct(/** @var Missing */ public DateTime $d) {
+                            $d->missing();
+                        }
+                    }
+                    $f =
+                        /** @param Missing $d */
+                        fn(int $d): int => strlen($d);
+                    echo $f(1);',
+                [
+                    'UndefinedDocblockClass 2', 'MismatchingDocblockParamType 2',
+                    'InvalidArgument 4', 'UndefinedMethod 6',
+                    'UndefinedDocblockClass 8', 'MixedArgument 10',
+                    'UndefinedDocblockClass 12', 'MismatchingDocblockParamType 12', 'InvalidScalarArgument 14',
+                    'UndefinedConstant 16', 'MixedArgument 18',
+                    'UndefinedDocblockClass 26', 'MismatchingDocblockParamType 26', 'InvalidScalarArgument 27',
+                    'InvalidArgument 28',
+                    'UndefinedDocblockClass 21', 'MismatchingDocblockPropertyType 21',
+                    'MismatchingDocblockParamType 21', 'UndefinedMethod 22',
+                ],
+            ],
+            'functionWithAMissingClassInTheDocblockOfAnUntypedParameterIsAnalysedWithMixed' => [
+                '<?php
+                    /** @param optional $id */
+                    function f($id = null): void {
+                        echo strlen([]);
+                        echo $id;
+                    }',
+                ['UndefinedDocblockClass 2', 'InvalidArgument 4', 'MixedArgument 5'],
+            ],
+            'functionWithAClassOfAMissingParentInTheDocblockOfAParameterIsAnalysed' => [
+                '<?php
+                    final class A extends Missing {}
+                    /** @param A $a */
+                    function docblock($a): void {
+                        echo strlen([]);
+                        echo $a;
+                    }
+                    function native(A $a): void {
                         echo strlen([]);
                     }',
-                ['UndefinedDocblockClass 2', 'UnanalyzedCode 4'],
+                [
+                    'MissingDependency 3', 'InvalidArgument 5', 'MixedArgument 6',
+                    'MissingDependency 8', 'UnanalyzedCode 9',
+                    'UndefinedClass 2',
+                ],
+            ],
+            'functionWithAMissingClassInTheNativeTypeOfAParameterWithADocblockIsNotAnalysed' => [
+                '<?php
+                    /** @param Missing $m */
+                    function same(Missing $m): void {
+                        echo strlen([]);
+                    }
+                    /** @param Missing $m */
+                    function nullable(?Missing $m): void {
+                        echo strlen([]);
+                    }
+                    /** @param Missing $m */
+                    function other(Missing2 $m): void {
+                        echo strlen([]);
+                    }
+                    /** @param list<Missing> $l */
+                    function another(array $l, Missing2 $m): void {
+                        echo strlen([]);
+                    }',
+                [
+                    'UndefinedClass 2', 'UnanalyzedCode 4',
+                    'UndefinedClass 6', 'UnanalyzedCode 8',
+                    'UndefinedDocblockClass 10', 'MismatchingDocblockParamType 10', 'UndefinedClass 11',
+                    'UnanalyzedCode 12',
+                    'UndefinedDocblockClass 14', 'UndefinedClass 15', 'UnanalyzedCode 16',
+                ],
+            ],
+            'methodInheritingAParameterTypeWithAMissingClassIsAnalysed' => [
+                '<?php
+                    class A {
+                        /** @param list<Missing> $l */
+                        public function m(array $l): void {}
+                    }
+                    final class B extends A {
+                        public function m($l): void {
+                            echo strlen([]);
+                            echo $l;
+                        }
+                    }
+                    final class C extends A {
+                        public function m(array|Missing2 $l): void {
+                            echo strlen([]);
+                        }
+                    }',
+                [
+                    'UndefinedDocblockClass 3', 'InvalidArgument 8', 'MixedArgument 9',
+                    'UndefinedClass 13', 'UnanalyzedCode 14',
+                ],
+            ],
+            'functionWithAMissingClassInTheDocblockOfAVariadicParameterIsAnalysed' => [
+                '<?php
+                    /** @param Missing ...$d */
+                    function f(DateTime ...$d): void {
+                        foreach ($d as $date) {
+                            $date->missing();
+                        }
+                    }',
+                [
+                    'UndefinedDocblockClass 2', 'MismatchingDocblockParamType 2', 'UndefinedMethod 5',
+                ],
+            ],
+            'functionWithAMissingClassInTheDocblockOfAByRefParameterIsLimitedToItsNativeType' => [
+                '<?php
+                    /** @param list<Missing> $l */
+                    function native(array &$l, bool $b): void {
+                        if ($b) {
+                            $l = [1];
+                            return;
+                        }
+                        $l = 1;
+                    }
+                    /** @param Missing $m */
+                    function untyped(&$m): void {
+                        $m = 1;
+                    }',
+                ['UndefinedDocblockClass 2', 'ReferenceConstraintViolation 3', 'UndefinedDocblockClass 10'],
             ],
             'functionWithAMissingClassInItsReturnTypeIsAnalysed' => [
                 '<?php
@@ -3063,6 +3324,67 @@ final class AnalysisStopTest extends TestCase
                 ['UndefinedClass 4'],
             ],
         ];
+    }
+
+    public function testTaintsOfAFunctionWithAMissingClassInTheDocblockOfAParameterAreReported(): void
+    {
+        $this->project_analyzer->trackTaintedInputs();
+
+        self::assertSame(
+            ['TaintedHtml 4', 'TaintedHtml 10', 'TaintedHtml 17'],
+            array_values(array_filter(
+                $this->getIssues('<?php
+                    /** @param Missing $s */
+                    function f(string $s): void {
+                        echo $s;
+                    }
+                    final class A {
+                        /** @param Missing $s */
+                        public function __construct(public string $s) {}
+                        public function show(): void {
+                            echo $this->s;
+                        }
+                    }
+                    f((string) $_GET["a"]);
+                    (new A((string) $_GET["b"]))->show();
+                    array_map(
+                        /** @param Missing $s */
+                        function (string $s): void { echo $s; },
+                        [(string) $_GET["c"]],
+                    );'),
+                static fn(string $issue): bool => str_starts_with($issue, 'TaintedHtml'),
+            )),
+        );
+    }
+
+    public function testPromotedParameterWithAMissingClassInItsDocblockFitsItsPropertyInTaintAnalysis(): void
+    {
+        $this->project_analyzer->trackTaintedInputs();
+
+        self::assertSame(
+            [
+                'UndefinedDocblockClass 3', 'MismatchingDocblockPropertyType 3', 'MismatchingDocblockParamType 3',
+                'InvalidArgument 5',
+            ],
+            $this->getIssues('<?php
+                    final class A {
+                        /** @param Missing $d */
+                        public function __construct(public DateTime $d) {
+                            echo strlen([]);
+                        }
+                    }'),
+        );
+    }
+
+    public function testNamedArgumentsTypeWithAMissingClassKeepsTheClass(): void
+    {
+        $this->getIssues('<?php
+            /** @param array<int, Missing> $m */
+            function f(...$m): void {
+                echo count($m);
+            }');
+
+        self::assertHasIssue('should be \'array<array-key, Missing');
     }
 
     public function testOnlyTheThrowablePartsOfAThrownUnionNeedAThrowsTag(): void

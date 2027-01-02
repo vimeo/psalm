@@ -30,7 +30,7 @@ use const DIRECTORY_SEPARATOR;
 
 final class TemporaryUpdateTest extends TestCase
 {
-    protected Codebase $codebase;
+    private Codebase $codebase;
 
     #[Override]
     public function setUp(): void

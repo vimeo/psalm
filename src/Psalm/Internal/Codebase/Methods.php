@@ -28,6 +28,7 @@ use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
+use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\TypeLocalizer;
 use Psalm\StatementsSource;
@@ -103,7 +104,7 @@ final class Methods
      *
      * If you pass true in $is_used argument the method return is considered used
      *
-     * @param lowercase-string|null $calling_method_id
+     * @param lowercase-string&non-falsy-string|null $calling_method_id
      */
     public function methodExists(
         Codebase $codebase,
@@ -272,7 +273,7 @@ final class Methods
             return true;
         }
 
-        if (!$class_storage->user_defined && InternalCallMapHandler::inCallMap((string) $method_id)) {
+        if (self::isInCallMap($this->classlike_storage_provider, $method_id)) {
             return true;
         }
 
@@ -389,7 +390,7 @@ final class Methods
         $callmap_id = $declaring_method_id ?? $method_id;
 
         // functions
-        if (InternalCallMapHandler::inCallMap((string) $callmap_id)) {
+        if (self::isInCallMap($this->classlike_storage_provider, $callmap_id)) {
             $class_storage = $this->classlike_storage_provider->get($callmap_id->fq_class_name);
 
             $declaring_method_name = $declaring_method_id->method_name ?? $method_name;
@@ -399,7 +400,7 @@ final class Methods
 
                 if ($function_callables === null) {
                     throw new UnexpectedValueException(
-                        'Not expecting $function_callables to be null for ' . $callmap_id,
+                        'Not expecting $function_callables to be null for ' . (string) $callmap_id,
                     );
                 }
 
@@ -444,7 +445,7 @@ final class Methods
             return $storage->params;
         }
 
-        throw new UnexpectedValueException('Cannot get method params for ' . $method_id);
+        throw new UnexpectedValueException('Cannot get method params for ' . (string) $method_id);
     }
 
     public static function localizeType(
@@ -472,7 +473,7 @@ final class Methods
     /**
      * @param array<string, array<string, Union>> $extends
      * @return non-empty-list<Atomic>
-     * @psalm-pure
+     * @psalm-external-mutation-free
      */
     public static function getExtendedTemplatedTypes(
         TTemplateParam $atomic_type,
@@ -486,13 +487,22 @@ final class Methods
             unset($extends[$atomic_type->defining_class][$atomic_type->param_name]);
 
             foreach ($extended_param->getAtomicTypes() as $extended_atomic_type) {
-                $types = $extended_atomic_type instanceof TTemplateParam
-                    ? self::getExtendedTemplatedTypes($extended_atomic_type, $extends)
-                    : [$extended_atomic_type];
+                $extra_added_types = [
+                    ...$extra_added_types,
+                    ...$extended_atomic_type instanceof TTemplateParam
+                        ? self::getExtendedTemplatedTypes($extended_atomic_type, $extends)
+                        : [$extended_atomic_type],
+                ];
+            }
 
-                foreach ($types as $type) {
-                    $extra_added_types[] = self::intersectWithMembersOf($atomic_type, $type, $extends);
-                }
+            if ($atomic_type->extra_types !== []) {
+                $replacement = TypeCombiner::combine($extra_added_types);
+
+                $extra_added_types = array_map(
+                    static fn(Atomic $type): Atomic
+                        => self::intersectWithMembersOf($atomic_type, $type, $replacement, $extends),
+                    $extra_added_types,
+                );
             }
         } else {
             $extra_added_types[] = $atomic_type;
@@ -502,13 +512,18 @@ final class Methods
     }
 
     /**
-     * $type, which replaces $template, with what the template is intersected with: `A&M` for `U&M`, with U as A
+     * $type, one of the types of the $replacement of $template, with what the template is intersected with: `A&M<A>`
+     * for `U&M<U>`, with U as A
      *
      * @param array<string, array<string, Union>> $extends
-     * @psalm-pure
+     * @psalm-external-mutation-free
      */
-    public static function intersectWithMembersOf(TTemplateParam $template, Atomic $type, array $extends): Atomic
-    {
+    public static function intersectWithMembersOf(
+        TTemplateParam $template,
+        Atomic $type,
+        Union $replacement,
+        array $extends,
+    ): Atomic {
         if ($template->extra_types === [] || !Type::isIntersectionType($type)) {
             return $type;
         }
@@ -524,9 +539,18 @@ final class Methods
                 }
 
                 $member = $member_types[0];
-            } elseif ((new Union([$member]))->getTemplateTypes() !== []) {
-                // the templates of `U&Box<U>` are those of the class in between
-                continue;
+            } else {
+                $bindings = [$template->param_name => [$template->defining_class => $replacement]];
+
+                foreach ((new Union([$member]))->getTemplateTypes() as $nested) {
+                    $bindings[$nested->param_name][$nested->defining_class]
+                        ??= TypeCombiner::combine(self::getExtendedTemplatedTypes(
+                            new TTemplateParam($nested->param_name, $nested->as, $nested->defining_class),
+                            $extends,
+                        ));
+                }
+
+                $member = $member->replaceTemplateTypesWithArgTypes(new TemplateResult([], $bindings), null);
             }
 
             $members[$member->getKey()] = $member;
@@ -1147,6 +1171,21 @@ final class Methods
     }
 
     /**
+     * Whether the call map describes the method: a class of the project named like a builtin one (of an extension not
+     * loaded) declares its own methods
+     *
+     * @psalm-capabilities read-props|write-this-props
+     */
+    public static function isInCallMap(
+        ClassLikeStorageProvider $classlike_storage_provider,
+        MethodIdentifier $method_id,
+    ): bool {
+        return InternalCallMapHandler::inCallMap((string) $method_id)
+            && !($classlike_storage_provider->has($method_id->fq_class_name)
+                && $classlike_storage_provider->get($method_id->fq_class_name)->user_defined);
+    }
+
+    /**
      * @psalm-external-mutation-free
      */
     public function getMethodReturnsByRef(MethodIdentifier $method_id): bool
@@ -1157,9 +1196,7 @@ final class Methods
             return false;
         }
 
-        $fq_class_storage = $this->classlike_storage_provider->get($method_id->fq_class_name);
-
-        if (!$fq_class_storage->user_defined && InternalCallMapHandler::inCallMap((string) $method_id)) {
+        if (self::isInCallMap($this->classlike_storage_provider, $method_id)) {
             return false;
         }
 
@@ -1167,12 +1204,16 @@ final class Methods
     }
 
     /**
+     * @param-out ?MethodStorage $location_storage the storage of the method whose return type is at the location
+     *                                              returned, or at the one set in $defined_location
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public function getMethodReturnTypeLocation(
         MethodIdentifier $method_id,
         ?CodeLocation &$defined_location = null,
+        ?MethodStorage &$location_storage = null,
     ): ?CodeLocation {
+        $location_storage = null;
         $method_id = $this->getDeclaringMethodId($method_id);
 
         if ($method_id === null) {
@@ -1195,9 +1236,12 @@ final class Methods
 
                 if ($overridden_storage->return_type_location && !$overridden_storage->stubbed) {
                     $defined_location = $overridden_storage->return_type_location;
+                    $location_storage = $overridden_storage;
                     break;
                 }
             }
+        } else {
+            $location_storage = $storage;
         }
 
         return $storage->return_type_location;
@@ -1287,9 +1331,8 @@ final class Methods
         MethodIdentifier $method_id,
         bool $with_pseudo = false,
     ): ?MethodIdentifier {
-        $fq_class_name = $this->classlikes->getUnAliasedName($method_id->fq_class_name);
-
-        $class_storage = $this->classlike_storage_provider->get($fq_class_name);
+        $class_storage = $this->classlikes->getStorageFor($method_id->fq_class_name)
+            ?? throw new InvalidArgumentException('Could not get class storage for ' . $method_id->fq_class_name);
 
         $method_name = $method_id->method_name;
 
@@ -1382,9 +1425,8 @@ final class Methods
     public function getAppearingMethodId(
         MethodIdentifier $method_id,
     ): ?MethodIdentifier {
-        $fq_class_name = $this->classlikes->getUnAliasedName($method_id->fq_class_name);
-
-        $class_storage = $this->classlike_storage_provider->get($fq_class_name);
+        $class_storage = $this->classlikes->getStorageFor($method_id->fq_class_name)
+            ?? throw new InvalidArgumentException('Could not get class storage for ' . $method_id->fq_class_name);
 
         $method_name = $method_id->method_name;
 
@@ -1498,7 +1540,7 @@ final class Methods
                 return null;
             }
 
-            throw new UnexpectedValueException('$storage should not be null for ' . $method_id);
+            throw new UnexpectedValueException('$storage should not be null for ' . (string) $method_id);
         }
 
         $storage = $this->getStorage($declaring_method_id, true);
@@ -1532,7 +1574,7 @@ final class Methods
             if (InternalCallMapHandler::inCallMap((string) $method_id)) {
                 $declaring_method_id = $method_id;
             } else {
-                throw new UnexpectedValueException('$storage should not be null for ' . $method_id);
+                throw new UnexpectedValueException('$storage should not be null for ' . (string) $method_id);
             }
         }
 
@@ -1544,11 +1586,9 @@ final class Methods
     /** @psalm-mutation-free */
     public function getStorage(MethodIdentifier $method_id, bool $with_pseudo = false): MethodStorage
     {
-        try {
-            $class_storage = $this->classlike_storage_provider->get($method_id->fq_class_name);
-        } catch (InvalidArgumentException $e) {
-            throw new UnexpectedValueException($e->getMessage(), 0, $e);
-        }
+        /** @psalm-suppress ImpureStaticProperty Used only for caching */
+        $class_storage = ClassLikeStorageProvider::$storage[strtolower($method_id->fq_class_name)]
+            ?? throw new UnexpectedValueException('Could not get class storage for ' . $method_id->fq_class_name);
 
         $method_name = $method_id->method_name;
         $method_storage = $class_storage->methods[$method_name] ?? null;
@@ -1560,7 +1600,7 @@ final class Methods
 
         if ($method_storage === null) {
             throw new UnexpectedValueException(
-                '$storage should not be null for ' . $method_id,
+                '$storage should not be null for ' . (string) $method_id,
             );
         }
 

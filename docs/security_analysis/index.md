@@ -260,6 +260,43 @@ if (ctype_print($page)) {
 }
 ```
 
+Refusing characters, or replacing them, says which ones are left. So do a few other checks:
+
+```php
+<?php
+$name = (string) $_GET['name'];
+final class File { public const TYPES = ['csv' => 'text/csv', 'pdf' => 'application/pdf']; }
+
+if (!preg_match('/[^a-z0-9]/', $name)) {
+    echo $name; // no issue, TaintedHtml before PHP 8: preg_match() returned false for an array
+}
+if (!preg_match('/[^a-z0-9]/u', $name)) {
+    echo $name; // TaintedHtml: preg_match() returns false for invalid UTF-8, compare it to 0
+}
+if (preg_match('/id-(\w+)/', $name, $matches)) {
+    echo $matches[1]; // no issue
+}
+if (in_array($name, ['asc', 'desc'])) {
+    echo $name; // no issue
+}
+if (isset(File::TYPES[$name])) {
+    echo $name; // no issue
+}
+if (isset(['asc' => 1, 'desc' => 2][$name])) {
+    echo $name; // no issue
+}
+if (filter_var($name, FILTER_VALIDATE_IP)) {
+    echo $name; // no issue
+    file_get_contents('http://' . $name); // TaintedFile, TaintedSSRF
+}
+
+unlink('/data/' . preg_replace('/[^a-z0-9]/', '', $name)); // no issue
+unlink('/data/' . preg_replace('/[^a-z0-9.]/', '', $name)); // TaintedFile
+echo str_replace(['<', '>', '"', "'", '`', '(', '=', '&'], '', $name); // no issue
+echo str_replace(['<', '>', '"', "'", '`'], '', $name); // TaintedHtml: `alert(1)` in a script
+echo str_replace('<script>', '', $name); // TaintedHtml
+```
+
 A dot can make a `..` segment of a URL path (`url_path`), and so can `%` (`%2e%2e`). A pattern allowing dots still
 removes `url_path` when it allows no other characters than ASCII letters, digits, `_`, `~`, `-` and dots, and every
 match holds one of these other than a dot, outside any group: such a string is no `.` or `..` segment, nor makes one

@@ -16,8 +16,6 @@ use Psalm\CodeLocation\DocblockTypeLocation;
 use Psalm\Codebase;
 use Psalm\DocComment;
 use Psalm\Exception\CodeException;
-use Psalm\Exception\DocblockParseException;
-use Psalm\Exception\TypeParseTreeException;
 use Psalm\FileSource;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
@@ -37,8 +35,6 @@ use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Internal\Scanner\PhpStormMetaScanner;
 use Psalm\Internal\Type\LegacyEmptyArrayFinder;
 use Psalm\Internal\Type\TypeAlias;
-use Psalm\Internal\Type\TypeAlias\LinkableTypeAlias;
-use Psalm\Internal\Type\TypeParser;
 use Psalm\Issue\InvalidDocblock;
 use Psalm\Issue\LegacySyntax;
 use Psalm\Issue\TaintedInput;
@@ -54,9 +50,12 @@ use SplObjectStorage;
 use UnexpectedValueException;
 
 use function array_any;
+use function array_diff_key;
 use function array_filter;
+use function array_intersect_key;
 use function array_key_last;
 use function array_pop;
+use function array_replace;
 use function array_search;
 use function array_slice;
 use function array_unshift;
@@ -167,6 +166,13 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     private array $type_aliases = [];
 
     /**
+     * For each class-like being scanned, the aliases to use again after it: those its refused aliases replace
+     *
+     * @var list<array<string, TypeAlias>>
+     */
+    private array $hidden_type_aliases = [];
+
+    /**
      * The class-like entered last, if its scanner rejected it
      */
     private ?PhpParser\Node\Stmt\ClassLike $rejected_classlike = null;
@@ -206,6 +212,24 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     private array $callables_of_variables = [];
 
     /**
+     * The $referenced_classlikes, $required_classes, $required_interfaces and $required_file_paths of the file up to
+     * the last call of collectReferences()
+     *
+     * @var array{
+     *     array<lowercase-string, string>,
+     *     array<lowercase-string, string>,
+     *     array<lowercase-string, string>,
+     *     array<lowercase-string, string>,
+     * }
+     */
+    private array $references = [[], [], [], []];
+
+    /**
+     * @var array<lowercase-string, true>
+     */
+    private array $references_outside_bodies = [];
+
+    /**
      * $conditional_depth where each function-like being scanned starts, by its depth
      *
      * @var array<int, int>
@@ -219,7 +243,8 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     ) {
         $this->file_path = $file_scanner->file_path;
         $this->scan_deep = $file_scanner->will_analyze;
-        $this->aliases = $this->file_storage->aliases = new Aliases();
+        $this->aliases = new Aliases();
+        $this->file_storage->aliases = $this->aliases;
         $this->eventDispatcher = $this->codebase->config->eventDispatcher;
         $this->scan_string_starts = $this->codebase->mayRunTaintAnalysis();
         $this->closure_doc_comments = new SplObjectStorage();
@@ -328,6 +353,12 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
             if (!$this->scan_deep) {
                 return self::DONT_TRAVERSE_CHILDREN;
+            }
+
+            if (count($this->functionlike_node_scanners) === 1) {
+                $this->collectReferences(false);
+            } elseif ($node instanceof PhpParser\Node\Stmt\Function_) {
+                $this->file_storage->has_declarations_in_bodies = true;
             }
         } elseif (($closure = self::getDirectClosure($node)) !== null) {
             // the closure is scanned when it is reached: the target of an assignment belongs to the enclosing
@@ -439,24 +470,16 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             );
         };
 
-        try {
-            $type_aliases = ClassLikeNodeScanner::getTypeAliasesFromComment(
+        $this->type_aliases = ClassLikeNodeScanner::addTypeAliases(
+            $this->type_aliases,
+            ClassLikeNodeScanner::getTypeAliasesFromComment(
                 $comment,
                 $this->aliases,
                 $this->type_aliases,
                 null,
                 $report,
-            );
-
-            foreach ($type_aliases as $type_alias) {
-                // finds issues, if there are any
-                TypeParser::parseTokens($type_alias->replacement_tokens);
-            }
-
-            $this->type_aliases += $type_aliases;
-        } catch (DocblockParseException | TypeParseTreeException $e) {
-            $report($e);
-        }
+            ),
+        );
     }
 
     /**
@@ -477,6 +500,10 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         }
 
         $storage = $classlike_node_scanner->storage;
+
+        if ($node->name !== null && $this->functionlike_node_scanners) {
+            $this->file_storage->has_declarations_in_bodies = true;
+        }
 
         if ($storage) {
             $name_lc = strtolower($storage->name);
@@ -500,13 +527,15 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             ? count($this->functionlike_node_scanners)
             : $this->getHiddenFunctionLikeCount();
 
+        $this->hidden_type_aliases[] = array_intersect_key(
+            $this->type_aliases,
+            array_filter($classlike_node_scanner->type_aliases, ClassLikeNodeScanner::isRefusedTypeAlias(...)),
+        );
         $this->type_aliases = [...$this->type_aliases, ...$classlike_node_scanner->type_aliases];
 
-        foreach ($classlike_node_scanner->type_aliases as $type_alias) {
-            // a recursive alias of the class itself is no import, and has no line
-            if ($storage && $type_alias instanceof LinkableTypeAlias && $type_alias->line_number !== 0) {
-                $this->file_storage->type_imports[$storage->name][] = $type_alias;
-            }
+        if ($storage) {
+            $this->file_storage->classlike_type_aliases[strtolower($storage->name)]
+                = $classlike_node_scanner->type_aliases;
         }
 
         return true;
@@ -1311,8 +1340,8 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     }
 
     /**
-     * Records that the method being scanned writes a static property, by the way the method names it
-     * (`self`, `static`, `parent` or the lowercase class), so a call of the method forgets what is known of it
+     * Records how a function-like names a static property it writes
+     * (`self`, `static`, `parent` or the lowercase class), so a call forgets what is known of it
      */
     private static function recordStaticPropertyMutation(
         PhpParser\Node\Expr $target,
@@ -1329,7 +1358,9 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             ? ExpressionScanner::getWrittenStaticPropertyId($target)
             : null;
 
-        if ($static_property_id !== null && $storage instanceof MethodStorage) {
+        if ($static_property_id !== null
+            && ($storage instanceof MethodStorage || $storage instanceof FunctionStorage)
+        ) {
             $storage->static_property_mutations[$static_property_id] = $writes_property
                 || ($storage->static_property_mutations[$static_property_id] ?? false);
         }
@@ -1431,6 +1462,10 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             }
         } elseif ($node instanceof PhpParser\Node\FunctionLike) {
             if (!$this->isSkippedDeclaration($node)) {
+                if ($this->scan_deep && count($this->functionlike_node_scanners) === 1) {
+                    $this->collectReferences(true);
+                }
+
                 $this->leaveFunctionLike($node);
             }
         } elseif ($node instanceof PhpParser\Node\Stmt\If_) {
@@ -1500,6 +1535,10 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
         $classlike_node_scanner = array_pop($this->classlike_node_scanners);
         array_pop($this->hidden_functionlike_counts);
+        $this->type_aliases = ClassLikeNodeScanner::addTypeAliases(
+            array_pop($this->hidden_type_aliases) ?? [],
+            $this->type_aliases,
+        );
 
         $classlike_storage = $classlike_node_scanner->finish($node);
 
@@ -1602,10 +1641,15 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     {
         foreach ($stmts as $stmt) {
             if ($stmt instanceof PhpParser\Node\Stmt\ClassLike && $stmt->name !== null) {
-                $fq_classlike_name_lc = strtolower(Type::getFQCLNFromString($stmt->name->name, $this->aliases));
+                $fq_classlike_name = Type::getFQCLNFromString($stmt->name->name, $this->aliases);
+                $fq_classlike_name_lc = strtolower($fq_classlike_name);
 
                 $this->codebase->classlikes->addNeverDeclaredClassLike($fq_classlike_name_lc);
                 $this->file_storage->never_declared_classlikes[$fq_classlike_name_lc] = true;
+                $this->codebase->scanner->addRuntimeAliasOfNeverDeclaredClassLike(
+                    $this->file_storage->file_path,
+                    $fq_classlike_name,
+                );
             }
         }
     }
@@ -1689,6 +1733,50 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     {
         $this->file_storage->type_aliases = $this->type_aliases;
 
+        $this->collectReferences(false);
+
+        [
+            $this->file_storage->referenced_classlikes,
+            $this->file_storage->required_classes,
+            $this->file_storage->required_interfaces,
+            $this->file_storage->required_file_paths,
+        ] = $this->references;
+        $this->file_storage->references_of_bodies = array_diff_key(
+            array_replace(...$this->references),
+            $this->references_outside_bodies,
+        );
+
         return null;
+    }
+
+    /**
+     * Moves the references found since the last call out of the storage of the file, to tell those of the bodies of
+     * function-likes from the others
+     *
+     * @param bool $in_body whether the body of a function-like gives them
+     */
+    private function collectReferences(bool $in_body): void
+    {
+        $found_references = [
+            $this->file_storage->referenced_classlikes,
+            $this->file_storage->required_classes,
+            $this->file_storage->required_interfaces,
+            $this->file_storage->required_file_paths,
+        ];
+
+        foreach ($found_references as $i => $references) {
+            foreach ($references as $key => $name) {
+                $this->references[$i][$key] = $name;
+
+                if (!$in_body) {
+                    $this->references_outside_bodies[$key] = true;
+                }
+            }
+        }
+
+        $this->file_storage->referenced_classlikes = [];
+        $this->file_storage->required_classes = [];
+        $this->file_storage->required_interfaces = [];
+        $this->file_storage->required_file_paths = [];
     }
 }
