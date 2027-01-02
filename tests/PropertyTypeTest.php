@@ -13402,6 +13402,23 @@ final class PropertyTypeTest extends TestCase
                         return $o::$p;
                     }',
             ],
+            'propertyReadOfATemplateWithoutBoundIntersectedWithAClass' => [
+                'code' => '<?php
+                    final class Row {
+                        public int $id = 0;
+                    }
+
+                    /** @param mixed $_ */
+                    function take($_): void {}
+
+                    /**
+                     * @template T
+                     * @param T&Row $a
+                     */
+                    function get($a): void {
+                        take($a->id);
+                    }',
+            ],
             'staticPropertyReboundThroughAChildClassLeavesWhatItReferenced' => [
                 'code' => '<?php
                     class Base {
@@ -18900,6 +18917,49 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'InvalidPropertyAssignmentValue',
                 'error_levels' => ['MixedPropertyAssignment'],
+            ],
+            'fetchPropertyOfATemplateWithoutBound' => [
+                'code' => '<?php
+                    /** @param mixed $_ */
+                    function take($_): void {}
+
+                    /**
+                     * @template T
+                     * @param T $a
+                     */
+                    function get($a): void {
+                        take($a->id);
+                    }',
+                'error_message' => 'MixedPropertyFetch',
+            ],
+            'fetchPropertyOfATemplateBoundedByATemplateWithoutBound' => [
+                'code' => '<?php
+                    /** @param mixed $_ */
+                    function take($_): void {}
+
+                    /**
+                     * @template T
+                     * @template U of T
+                     * @param U $a
+                     */
+                    function get($a): void {
+                        take($a->id);
+                    }',
+                'error_message' => 'MixedPropertyFetch',
+            ],
+            'fetchPropertyOfATemplateWithoutBoundWithADynamicName' => [
+                'code' => '<?php
+                    /** @param mixed $_ */
+                    function take($_): void {}
+
+                    /**
+                     * @template T
+                     * @param T $a
+                     */
+                    function get($a, string $name): void {
+                        take($a->$name);
+                    }',
+                'error_message' => 'MixedPropertyFetch',
             ],
             'badFetch' => [
                 'code' => '<?php

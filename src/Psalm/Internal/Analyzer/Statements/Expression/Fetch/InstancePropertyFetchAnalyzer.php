@@ -247,7 +247,7 @@ final class InstancePropertyFetchAnalyzer
             return true;
         }
 
-        if ($stmt_var_type->hasMixed()) {
+        if (self::isMixedOrTemplateOfMixed($stmt_var_type)) {
             $statements_analyzer->countMixed($context, true);
 
             if ($stmt->name instanceof PhpParser\Node\Identifier) {
@@ -469,6 +469,34 @@ final class InstancePropertyFetchAnalyzer
         }
 
         return true;
+    }
+
+    /**
+     * Whether the type is mixed, or a template without intersection members whose bound is mixed
+     *
+     * @psalm-pure
+     */
+    private static function isMixedOrTemplateOfMixed(Union $type): bool
+    {
+        if ($type->hasMixed()) {
+            return true;
+        }
+
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            while ($atomic_type instanceof TTemplateParam && !$atomic_type->extra_types) {
+                if ($atomic_type->as->isMixed()) {
+                    return true;
+                }
+
+                if (!$atomic_type->as->isSingleAtomic()) {
+                    break;
+                }
+
+                $atomic_type = $atomic_type->as->getSingleAtomic();
+            }
+        }
+
+        return false;
     }
 
     /**
