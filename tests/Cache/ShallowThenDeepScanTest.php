@@ -195,7 +195,6 @@ final class ShallowThenDeepScanTest extends TestCase
         $providers->file_storage_provider->addMore([$model_lc => $deep], $codebase->functions);
         $providers->classlike_storage_provider->addMore(
             ['shallowthendeep\model' => $deep_class],
-            [],
             $codebase->analysis_php_version_id,
         );
 

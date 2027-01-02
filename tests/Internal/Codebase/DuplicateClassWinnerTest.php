@@ -85,7 +85,6 @@ final class LAZY {}',
             $codebase->file_storage_provider->create($file_path);
             $codebase->classlike_storage_provider->addMore(
                 $classlike_storages,
-                [],
                 $codebase->analysis_php_version_id,
             );
             $codebase->scanner->addThreadData([[], [], [], [], [], ['lib\lazy' => $file_path], [], [], [], [], []]);
@@ -101,7 +100,9 @@ final class LAZY {}',
         self::assertFalse($file_storage_provider->get($winner_file)->has_visitor_issues);
         self::assertTrue($file_storage_provider->get($loser_file)->has_visitor_issues);
 
-        self::assertSame($processes['w1'][1]['lib\lazy'], ClassLikeStorageProvider::getAll()['lib\lazy']);
+        $kept = ClassLikeStorageProvider::getAll()['lib\lazy'];
+        self::assertSame($processes['w1'][1]['lib\lazy'], $kept);
+        self::assertFalse($kept->has_visitor_issues);
         self::assertSame(
             $winner_file,
             $this->project_analyzer->getCodebase()->scanner->getClassLikeFilePath('lib\lazy'),
@@ -174,19 +175,28 @@ final class LAZY {}',
     }
 
     /**
-     * A process forgets what was scanned before it started, so it drops the declaration that is kept in the end.
+     * A process that scans the file of the kept declaration again, after one in a smaller path, still takes it: the
+     * file is analysed.
      */
     public function testTheDeclarationScannedBeforeThePoolIsNotADuplicateOfAnother(): void
     {
         [$earlier_file, $earlier] = $this->scanAlone('b');
-        $this->project_analyzer->getCodebase()->scanner->addFileToDeepScan($earlier_file);
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->scanner->addFileToDeepScan($earlier_file);
         $this->mergeProcesses([['a', 'b']], $earlier);
 
-        self::assertSame($earlier['lib\lazy'], ClassLikeStorageProvider::getAll()['lib\lazy']);
+        $kept = $codebase->classlike_storage_provider->get('lib\lazy');
+        self::assertSame($earlier_file, $kept->location?->file_path);
+        self::assertFalse($kept->has_visitor_issues);
         self::assertSame(
             ['a.php' => ['Class Lib\Lazy has already been defined in ' . $this->dir . 'b.php']],
             $this->getMessages(),
         );
+
+        $kept_file = $codebase->file_storage_provider->get($earlier_file);
+        self::assertSame(['lib\lazy' => 'Lib\Lazy'], $kept_file->classlikes_in_file);
+        self::assertFalse($kept_file->has_visitor_issues);
+        self::assertTrue($codebase->file_storage_provider->get($this->dir . 'a.php')->has_visitor_issues);
     }
 
     /**
@@ -211,7 +221,6 @@ final class LAZY {}',
             $codebase = $this->project_analyzer->getCodebase();
             $codebase->classlike_storage_provider->addMore(
                 $classlike_storages,
-                [],
                 $codebase->analysis_php_version_id,
             );
             $codebase->scanner->addThreadData([[], [], [], [], [], ['lib\lazy' => $file_path], [], [], [], [], []]);
@@ -244,7 +253,6 @@ final class LAZY {}',
             $codebase = $this->project_analyzer->getCodebase();
             $codebase->classlike_storage_provider->addMore(
                 $classlike_storages,
-                [],
                 $codebase->analysis_php_version_id,
             );
             $codebase->scanner->addThreadData([[], [], [], [], [], ['lib\lazy' => $file_path], [], [], [], [], []]);
@@ -275,9 +283,8 @@ final class LAZY {}',
         $this->file_provider->registerFile($earlier_file, self::SOURCES['a']);
         $codebase->scanner->addFileToShallowScan($earlier_file);
         $codebase->scanner->scanFiles($codebase->classlikes);
-        $earlier = ClassLikeStorageProvider::getAll();
 
-        $codebase->classlike_storage_provider->addMore($worker_storages, $earlier, $codebase->analysis_php_version_id);
+        $codebase->classlike_storage_provider->addMore($worker_storages, $codebase->analysis_php_version_id);
         $codebase->classlike_storage_provider->reportDuplicates();
         $codebase->scanner->addThreadData([[], [], [], [], [], ['lib\lazy' => $worker_file], [], [], [], [], []]);
 
@@ -305,29 +312,16 @@ final class LAZY {}',
      */
     public function testPoolMergeKeepsTheDeclarationScannedBeforeThePool(): void
     {
-        [$worker_file, $worker_storages] = $this->scanAlone('a');
-        $codebase = $this->project_analyzer->getCodebase();
-        $earlier_file = $this->dir . 'b.php';
-
-        $this->file_provider->registerFile($earlier_file, self::SOURCES['b']);
-        $codebase->scanner->addFileToShallowScan($earlier_file);
-        $codebase->scanner->scanFiles($codebase->classlikes);
-        $earlier = ClassLikeStorageProvider::getAll();
-
-        $codebase->classlike_storage_provider->addMore($worker_storages, $earlier, $codebase->analysis_php_version_id);
-        $codebase->classlike_storage_provider->reportDuplicates();
-        $codebase->scanner->addThreadData([[], [], [], [], [], ['lib\lazy' => $worker_file], [], [], [], [], []]);
+        [$earlier_file, $earlier] = $this->scanAlone('b');
+        $scanner = $this->project_analyzer->getCodebase()->scanner;
+        $scanner->setClassLikeFilePath('lib\lazy', $earlier_file);
+        $this->mergeProcesses([['a']], $earlier);
 
         self::assertSame($earlier['lib\lazy'], ClassLikeStorageProvider::getAll()['lib\lazy']);
-        self::assertSame($earlier_file, $codebase->scanner->getClassLikeFilePath('lib\lazy'));
-
-        $issues = IssueBuffer::getIssuesData();
-        self::assertSame([$worker_file], array_keys($issues));
-        self::assertCount(1, $issues[$worker_file]);
-        self::assertSame('DuplicateClass', $issues[$worker_file][0]->type);
+        self::assertSame($earlier_file, $scanner->getClassLikeFilePath('lib\lazy'));
         self::assertSame(
-            'Class Lib\Lazy has already been defined in ' . $earlier_file,
-            $issues[$worker_file][0]->message,
+            ['a.php' => ['Class Lib\Lazy has already been defined in ' . $earlier_file]],
+            $this->getMessages(),
         );
     }
 
@@ -337,31 +331,19 @@ final class LAZY {}',
      */
     public function testPoolMergeKeepsTheDeclarationScannedBeforeThePoolWhenAWorkerRescansIt(): void
     {
-        [$worker_file, $worker_storages] = $this->scanAlone('a');
-        [$earlier_file, $rescanned_storages] = $this->scanAlone('b');
+        [$earlier_file, $earlier] = $this->scanAlone('b');
         $codebase = $this->project_analyzer->getCodebase();
-
-        $codebase->classlike_storage_provider->addMore(
-            ['lib\lazy' => clone $rescanned_storages['lib\lazy']],
-            [],
-            $codebase->analysis_php_version_id,
-        );
-        $earlier = ClassLikeStorageProvider::getAll();
-
-        foreach ([$rescanned_storages, $worker_storages] as $storages) {
-            $codebase->classlike_storage_provider->addMore($storages, $earlier, $codebase->analysis_php_version_id);
-        }
-
-        $codebase->classlike_storage_provider->reportDuplicates();
+        $codebase->scanner->addFileToDeepScan($earlier_file);
+        $this->mergeProcesses([['b'], ['a']], $earlier);
 
         self::assertSame(
             $earlier_file,
-            ClassLikeStorageProvider::getAll()['lib\lazy']->location?->file_path,
+            $codebase->classlike_storage_provider->get('lib\lazy')->location?->file_path,
         );
-
-        $issues = IssueBuffer::getIssuesData();
-        self::assertSame([$worker_file], array_keys($issues));
-        self::assertSame('DuplicateClass', $issues[$worker_file][0]->type);
+        self::assertSame(
+            ['a.php' => ['Class Lib\Lazy has already been defined in ' . $earlier_file]],
+            $this->getMessages(),
+        );
     }
 
     /**
@@ -381,10 +363,9 @@ final class LAZY {}',
         $native_storage->stubbed = true;
         $native_storage->user_defined = false;
         $native_storage->since_php_version_id = 8_02_00;
-        $codebase->classlike_storage_provider->addMore($native_storages, [], $analysis_php_version_id);
-        $earlier = ClassLikeStorageProvider::getAll();
+        $codebase->classlike_storage_provider->addMore($native_storages, $analysis_php_version_id);
 
-        $codebase->classlike_storage_provider->addMore($worker_storages, $earlier, $analysis_php_version_id);
+        $codebase->classlike_storage_provider->addMore($worker_storages, $analysis_php_version_id);
         $codebase->classlike_storage_provider->reportDuplicates();
 
         self::assertSame(
@@ -461,7 +442,6 @@ final class LAZY {}',
             $codebase->file_storage_provider->addMore($worker_files, $codebase->functions);
             $codebase->classlike_storage_provider->addMore(
                 $worker_classes,
-                ClassLikeStorageProvider::getAll(),
                 $codebase->analysis_php_version_id,
             );
             $codebase->classlike_storage_provider->reportDuplicates();
@@ -473,7 +453,7 @@ final class LAZY {}',
 
         $kept = ClassLikeStorageProvider::getAll()[$class_lc];
         self::assertSame($replaced ? $file_path : null, $kept->location?->file_path);
-        self::assertSame($expected_issues !== [], $kept->has_visitor_issues);
+        self::assertFalse($kept->has_visitor_issues);
         self::assertSame(!$replaced, $child->populated);
         self::assertSame($replaced, $codebase->scanner->hasClassLikeFilePath($class_lc));
         self::assertSame(!$replaced, $codebase->file_storage_provider->get($file_path)->has_visitor_issues);
@@ -586,23 +566,31 @@ final class LAZY {}',
         $results = [];
 
         foreach ($processes as $keys) {
+            $provider->addMore($earlier, $codebase->analysis_php_version_id);
+            ClassLikeStorageProvider::startScanningProcess();
+
             foreach ($keys as $key) {
                 $file_path = $this->dir . $key . '.php';
                 $this->file_provider->registerFile($file_path, self::SOURCES[$key]);
                 $codebase->scanner->scanAPath($file_path);
             }
 
-            $results[] = [ClassLikeStorageProvider::getAll(), $provider->getDuplicates()];
+            $results[] = [
+                FileStorageProvider::getAll(),
+                ClassLikeStorageProvider::getAll(),
+                $provider->getDuplicates(),
+            ];
             $provider->reportDuplicates();
             ClassLikeStorageProvider::deleteAll();
             FileStorageProvider::deleteAll();
             IssueBuffer::clear();
         }
 
-        $provider->addMore($earlier, [], $codebase->analysis_php_version_id);
+        $provider->addMore($earlier, $codebase->analysis_php_version_id);
 
-        foreach ($results as [$classlike_storages, $duplicates]) {
-            $provider->addMore($classlike_storages, $earlier, $codebase->analysis_php_version_id);
+        foreach ($results as [$file_storages, $classlike_storages, $duplicates]) {
+            $codebase->file_storage_provider->addMore($file_storages, $codebase->functions);
+            $provider->addMore($classlike_storages, $codebase->analysis_php_version_id);
             $provider->addDuplicates($duplicates);
         }
 

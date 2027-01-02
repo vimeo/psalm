@@ -14,6 +14,7 @@ use function array_values;
 use function basename;
 use function file_get_contents;
 use function file_put_contents;
+use function implode;
 use function in_array;
 use function json_decode;
 use function mkdir;
@@ -22,6 +23,7 @@ use function sort;
 use function str_contains;
 use function str_replace;
 use function substr_count;
+use function ucfirst;
 use function unlink;
 
 use const JSON_THROW_ON_ERROR;
@@ -311,6 +313,91 @@ final class PsalmThreadsEndToEndTest extends PsalmEndToEndTestCase
             }
             sort($duplicates);
             $this->assertSame($expected, $duplicates, "$threads threads");
+        }
+    }
+
+    /**
+     * The classes the autoloader's file names are scanned before the files of the project, so they keep the
+     * declaration the autoloader gives: another one in a smaller or larger path is the duplicate.
+     */
+    #[RequiresPhpExtension('pcntl')]
+    #[RequiresPhpExtension('posix')]
+    public function testTheKeptDeclarationOfAClassIsAnalysedWhateverTheProcessesAndTheCache(): void
+    {
+        $this->runPsalmInit(1, '8.1');
+        unlink(self::$tmpDir . '/src/FileWithErrors.php');
+        file_put_contents(self::$tmpDir . '/psalm.xml', str_replace(
+            '<psalm',
+            '<psalm autoloader="bootstrap.php"',
+            (string) file_get_contents(self::$tmpDir . '/psalm.xml'),
+        ));
+
+        $kinds = [
+            'class' => ['final class', ''],
+            'enum' => ['enum', 'case A;'],
+            'trait' => ['trait', ''],
+        ];
+        $params = $expected = [];
+
+        foreach ($kinds as $kind => [$declaration, $members]) {
+            foreach (['Before' => ['a'], 'After' => ['z'], 'Both' => ['a', 'z']] as $place => $duplicates) {
+                $name = ucfirst($kind) . $place;
+                // a docblock, as a trait is no type
+                $params[] = " * @throws $name\n";
+                file_put_contents(
+                    self::$tmpDir . "/src/m$name.php",
+                    "<?php\n$declaration $name {\n$members\npublic function f(): int { return 'kept'; }\n}\n",
+                );
+                $expected[] = "m$name.php:4: InvalidReturnType";
+
+                foreach ($duplicates as $prefix) {
+                    file_put_contents(
+                        self::$tmpDir . "/src/$prefix$name.php",
+                        "<?php\n$declaration $name {\n$members\npublic function g(): int { return 'dropped'; }\n}\n",
+                    );
+                    $expected[] = "$prefix$name.php:2: DuplicateClass";
+                }
+
+                if ($kind === 'trait') {
+                    file_put_contents(
+                        self::$tmpDir . "/src/u$name.php",
+                        "<?php\nfinal class Uses$name { use $name; }\n",
+                    );
+                }
+            }
+        }
+        sort($expected);
+
+        file_put_contents(
+            self::$tmpDir . '/bootstrap.php',
+            "<?php\nspl_autoload_register(static function (string \$class): void {\n"
+                . "    if (is_file(\$file = __DIR__ . \"/src/m\$class.php\")) {\n        require \$file;\n    }\n});\n"
+                . "/**\n" . implode('', $params) . " */\nfunction boot(): void {}\n",
+        );
+        for ($i = 0; $i < 520; $i++) {
+            file_put_contents(self::$tmpDir . "/src/f$i.php", "<?php\n\nfunction f$i(): void {}\n");
+        }
+
+        foreach ([1, 2] as $threads) {
+            foreach (['no cache' => ['--no-cache'], 'empty cache' => [], 'full cache' => []] as $cache => $args) {
+                if ($cache === 'empty cache') {
+                    $this->runPsalmInTheProject(['--clear-cache']);
+                }
+
+                $process = $this->runPsalmInTheProject(
+                    ['--no-diff', "--threads=$threads", "--scan-threads=$threads", '--output-format=json', ...$args],
+                );
+                /** @var list<array{type: string, file_name: string, line_from: int}> $issues */
+                $issues = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+                $reported = [];
+                foreach ($issues as $issue) {
+                    if (in_array($issue['type'], ['DuplicateClass', 'InvalidReturnType'], true)) {
+                        $reported[] = basename($issue['file_name']) . ":{$issue['line_from']}: {$issue['type']}";
+                    }
+                }
+                sort($reported);
+                $this->assertSame($expected, $reported, "$threads threads, $cache");
+            }
         }
     }
 
