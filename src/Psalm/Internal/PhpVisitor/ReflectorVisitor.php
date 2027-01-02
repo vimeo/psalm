@@ -741,6 +741,8 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
                 if ($unresolved !== null) {
                     $this->codebase->addUnresolvedGlobalConstant($fq_const_name, $unresolved);
+                } else {
+                    $this->codebase->removeUnresolvedGlobalConstant($fq_const_name);
                 }
             }
 

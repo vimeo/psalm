@@ -1066,7 +1066,10 @@ final class ConstFetchAnalyzer
             : $codebase->getUnresolvedGlobalConstant($const_name);
 
         if ($unresolved !== null) {
-            return self::resolveConstType($codebase, $unresolved, $statements_analyzer);
+            return ConstantTypeResolver::resolveInitializer(
+                $const_name,
+                static fn(): Union => self::resolveConstType($codebase, $unresolved, $statements_analyzer),
+            );
         }
 
         return $declaration
