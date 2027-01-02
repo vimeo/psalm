@@ -11,6 +11,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ConcatAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\DataFlowGraph;
@@ -309,7 +310,10 @@ final class ArrayAnalyzer
         Codebase $codebase,
     ): void {
         foreach ($array_creation_info->written_item_key_types as $written_key_type) {
-            foreach ($written_key_type->getAtomicTypes() as $atomic_key_type) {
+            // a template is written as each type of its bound may be
+            $key_types = ArrayFetchAnalyzer::replaceTemplatesWithBounds($written_key_type)->getAtomicTypes();
+
+            foreach ($key_types as $atomic_key_type) {
                 if ($atomic_key_type instanceof TMixed
                     || $atomic_key_type instanceof TTypeVariable
                     || self::isArrayKey($atomic_key_type, $codebase)
@@ -326,7 +330,7 @@ final class ArrayAnalyzer
                 $location = new CodeLocation($statements_analyzer, $stmt);
 
                 IssueBuffer::maybeAdd(
-                    !ArrayFetchAnalyzer::canBeAnArrayKey($written_key_type->getAtomicTypes(), $codebase)
+                    !ArrayFetchAnalyzer::canBeAnArrayKey($key_types, $codebase)
                         ? new InvalidArrayOffset($message, $location)
                         : ($atomic_key_type instanceof TNull
                             ? new PossiblyNullArrayOffset($message, $location)
@@ -343,6 +347,7 @@ final class ArrayAnalyzer
     private static function isArrayKey(Atomic $atomic_key_type, Codebase $codebase): bool
     {
         return !$atomic_key_type instanceof TNumeric
+            && !ArrayFetchAnalyzer::isScalarOffsetType($atomic_key_type, $codebase)
             && ArrayFetchAnalyzer::canBeAnArrayKey([$atomic_key_type], $codebase);
     }
 
@@ -735,6 +740,10 @@ final class ArrayAnalyzer
 
         [$item_key_value, $key_type, $item_is_list_item] = $item_key;
 
+        if ($item->byRef && $item->value instanceof PhpParser\Node\Expr\PropertyFetch) {
+            $item->value->setAttribute(InstancePropertyFetchAnalyzer::REFERENCE_TO_NULL_ATTRIBUTE, true);
+        }
+
         if (ExpressionAnalyzer::analyze($statements_analyzer, $item->value, $context) === false) {
             return;
         }
@@ -935,6 +944,13 @@ final class ArrayAnalyzer
                     $key_type_without_null = $key_type->getBuilder();
                     $key_type_without_null->removeType('null');
                     $key_type = $key_type_without_null->freeze();
+                }
+
+                // likewise for the false of file_get_contents()
+                if ($key_type->ignore_falsable_issues && $key_type->isFalsable() && !$key_type->isFalse()) {
+                    $key_type_without_false = $key_type->getBuilder();
+                    $key_type_without_false->removeType('false');
+                    $key_type = $key_type_without_false->freeze();
                 }
 
                 if ($key_type->isNull()) {

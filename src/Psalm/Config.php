@@ -1891,7 +1891,7 @@ final class Config
 
             if (!in_array($attribute_text, [1, 2, 3, 4, 5, 6, 7, 8], true)) {
                 throw new ConfigException(
-                    'Invalid error level ' . $config_xml['errorLevel'],
+                    'Invalid error level ' . (string) $config_xml['errorLevel'],
                 );
             }
 
@@ -2960,7 +2960,11 @@ final class Config
         }
     }
 
-    private function loadPlugin(?ProjectAnalyzer $projectAnalyzer, string $pluginClassName): PluginInterface
+    /**
+     * @internal
+     * @throws ConfigException
+     */
+    public function loadPlugin(?ProjectAnalyzer $projectAnalyzer, string $pluginClassName): PluginInterface
     {
         if (isset($this->plugins[$pluginClassName])) {
             return $this->plugins[$pluginClassName];
@@ -3129,6 +3133,21 @@ final class Config
         }
 
         return true;
+    }
+
+    /**
+     * Whether finding the issues of the type is useless: the config suppresses them everywhere, and no plugin is told
+     * about them (BeforeAddIssueEvent)
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function isIssueDisabled(string $issue_type): bool
+    {
+        return isset($this->issue_handlers[$issue_type])
+            && $this->issue_handlers[$issue_type]->suppressesEverywhere()
+            && $this->isSuppressible($issue_type)
+            && !$this->eventDispatcher->hasBeforeAddIssueHandlers();
     }
 
     /**
@@ -3717,27 +3736,21 @@ final class Config
         }
 
         // Genuinely-new classes from every version live in PhpVersionedClasses.phpstub (always
-        // loaded via internal_stubs). When the running PHP is older than the newest of them, its
-        // reflection cannot provide them, so preload the file too.
-        if (PHP_VERSION_ID < 8_06_00) {
-            $versioned_classes_path = dirname(__DIR__, 2) . '/stubs/PhpVersionedClasses.phpstub';
+        // loaded via internal_stubs). Reflection cannot provide those newer than the running PHP, nor
+        // the version of the others, which tells a polyfill from a duplicate, so preload the file too.
+        $versioned_classes_path = dirname(__DIR__, 2) . '/stubs/PhpVersionedClasses.phpstub';
 
-            if (!file_exists($versioned_classes_path)) {
-                throw new UnexpectedValueException('Cannot locate versioned PHP classes');
-            }
-
-            $core_generic_files[] = $versioned_classes_path;
+        if (!file_exists($versioned_classes_path)) {
+            throw new UnexpectedValueException('Cannot locate versioned PHP classes');
         }
+
+        $core_generic_files[] = $versioned_classes_path;
 
         if (PHP_VERSION_ID < 8_06_00 && $codebase->analysis_php_version_id >= 8_01_00) {
             $core_generic_files[] = dirname(__DIR__, 2) . '/stubs/PhpVersionedEnums.phpstub';
         }
 
         $stub_files = array_merge($core_generic_files, $this->preloaded_stub_files);
-
-        if ($stub_files === []) {
-            return;
-        }
 
         // what a preloaded stub overrides is scanned first, as it is before the other stubs: the original isn't scanned
         // once the stub declared it
@@ -3812,9 +3825,7 @@ final class Config
             )
             : [];
         foreach ($available_library_stubs as $library_stub => [$classlikes, $functions, $version_constraint]) {
-            if ($version_constraint !== null
-                && !$this->libraryStubMatchesInstalledVersion($library_stub, $version_constraint)
-            ) {
+            if (!$this->libraryStubMatchesInstalledVersion($library_stub, $version_constraint)) {
                 continue;
             }
             if (array_any(
@@ -4000,8 +4011,8 @@ final class Config
     }
 
     /**
-     * The library stubs of $dir, `<vendor>/<package>.phpstub`, with the class-likes, the functions and the optional
-     * `@psalm-package-version` constraint each of them declares
+     * The library stubs of $dir, `<vendor>/<package>.phpstub` or `<vendor>/<package>@<suffix>.phpstub`, with their
+     * class-likes, functions and `@psalm-package-version` constraints
      *
      * @return array<string, array{list<string>, list<lowercase-string>, ?string}>
      */
@@ -4076,33 +4087,34 @@ final class Config
     }
 
     /**
-     * Whether a library stub's `@psalm-package-version` constraint matches the version of `<vendor>/<package>`
-     * installed in the project; returns true when the package or its numeric version is unknown (fail-open).
+     * A suffixed stub can add methods that only exist in some versions. Load it only with a confirmed version match.
+     * Unsuffixed stubs also load when the package version is unknown.
      */
-    private function libraryStubMatchesInstalledVersion(string $stub_path, string $version_constraint): bool
+    private function libraryStubMatchesInstalledVersion(string $stub_path, ?string $version_constraint): bool
     {
-        $package = strtolower(basename(dirname($stub_path)) . '/' . basename($stub_path, '.phpstub'));
+        $name_parts = explode('@', basename($stub_path, '.phpstub'), 2);
+        $allow_unknown_version = !isset($name_parts[1]);
+        if ($version_constraint === null) {
+            return $allow_unknown_version;
+        }
+
+        $package = strtolower(basename(dirname($stub_path)) . '/' . $name_parts[0]);
         $installed_version = $this->installed_composer_packages[$package]['version'] ?? null;
         if ($installed_version === null) {
-            return true;
+            return $allow_unknown_version;
         }
 
         $version_parser = new VersionParser();
         try {
             $normalized = $version_parser->normalize($installed_version);
-        } catch (UnexpectedValueException) {
-            return true;
-        }
+            if (!preg_match('/^\d+\./', $normalized)) {
+                return $allow_unknown_version;
+            }
 
-        if (!preg_match('/^\d+\./', $normalized)) {
-            return true;
-        }
-
-        try {
             return $version_parser->parseConstraints($version_constraint)
                 ->matches(new Constraint('==', $normalized));
         } catch (UnexpectedValueException) {
-            return true;
+            return $allow_unknown_version;
         }
     }
 

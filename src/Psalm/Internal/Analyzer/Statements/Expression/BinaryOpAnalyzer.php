@@ -17,6 +17,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\OrAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\PipeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
@@ -814,7 +815,10 @@ final class BinaryOpAnalyzer
             // start when the left operand is a literal), the right operand can't choose it. What the right operand's
             // own start fixed holds only if nothing is put before it (see TaintShadows).
             $right_position_removed_taints = ConcatAnalyzer::getTaintsRemovedAfterUrlOrigins($literal_prefixes)
-                | $left_context->getPositionRemovedTaints();
+                | $left_context->getPositionRemovedTaints()
+                | (ConcatAnalyzer::isEncodedQuery($statements_analyzer, $stmt->left, $stmt->right)
+                    ? TaintKind::INPUT_SSRF
+                    : 0);
             $right_restored_taints = TaintShadows::restoredBy(
                 ConcatAnalyzer::getLiteralPrefixes($statements_analyzer, $stmt->left),
                 $statements_analyzer->node_data->getType($stmt->left)?->allStringLiterals() ?? false,
@@ -873,6 +877,17 @@ final class BinaryOpAnalyzer
 
         if ($context->inside_conditional && self::isCallComparedToFalse($stmt, $operand, $other_operand)) {
             $context->inside_negation = !$was_inside_negation;
+        }
+
+        if ($operand instanceof PhpParser\Node\Expr\PropertyFetch
+            && $other_operand instanceof PhpParser\Node\Expr\ConstFetch
+            && $other_operand->name->toLowerString() === 'null'
+            && ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Identical
+                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical
+                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal
+                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\NotEqual)
+        ) {
+            $operand->setAttribute(InstancePropertyFetchAnalyzer::COMPARED_TO_NULL, true);
         }
 
         $result = ExpressionAnalyzer::analyze($statements_analyzer, $operand, $context);

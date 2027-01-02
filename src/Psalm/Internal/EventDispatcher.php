@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Psalm\Internal;
 
+use Psalm\CodeLocation;
+use Psalm\Codebase;
 use Psalm\Internal\Crash\CrashContext;
 use Psalm\Internal\Provider\AddRemoveTaints\HtmlFunctionTainter;
 use Psalm\Internal\Provider\AddRemoveTaints\JsonFunctionTainter;
@@ -49,6 +51,7 @@ use Psalm\Plugin\EventHandler\RemoveCallTaintsInterface;
 use Psalm\Plugin\EventHandler\RemoveTaintsInterface;
 use Psalm\Plugin\EventHandler\StringInterpreterInterface;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Union;
 use Throwable;
 
 use function file_exists;
@@ -192,7 +195,7 @@ final class EventDispatcher
      *
      * @var list<class-string<AfterFunctionLikeAnalysisInterface>>
      */
-    private array $after_functionlike_checks = [];
+    public array $after_functionlike_checks = [];
 
     /**
      * Static methods to be called to see if taints should be added
@@ -210,7 +213,7 @@ final class EventDispatcher
 
     /**
      * Whether $add_taints_checks or $remove_taints_checks has the handler of a plugin: those Psalm registers only
-     * change the taints of function calls
+     * change the taints of the calls of their FUNCTION_IDS (see StatementsAnalyzer::getHandlerTaints())
      */
     public bool $plugins_change_taints = false;
 
@@ -763,8 +766,33 @@ final class EventDispatcher
     }
 
     /**
+     * @psalm-mutation-free
+     */
+    public function hasCallTaintsHandlers(): bool
+    {
+        return $this->add_call_taints_checks !== [] || $this->remove_call_taints_checks !== [];
+    }
+
+    /**
      * The taints the handlers add to and remove from a value going into or coming out of a call
      *
+     * @return array{int, int} added, removed
+     */
+    public function getCallTaints(
+        Codebase $codebase,
+        string $function_id,
+        ?int $argument_offset,
+        ?Union $argument_type,
+        CodeLocation $location,
+    ): array {
+        return $this->hasCallTaintsHandlers()
+            ? $this->dispatchAddRemoveCallTaints(
+                new AddRemoveCallTaintsEvent($codebase, $function_id, $argument_offset, $argument_type, $location),
+            )
+            : [0, 0];
+    }
+
+    /**
      * @return array{int, int} added, removed
      */
     public function dispatchAddRemoveCallTaints(AddRemoveCallTaintsEvent $event): array

@@ -106,6 +106,8 @@ use Psalm\Node\Expr\BinaryOp\VirtualShiftLeft;
 use Psalm\Node\Expr\BinaryOp\VirtualShiftRight;
 use Psalm\Node\Expr\VirtualArrayDimFetch;
 use Psalm\Node\Expr\VirtualAssign;
+use Psalm\Node\Scalar\VirtualInt;
+use Psalm\Node\Scalar\VirtualString;
 use Psalm\Storage\Assertion\Falsy;
 use Psalm\Storage\Assertion\IsNotType;
 use Psalm\Storage\Assertion\IsType;
@@ -1296,7 +1298,9 @@ final class AssignmentAnalyzer
         }
 
         if ($var_id && isset($context->vars_in_scope[$var_id])) {
-            if ($context->vars_in_scope[$var_id]->isVoid()) {
+            $is_void = $context->vars_in_scope[$var_id]->isVoid();
+
+            if ($is_void) {
                 IssueBuffer::maybeAdd(
                     new AssignmentToVoid(
                         'Cannot assign ' . $var_id . ' to type void',
@@ -1305,9 +1309,9 @@ final class AssignmentAnalyzer
                     $statements_analyzer->getSuppressedIssues(),
                 );
 
-                $context->vars_in_scope[$var_id] = Type::getNull();
-
-                return $context->vars_in_scope[$var_id];
+                $context->vars_in_scope[$var_id] = Type::getNull()->setParentNodes(
+                    $context->vars_in_scope[$var_id]->parent_nodes,
+                );
             }
 
             // in a pass a loop analyses again, the value stays never
@@ -1337,7 +1341,7 @@ final class AssignmentAnalyzer
                 $context->has_returned = false;
             }
 
-            // what is read of the variable is a use of what it is assigned, never or not
+            // what is read of the variable is a use of what it is assigned, never, void or not
             self::analyzeAssignValueDataFlow(
                 $statements_analyzer,
                 $codebase,
@@ -1350,7 +1354,7 @@ final class AssignmentAnalyzer
                 $removed_taints,
             );
 
-            if ($stays_never) {
+            if ($is_void || $stays_never) {
                 return $context->vars_in_scope[$var_id];
             }
         }
@@ -1653,7 +1657,7 @@ final class AssignmentAnalyzer
         } else {
             IssueBuffer::maybeAdd(
                 new UnnecessaryVarAnnotation(
-                    'The @var ' . $var_comment_type . ' annotation for ' . $var_id . ' is unnecessary',
+                    'The @var ' . (string) $var_comment_type . ' annotation for ' . $var_id . ' is unnecessary',
                     $type_location,
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -1735,6 +1739,7 @@ final class AssignmentAnalyzer
             && $existing_var_type !== null
             // a possibly undefined variable is defined by the annotation
             && !$existing_var_type->possibly_undefined
+            && !$existing_var_type->possibly_undefined_from_try
             && $existing_var_type->getId() === $var_comment_type->getId()
             && !$var_comment_type->isMixed(true)
         ) {
@@ -1752,7 +1757,10 @@ final class AssignmentAnalyzer
             $context->removeDescendents($var_id, $existing_var_type, $var_comment_type);
         }
 
-        $context->vars_in_scope[$var_id] = $var_comment_type->setParentNodes($existing_var_type->parent_nodes ?? []);
+        $context->vars_in_scope[$var_id] = $var_comment_type->setProperties([
+            'parent_nodes' => $existing_var_type->parent_nodes ?? [],
+            'from_global_state' => $existing_var_type->from_global_state ?? false,
+        ]);
 
         if ($var_id === '$this') {
             self::scopeToDocblockThis($statements_analyzer, $var_comment_type, $context);
@@ -1989,17 +1997,64 @@ final class AssignmentAnalyzer
         $type = $type->setParentNodes($new_parent_nodes, false);
     }
 
+    /**
+     * Whether what is in scope tells that the expression is an array: itself, or the array it is an item of when that
+     * array holds no object
+     */
+    private static function isKnownArray(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+        Context $context,
+    ): bool {
+        $is_item = false;
+
+        while (true) {
+            $var_id = ExpressionIdentifier::getExtendedVarId(
+                $expr,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+            $type = $var_id === null ? null : $context->vars_in_scope[$var_id] ?? null;
+
+            if ($type !== null) {
+                return $type->initialized
+                    && $type->isArray()
+                    && (!$is_item || !$type->canContainObjectType($statements_analyzer->getCodebase()));
+            }
+
+            if (!$expr instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+                return false;
+            }
+
+            $expr = $expr->var;
+            $is_item = true;
+        }
+    }
+
     public static function analyzeAssignmentOperation(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\AssignOp $stmt,
         Context $context,
     ): bool {
+        $left = $stmt->var;
+
+        // `$list[] .= $value` reads no item of an array: the operation takes null, which counts as an empty string or
+        // as 0. An object would be read with offsetGet(null)
+        if ($left instanceof PhpParser\Node\Expr\ArrayDimFetch
+            && $left->dim === null
+            && self::isKnownArray($statements_analyzer, $left->var, $context)
+        ) {
+            $left = $stmt instanceof PhpParser\Node\Expr\AssignOp\Concat
+                ? new VirtualString('', $left->getAttributes())
+                : new VirtualInt(0, [ArithmeticOpAnalyzer::NULL_AS_ZERO => true] + $left->getAttributes());
+        }
+
         if ($stmt instanceof PhpParser\Node\Expr\AssignOp\BitwiseAnd) {
-            $operation = new VirtualBitwiseAnd($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualBitwiseAnd($left, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\BitwiseOr) {
-            $operation = new VirtualBitwiseOr($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualBitwiseOr($left, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\BitwiseXor) {
-            $operation = new VirtualBitwiseXor($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualBitwiseXor($left, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\Coalesce) {
             // the offsets `??=` reads may be missing: it creates them
             for ($var = $stmt->var; $var instanceof PhpParser\Node\Expr\ArrayDimFetch; $var = $var->var) {
@@ -2013,23 +2068,23 @@ final class AssignmentAnalyzer
 
             $operation = new VirtualCoalesce($stmt->var, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\Concat) {
-            $operation = new VirtualConcat($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualConcat($left, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\Div) {
-            $operation = new VirtualDiv($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualDiv($left, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\Minus) {
-            $operation = new VirtualMinus($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualMinus($left, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\Mod) {
-            $operation = new VirtualMod($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualMod($left, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\Mul) {
-            $operation = new VirtualMul($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualMul($left, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\Plus) {
-            $operation = new VirtualPlus($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualPlus($left, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\Pow) {
-            $operation = new VirtualPow($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualPow($left, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\ShiftLeft) {
-            $operation = new VirtualShiftLeft($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualShiftLeft($left, $stmt->expr, $stmt->getAttributes());
         } elseif ($stmt instanceof PhpParser\Node\Expr\AssignOp\ShiftRight) {
-            $operation = new VirtualShiftRight($stmt->var, $stmt->expr, $stmt->getAttributes());
+            $operation = new VirtualShiftRight($left, $stmt->expr, $stmt->getAttributes());
         } else {
             throw new UnexpectedValueException('Unknown assign op');
         }
@@ -2305,6 +2360,11 @@ final class AssignmentAnalyzer
 
         $was_inside_by_ref_offset = $context->inside_by_ref_offset;
         $context->inside_by_ref_offset = $stmt->expr instanceof ArrayDimFetch;
+
+        if ($stmt->expr instanceof PropertyFetch) {
+            $stmt->expr->setAttribute(InstancePropertyFetchAnalyzer::REFERENCE_TO_NULL_ATTRIBUTE, true);
+        }
+
         ExpressionAnalyzer::analyze($statements_analyzer, $stmt->expr, $context, false, null, null, true);
         $context->inside_by_ref_offset = $was_inside_by_ref_offset;
         $context->inside_general_use = $was_inside_general_use;
@@ -3850,7 +3910,7 @@ final class AssignmentAnalyzer
         $suppress_mixed_assignment = ($item_type === null || !$reports_mixed)
             && !isset($statements_analyzer->getSuppressedIssues()['MixedAssignment']);
 
-        $item_type ??= Type::getMixed();
+        $item_type = GlobalStateAnalyzer::propagateToItem($item_type ?? Type::getMixed(), $array_type);
 
         if ($adds_null) {
             $item_type = $item_type->getBuilder()->addType(new TNull)->freeze();

@@ -73,7 +73,7 @@ final class FixtureTestingEndToEndTest extends FixtureTestingEndToEndTestCase
                 /**
                  * @param NotThere $value
                  */
-                function documented($value): void {}
+                function documented($value): void {} // error: UnusedParam
                 PHP,
         ]);
 

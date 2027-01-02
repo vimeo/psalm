@@ -15,6 +15,7 @@ use Psalm\Exception\CodeException;
 use Psalm\Exception\ConfigException;
 use Psalm\Exception\UnsupportedIssueToFixException;
 use Psalm\FileManipulation;
+use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
@@ -26,6 +27,8 @@ use Psalm\Issue\MissingReturnType;
 use Psalm\Issue\PluginIssue;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\DynamicFunctionStorage;
+use Psalm\Plugin\EventHandler\AddCallTaintsInterface;
+use Psalm\Plugin\EventHandler\AddTaintsInterface;
 use Psalm\Plugin\EventHandler\AfterClassLikeAnalysisInterface;
 use Psalm\Plugin\EventHandler\AfterClassLikeExistenceCheckInterface;
 use Psalm\Plugin\EventHandler\AfterCodebasePopulatedInterface;
@@ -38,6 +41,8 @@ use Psalm\Plugin\EventHandler\AfterStatementAnalysisInterface;
 use Psalm\Plugin\EventHandler\BeforeExpressionAnalysisInterface;
 use Psalm\Plugin\EventHandler\BeforeFileAnalysisInterface;
 use Psalm\Plugin\EventHandler\BeforeStatementAnalysisInterface;
+use Psalm\Plugin\EventHandler\Event\AddRemoveCallTaintsEvent;
+use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Plugin\EventHandler\Event\AfterClassLikeAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\AfterClassLikeExistenceCheckEvent;
 use Psalm\Plugin\EventHandler\Event\AfterCodebasePopulatedEvent;
@@ -63,6 +68,8 @@ use Psalm\Plugin\EventHandler\MethodVisibilityProviderInterface;
 use Psalm\Plugin\EventHandler\PropertyExistenceProviderInterface;
 use Psalm\Plugin\EventHandler\PropertyTypeProviderInterface;
 use Psalm\Plugin\EventHandler\PropertyVisibilityProviderInterface;
+use Psalm\Plugin\EventHandler\RemoveCallTaintsInterface;
+use Psalm\Plugin\EventHandler\RemoveTaintsInterface;
 use Psalm\Plugin\EventHandler\StringInterpreterInterface;
 use Psalm\PluginRegistrationSocket;
 use Psalm\Report;
@@ -775,6 +782,14 @@ final class PluginTest extends DeferredAnalyzerTestCase
                     public function cacheDir(): string { return \Tests\KernelTest::dir(); }
                 }
 
+                trait Output {
+                    public function dump(): void { print_r($_GET); }
+                }
+
+                final class Page { use Output; }
+
+                final class PageTest extends \Tests\TestCase { use Output; }
+
                 final class Importer {
                     use \Tests\UsedByApp;
 
@@ -856,6 +871,8 @@ final class PluginTest extends DeferredAnalyzerTestCase
 
         self::assertSame(
             [
+                // a class using the same trait as a test
+                'app.php:13 TaintedHtml',
                 'helpers.php:19 TaintedHtml',
                 'helpers.php:4 CliOnlyCall',
                 // a trait of the file in a class of another one
@@ -1020,12 +1037,10 @@ final class PluginTest extends DeferredAnalyzerTestCase
 
         $hook = new class implements AfterCodebasePopulatedInterface {
             /**
-             * @return void
-             * @phpcsSuppress SlevomatCodingStandard.TypeHints.ReturnTypeHint
              * @psalm-mutation-free
              */
             #[Override]
-            public static function afterCodebasePopulated(AfterCodebasePopulatedEvent $event)
+            public static function afterCodebasePopulated(AfterCodebasePopulatedEvent $event): void
             {
             }
         };
@@ -2317,10 +2332,10 @@ final class PluginTest extends DeferredAnalyzerTestCase
         $this->project_analyzer->consolidateAnalyzedData();
 
         $suggestions = array_map(
-            static fn($issue): string => $issue->message,
+            static fn(IssueData $issue): string => $issue->message,
             array_values(array_filter(
                 IssueBuffer::getIssuesDataForFile($file_path),
-                static fn($issue): bool => $issue->type === 'MissingPureAnnotation',
+                static fn(IssueData $issue): bool => $issue->type === 'MissingPureAnnotation',
             )),
         );
         sort($suggestions);
@@ -4916,6 +4931,117 @@ final class PluginTest extends DeferredAnalyzerTestCase
             ],
             $hooks,
         );
+    }
+
+    public function testTaintAndFunctionLikeHandlersRegisteredAfterPluginInitializationAreCalled(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="8"
+                    runTaintAnalysis="true"
+                ></psalm>',
+            ),
+        );
+
+        $plugin = new class implements
+            AfterFunctionLikeAnalysisInterface,
+            AddTaintsInterface,
+            RemoveTaintsInterface,
+            AddCallTaintsInterface,
+            RemoveCallTaintsInterface
+        {
+            /** @var array<string, true> */
+            public static array $hooks = [];
+
+            /**
+             * @psalm-capabilities read-globals|write-globals
+             */
+            #[Override]
+            public static function afterStatementAnalysis(AfterFunctionLikeAnalysisEvent $event): ?bool
+            {
+                self::$hooks['afterFunctionLike'] = true;
+
+                return null;
+            }
+
+            #[Override]
+            public static function addTaints(AddRemoveTaintsEvent $event): int
+            {
+                self::$hooks['addTaints ' . $event->getExpr()->getType()] = true;
+
+                return 0;
+            }
+
+            #[Override]
+            public static function removeTaints(AddRemoveTaintsEvent $event): int
+            {
+                self::$hooks['removeTaints ' . $event->getExpr()->getType()] = true;
+
+                return 0;
+            }
+
+            #[Override]
+            public static function addCallTaints(AddRemoveCallTaintsEvent $event): int
+            {
+                self::$hooks['addCallTaints ' . $event->getFunctionId()] = true;
+
+                return 0;
+            }
+
+            #[Override]
+            public static function removeCallTaints(AddRemoveCallTaintsEvent $event): int
+            {
+                self::$hooks['removeCallTaints ' . $event->getFunctionId()] = true;
+
+                return 0;
+            }
+        };
+
+        $config = $this->project_analyzer->getCodebase()->config;
+        $config->initializePlugins($this->project_analyzer);
+        $config->eventDispatcher->registerClass($plugin::class);
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+            final class A {
+                public function get(string $s): string {
+                    return $s;
+                }
+
+                public static function make(string $s): string {
+                    return $s;
+                }
+            }
+
+            function f(string $s): string {
+                return $s;
+            }
+
+            f((new A())->get(A::make("a")));',
+        );
+
+        $this->project_analyzer->trackTaintedInputs();
+        $this->analyzeFile($file_path, new Context());
+
+        foreach (['addTaints', 'removeTaints'] as $hook) {
+            foreach (['Expr_FuncCall', 'Expr_MethodCall', 'Expr_StaticCall'] as $node_type) {
+                $this->assertArrayHasKey($hook . ' ' . $node_type, $plugin::$hooks);
+            }
+        }
+
+        foreach (['addCallTaints', 'removeCallTaints'] as $hook) {
+            foreach (['f', 'A::get', 'A::make'] as $function_id) {
+                $this->assertArrayHasKey($hook . ' ' . $function_id, $plugin::$hooks);
+            }
+        }
+
+        $this->assertArrayHasKey('afterFunctionLike', $plugin::$hooks);
     }
 
     public function testTaintNodesOfEmptyFunctionId(): void

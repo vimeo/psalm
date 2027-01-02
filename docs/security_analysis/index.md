@@ -282,6 +282,9 @@ if (in_array($name, ['asc', 'desc'])) {
 if (isset(File::TYPES[$name])) {
     echo $name; // no issue
 }
+if (isset(['asc' => 1, 'desc' => 2][$name])) {
+    echo $name; // no issue
+}
 if (filter_var($name, FILTER_VALIDATE_IP)) {
     echo $name; // no issue
     file_get_contents('http://' . $name); // TaintedFile, TaintedSSRF
