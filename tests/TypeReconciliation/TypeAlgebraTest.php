@@ -18,6 +18,7 @@ use Psalm\Type\Union;
 
 use function array_column;
 use function array_map;
+use function implode;
 use function str_repeat;
 
 use const DIRECTORY_SEPARATOR;
@@ -324,6 +325,51 @@ final class TypeAlgebraTest extends TestCase
         );
         self::assertNotNull($result);
         self::assertSame(1, array_column($result['caps'], 'count', 'name')['assignment.too_many_clauses'] ?? 0);
+    }
+
+    public function testLongElseifChainSaysNothingAfterIt(): void
+    {
+        $else = ' else { throw new Exception(); }';
+
+        self::assertSame(1, $this->getCapsOfElseifChain(12, $else)['elseif.too_many_clauses'] ?? 0);
+        self::assertArrayNotHasKey('elseif.too_many_clauses', $this->getCapsOfElseifChain(6, $else));
+    }
+
+    public function testLongElseifChainWithoutAnElseCombinesNoClauses(): void
+    {
+        self::assertSame([], $this->getCapsOfElseifChain(12, ''));
+    }
+
+    /**
+     * @return array<string, int>
+     */
+    private function getCapsOfElseifChain(int $branch_count, string $else): array
+    {
+        $flags = '';
+        $branches = [];
+
+        // each branch doubles the clauses
+        for ($i = 0; $i < $branch_count; $i++) {
+            $flags .= '$a' . $i . ' = (bool) rand(0, 1); $b' . $i . ' = (bool) rand(0, 1);' . "\n";
+            $branches[] = 'if ($a' . $i . ' && $b' . $i . ') { echo ' . $i . '; }';
+        }
+
+        $file_name = 'elseif' . $branch_count . '.php';
+        $this->addFile($file_name, '<?php ' . $flags . implode(' else', $branches) . $else);
+
+        Collector::start(null, []);
+
+        try {
+            $this->analyzeFile($file_name, new Context());
+
+            $result = Collector::finish(0, 0);
+        } finally {
+            Collector::reset();
+        }
+
+        self::assertNotNull($result);
+
+        return array_column($result['caps'], 'count', 'name');
     }
 
     /**
@@ -5334,6 +5380,77 @@ final class TypeAlgebraTest extends TestCase
 
                         if (!$a) return $b;
                         return $a;
+                    }',
+            ],
+            'longElseifChainOnOneFlagCorrectlyReinforcedInIf' => [
+                'code' => '<?php
+                    function f(
+                        bool $a, bool $b, bool $c1, bool $c2, bool $c3, bool $c4, bool $c5,
+                        bool $c6, bool $c7, bool $c8, bool $c9, ?string $x
+                    ): string {
+                        if ($a && $x !== null) {
+                            echo 1;
+                        } elseif ($b && $c1) {
+                            echo 2;
+                        } elseif ($b && $c2) {
+                            echo 3;
+                        } elseif ($b && $c3) {
+                            echo 4;
+                        } elseif ($b && $c4) {
+                            echo 5;
+                        } elseif ($b && $c5) {
+                            echo 6;
+                        } elseif ($b && $c6) {
+                            echo 7;
+                        } elseif ($b && $c7) {
+                            echo 8;
+                        } elseif ($b && $c8) {
+                            echo 9;
+                        } elseif ($b && $c9) {
+                            echo 10;
+                        } else {
+                            throw new LogicException();
+                        }
+
+                        if (!$b) {
+                            return $x;
+                        }
+
+                        return "";
+                    }',
+            ],
+            'elseifChainAfterAnEarlierConditionCorrectlyReinforcedInIf' => [
+                'code' => '<?php
+                    function f(
+                        bool $a, bool $b1, bool $b2, bool $b3, bool $b4, bool $b5,
+                        bool $c1, bool $c2, bool $c3, bool $c4, bool $c5, ?string $x,
+                        bool $d, bool $e1, bool $e2, bool $e3, bool $e4, bool $e5, bool $e6, bool $e7, bool $e8
+                    ): string {
+                        if ($d && ($e1 || $e2 || $e3 || $e4 || $e5 || $e6 || $e7 || $e8)) {
+                            return "";
+                        }
+
+                        if ($a && $x !== null) {
+                            echo 1;
+                        } elseif ($b1 && $c1) {
+                            echo 2;
+                        } elseif ($b2 && $c2) {
+                            echo 3;
+                        } elseif ($b3 && $c3) {
+                            echo 4;
+                        } elseif ($b4 && $c4) {
+                            echo 5;
+                        } elseif ($b5 && $c5) {
+                            echo 6;
+                        } else {
+                            throw new LogicException();
+                        }
+
+                        if (!$b1 && !$b2 && !$b3 && !$b4 && !$b5) {
+                            return $x;
+                        }
+
+                        return "";
                     }',
             ],
             'twoVarLogicWithANewObjectOrNullAssignedInBranchesReinforcedInIf' => [

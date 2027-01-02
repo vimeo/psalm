@@ -23,6 +23,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\OrAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Scope\IfScope;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\IsIsset;
@@ -32,6 +33,7 @@ use Psalm\Type\Union;
 
 use function array_all;
 use function array_any;
+use function array_column;
 use function array_diff_assoc;
 use function array_filter;
 use function array_key_first;
@@ -349,6 +351,23 @@ final class ElseIfAnalyzer
                         $elseif_cond_id,
                     )
                     : [];
+
+                // each `&&` in the condition of an elseif multiplies them
+                if (count($if_scope->reasonable_clauses) > Algebra::MAX_FORMULA_CLAUSES) {
+                    $outer_clause_hashes = array_column($outer_context->clauses, 'hash');
+
+                    // the code after the if has the outer clauses anyway, and what follows from them
+                    $if_scope->reasonable_clauses = array_values(array_filter(
+                        Algebra::simplifyCNF([...$if_scope->reasonable_clauses, ...$outer_context->clauses]),
+                        static fn(Clause $clause): bool => !in_array($clause->hash, $outer_clause_hashes, true),
+                    ));
+
+                    if (count($if_scope->reasonable_clauses) > Algebra::MAX_FORMULA_CLAUSES) {
+                        Perf\Collector::cap('elseif.too_many_clauses');
+
+                        $if_scope->reasonable_clauses = [];
+                    }
+                }
             }
         } else {
             $if_scope->reasonable_clauses = [];
