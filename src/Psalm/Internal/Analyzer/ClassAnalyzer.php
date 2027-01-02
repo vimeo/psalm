@@ -3659,6 +3659,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         return TypeCombiner::combine(array_map(static fn(Atomic $atomic_type): Atomic => match (true) {
             $atomic_type instanceof TInt => new TInt(),
             $atomic_type instanceof TString && !$atomic_type instanceof TClassString => new TString(),
+            $atomic_type instanceof TArray && $atomic_type->isEmptyArray()
+                => new TArray([Type::getArrayKey(), Type::getMixed()]),
             default => $atomic_type,
         }, array_values($type->getAtomicTypes())), $codebase);
     }

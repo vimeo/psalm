@@ -2631,6 +2631,108 @@ final class MissingPropertyTypeTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingPropertyType'],
                 'safe_types' => true,
             ],
+            'emptyArrayPropertyFilledExternallyGetsPlainArray' => [
+                'input' => <<<'PHP'
+                    <?php
+                    final class Features {
+                        public $tiles = [];
+                        public $names = [];
+                    }
+
+                    function add(Features $f): void {
+                        $f->tiles[] = new DateTime();
+                        $f->names = ['a'];
+                    }
+                PHP,
+                'output' => <<<'PHP'
+                    <?php
+                    final class Features {
+                        /**
+                         * @var array
+                         */
+                        public $tiles = [];
+
+                        /**
+                         * @var array
+                         */
+                        public $names = [];
+                    }
+
+                    function add(Features $f): void {
+                        $f->tiles[] = new DateTime();
+                        $f->names = ['a'];
+                    }
+                PHP,
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
+            'emptyArrayPropertyNullableFilledExternallyGetsPlainArrayOrNull' => [
+                'input' => <<<'PHP'
+                    <?php
+                    final class Features {
+                        public $tiles = [];
+
+                        public function reset(): void {
+                            $this->tiles = null;
+                        }
+                    }
+
+                    function fill(Features $f): void {
+                        $f->tiles = ['a'];
+                    }
+                PHP,
+                'output' => <<<'PHP'
+                    <?php
+                    final class Features {
+                        /**
+                         * @var array|null
+                         */
+                        public $tiles = [];
+
+                        public function reset(): void {
+                            $this->tiles = null;
+                        }
+                    }
+
+                    function fill(Features $f): void {
+                        $f->tiles = ['a'];
+                    }
+                PHP,
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
+            'genericNeverAndLiteralNeverKeyArePreservedWhenDroppingNativePropertyType' => [
+                'input' => <<<'PHP'
+                    <?php
+                    final class Cache {
+                        public $types = ['array<never, never>' => 1];
+                    }
+
+                    function touch(Cache $c): void {
+                        $c->types = ['array<never, never>' => 1];
+                    }
+                PHP,
+                'output' => <<<'PHP'
+                    <?php
+                    final class Cache {
+                        /**
+                         * @var int[]
+                         *
+                         * @psalm-var array{'array<never, never>': 1}
+                         */
+                        public $types = ['array<never, never>' => 1];
+                    }
+
+                    function touch(Cache $c): void {
+                        $c->types = ['array<never, never>' => 1];
+                    }
+                PHP,
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
             'addClosurePropertyType' => [
                 'input' => <<<'PHP'
                     <?php
