@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests\FileManipulation;
 
 use Override;
+use Psalm\Tests\TestConfig;
 
 final class UnusedCodeManipulationTest extends FileManipulationTestCase
 {
@@ -630,6 +631,76 @@ final class UnusedCodeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['PossiblyUnusedMethod'],
                 'safe_types' => true,
             ],
+            'dontRemoveMethodsWithMissingInterfaceOrTrait' => [
+                'input' => '<?php
+                    final class Hook implements Missing\HookInterface {
+                        public function run(string $name): void {
+                            echo "run $name";
+                        }
+                    }
+
+                    final class Widget {
+                        use Missing\SomeTrait;
+
+                        public function hook(): void {
+                            echo "hook";
+                        }
+                    }
+
+                    echo Hook::class, Widget::class;',
+                'output' => '<?php
+                    final class Hook implements Missing\HookInterface {
+                        public function run(string $name): void {
+                            echo "run $name";
+                        }
+                    }
+
+                    final class Widget {
+                        use Missing\SomeTrait;
+
+                        public function hook(): void {
+                            echo "hook";
+                        }
+                    }
+
+                    echo Hook::class, Widget::class;',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['PossiblyUnusedMethod'],
+                'safe_types' => true,
+                'allow_backwards_incompatible_changes' => true,
+                'other_files' => [],
+                'configure' => static function (TestConfig $config): void {
+                    $config->throw_exception = false;
+                },
+            ],
+            'dontRemoveInheritedMembersWithMissingInterface' => [
+                'input' => '<?php
+                    class Base {
+                        public function run(): void {}
+                        protected string $opt = "o";
+                    }
+
+                    final class Child extends Base implements \Missing\HookInterface {}
+
+                    echo Child::class;',
+                'output' => '<?php
+                    class Base {
+                        public function run(): void {}
+                        protected string $opt = "o";
+                    }
+
+                    final class Child extends Base implements \Missing\HookInterface {}
+
+                    echo Child::class;',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['PossiblyUnusedMethod', 'PossiblyUnusedProperty'],
+                'safe_types' => true,
+                'allow_backwards_incompatible_changes' => true,
+                'other_files' => [],
+                'configure' => static function (TestConfig $config): void {
+                    $config->throw_exception = false;
+                },
+            ],
             'dontRemovePossiblyUnusedMethodThatImplementsAMethodOfAnInterfaceForAChild' => [
                 'input' => '<?php
                     interface Named {
@@ -922,6 +993,36 @@ final class UnusedCodeManipulationTest extends FileManipulationTestCase
                 'php_version' => '7.1',
                 'issues_to_fix' => ['PossiblyUnusedMethod'],
                 'safe_types' => true,
+            ],
+            'dontRemoveMembersWithMissingParent' => [
+                'input' => '<?php
+                    final class SettingRecord extends Vendor\Model {
+                        public bool $timestamps = false;
+
+                        protected string $table = "settings";
+
+                        protected function boot(): void {}
+                    }
+
+                    new SettingRecord();',
+                'output' => '<?php
+                    final class SettingRecord extends Vendor\Model {
+                        public bool $timestamps = false;
+
+                        protected string $table = "settings";
+
+                        protected function boot(): void {}
+                    }
+
+                    new SettingRecord();',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['PossiblyUnusedMethod', 'PossiblyUnusedProperty'],
+                'safe_types' => true,
+                'allow_backwards_incompatible_changes' => true,
+                'other_files' => [],
+                'configure' => static function (TestConfig $config): void {
+                    $config->throw_exception = false;
+                },
             ],
             'dontRemovePossiblyUnusedMethodWithVariableCallOnParent' => [
                 'input' => '<?php

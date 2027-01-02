@@ -87,9 +87,8 @@ final class CodeUseGraph
     public const EDGE_OVERRIDE = 'override';
 
     /**
-     * From a class to a magic method PHP calls implicitly, without a call
-     * Psalm can see (`__destruct`, `__serialize`, ...): the method is used
-     * once its class is.
+     * From a class to a magic method PHP calls implicitly or a member a missing
+     * dependency could use. The member is used once its class is.
      */
     public const EDGE_IMPLICIT_CALL = 'implicit-call';
 

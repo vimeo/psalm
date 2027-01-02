@@ -3764,8 +3764,6 @@ final class AnalysisStopTest extends TestCase
         self::assertSame(
             [
                 'PossiblyUnusedMethod 5',
-                'PossiblyUnusedMethod 8',
-                'PossiblyUnusedMethod 15',
                 'UnusedMethod 17',
             ],
             array_values($unused_methods),
