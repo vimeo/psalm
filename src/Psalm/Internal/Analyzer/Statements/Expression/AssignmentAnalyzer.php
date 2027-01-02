@@ -4590,7 +4590,10 @@ final class AssignmentAnalyzer
                             );
                         }
 
-                        if (isset($context->references_to_external_scope[$var_id])) {
+                        if (isset($context->references_to_external_scope[$var_id])
+                            // bound to a static property
+                            || !str_starts_with($context->references_in_scope[$var_id] ?? '$', '$')
+                        ) {
                             // Mark reference to an external scope as used when a value is assigned to it
                             $graph->addPath(
                                 $assignment_node,
