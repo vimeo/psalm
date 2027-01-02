@@ -2967,6 +2967,54 @@ final class UnusedVariableTest extends TestCase
                         return undefined_function($s);
                     }',
             ],
+            'usedInElseOfTernaryWithUndefinedFunction' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-suppress MixedReturnStatement
+                     */
+                    function test(bool $b): string {
+                        $default = strtoupper("a");
+                        /** @psalm-suppress UndefinedFunction, MixedAssignment */
+                        $label = $b ? undefined_function() : $default;
+                        return $label;
+                    }',
+            ],
+            'usedInIfOfTernaryWithUndefinedFunction' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-suppress MixedReturnStatement
+                     */
+                    function test(bool $b): string {
+                        $default = strtoupper("a");
+                        /** @psalm-suppress UndefinedFunction, MixedAssignment */
+                        $label = $b ? $default : undefined_function();
+                        return $label;
+                    }',
+            ],
+            'usedInElseOfShortTernaryWithUndefinedFunction' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-suppress MixedReturnStatement
+                     */
+                    function test(): string {
+                        $default = strtoupper("a");
+                        /** @psalm-suppress UndefinedFunction, MixedAssignment */
+                        $label = undefined_function() ?: $default;
+                        return $label;
+                    }',
+            ],
+            'usedInIfOfShortTernaryWithUndefinedFunction' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-suppress MixedReturnStatement
+                     */
+                    function test(string $s): string {
+                        $default = trim($s);
+                        /** @psalm-suppress UndefinedFunction, MixedAssignment */
+                        $label = $default ?: undefined_function();
+                        return $label;
+                    }',
+            ],
             'useVariableVariable' => [
                 'code' => '<?php
                     $variables = ["a" => "b", "c" => "d"];
