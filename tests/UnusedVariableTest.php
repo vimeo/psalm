@@ -28,6 +28,42 @@ final class UnusedVariableTest extends TestCase
     use ValidCodeAnalysisTestTrait;
     use InvalidCodeAnalysisTestTrait;
 
+    public function testArgumentsOfANewAbstractClassAreNotEvaluated(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                abstract class A {}
+
+                function f(): int {
+                    $x = 1;
+
+                    try {
+                        new A($x = "changed");
+                    } catch (Error) {
+                    }
+
+                    return $x;
+                }
+
+                echo f();',
+        );
+
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            ['AbstractInstantiation'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testNewAbstractClassReportsOnlyTheInstantiationWhenItsArgumentUsesAVariable(): void
     {
         $this->testConfig->throw_exception = false;

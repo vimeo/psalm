@@ -910,25 +910,30 @@ final class NewAnalyzer extends CallAnalyzer
         );
     }
 
-    private static function reportAbstractInstantiation(
+    private static function checkInternalConstructor(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\New_ $stmt,
         Context $context,
-        string $fq_class_name,
-    ): bool {
-        if (!IssueBuffer::acceptsOrRecords(
-            new AbstractInstantiation(
-                'Unable to instantiate an abstract class ' . $fq_class_name,
-                new CodeLocation($statements_analyzer, $stmt),
-            ),
-            $statements_analyzer->getSuppressedIssues(),
-        )) {
-            return false;
+        MethodIdentifier $method_id,
+        MethodIdentifier $declaring_method_id,
+        MethodStorage $method_storage,
+    ): void {
+        $caller_identifier = $statements_analyzer->getFullyQualifiedFunctionMethodOrNamespaceName() ?? '';
+
+        if (strtolower($declaring_method_id->fq_class_name) !== strtolower($context->self ?? '')
+            && !NamespaceAnalyzer::isWithinAny($caller_identifier, $method_storage->internal)
+        ) {
+            IssueBuffer::maybeAdd(
+                new InternalMethod(
+                    'Constructor ' . $statements_analyzer->codebase->methods->getCasedMethodId($declaring_method_id)
+                        . ' is internal to ' . InternalClass::listToPhrase($method_storage->internal)
+                        . ' but called from ' . ($caller_identifier ?: 'root namespace'),
+                    new CodeLocation($statements_analyzer, $stmt),
+                    (string) $method_id,
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
         }
-
-        UnanalyzedCodeReferences::addArguments($statements_analyzer, $stmt->getArgs(), $context);
-
-        return true;
     }
 
     private static function analyzeNamedConstructor(
@@ -950,11 +955,18 @@ final class NewAnalyzer extends CallAnalyzer
         }
 
         // if we're not calling this constructor via new static()
-        if ($storage->abstract
-            && !$can_extend
-            && self::reportAbstractInstantiation($statements_analyzer, $stmt, $context, $fq_class_name)
-        ) {
-            return;
+        if ($storage->abstract && !$can_extend) {
+            if (IssueBuffer::acceptsOrRecords(
+                new AbstractInstantiation(
+                    'Unable to instantiate an abstract class ' . $fq_class_name,
+                    new CodeLocation($statements_analyzer, $stmt),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            )) {
+                UnanalyzedCodeReferences::addArguments($statements_analyzer, $stmt->getArgs(), $context);
+
+                return;
+            }
         }
 
         self::checkInstantiationProhibitions($statements_analyzer, $context, $stmt, $storage, $fq_class_name);
@@ -1054,21 +1066,14 @@ final class NewAnalyzer extends CallAnalyzer
                     );
                 }
 
-                $caller_identifier = $statements_analyzer->getFullyQualifiedFunctionMethodOrNamespaceName() ?? '';
-                if (strtolower($declaring_method_id->fq_class_name) !== strtolower($context->self ?? '')
-                    && !NamespaceAnalyzer::isWithinAny($caller_identifier, $method_storage->internal)
-                ) {
-                    IssueBuffer::maybeAdd(
-                        new InternalMethod(
-                            'Constructor ' . $codebase->methods->getCasedMethodId($declaring_method_id)
-                                . ' is internal to ' . InternalClass::listToPhrase($method_storage->internal)
-                                . ' but called from ' . ($caller_identifier ?: 'root namespace'),
-                            new CodeLocation($statements_analyzer, $stmt),
-                            (string) $method_id,
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-                }
+                self::checkInternalConstructor(
+                    $statements_analyzer,
+                    $stmt,
+                    $context,
+                    $method_id,
+                    $declaring_method_id,
+                    $method_storage,
+                );
 
                 $keeps_no_reference = self::analyzeConstructorPurity(
                     $statements_analyzer,

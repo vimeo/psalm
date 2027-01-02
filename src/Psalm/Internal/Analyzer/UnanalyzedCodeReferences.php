@@ -65,7 +65,7 @@ final class UnanalyzedCodeReferences
     }
 
     /**
-     * PHP throws before it evaluates the arguments of a call of a missing class: what they write isn't written
+     * PHP throws before it evaluates these arguments: what they write isn't written
      *
      * @param array<PhpParser\Node\Arg> $args
      */
