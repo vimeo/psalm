@@ -1456,6 +1456,18 @@ final class IssetTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['PossiblyInvalidArrayAccess'],
             ],
+            'offsetAssertedSetThroughAVariableStaysSetOnTheRightOfAnAnd' => [
+                'code' => '<?php
+                    final class Refs {
+                        private array $refs = [];
+
+                        public function has(string $id, string $target, bool $other): bool {
+                            $set = isset($this->refs[$id][$target]);
+
+                            return $set && $other && (bool) $this->refs[$id][$target];
+                        }
+                    }',
+            ],
             'issetOfAnOffsetOfAnObjectOfAnUnknownClassLikeKeepsTheObject' => [
                 'code' => '<?php
                     final class Container extends Vendor\Container {}

@@ -4939,6 +4939,170 @@ final class ConditionalTest extends TestCase
                     'DocblockTypeContradiction',
                 ],
             ],
+            'instanceofOnTheLeftOfAnAndDoesNotNarrowTheTypeAfterTheIf' => [
+                'code' => '<?php
+                    interface Data {}
+                    interface A {}
+
+                    function data(): Data {
+                        throw new RuntimeException();
+                    }
+
+                    $x = (bool) rand(0, 1);
+                    $y = (bool) rand(0, 1);
+
+                    $d = data();
+                    if ($d instanceof A && $x) {
+                        echo "a";
+                    }
+
+                    $e = data();
+                    if ($x) {
+                        echo "x";
+                    } elseif ($e instanceof A && $y) {
+                        echo "a";
+                    }',
+                'assertions' => [
+                    '$d===' => 'Data',
+                    '$e===' => 'Data',
+                ],
+            ],
+            'offsetNarrowedOnTheLeftOfAnAndKeepsTheOtherOffsetsOfItsArray' => [
+                'code' => '<?php
+                    function inBranch(array $info): string {
+                        if (!is_string($info["a"]["name"])) {
+                            return "";
+                        }
+                        if (!empty($info["v"]["x"]) && !empty($info["v"]["y"])) {
+                            return $info["a"]["name"];
+                        }
+                        return "";
+                    }
+
+                    function afterIf(array $info): string {
+                        if (!is_string($info["a"]["name"])) {
+                            return "";
+                        }
+                        if (!empty($info["v"]["x"]) && !empty($info["v"]["y"])) {
+                            $info["v"]["r"] = 1;
+                        }
+                        return $info["a"]["name"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess'],
+            ],
+            'offsetNarrowedOnTheLeftOfAnAndKeepsTheOtherOffsetsOfItsArrayOnTheRight' => [
+                'code' => '<?php
+                    function rightOperand(array $info): bool {
+                        if (!is_string($info["a"]["name"])) {
+                            return false;
+                        }
+                        return !empty($info["v"]["x"]) && strlen($info["a"]["name"]) > 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess'],
+            ],
+            'offsetNarrowedByAWhileConditionKeepsTheOtherOffsetsOfItsArray' => [
+                'code' => '<?php
+                    function inWhile(array $info): void {
+                        if (!is_string($info["a"]["name"])) {
+                            return;
+                        }
+                        while (!empty($info["v"]["x"]) && rand(0, 1)) {
+                            echo $info["a"]["name"];
+                        }
+                    }
+
+                    function inWhileAlone(array $info): void {
+                        if (!is_string($info["a"]["name"])) {
+                            return;
+                        }
+                        while (!empty($info["v"]["x"])) {
+                            echo $info["a"]["name"];
+                            $info["v"]["x"] = null;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess'],
+            ],
+            'offsetNarrowedByAnOuterIfKeepsTheOtherOffsetsOfItsArrayInAnInnerIf' => [
+                'code' => '<?php
+                    function nested(array $info): void {
+                        if (!is_string($info["a"]["name"])) {
+                            return;
+                        }
+                        if (!empty($info["v"]["x"])) {
+                            if (strlen($info["a"]["name"]) > 1) {
+                                echo "long";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess'],
+            ],
+            'instanceofOnTheLeftOfAnAndNarrowsTheTypeAfterAnIfWhoseElseLeaves' => [
+                'code' => '<?php
+                    interface Data {}
+                    interface A {}
+
+                    function f(Data $d, bool $x, bool $y): void {
+                        if ($d instanceof A && $x) {
+                            echo "a";
+                        } else {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $d = Data&A */;
+                    }
+
+                    function g(Data $d, bool $x, bool $y): void {
+                        if ($y) {
+                            return;
+                        } elseif ($d instanceof A && $x) {
+                            echo "a";
+                        } else {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $d = Data&A */;
+                    }',
+            ],
+            'selfOutOfACallInAConditionKeepsWhatIsKnownOfAProperty' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        public ?string $label = null;
+
+                        /**
+                         * @template U
+                         * @param U $v
+                         * @psalm-self-out Box<U>
+                         */
+                        public function fill($v): bool {
+                            return true;
+                        }
+                    }
+
+                    /** @param Box<int> $b */
+                    function onTheRightOfAnAnd(Box $b, bool $c): string {
+                        if ($b->label === null) {
+                            return "";
+                        }
+                        if ($c && $b->fill("s")) {
+                            return $b->label;
+                        }
+                        return "";
+                    }
+
+                    /** @param Box<int> $b */
+                    function alone(Box $b): string {
+                        if ($b->label === null) {
+                            return "";
+                        }
+                        if ($b->fill("s")) {
+                            return $b->label;
+                        }
+                        return "";
+                    }',
+            ],
             'redundantNotInArrayDoesNotDiscardTheBranchWhereItHolds' => [
                 'code' => '<?php
                     /** @return list<string> */

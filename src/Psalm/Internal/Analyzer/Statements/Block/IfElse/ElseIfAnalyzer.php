@@ -230,11 +230,10 @@ final class ElseIfAnalyzer
         );
 
         $newly_reconciled_var_ids = [];
+        $entry_types = $elseif_context->vars_in_scope;
 
         // if the elseif has an || in the conditional, we cannot easily reason about it
         if ($reconcilable_elseif_types !== []) {
-            $types_before = $elseif_context->vars_in_scope;
-
             [$elseif_context->vars_in_scope, $elseif_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
                 $reconcilable_elseif_types,
                 AndAnalyzer::removeIssetOfAssignedItems(
@@ -262,12 +261,21 @@ final class ElseIfAnalyzer
                     $statements_analyzer,
                     $elseif_context,
                     $newly_reconciled_var_ids,
-                    $types_before,
+                    $entry_types,
                     $cond_referenced_var_ids,
                     $reconcilable_elseif_types,
                 );
             }
         }
+
+        $narrowed_var_ids = IfAnalyzer::forgetWhatDependsOnVarsNarrowedInTheCondition(
+            $statements_analyzer,
+            $elseif_context,
+            $entry_types,
+            $newly_reconciled_var_ids,
+            $if_conditional_scope,
+            $cond_referenced_var_ids,
+        );
 
         $old_elseif_context = clone $elseif_context;
 
@@ -328,7 +336,7 @@ final class ElseIfAnalyzer
                 $outer_context,
                 array_merge($new_stmts_assigned_var_ids, $assigned_in_conditional_var_ids),
                 $elseif_context->possibly_assigned_var_ids,
-                $newly_reconciled_var_ids,
+                $narrowed_var_ids,
                 assigned_in_conditional_var_ids: $assigned_in_conditional_var_ids,
                 branch_nodes: $branch_nodes,
             );
