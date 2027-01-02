@@ -257,8 +257,13 @@ final class FunctionDocblockManipulator extends DocblockManipulator
             $this->all_arguments_types[$param_name] = true;
         }
 
-        if ($php_type === 'static') {
-            $php_type = '';
+        if ($php_type !== null && $php_type !== '') {
+            // `static` is only allowed in return types, so a native param type
+            // containing it anywhere (`?static`, `static|int`, `A&static`) must
+            // be dropped entirely and kept in the docblock only
+            if (self::containsStatic($php_type)) {
+                $php_type = '';
+            }
         }
         if ($php_type) {
             $this->new_php_param_types[$param_name] = $php_type;

@@ -12,12 +12,17 @@ use PhpParser\Node\Stmt\Function_;
 use PhpParser\Node\Stmt\Property;
 use Psalm\Internal\Scanner\ParsedDocblock;
 
+use function explode;
+use function in_array;
+use function ltrim;
 use function str_replace;
 use function strlen;
 use function strpos;
 use function strrpos;
 use function strspn;
+use function strtolower;
 use function substr;
+use function trim;
 
 /**
  * Rewrites the docblock of a declaration, or adds one
@@ -98,5 +103,24 @@ abstract class DocblockManipulator
         $space = strpos($annotation, ' ');
         $tag = $space === false ? $annotation : substr($annotation, 0, $space);
         $parsed_docblock->tags[$tag] = [$space === false ? '' : substr($annotation, $space + 1)];
+    }
+
+    /**
+     * Whether a native type contains `static`, which PHP only allows in
+     * return types: writing it as a param or property type is a parse
+     * error (`?static`, `static|int`) or, for a property, silently
+     * declares the property static instead
+     *
+     * @psalm-pure
+     */
+    protected static function containsStatic(string $php_type): bool
+    {
+        foreach (explode('|', strtolower($php_type)) as $member) {
+            if (in_array('static', explode('&', trim(ltrim($member, '?'), '()')), true)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }
