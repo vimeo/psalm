@@ -117,7 +117,7 @@ final class LoopPassesTest extends TestCase
                     }
                     return $catalog;
                 }',
-            2,
+            3,
         );
     }
 
@@ -234,7 +234,71 @@ final class LoopPassesTest extends TestCase
                         }
                     }
                 }',
+            2,
+        ];
+        yield 'nestedLoopsWritingThroughAReference' => [
+            '<?php
+                function counted(): void {}
+
+                /** @param list<list<list<string>>> $lists */
+                function f(array $lists): string {
+                    $s = "";
+                    $r = &$s;
+                    foreach ($lists as $list) {
+                        foreach ($list as $values) {
+                            foreach ($values as $value) {
+                                counted();
+                                $r = $value;
+                            }
+                        }
+                    }
+                    return $s;
+                }',
             4,
+        ];
+        yield 'nestedLoopsForgettingAProperty' => [
+            '<?php
+                function counted(): void {}
+
+                final class A {
+                    public ?string $name = null;
+                }
+
+                /** @param list<list<list<int>>> $list */
+                function f(array $list, A $p): void {
+                    $clear = static function () use ($p): void { $p->name = null; };
+                    foreach ($list as $l) {
+                        foreach ($l as $m) {
+                            $p->name = "a";
+                            foreach ($m as $_) {
+                                counted();
+                                echo $p->name === null ? "b" : "c";
+                                $clear();
+                            }
+                        }
+                    }
+                }',
+            4,
+        ];
+        yield 'loopInAClosureOfTheBody' => [
+            '<?php
+                function counted(): void {}
+
+                /** @param Closure(): void $c */
+                function run(Closure $c): void { $c(); }
+
+                /** @param list<list<int>> $list */
+                function f(array $list): void {
+                    foreach ($list as $l) {
+                        counted();
+                        run(static function () use ($l): void {
+                            foreach ($l as $i) {
+                                echo $i;
+                            }
+                        });
+                    }
+                }',
+            1,
         ];
         yield 'nestedForeachDefiningAVariable' => [
             '<?php
