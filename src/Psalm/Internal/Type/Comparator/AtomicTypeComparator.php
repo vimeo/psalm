@@ -652,7 +652,9 @@ final class AtomicTypeComparator
             && ($container_type_part instanceof TNamedObject || $container_type_part instanceof TCallableObject)
         ) {
             foreach ($input_type_part->extra_types as $extra_type) {
-                if (($extra_type instanceof TNamedObject || $extra_type instanceof TCallableObject)
+                if (($extra_type instanceof TNamedObject
+                        || $extra_type instanceof TCallableObject
+                        || $extra_type instanceof TTemplateParam)
                     && self::isContainedBy(
                         $codebase,
                         $extra_type,

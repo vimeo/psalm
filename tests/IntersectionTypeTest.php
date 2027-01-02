@@ -201,6 +201,56 @@ final class IntersectionTypeTest extends TestCase
                      */
                     function shapeFirst(object $o): object {
                         return $o;
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param object{a: int}&T $o
+                     * @return object{a: int}&T
+                     */
+                    function sameShapeFirst(object $o): object {
+                        return $o;
+                    }',
+            ],
+            'objectShapeIntersectedWithATemplateBoundedByAClassFitsThatClass' => [
+                'code' => '<?php
+                    interface HasA {}
+
+                    final class A implements HasA {}
+
+                    function takesA(A $a): void {}
+
+                    /**
+                     * @template T of A
+                     * @param object{a: int}&T $o
+                     */
+                    function passed(object $o): void {
+                        takesA($o);
+                    }
+
+                    /**
+                     * @template T of A
+                     * @param object{a: int}&T $o
+                     */
+                    function asTheClass(object $o): A {
+                        return $o;
+                    }
+
+                    /**
+                     * @template T of A
+                     * @param object{a: int}&T $o
+                     */
+                    function asAnInterfaceOfTheClass(object $o): HasA {
+                        return $o;
+                    }
+
+                    /**
+                     * @template T of A
+                     * @param object{a: int}&T $o
+                     * @return object{a: int}&A
+                     */
+                    function asTheShapeAndTheClass(object $o): object {
+                        return $o;
                     }',
             ],
             'objectShapesIntersectedByAnAssertionAreMerged' => [
@@ -2104,6 +2154,19 @@ final class IntersectionTypeTest extends TestCase
                         return $o;
                     }',
                 'error_message' => 'InvalidReturnStatement',
+            ],
+            'objectShapeIntersectedWithATemplateBoundedByObjectIsReportedAsAClass' => [
+                'code' => '<?php
+                    final class A {}
+
+                    /**
+                     * @template T of object
+                     * @param object{a: int}&T $o
+                     */
+                    function f(object $o): A {
+                        return $o;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
             ],
             'objectShapeIntersectedWithAnotherTemplateIsReported' => [
                 'code' => '<?php
