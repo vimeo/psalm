@@ -682,11 +682,6 @@ final class StaticPropertyFetchAnalyzer
 
             $class_atomic_type = NewAnalyzer::getStringPart($class_atomic_type);
 
-            // the class of `object{a: int}&Foo` is `Foo`
-            if ($class_atomic_type instanceof TObjectWithProperties) {
-                $class_atomic_type = $class_atomic_type->getIntersectionWithClassFirst() ?? $class_atomic_type;
-            }
-
             // The literal fast-path below otherwise bypasses the strict string-class policy.
             if ($class_atomic_type::class === TLiteralString::class
                 && !$codebase->config->allow_string_standin_for_class
@@ -860,6 +855,11 @@ final class StaticPropertyFetchAnalyzer
         $receiver_types = [];
 
         foreach ($class_type->getAtomicTypes() as $atomic_type) {
+            // the class of `object{a: int}&Foo` is `Foo`
+            if ($atomic_type instanceof TObjectWithProperties) {
+                $atomic_type = $atomic_type->getIntersectionWithClassFirst(allow_template: true) ?? $atomic_type;
+            }
+
             $object_types = [];
 
             if ($atomic_type instanceof TTemplateParam) {
@@ -892,10 +892,6 @@ final class StaticPropertyFetchAnalyzer
      */
     public static function getClassNames(Codebase $codebase, Atomic $class_type, ?string $prop_name): ?array
     {
-        if ($class_type instanceof TObjectWithProperties) {
-            $class_type = $class_type->getIntersectionWithClassFirst() ?? $class_type;
-        }
-
         return $class_type instanceof TNamedObject
             ? [self::getClassNameFromObjectType($codebase, $class_type, $prop_name)]
             : self::getClassNamesFromClassStringType($class_type);

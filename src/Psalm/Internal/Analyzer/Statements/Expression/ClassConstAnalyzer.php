@@ -1729,6 +1729,11 @@ final class ClassConstAnalyzer
         $types = [];
 
         foreach ($type->getAtomicTypes() as $atomic_type) {
+            // the class of `object{a: int}&Foo` is `Foo`
+            if ($atomic_type instanceof TObjectWithProperties) {
+                $atomic_type = $atomic_type->getIntersectionWithClassFirst(allow_template: true) ?? $atomic_type;
+            }
+
             // the class-string of a template bounded by a union only has one of its classes
             $bound = $atomic_type instanceof TTemplateParamClass
                 ? $template_type_map[$atomic_type->param_name][$atomic_type->defining_class] ?? null

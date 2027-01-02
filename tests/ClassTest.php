@@ -4241,6 +4241,55 @@ final class ClassTest extends TestCase
                         $o->foo();
                     }',
             ],
+            'objectCastsOfTheSameClassAreCombinedAsOneShape' => [
+                'code' => '<?php
+                    function narrowed(bool $b): int {
+                        $o = $b ? (object) ["a" => 1] : (object) ["a" => null];
+                        if ($o->a === null) {
+                            return 0;
+                        }
+                        return $o->a;
+                    }
+
+                    function assigned(bool $b): string {
+                        $o = $b ? (object) ["r" => 1] : (object) ["r" => null];
+                        $o->r = "x";
+                        return $o->r;
+                    }',
+            ],
+            'typeOfAnObjectShapeIntersectedWithATemplateOrAStringIsNarrowed' => [
+                'code' => '<?php
+                    class A {}
+
+                    /**
+                     * @template T of A
+                     * @param (object{a: int}&T)|string $o
+                     */
+                    function g(object|string $o): int {
+                        $t = gettype($o);
+                        if ($t === "string") {
+                            return strlen($o);
+                        }
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticPropertyOfAnObjectShapeIntersectedWithATemplateIsTheOneOfItsBound' => [
+                'code' => '<?php
+                    class A {
+                        public static int $count = 0;
+                    }
+
+                    /**
+                     * @template T of A
+                     * @param object{a: int}&T $o
+                     */
+                    function f(object $o): int {
+                        return $o::$count;
+                    }',
+            ],
             'classOfAnObjectShapeIntersectedWithTemplateIsTheTemplate' => [
                 'code' => '<?php
                     class A {}
@@ -6355,6 +6404,16 @@ final class ClassTest extends TestCase
                         return $o::bar("x");
                     }',
                 'error_message' => 'InvalidScalarArgument',
+            ],
+            'constantOfAnObjectShapeIntersectedWithClassIsChecked' => [
+                'code' => '<?php
+                    final class A {}
+
+                    /** @param object{a: int}&A $o */
+                    function f(object $o): int {
+                        return $o::NOPE;
+                    }',
+                'error_message' => 'UndefinedConstant',
             ],
             'staticPropertyOfAnObjectShapeIntersectedWithClassIsChecked' => [
                 'code' => '<?php

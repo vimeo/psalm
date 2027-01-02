@@ -1099,11 +1099,11 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                 'output' => '<?php
                     class C {
                         /**
-                         * @param stdClass|stdClass&object $a
+                         * @param object|stdClass $a
                          *
-                         * @psalm-param stdClass|stdClass&object{a:1} $a
+                         * @psalm-param object{a:1}&stdClass|stdClass $a
                          */
-                        public function fooFoo(stdClass $a): void {}
+                        public function fooFoo(object $a): void {}
                     }
 
                     (new C)->fooFoo(new stdClass());

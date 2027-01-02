@@ -4307,7 +4307,7 @@ final class ReturnTypeTest extends TestCase
                 'code' => '<?php
                     $e = array_filter([(object) ["a" => 1], null], fn($i) => $i);',
                 'assertions' => [
-                    '$e===' => 'array<int<0, 1>, stdClass&object{a:1}>',
+                    '$e===' => 'array<int<0, 1>, object{a:1}&stdClass>',
                 ],
             ],
             'objectCastOfAScalarIsAStdClass' => [
