@@ -1561,7 +1561,7 @@ abstract class Type
 
             $combined = $members === [] ? null : TypeCombiner::combine($members, $codebase);
 
-            $single = $combined !== null && $combined->isSingle() ? $combined->getSingleAtomic() : null;
+            $single = $combined !== null && $combined->isSingleAtomic() ? $combined->getSingleAtomic() : null;
 
             return $single instanceof TKeyedArray || $single instanceof TArray ? $single : null;
         }
