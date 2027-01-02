@@ -39,7 +39,7 @@ final class TKeyOf extends TArrayKey
     #[Override]
     public function getKey(bool $include_extra = true): string
     {
-        return 'key-of<' . $this->type . '>';
+        return 'key-of<' . (string) $this->type . '>';
     }
 
     #[Override]

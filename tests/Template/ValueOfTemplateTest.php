@@ -90,6 +90,80 @@ final class ValueOfTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'typeCheckOfATemplateBoundedByValueOfNarrowsTheArrayOfTheBound' => [
+                'code' => '<?php
+                    function takesInt(int $i): void {
+                        echo $i;
+                    }
+
+                    function takesString(string $s): void {
+                        echo $s;
+                    }
+
+                    /**
+                     * @template T of array{a: int, b: string}
+                     * @template V of value-of<T>
+                     * @param T $t
+                     * @param V $v
+                     * @return value-of<T>
+                     */
+                    function viaIsInt(array $t, int|string $v): int|string {
+                        if (is_int($v)) {
+                            takesInt($v);
+                            return $v;
+                        }
+                        echo count($t);
+                        takesString($v);
+                        return $v;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'instanceofCheckOfATemplateBoundedByValueOfKeepsTheIntersection' => [
+                'code' => '<?php
+                    interface HasName {
+                        public function name(): string;
+                    }
+
+                    class Foo {}
+
+                    /**
+                     * @template T of array<string, Foo>
+                     * @template V of value-of<T>
+                     * @param T $t
+                     * @param V $v
+                     */
+                    function f(array $t, Foo $v): void {
+                        echo count($t);
+                        if ($v instanceof HasName) {
+                            echo $v->name();
+                        }
+                    }',
+            ],
+            'identityWithNullOfATemplateBoundedByValueOfKeepsTheTemplate' => [
+                'code' => '<?php
+                    final class Foo {}
+                    final class Bar {}
+
+                    /**
+                     * @template T of array<string, Foo|Bar|null>
+                     * @template V of value-of<T>
+                     * @param T $t
+                     * @param V $v
+                     * @return V
+                     */
+                    function f(array $t, Foo|Bar|null $v): Foo|Bar|null {
+                        echo count($t);
+                        if ($v === null) {
+                            return $v;
+                        }
+                        return $v;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'valueOfTheCaseOfATemplateOfASpecificEnumIsValueOfTheTemplate' => [
                 'code' => '<?php
                     enum EnumA: string {
@@ -127,6 +201,78 @@ final class ValueOfTemplateTest extends TestCase
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'overrideReturnsAValueOfATemplateTheClassBinds' => [
+                'code' => '<?php
+                    /** @template T of array<string, mixed> */
+                    abstract class Repo {
+                        /** @return value-of<T> */
+                        abstract public function value(): mixed;
+
+                        /** @return array{repo: static, value: value-of<T>} */
+                        abstract public function pair(): array;
+                    }
+
+                    /** @extends Repo<array{name: string, age: int}> */
+                    class UserRepo extends Repo {
+                        public function value(): mixed { return "n"; }
+
+                        public function pair(): array { return ["repo" => $this, "value" => 1]; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'overrideReturnsAValueOfAnEnumTheClassBinds' => [
+                'code' => '<?php
+                    enum Suit: string { case Hearts = "h"; case Spades = "s"; }
+
+                    /** @template T of BackedEnum */
+                    abstract class Repo {
+                        /** @return value-of<T> */
+                        abstract public function value(): int|string;
+                    }
+
+                    /** @extends Repo<Suit> */
+                    final class SuitRepo extends Repo {
+                        public function value(): int|string { return "h"; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'overrideDeclaresTheValuesOfATemplateTheClassBinds' => [
+                'code' => '<?php
+                    /** @template T of array<string, mixed> */
+                    interface Repo {
+                        /** @return value-of<T> */
+                        public function value(): mixed;
+                    }
+
+                    /** @implements Repo<array{name: string, age: int}> */
+                    final class AgeRepo implements Repo {
+                        /** @return int */
+                        public function value(): mixed { return 1; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'inheritedConstructorConcatenatesAValueOfATemplateTheClassBinds' => [
+                'code' => '<?php
+                    /** @template T of array<string, int|string> */
+                    abstract class Sort {
+                        public string $label;
+
+                        /** @param value-of<T> $value */
+                        public function __construct(int|string $value) { $this->label = "by " . $value; }
+                    }
+
+                    /** @extends Sort<array{name: string, age: int}> */
+                    final class UserSort extends Sort {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'valueOfATemplateOfBackedEnumKeysAnArray' => [
                 'code' => '<?php
@@ -850,6 +996,60 @@ final class ValueOfTemplateTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'overrideReturnsNoValueOfATemplateTheClassBinds' => [
+                'code' => '<?php
+                    /** @template T of array<string, mixed> */
+                    abstract class Repo {
+                        /** @return value-of<T> */
+                        abstract public function value(): mixed;
+                    }
+
+                    /** @extends Repo<array{name: string, age: int}> */
+                    class UserRepo extends Repo {
+                        public function value(): mixed { return 1.5; }
+                    }',
+                'error_message' => "The inferred type 'float(1.5)' does not match the declared return type 'int|string' for UserRepo::value",
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'overrideReturnsNoValueOfAnEnumTheClassBinds' => [
+                'code' => '<?php
+                    enum Suit: string { case Hearts = "h"; case Spades = "s"; }
+
+                    /** @template T of BackedEnum */
+                    abstract class Repo {
+                        /** @return value-of<T> */
+                        abstract public function value(): int|string;
+                    }
+
+                    /** @extends Repo<Suit> */
+                    final class SuitRepo extends Repo {
+                        public function value(): int|string { return "zzz"; }
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'traitGeneratorReturnsAnIteratorOfTheValuesOfATemplateTheClassBinds' => [
+                'code' => '<?php
+                    /** @template T of array<string, mixed> */
+                    trait Values {
+                        /** @return Iterator<int, value-of<T>> */
+                        public function values(): Iterator {
+                            yield 1;
+
+                            return "done";
+                        }
+                    }
+
+                    final class UserValues {
+                        /** @use Values<array{name: string, age: int}> */
+                        use Values;
+                    }',
+                'error_message' => 'Iterator<int, int|string',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'valueOfATemplateOfUnitEnumIsNoArrayKey' => [
                 'code' => '<?php
                     /**

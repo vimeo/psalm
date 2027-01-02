@@ -156,6 +156,7 @@ final class ConstantTest extends TestCase
             'ODBC_TYPE' => 'non-empty-string',
             'PASSWORD_ARGON2_PROVIDER' => 'non-empty-string',
             'PCRE_VERSION' => 'non-empty-string',
+            'PHP_SAPI' => 'non-empty-string',
             'PHP_SHLIB_SUFFIX' => 'non-empty-string',
             'READLINE_LIB' => 'non-empty-string',
             'SODIUM_LIBRARY_VERSION' => 'non-empty-string',
@@ -6627,6 +6628,152 @@ final class ConstantTest extends TestCase
                 'ignored_issues' => ['InvalidClassConstantType'],
                 'php_version' => '8.2',
             ],
+            'circularOverride' => [
+                'code' => '<?php
+                    class Base {
+                        /** @var int */
+                        public const X = 1;
+                    }
+
+                    final class Child extends Base {
+                        public const X = self::X;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['CircularReference'],
+                'php_version' => '8.1',
+            ],
+            'overrideOfACircularConstant' => [
+                'code' => '<?php
+                    class Base {
+                        public const X = self::Y;
+                        public const Y = self::X;
+                    }
+
+                    final class Child extends Base {
+                        public const X = 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['CircularReference'],
+                'php_version' => '8.1',
+            ],
+            'overrideWhoseValueHasAPartOfUnknownType' => [
+                'code' => '<?php
+                    /** @psalm-suppress MissingReturnType */
+                    function read() { return getenv("x"); }
+                    define("READ", read());
+
+                    class Base {
+                        /** @var list<string> */
+                        public const NAMES = [];
+                        /** @var array{a: string} */
+                        public const SHAPE = ["a" => ""];
+                        /** @var int */
+                        public const LIMIT = 1;
+                    }
+
+                    final class Child extends Base {
+                        public const NAMES = [READ];
+                        public const SHAPE = ["a" => READ];
+                        public const LIMIT = READ;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'overrideWhoseValueHasUnknownKeys' => [
+                'code' => '<?php
+                    final class Values {
+                        public const NAMES = [...Missing::NAMES, "a"];
+                        /** @var list<string> */
+                        public const DECLARED_NAMES = [...Missing::NAMES, "a"];
+                    }
+
+                    class Base {
+                        /** @var array<string, string> */
+                        public const MAP = [];
+                        /** @var list<string> */
+                        public const NAMES = [];
+                        /** @var array{a: array<string, int>} */
+                        public const SHAPE = ["a" => []];
+                        /** @var list<string> */
+                        public const MORE_NAMES = [];
+                        /** @var list<string> */
+                        public const OTHER_NAMES = [];
+                    }
+
+                    final class Child extends Base {
+                        public const MAP = [Missing::KEY => "a"];
+                        public const NAMES = [...Missing::NAMES, "a"];
+                        public const SHAPE = ["a" => [Missing::KEY => 1]];
+                        public const MORE_NAMES = [...Values::NAMES, "b"];
+                        public const OTHER_NAMES = ["b", ...Values::DECLARED_NAMES];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedClass', 'MixedArrayOffset', 'InvalidOperand'],
+                'php_version' => '8.1',
+            ],
+            'constantWhoseValueHasUnknownKeys' => [
+                'code' => '<?php
+                    /** @psalm-suppress MissingReturnType */
+                    function read() { return getenv("x"); }
+                    define("READ", read());
+
+                    final class A {
+                        /** @var array<string, string> */
+                        public const MAP = [READ => "a"];
+                        /** @var array<int, string> */
+                        public const KNOWN_KEY_TOO = [READ => "a", 3 => "b"];
+                        /** @var array{a: array<string, string>} */
+                        public const NESTED = ["a" => [READ => "a", "k" => "b"]];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayOffset'],
+                'php_version' => '8.1',
+            ],
+            'overrideWhoseValueNamesAConstantOfTheSameType' => [
+                'code' => '<?php
+                    final class Values {
+                        public const NAME = "name";
+                        public const LIMIT = 5;
+                    }
+
+                    enum Suit: string {
+                        case Hearts = "h";
+                        public const DEFAULT = self::Hearts;
+                    }
+
+                    interface HasName {
+                        /** @var string */
+                        public const NAME = "";
+                    }
+
+                    class Base implements HasName {
+                        /** @var float */
+                        public const RATIO = 1.5;
+                        public const int LIMIT = 10;
+                        /** @var Suit */
+                        public const SUIT = Suit::Hearts;
+                        /** @var string */
+                        public const LETTER = "";
+                        /** @var list<string> */
+                        public const NAMES = ["a"];
+                        /** @var class-string<Base> */
+                        public const SELF = Base::class;
+                    }
+
+                    final class Child extends Base {
+                        public const NAME = Values::NAME . "s";
+                        public const RATIO = Values::LIMIT;
+                        public const int LIMIT = Values::LIMIT;
+                        public const SUIT = Suit::DEFAULT;
+                        public const LETTER = Suit::Hearts->value;
+                        public const NAMES = [...parent::NAMES, Values::NAME];
+                        public const SELF = self::class;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'constantDefinedByANegatedDefinedGuardInANamespace' => [
                 'code' => '<?php
                     namespace App\\TextUI;
@@ -8846,6 +8993,202 @@ final class ConstantTest extends TestCase
                 ',
                 'error_message' => "InvalidClassConstantType",
                 'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'overrideWhoseValueNamesAConstantOfAnotherType' => [
+                'code' => '<?php
+                    final class Values {
+                        public const NAME = "name";
+                    }
+
+                    class Base {
+                        /** @var int */
+                        public const LIMIT = 10;
+                    }
+
+                    final class Child extends Base {
+                        public const LIMIT = Values::NAME;
+                    }
+                ',
+                'error_message' => 'InvalidClassConstantType - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:38',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'constantOfUnknownKeysIsAnArray' => [
+                'code' => '<?php
+                    /** @psalm-suppress MissingReturnType */
+                    function read() { return getenv("x"); }
+                    define("READ", read());
+
+                    final class A {
+                        /** @var int */
+                        public const X = [READ => "a"];
+                    }
+                ',
+                'error_message' => 'InvalidConstantAssignmentValue',
+                'error_levels' => ['MixedArrayOffset'],
+                'php_version' => '8.1',
+            ],
+            'constantOfUnknownKeysWithAValueOfAnotherType' => [
+                'code' => '<?php
+                    /** @psalm-suppress MissingReturnType */
+                    function read() { return getenv("x"); }
+                    define("READ", read());
+
+                    final class A {
+                        /** @var array<string, int> */
+                        public const X = [READ => "a"];
+                    }
+                ',
+                'error_message' => 'InvalidConstantAssignmentValue',
+                'error_levels' => ['MixedArrayOffset'],
+                'php_version' => '8.1',
+            ],
+            'constantWithANestedArrayOfUnknownKeys' => [
+                'code' => '<?php
+                    /** @psalm-suppress MissingReturnType */
+                    function read() { return getenv("x"); }
+                    define("READ", read());
+
+                    final class A {
+                        /** @var array{a: int} */
+                        public const X = ["a" => [READ => 1]];
+                    }
+                ',
+                'error_message' => 'InvalidConstantAssignmentValue',
+                'error_levels' => ['MixedArrayOffset'],
+                'php_version' => '8.1',
+            ],
+            'overrideWhoseValueNamesAConstantOfPhp' => [
+                'code' => '<?php
+                    final class Values {
+                        public const LIMIT = 5;
+                    }
+
+                    class Base {
+                        /** @var int */
+                        public const X = 1;
+                    }
+
+                    final class Child extends Base {
+                        public const X = Values::LIMIT === 5 ? PHP_OS : PHP_EOL;
+                    }
+                ',
+                'error_message' => 'InvalidClassConstantType',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'overrideWhoseValueCalculatesWithAConstantOfPhp' => [
+                'code' => '<?php
+                    final class Values {
+                        public const LIMIT = 5;
+                    }
+
+                    class Base {
+                        /** @var string */
+                        public const X = "";
+                    }
+
+                    final class Child extends Base {
+                        public const X = PHP_INT_SIZE * Values::LIMIT;
+                    }
+                ',
+                'error_message' => 'InvalidClassConstantType',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'overrideWhoseKeyIsAConstantOfPhp' => [
+                'code' => '<?php
+                    final class Values {
+                        public const LIMIT = 5;
+                    }
+
+                    class Base {
+                        /** @var array<int, int> */
+                        public const X = [];
+                    }
+
+                    final class Child extends Base {
+                        public const X = [PHP_OS => Values::LIMIT];
+                    }
+                ',
+                'error_message' => 'InvalidClassConstantType',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'overrideByAnArrayOfUnknownKeysWithAValueOfAnotherType' => [
+                'code' => '<?php
+                    final class Values {
+                        public const LIMIT = 5;
+                    }
+
+                    class Base {
+                        /** @var array<string, int> */
+                        public const X = [];
+                    }
+
+                    final class Child extends Base {
+                        public const X = [Missing::KEY => "a"];
+                    }
+                ',
+                'error_message' => 'InvalidClassConstantType',
+                'error_levels' => ['UndefinedClass', 'MixedArrayOffset'],
+                'php_version' => '8.1',
+            ],
+            'interfaceConstantOverriddenByAConstantOfAnotherType' => [
+                'code' => '<?php
+                    final class Values {
+                        public const NAME = "name";
+                    }
+
+                    interface HasLimit {
+                        /** @var int */
+                        public const LIMIT = 10;
+                    }
+
+                    enum Level implements HasLimit {
+                        case Low;
+                        public const LIMIT = Values::NAME;
+                    }
+                ',
+                'error_message' => 'InvalidClassConstantType - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'overrideOfAConstantWhoseValueNamesAnother' => [
+                'code' => '<?php
+                    final class Values {
+                        public const LIMIT = 10;
+                    }
+
+                    class Base {
+                        public const LIMIT = Values::LIMIT;
+                    }
+
+                    final class Child extends Base {
+                        public const LIMIT = "none";
+                    }
+                ',
+                'error_message' => 'InvalidClassConstantType - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:38',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'circularOverrideOfAConstantOfAnotherType' => [
+                'code' => '<?php
+                    final class Values {
+                        public const LIMIT = 10;
+                    }
+
+                    class Base {
+                        public const LIMIT = Values::LIMIT;
+                    }
+
+                    final class Child extends Base {
+                        public const LIMIT = self::LIMIT . "a";
+                    }
+                ',
+                'error_message' => 'InvalidClassConstantType - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:38',
+                'error_levels' => ['CircularReference', 'MixedOperand'],
                 'php_version' => '8.1',
             ],
             'overrideViolatingTheNativeTypeOfTheParentConstant' => [

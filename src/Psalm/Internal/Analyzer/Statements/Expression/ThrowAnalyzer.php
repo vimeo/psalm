@@ -69,6 +69,7 @@ final class ThrowAnalyzer
         }
 
         $context->finally_scope?->addVarsAtExit($context->vars_in_scope, $statements_analyzer->codebase);
+        $statements_analyzer->markVariablesLeftToIncludersUsed($context);
 
         if ($context->check_classes
             && ($throw_type = $statements_analyzer->node_data->getType($stmt->expr))
@@ -117,7 +118,7 @@ final class ThrowAnalyzer
 
                     IssueBuffer::maybeAdd(
                         new InvalidThrow(
-                            'Cannot throw ' . $throw_type_part
+                            'Cannot throw ' . (string) $throw_type_part
                                 . ' as it does not extend Exception or implement Throwable',
                             new CodeLocation($file_analyzer, $stmt),
                             (string) $throw_type_part,

@@ -371,7 +371,7 @@ final class IfElseAnalyzer
 
         $vars_before_redefinitions = $context->vars_in_scope;
 
-        if ($if_scope->redefined_vars) {
+        if ($if_scope->redefined_vars !== null && $if_scope->redefined_vars !== []) {
             foreach ($if_scope->redefined_vars as $var_id => $type) {
                 $previous_type = $context->vars_in_scope[$var_id] ?? null;
 
@@ -584,7 +584,7 @@ final class IfElseAnalyzer
             unset($context->vars_in_scope[$var_id], $context->vars_possibly_in_scope[$var_id]);
         }
 
-        if ($if_scope->new_vars) {
+        if ($if_scope->new_vars !== null && $if_scope->new_vars !== []) {
             $new_vars = IfAnalyzer::typesOfCheckedMixedItems(
                 $if_scope->new_vars,
                 static fn(string $var_id): bool => isset($if_scope->new_vars_with_assignments[$var_id])
@@ -1358,15 +1358,27 @@ final class IfElseAnalyzer
     ): IfConditionalScope {
         $phantom_classes_before_cond = $context->phantom_classes;
 
-        $if_conditional_scope = IfConditionalAnalyzer::analyze(
-            $statements_analyzer,
-            $stmt->cond,
-            $context,
-            $codebase,
-            $if_scope,
-            $branch_point,
-            true,
-        );
+        $edits_before = $stmt->getAttribute('rechecksSwitchCaseCondition')
+            ? IssueBuffer::startDiscardedRecording(is_trial: true)
+            : null;
+        $used_suppressions = $edits_before === null ? [] : IssueBuffer::getUsedSuppressions();
+
+        try {
+            $if_conditional_scope = IfConditionalAnalyzer::analyze(
+                $statements_analyzer,
+                $stmt->cond,
+                $context,
+                $codebase,
+                $if_scope,
+                $branch_point,
+                true,
+            );
+        } finally {
+            if ($edits_before !== null) {
+                IssueBuffer::stopDiscardedRecording($edits_before);
+                IssueBuffer::restoreUsedSuppressions($used_suppressions);
+            }
+        }
 
         $context->phantom_classes = [
             ...$phantom_classes_before_cond,

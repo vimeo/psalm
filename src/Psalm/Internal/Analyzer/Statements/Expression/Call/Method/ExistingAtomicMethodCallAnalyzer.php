@@ -16,10 +16,12 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\BuiltinCallArguments;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\NewAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\OverloadSelector;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\MismatchReasonPrinter;
@@ -188,7 +190,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             $codebase->analyzer->addNodeReference(
                 $statements_analyzer->getFilePath(),
                 $stmt_name,
-                $method_id . '()',
+                (string) $method_id . '()',
             );
         }
 
@@ -265,7 +267,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         if ($inferred_template_result) {
             $template_result->addMissingLowerBounds($inferred_template_result->lower_bounds);
         }
-        if ($method_storage && $method_storage->template_types) {
+        if ($method_storage && $method_storage->template_types !== null && $method_storage->template_types !== []) {
             $template_result->template_types += $template_result->bindReceiverTemplatesInBounds(
                 $method_storage->template_types,
                 $codebase,
@@ -349,6 +351,15 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             $intersection_method_ids,
             $class_storage,
         );
+
+        // `$this->__construct()` of a final class runs the constructor the class declares or inherits
+        if ($declaring_method_id !== null
+            && !$is_first_class_callable
+            && $class_storage->final
+            && strtolower($stmt_name->name) === '__construct'
+        ) {
+            NewAnalyzer::checkLiteralDateArgument($statements_analyzer, $codebase, $args, $declaring_method_id);
+        }
 
         // the arguments are evaluated before the body runs: `$this->init($this->p)` reads the property before `init()`
         // sets it
@@ -459,6 +470,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                 $context,
                 $method_storage,
                 $stmt->getArgs(),
+                $class_storage->name,
             );
         }
 
@@ -891,7 +903,9 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         if ($pseudo_type === null) {
             // If `@psalm-seal-properties` is set, the property must be defined with
             // a `@property` annotation
-            if ($class_storage->hasSealedProperties($codebase->config)) {
+            if ($class_storage->hasSealedProperties($codebase->config)
+                && !PropertyAccessAnalyzer::allowsUndeclaredProperty($codebase, $property_id)
+            ) {
                 $message = 'Instance property ' . $property_id . ' is not defined';
 
                 IssueBuffer::maybeAdd(

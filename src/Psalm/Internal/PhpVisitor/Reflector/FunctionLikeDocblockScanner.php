@@ -1373,6 +1373,7 @@ final class FunctionLikeDocblockScanner
                 }
 
                 $storage_param = new FunctionLikeParameter($param_name, false, is_optional: false, is_variadic: true);
+                $storage_param->is_docblock_only = true;
 
                 $storage->addParam($storage_param);
             }
@@ -1472,7 +1473,7 @@ final class FunctionLikeDocblockScanner
 
             if (!$storage_param->type
                 || $storage_param->type->hasMixed()
-                || ($storage->template_types && $new_param_type->getTemplateTypes() !== [])
+                || (($storage->template_types ?? []) !== [] && $new_param_type->getTemplateTypes() !== [])
             ) {
                 if ($storage_param->is_nullable
                     && !UnionTypeComparator::allowsNull($new_param_type)

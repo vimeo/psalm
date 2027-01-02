@@ -80,7 +80,6 @@ use function implode;
 use function in_array;
 use function sort;
 use function str_contains;
-use function strpos;
 use function strtolower;
 
 /**
@@ -363,7 +362,7 @@ trait UnionTrait
 
             if (count($types) > 1) {
                 foreach ($types as $i => $type) {
-                    if (strpos($type, ' as ') && !str_contains($type, '(')) {
+                    if (str_contains($type, ' as ') && !str_contains($type, '(')) {
                         $types[$i] = '(' . $type . ')';
                     }
                 }

@@ -25,6 +25,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ClassConstAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
@@ -279,9 +280,9 @@ class Reconciler
         foreach ($new_types as $key => $new_type_parts) {
             // a class constant of a single type is what it is, but the one of `static` depends on the called class.
             // In a trait, the classes that Psalm knows may not be all those using it
-            if (strpos($key, '::')
+            if (str_contains($key, '::')
                 && !strpos($key, '$')
-                && !strpos($key, '[')
+                && !str_contains($key, '[')
                 && !str_starts_with($key, 'static::')
                 && (!isset($existing_types[$key])
                     || $existing_types[$key]->isSingleAtomic()
@@ -1259,6 +1260,18 @@ class Reconciler
                 || ($is_surely_absent && $result_type->isNever())
             ) {
                 $result_type = $result_type->setPossiblyUndefined(true);
+            } elseif ($result_type->possibly_undefined
+                && !self::missingOffsetPassesAssertions(
+                    $new_type_parts,
+                    $key,
+                    $statements_analyzer,
+                    $inside_loop,
+                    $template_type_map,
+                    $negated,
+                )
+            ) {
+                // it is defined: when it is not, it reads as null, which would fail the assertions
+                $result_type = $result_type->setPossiblyUndefined(false);
             }
 
             if (!$has_object_array_access) {
@@ -1769,7 +1782,7 @@ class Reconciler
         }
 
         foreach ($new_types as $nk => $type) {
-            if (strpos($nk, '[') || strpos($nk, '->')) {
+            if (str_contains($nk, '[') || str_contains($nk, '->')) {
                 $type = array_values($type);
                 if (!isset($type[0][0])) {
                     continue;
@@ -2787,7 +2800,7 @@ class Reconciler
                 $existing_keys[$base_key] = $static_property_type;
             }
         } elseif (!isset($existing_keys[$base_key])) {
-            $class_constant = strpos($base_key, '::')
+            $class_constant = str_contains($base_key, '::')
                 ? self::getClassConstantTypeOfKey($codebase, $base_key, $statements_analyzer)
                 : null;
 
@@ -2849,6 +2862,7 @@ class Reconciler
                     $lookup_key = $lookup_keys[0];
 
                     $array_may_be_unset = $existing_keys[$base_key]->possibly_undefined
+                        || $existing_keys[$base_key]->possibly_undefined_from_try
                         || $existing_keys[$base_key]->possibly_missing_offset;
 
                     $atomic_types = AtomicParts::splitIterablesAndCallables(
@@ -2945,6 +2959,7 @@ class Reconciler
                             // an object without a known offset may not take the key at all
                             if ($dom_offset_type === null
                                 && !$existing_key_type_part->hasArrayAccessInterface($codebase)
+                                && !$existing_key_type_part->hasUnknownClassLike($codebase)
                             ) {
                                 $has_object_array_access = true;
 
@@ -3026,9 +3041,11 @@ class Reconciler
                                 return null;
                             }
 
-                            // the offset is possibly undefined only if an assertion is about it: as the array of a
-                            // nested offset, it is what a read of it gives, like the offset of a generic array
-                            $possibly_undefined = isset($new_assertions[$new_base_key]);
+                            // the offset is possibly undefined only if an assertion is about whether it is set: as the
+                            // array of a nested offset, or checked by its value, it is what a read of it gives, like
+                            // the offset of a generic array
+                            $possibly_undefined = isset($new_assertions[$new_base_key])
+                                && ($has_isset || $has_inverted_isset || $has_inverted_key_exists);
                             $new_base_type_candidate = (isset($existing_keys[$lookup_key])
                                 ? ArrayFetchAnalyzer::getValueTypeForIntOffset(
                                     $existing_key_type_part,
@@ -3218,7 +3235,7 @@ class Reconciler
                         ) {
                             $class_property_type = Type::getMixed();
                         } elseif ($existing_key_type_part instanceof TNamedObject) {
-                            if (!$codebase->classOrInterfaceExists($existing_key_type_part->value)) {
+                            if (!$codebase->classOrInterfaceOrEnumExists($existing_key_type_part->value)) {
                                 $class_property_type = Type::getMixed();
                             } else {
                                 if (str_ends_with($property_name, ')')) {
@@ -3281,7 +3298,14 @@ class Reconciler
                                     $part_keeps_value = $property_names !== [];
 
                                     foreach ($property_names as $name) {
-                                        $name_type = self::getPropertyType(
+                                        $name_type = AtomicPropertyFetchAnalyzer::getEnumPropertyType(
+                                            $codebase,
+                                            $codebase->classlike_storage_provider->get($existing_key_type_part->value),
+                                            $existing_key_type_part instanceof TEnumCase
+                                                ? [$existing_key_type_part->case_name]
+                                                : null,
+                                            $name,
+                                        ) ?? self::getPropertyType(
                                             $codebase,
                                             $existing_key_type_part->value,
                                             $name,

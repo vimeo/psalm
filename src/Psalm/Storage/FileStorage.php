@@ -58,6 +58,15 @@ final class FileStorage
     public array $required_interfaces = [];
 
     /**
+     * The $referenced_classlikes, $required_classes, $required_interfaces and $required_file_paths that only the bodies
+     * of functions and methods give: a scan that skips them doesn't queue those
+     *
+     * @internal
+     * @var array<lowercase-string, string>
+     */
+    public array $references_of_bodies = [];
+
+    /**
      * The classes whose constants and imported type aliases the declarations of the file use (class constants, enum
      * case values, parameter defaults, `@psalm-import-type`): a change to one of them changes those declarations where
      * they are read, so the file depends on it as on a parent
@@ -92,12 +101,12 @@ final class FileStorage
     public array $registered_constants = [];
 
     /**
-     * Whether a define() in a function or a method of the file adds to $constants, as hoistConstants makes it do: a
-     * scan that skips their bodies gives other constants
+     * Whether a function or a method of the file declares a function, a class, an alias of one or, with
+     * hoistConstants, a constant: a scan that skips their bodies gives other storages
      *
      * @internal
      */
-    public bool $has_function_like_constants = false;
+    public bool $has_declarations_in_bodies = false;
 
     /**
      * The constants declared here with @deprecated or #[\Deprecated]
@@ -115,6 +124,16 @@ final class FileStorage
 
     /** @var array<lowercase-string, string> */
     public array $required_file_paths = [];
+
+    /**
+     * What the include paths of the file were resolved with that its contents don't tell: the values of constants and
+     * globals, and the files that relative paths name. The storage is only reused from the cache while they are the
+     * same (see IncludeAnalyzer::hasCurrentIncludePaths()).
+     *
+     * @internal
+     * @var array<'constant'|'global'|'file', array<array-key, ?string>>
+     */
+    public array $include_path_lookups = [];
 
     /** @var array<lowercase-string, string> */
     public array $required_by_file_paths = [];
@@ -176,6 +195,15 @@ final class FileStorage
      * @var array<string, TypeAlias>
      */
     public array $type_aliases = [];
+
+    /**
+     * The type aliases each class-like of the file defines or imports, by its lowercase name: two class-likes may have
+     * aliases of the same name, which $type_aliases holds only one of
+     *
+     * @internal
+     * @var array<lowercase-string, array<string, TypeAlias>>
+     */
+    public array $classlike_type_aliases = [];
 
     /**
      * The `@psalm-import-type` of each class-like of the file, by its name: two classes may import an alias of the

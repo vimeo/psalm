@@ -491,6 +491,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
             if (!$calls_invoke) {
                 $result->has_mixed_method_call = true;
+                $result->unresolved_target_capabilities = Capabilities::ALL;
 
                 return;
             }
@@ -583,6 +584,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             // next to a member of an intersection whose class is known, that member decides
             if (!$is_intersection) {
                 $result->has_mixed_method_call = true;
+                $result->unresolved_target_capabilities = Capabilities::ALL;
             }
 
             $result->return_type = $stmt->isFirstClassCallable()
@@ -613,6 +615,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
         if (!$does_class_exist) {
             $result->has_missing_class = $result->has_missing_class || $does_class_exist === false;
+            $result->unresolved_target_capabilities = Capabilities::ALL;
 
             return;
         }
@@ -913,6 +916,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             // the missing class may have the method
             if ($intersects_with_missing_class && !$all_intersection_existent_method_ids) {
                 $result->has_missing_class = true;
+                $result->unresolved_target_capabilities = Capabilities::ALL;
 
                 return;
             }
@@ -1028,20 +1032,26 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
         $intersection_types = $lhs_type_part->getIntersectionTypes();
 
+        $unknown_method_capabilities = MethodCallPurityAnalyzer::getUnknownMethodCapabilities(
+            $statements_analyzer,
+            $stmt->var,
+            $class_storage,
+            $intersection_types,
+        );
+
+        $result->unresolved_target_capabilities |= $unknown_method_capabilities;
+
         $statements_analyzer->signalMutation(
             ByRefArgumentAnalyzer::adjustUnknownParamsCapabilities(
                 $statements_analyzer,
                 $context,
-                MethodCallPurityAnalyzer::getUnknownMethodCapabilities(
-                    $statements_analyzer,
-                    $stmt->var,
-                    $class_storage,
-                    $intersection_types,
-                ),
+                $unknown_method_capabilities,
                 $stmt->getArgs(),
             ),
             $context,
-            'method ' . ($intersection_types ? '(' . $lhs_type_part . ')' : $class_storage->name) . '::{unknown}',
+            'method '
+                . ($intersection_types ? '(' . (string) $lhs_type_part . ')' : $class_storage->name)
+                . '::{unknown}',
             ImpureMethodCall::class,
             $stmt,
         );
@@ -1123,6 +1133,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             $result->magic_call_classes += $intersection_result->magic_call_classes;
             // the object has one method, which does no more than any part of its type allows
             $result->target_may_have_effect = $intersection_result->target_may_have_effect;
+            $result->target_capabilities = $intersection_result->target_capabilities;
             $intersects_with_missing_class = $intersects_with_missing_class
                 || $intersection_result->has_missing_class;
 
@@ -1287,6 +1298,8 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                         $context->calling_method_id ?? $statements_analyzer->getFileName(),
                     );
                 } elseif (!$is_intersection) {
+                    $result->unresolved_target_capabilities = Capabilities::ALL;
+
                     if ($stmt->name instanceof PhpParser\Node\Identifier) {
                         $codebase->analyzer->addMixedMemberName(
                             strtolower($stmt->name->name),
@@ -1584,6 +1597,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             $statements_analyzer,
             $context,
             $stmt->getArgs(),
+            $lhs_type_part_callable?->params,
             $capabilities,
             ImpureMethodCall::class,
             'method callable-object::__invoke',

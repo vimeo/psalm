@@ -5921,7 +5921,8 @@ final class ArgumentsAnalyzer
                 && !$read_as_set_superglobal
                 && $arg->value instanceof PhpParser\Node\Expr\Variable
                 && isset($context->vars_in_scope[$var_id])
-                && $context->vars_in_scope[$var_id]->possibly_undefined
+                && ($context->vars_in_scope[$var_id]->possibly_undefined
+                    || $context->vars_in_scope[$var_id]->possibly_undefined_from_try)
             ) {
                 $var_type = $context->vars_in_scope[$var_id]->setPossiblyUndefined(false, false);
 
@@ -6893,6 +6894,26 @@ final class ArgumentsAnalyzer
             && !$element_type->hasMixed()
         ) {
             return $element_type->getBuilder()->addType(new TNull())->freeze();
+        }
+
+        if ($element_type === null) {
+            return null;
+        }
+
+        $array_args = $args;
+        unset($array_args[0]);
+
+        foreach ($array_args as $i => $array_arg) {
+            if (($i === $param_offset + 1 || ($param_storage->is_variadic && $i > $param_offset))
+                && ArrayMapReturnTypeProvider::isPadded($statements_analyzer, $array_arg, $array_args)
+            ) {
+                // a param declared with a type that doesn't take the null keeps that type
+                return $param_storage->signature_type === null
+                    || $param_storage->signature_type->hasMixed()
+                    || $param_storage->signature_type->isNullable()
+                        ? Type::combineUnionTypes($element_type, Type::getNull())
+                        : null;
+            }
         }
 
         return $element_type;

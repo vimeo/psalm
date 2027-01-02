@@ -198,6 +198,11 @@ final class LoopAnalyzer
         $body_end_is_reached = $loop_scope->iterations_are_closure_calls
             || in_array(ScopeAnalyzer::ACTION_NONE, $final_actions, true);
 
+        // a `continue` runs the post-expressions before the condition
+        $continued_var_ids = in_array(ScopeAnalyzer::ACTION_CONTINUE, $final_actions, true)
+            ? self::getAssignedVarIds($post_expressions, $loop_context->self)
+            : [];
+
         if ($assignment_map) {
             $first_var_id = array_keys($assignment_map)[0];
 
@@ -253,7 +258,12 @@ final class LoopAnalyzer
                 $forgets_mixed_items,
             );
 
-            $loop_parent_context->vars_possibly_in_scope += $continue_context->vars_possibly_in_scope;
+            $loop_parent_context->vars_possibly_in_scope += self::getVarsPossiblyInScopeWhenConditionFails(
+                $continue_context,
+                $body_end_is_reached,
+                $condition_written_var_ids,
+                $continued_var_ids,
+            );
 
             self::keepNullArrayOffsetsReadOnEveryPath($loop_parent_context, $continue_context, $loop_scope);
 
@@ -618,7 +628,12 @@ final class LoopAnalyzer
                 $body_has_returned = $continue_context->has_returned;
                 $continue_context->has_returned = false;
 
-                $loop_parent_context->vars_possibly_in_scope += $continue_context->vars_possibly_in_scope;
+                $loop_parent_context->vars_possibly_in_scope += self::getVarsPossiblyInScopeWhenConditionFails(
+                    $continue_context,
+                    $body_end_is_reached,
+                    $condition_written_var_ids,
+                    $continued_var_ids,
+                );
 
                 self::keepNullArrayOffsetsReadOnEveryPath($loop_parent_context, $continue_context, $loop_scope);
 
@@ -920,7 +935,12 @@ final class LoopAnalyzer
             }
 
             // the check before a pass adds what the previous one possibly defined: the last pass has none after it
-            $loop_parent_context->vars_possibly_in_scope += $continue_context->vars_possibly_in_scope;
+            $loop_parent_context->vars_possibly_in_scope += self::getVarsPossiblyInScopeWhenConditionFails(
+                $continue_context,
+                $body_end_is_reached,
+                $condition_written_var_ids,
+                $continued_var_ids,
+            );
 
             if ($loop_scope->final_actions !== [ScopeAnalyzer::ACTION_BREAK]) {
                 if (!$settled) {
@@ -1502,6 +1522,30 @@ final class LoopAnalyzer
         self::updateLoopScopeContexts($loop_scope, $continue_context, $pre_outer_context, $body_end_is_reached);
 
         return $first_assigned_after_stop;
+    }
+
+    /**
+     * The variables possibly in scope once the condition of the loop is false: those of the body only when an
+     * iteration can go on from its end (a `break` or a `continue` gives its own to where it lands), those the
+     * condition writes, and those the post-expressions write, which a `continue` runs before the condition
+     *
+     * @param array<string, Union> $condition_written_var_ids
+     * @param array<string, true> $continued_var_ids what the post-expressions assign, if the body can `continue`
+     * @return array<string, bool>
+     * @psalm-mutation-free
+     */
+    private static function getVarsPossiblyInScopeWhenConditionFails(
+        Context $continue_context,
+        bool $body_end_is_reached,
+        array $condition_written_var_ids,
+        array $continued_var_ids,
+    ): array {
+        return $body_end_is_reached
+            ? $continue_context->vars_possibly_in_scope
+            : array_intersect_key(
+                $continue_context->vars_possibly_in_scope,
+                $condition_written_var_ids + $continued_var_ids,
+            );
     }
 
     /**
