@@ -23,6 +23,7 @@ use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scope\FinallyScope;
 use Psalm\Internal\Scope\ReboundClosureScope;
 use Psalm\Internal\Type\CallableTemplates;
+use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\TypeVisitor\CapturedValueVisitor;
 use Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor;
 use Psalm\Internal\TypeVisitor\KeyOfListReleaser;
@@ -40,6 +41,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic\DependentType;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TBool;
+use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFalse;
@@ -1589,6 +1591,86 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         $graph->addPath($closure_return_node, $closure_node, 'closure', 0, TaintKind::INPUT_CALLABLE);
 
         return $closure_node;
+    }
+
+    /**
+     * The closures `$c(...)` and `Closure::fromCallable($c)` make of a callable value, each calling its function or
+     * method, and the data flow nodes of what a call of them takes from the value: the object of a method, or the
+     * value itself when the target of the callable isn't known. Only the value was chosen by the client, not the
+     * closure, so a call of it is no callable sink.
+     *
+     * @return array{list<TClosure>, array<string, DataFlowNode>}|null null when a type of the value isn't callable,
+     *                                                                  unless those are skipped
+     */
+    public static function getClosuresOfCallable(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr $stmt,
+        Union $input_type,
+        bool $skip_uncallable,
+    ): ?array {
+        $codebase = $statements_analyzer->getCodebase();
+        $closure_types = [];
+        $parent_nodes = [];
+
+        foreach ($input_type->getAtomicTypes() as $atomic_type) {
+            // the closure of a method holds its object, whose `$this` its call takes
+            // (see FunctionCallReturnTypeFetcher::taintCallableReceiver())
+            $parent_nodes += match (true) {
+                $atomic_type instanceof TNamedObject, $atomic_type instanceof TCallable => $input_type->parent_nodes,
+                $atomic_type instanceof TKeyedArray => $atomic_type->properties[0]->parent_nodes ?? [],
+                default => [],
+            };
+
+            if ($atomic_type instanceof TClosure) {
+                $closure_types[] = $atomic_type;
+
+                continue;
+            }
+
+            $candidate_callable = CallableTypeComparator::getCallableFromAtomic(
+                $codebase,
+                $atomic_type,
+                null,
+                $statements_analyzer,
+                $context,
+                true,
+            );
+
+            if ($candidate_callable) {
+                $closure_types[] = new TClosure(
+                    $candidate_callable->params,
+                    $candidate_callable->return_type,
+                    $candidate_callable->purity,
+                    callable_id: $candidate_callable->callable_id,
+                    templates: $candidate_callable->templates,
+                );
+            } elseif (!$skip_uncallable) {
+                return null;
+            }
+        }
+
+        if ($parent_nodes === [] || $statements_analyzer->data_flow_graph === null) {
+            return [$closure_types, []];
+        }
+
+        $closure_node = DataFlowNode::getForAssignment(
+            'closure-of-callable',
+            new CodeLocation($statements_analyzer, $stmt),
+        );
+        $statements_analyzer->data_flow_graph->addNode($closure_node);
+
+        foreach ($parent_nodes as $parent_node) {
+            $statements_analyzer->data_flow_graph->addPath(
+                $parent_node,
+                $closure_node,
+                'closure-of-callable',
+                0,
+                TaintKind::INPUT_CALLABLE,
+            );
+        }
+
+        return [$closure_types, [$closure_node->id => $closure_node]];
     }
 
     /**
