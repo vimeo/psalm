@@ -34,8 +34,11 @@ final class ReadVariablesVisitor extends PhpParser\NodeVisitorAbstract
      */
     public array $captured_variables = [];
 
-    /** Whether `include`, `eval()`, `get_defined_vars()`, `compact($name)` or `$$name` may read any variable */
+    /** Whether `eval()`, `get_defined_vars()`, `compact($name)` or `$$name` may read any variable */
     public bool $reads_every_variable = false;
+
+    /** @var list<Expr\Include_> */
+    public array $includes = [];
 
     /**
      * @param array<int, true> $written_nodes by object id
@@ -63,7 +66,17 @@ final class ReadVariablesVisitor extends PhpParser\NodeVisitorAbstract
      */
     public function mayReadAny(array $var_ids): bool
     {
-        return $this->reads_every_variable || array_intersect_key($this->read_variables, $var_ids) !== [];
+        return $this->mayReadEveryVariable() || array_intersect_key($this->read_variables, $var_ids) !== [];
+    }
+
+    /**
+     * Whether the code may read any variable, itself or in the files it includes
+     *
+     * @psalm-mutation-free
+     */
+    public function mayReadEveryVariable(): bool
+    {
+        return $this->reads_every_variable || $this->includes !== [];
     }
 
     /**
@@ -151,7 +164,9 @@ final class ReadVariablesVisitor extends PhpParser\NodeVisitorAbstract
             }
         } elseif ($node instanceof Expr\Variable) {
             $this->addVariable($node);
-        } elseif ($node instanceof Expr\Include_ || $node instanceof Expr\Eval_) {
+        } elseif ($node instanceof Expr\Include_) {
+            $this->includes[] = $node;
+        } elseif ($node instanceof Expr\Eval_) {
             $this->reads_every_variable = true;
         } elseif ($node instanceof Expr\FuncCall && $node->name instanceof PhpParser\Node\Name
             // these functions can't be called dynamically
