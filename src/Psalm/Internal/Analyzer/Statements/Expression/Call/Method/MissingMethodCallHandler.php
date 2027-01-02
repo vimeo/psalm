@@ -826,7 +826,7 @@ final class MissingMethodCallHandler
         foreach ($passed_types as $offset => $passed_type) {
             $param_type = $call_storage->params[$offset]->type ?? null;
 
-            if ($param_type !== null && $call_storage->template_types) {
+            if ($param_type !== null && ($call_storage->template_types ?? []) !== []) {
                 TemplateStandinTypeReplacer::fillTemplateResult(
                     $param_type,
                     $template_result,
@@ -853,6 +853,8 @@ final class MissingMethodCallHandler
 
     /**
      * The array of the arguments of a call that `__call()` gets
+     *
+     * @psalm-capabilities read-props
      */
     private static function getMagicCallArgsType(
         StatementsAnalyzer $statements_analyzer,
@@ -865,7 +867,7 @@ final class MissingMethodCallHandler
                 return Type::getArray();
             }
 
-            $properties[$arg->name?->name ?? $offset] = $statements_analyzer->node_data->getType($arg->value)
+            $properties[$arg->name->name ?? $offset] = $statements_analyzer->node_data->getType($arg->value)
                 ?? Type::getMixed();
         }
 
