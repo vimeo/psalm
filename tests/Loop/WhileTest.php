@@ -497,7 +497,7 @@ final class WhileTest extends TestCase
                     $s = (string) rand(0, 1);
                     $concatenated = ($s .= "a") === "1a" ? $s : "other";',
                 'assertions' => [
-                    '$afterLoop===' => 'int<10, max>',
+                    '$afterLoop===' => '10',
                     '$concatenated===' => '\'1a\'|\'other\'',
                 ],
             ],

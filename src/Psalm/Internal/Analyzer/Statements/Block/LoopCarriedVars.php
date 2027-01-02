@@ -97,7 +97,7 @@ final class LoopCarriedVars
     public array $limits = [];
 
     /**
-     * The conditions of the `if`s around the current statement, and of those before it that end with a jump, with what
+     * The conditions around the current statement or expression, and of those before it that end with a jump, with what
      * they are for it to be reached
      *
      * @var list<array{Expr, bool}>
@@ -382,20 +382,22 @@ final class LoopCarriedVars
             $conditions = $this->conditions;
             $this->conditions = [...$conditions, [$stmt->cond, true]];
             $ends = [$this->stmts($stmt->stmts, $if_true)];
-            $this->conditions = $conditions;
+            $this->conditions = [...$conditions, [$stmt->cond, false]];
 
             foreach ($stmt->elseifs as $elseif) {
                 [$if_true, $if_false] = $this->condition($elseif->cond, $if_false);
-                $this->conditions = [...$conditions, [$elseif->cond, true]];
+                $at_else = $this->conditions;
+                $this->conditions[] = [$elseif->cond, true];
                 $ends[] = $this->stmts($elseif->stmts, $if_true);
-                $this->conditions = $conditions;
+                $this->conditions = [...$at_else, [$elseif->cond, false]];
             }
 
-            $this->conditions = [...$conditions, [$stmt->cond, false]];
             $ends[] = $this->stmts($stmt->else->stmts ?? [], $if_false);
+            $this->conditions = $conditions;
 
-            if ($ends[0] !== null) {
-                $this->conditions = $conditions;
+            if ($ends[0] === null) {
+                $this->conditions[] = [$stmt->cond, false];
+                $this->addLimitsOnceFalse($stmt->cond);
             }
 
             return self::merge($ends);
@@ -614,20 +616,27 @@ final class LoopCarriedVars
     {
         if ($expr instanceof Expr\BooleanNot) {
             [$if_true, $if_false] = $this->condition($expr->expr, $state);
+            $this->addLimit($expr->expr, false);
 
             return [$if_false, $if_true];
         }
 
         if ($expr instanceof Expr\BinaryOp\BooleanAnd || $expr instanceof Expr\BinaryOp\LogicalAnd) {
             [$left_true, $left_false] = $this->condition($expr->left, $state);
+            $conditions = $this->conditions;
+            $this->conditions[] = [$expr->left, true];
             [$if_true, $right_false] = $this->condition($expr->right, $left_true);
+            $this->conditions = $conditions;
 
             return [$if_true, self::mergeTwo($left_false, $right_false)];
         }
 
         if ($expr instanceof Expr\BinaryOp\BooleanOr || $expr instanceof Expr\BinaryOp\LogicalOr) {
             [$left_true, $left_false] = $this->condition($expr->left, $state);
+            $conditions = $this->conditions;
+            $this->conditions[] = [$expr->left, false];
             [$right_true, $if_false] = $this->condition($expr->right, $left_false);
+            $this->conditions = $conditions;
 
             return [self::mergeTwo($left_true, $right_true), $if_false];
         }
@@ -642,7 +651,7 @@ final class LoopCarriedVars
     /**
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    private function addLimit(Expr $expr): void
+    private function addLimit(Expr $expr, bool $is_true = true, bool $is_after_writes = false): void
     {
         [$lower, $higher, $is_strict] = match (true) {
             $expr instanceof Expr\BinaryOp\Smaller => [$expr->left, $expr->right, true],
@@ -656,11 +665,16 @@ final class LoopCarriedVars
             return;
         }
 
+        if (!$is_true) {
+            [$lower, $higher, $is_strict] = [$higher, $lower, !$is_strict];
+        }
+
         foreach ([1 => [$lower, $higher], -1 => [$higher, $lower]] as $direction => [$counter, $limit]) {
             $limit = self::getInt($limit);
             // the value compared is the one the step gave
             $is_stepped = $counter instanceof Expr\PreInc || $counter instanceof Expr\PreDec
-                || ($this->is_at_end_of_do && $counter instanceof Expr\Variable);
+                || ($counter instanceof Expr\Variable && is_string($counter->name)
+                    && ($this->is_at_end_of_do || ($is_after_writes && isset($this->writes[$counter->name]))));
 
             if ($counter instanceof Expr\PreInc || $counter instanceof Expr\PreDec
                 || $counter instanceof Expr\PostInc || $counter instanceof Expr\PostDec
@@ -678,6 +692,21 @@ final class LoopCarriedVars
             if ($known === null || ($direction === 1 ? $last > $known[0] : $last < $known[0])) {
                 $this->limits[$counter->name][$direction] = [$last, $is_stepped];
             }
+        }
+    }
+
+    /**
+     * The iteration goes on past an `if` ending with a jump (`if ($a >= 10) break;`) once its condition is false
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private function addLimitsOnceFalse(Expr $condition): void
+    {
+        if ($condition instanceof Expr\BinaryOp\BooleanOr) {
+            $this->addLimitsOnceFalse($condition->left);
+            $this->addLimitsOnceFalse($condition->right);
+        } else {
+            $this->addLimit($condition, false, true);
         }
     }
 
@@ -836,9 +865,14 @@ final class LoopCarriedVars
 
         if ($expr instanceof Expr\Ternary) {
             [$if_true, $if_false] = $this->condition($expr->cond, $state);
+            $conditions = $this->conditions;
+            $this->conditions[] = [$expr->cond, true];
             $if_true = $expr->if !== null ? $this->expr($expr->if, $if_true) : $if_true;
+            $this->conditions = [...$conditions, [$expr->cond, false]];
+            $if_false = $this->expr($expr->else, $if_false);
+            $this->conditions = $conditions;
 
-            return self::mergeTwo($if_true, $this->expr($expr->else, $if_false));
+            return self::mergeTwo($if_true, $if_false);
         }
 
         if ($expr instanceof Expr\Match_) {

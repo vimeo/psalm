@@ -1319,6 +1319,20 @@ final class LoopTypeWidener
     }
 
     /**
+     * Whether the ints of a type are bounded where those of another one go further
+     *
+     * @psalm-pure
+     */
+    public static function hasNarrowerInts(Union $type, Union $wider_type): bool
+    {
+        [$min, $max] = self::getIntBounds($type) ?? [null, null];
+        [$wider_min, $wider_max] = self::getIntBounds($wider_type) ?? [$min, $max];
+
+        return ($min !== null && ($wider_min === null || $wider_min < $min))
+            || ($max !== null && ($wider_max === null || $wider_max > $max));
+    }
+
+    /**
      * The first of the sorted bounds at or past a value, upwards or downwards; null if there is none
      *
      * @param list<int> $bounds

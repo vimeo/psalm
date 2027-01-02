@@ -141,7 +141,6 @@ final class LoopAnalyzer
             $loop_context->self,
         );
 
-
         // a remembered call (`strpos($s, 'a')`) given what the loop writes is made again with what an iteration left,
         // even when the type of what it wrote stays the same
         foreach ($assignment_mapper->getWrittenVarIds() as $var_id => $_) {
@@ -479,6 +478,7 @@ final class LoopAnalyzer
             $max_passes = 12;
             $changed_start_types = [];
             $growing_var_ids = [];
+            $is_narrowed = false;
             // what the code not analysed writes may no longer be in the context, which is no change of its own
             $force_pass = $statements_analyzer->analysis_stopped || $is_draft_partial;
             // what the variables held where the pass being checked started, before the conditions
@@ -496,6 +496,8 @@ final class LoopAnalyzer
                 $previous_changed_types = $changed_start_types;
                 $growing_var_ids = $i > 3 ? $growing_var_ids + $previous_changed_types : $previous_changed_types;
                 $changed_start_types = [];
+                // what the next iteration starts with where this pass started with more ints
+                $narrower_types = [];
 
                 $loop_scope->iteration_count++;
 
@@ -573,6 +575,12 @@ final class LoopAnalyzer
                             $pre_loop_context->removeVarFromConflictingClauses($var_id, is_written: false);
 
                             $loop_parent_context->possibly_assigned_var_ids[$var_id] = true;
+                        }
+
+                        if (isset($pass_start_types[$var_id])
+                            && LoopTypeWidener::hasNarrowerInts($next_type, $pass_start_types[$var_id])
+                        ) {
+                            $narrower_types[$var_id] = $next_type;
                         }
 
                         if (isset($loop_context->vars_in_scope[$var_id])
@@ -780,8 +788,20 @@ final class LoopAnalyzer
                     $has_changes = true;
                 }
 
+                $narrows = !$has_changes && !$force_pass && !$is_in_draft && !$is_narrowed && $narrower_types !== [];
+
+                // the types supposed before the body was analysed cover too much (`$a = ($a + 1) % 3`): one more pass
+                // starts with what the iterations really leave
+                if ($narrows) {
+                    $is_narrowed = true;
+
+                    foreach ($narrower_types as $var_id => $type) {
+                        $loop_context->vars_in_scope[$var_id] = $next_pass_types[$var_id] = $type;
+                    }
+                }
+
                 // if there are no changes to the types, no need to re-examine
-                if (!$has_changes && !$force_pass) {
+                if (!$has_changes && !$force_pass && !$narrows) {
                     $settled = true;
                     $continue_context->has_returned = $body_has_returned;
 
@@ -794,7 +814,7 @@ final class LoopAnalyzer
                     break;
                 }
 
-                if ($i > 0 && !self::isProgress($changed_start_types, $previous_changed_types, $i)) {
+                if ($i > 0 && !$narrows && !self::isProgress($changed_start_types, $previous_changed_types, $i)) {
                     break;
                 }
 

@@ -2487,6 +2487,58 @@ final class ForeachTest extends TestCase
                     }
                     PHP,
             ],
+            'counterComingBackToItsFirstValueStaysAnOffset' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $letters = ["a", "b", "c"];
+                    $modulo = 0;
+                    while (rand(0, 1)) {
+                        echo $letters[$modulo];
+                        $modulo = ($modulo + 1) % 3;
+                    }
+                    $reset = 0;
+                    while (rand(0, 1)) {
+                        echo $letters[$reset];
+                        $reset++;
+                        if ($reset >= 3) {
+                            $reset = 0;
+                        }
+                    }
+                    PHP,
+            ],
+            'counterIsAnOffsetUntilTheLimitOfAJump' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $letters = ["a", "b", "c"];
+                    $after = 0;
+                    while (true) {
+                        echo $letters[$after];
+                        $after++;
+                        if ($after >= 3) {
+                            break;
+                        }
+                    }
+                    $down = 2;
+                    while (true) {
+                        echo $letters[$down];
+                        $down--;
+                        if ($down < 0 || rand(0, 1)) {
+                            break;
+                        }
+                    }
+                    $negated = 0;
+                    do {
+                        echo $letters[$negated];
+                        $negated++;
+                    } while (!($negated >= 3));
+                    $max = count($letters);
+                    $compared = 0;
+                    do {
+                        echo $letters[$compared];
+                        $compared++;
+                    } while ($compared < $max);
+                    PHP,
+            ],
             'counterReducedUnderWhatItStartsWithStaysPositive' => [
                 'code' => <<<'PHP'
                     <?php
@@ -9171,7 +9223,7 @@ final class ForeachTest extends TestCase
                         }
                     }
                     PHP,
-                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:13',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:15',
             ],
             'counterOnlyIncrementedPastWhatItStartsWithKeepsItsValue' => [
                 'code' => <<<'PHP'
@@ -9184,6 +9236,46 @@ final class ForeachTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:9',
+            ],
+            'counterOnlyIncrementedInAnElseifPastWhatItStartsWithKeepsItsValue' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $i = 0;
+                    while (rand(0, 1)) {
+                        if ($i === 0) {
+                            echo "a";
+                        } elseif (rand(0, 1)) {
+                            $i++;
+                        }
+                    }
+                    PHP,
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:9',
+            ],
+            'counterOnlyIncrementedInAnElsePastWhatItStartsWithKeepsItsValue' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $i = 0;
+                    while (rand(0, 1)) {
+                        if (rand(0, 1)) {
+                            echo "a";
+                        } elseif ($i === 0) {
+                            echo "b";
+                        } else {
+                            $i++;
+                        }
+                    }
+                    PHP,
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:15',
+            ],
+            'counterOnlyIncrementedInAnExpressionPastWhatItStartsWithKeepsItsValue' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $i = 0;
+                    while (rand(0, 1)) {
+                        echo $i > 0 ? $i++ : "none";
+                    }
+                    PHP,
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:10',
             ],
             'listOnlyPushedToWhenNotEmptyStaysEmpty' => [
                 'code' => <<<'PHP'

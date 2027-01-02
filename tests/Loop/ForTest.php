@@ -544,7 +544,7 @@ final class ForTest extends TestCase
                             if ($i < 10) {
                                 continue;
                             }
-                            /** @psalm-check-type-exact $i = int<10, max> */;
+                            /** @psalm-check-type-exact $i = int<10, 12> */;
                             return $i;
                         }
                     }',
