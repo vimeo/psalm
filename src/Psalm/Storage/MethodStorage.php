@@ -105,6 +105,15 @@ final class MethodStorage extends FunctionLikeStorage
     public array $this_property_item_mutations = [];
 
     /**
+     * Those of $this_property_mutations that the body writes only through a method of a parent class it calls, as a
+     * private property of that class or of one it extends: a property the class of the method doesn't have, or has
+     * another one of the same name of
+     *
+     * @var array<string, true>
+     */
+    public array $this_property_mutations_of_parent_privates = [];
+
+    /**
      * Whether the body changes nothing but properties of `$this` and local variables: it calls nothing (except to
      * build the exception it throws), so $this_property_mutations is all it writes outside of itself
      */
