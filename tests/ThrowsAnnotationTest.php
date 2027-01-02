@@ -986,6 +986,7 @@ final class ThrowsAnnotationTest extends TestCase
             'somefile.php',
             '<?php
                 interface Marker {}
+                interface HttpError extends Throwable {}
                 /** @param Marker&RuntimeException $m */
                 function markerFirst(object $m): void {
                     try {
@@ -993,32 +994,8 @@ final class ThrowsAnnotationTest extends TestCase
                     } catch (RuntimeException) {
                     }
                 }
-                /** @param RuntimeException&Marker $m */
-                function exceptionFirst(object $m): void {
-                    try {
-                        throw $m;
-                    } catch (RuntimeException) {
-                    }
-                }',
-        );
-
-        $context = new Context();
-
-        $this->analyzeFile('somefile.php', $context);
-        $this->assertSame(0, IssueBuffer::getErrorCount());
-    }
-
-    public function testCatchingTheThrowableInterfaceOfADirectlyThrownIntersection(): void
-    {
-        Config::getInstance()->check_for_throws_docblock = true;
-
-        $this->addFile(
-            'somefile.php',
-            '<?php
-                interface Marker {}
-                interface HttpError extends Throwable {}
                 /** @param Marker&HttpError $m */
-                function markerFirst(object $m): void {
+                function throwableInterfaceSecond(object $m): void {
                     try {
                         throw $m;
                     } catch (HttpError) {
@@ -1033,66 +1010,16 @@ final class ThrowsAnnotationTest extends TestCase
                         throw $m;
                     } catch (RuntimeException) {
                     }
-                }',
-        );
-
-        $context = new Context();
-
-        $this->analyzeFile('somefile.php', $context);
-        $this->assertSame(0, IssueBuffer::getErrorCount());
-    }
-
-    public function testCatchingEitherThrowableMemberOfADirectlyThrownIntersection(): void
-    {
-        Config::getInstance()->check_for_throws_docblock = true;
-
-        $this->addFile(
-            'somefile.php',
-            '<?php
-                interface Marker extends Throwable {}
-                /** @param Marker&RuntimeException $m */
-                function markerFirst(object $m): void {
+                }
+                /**
+                 * @template T of Marker
+                 * @param T&RuntimeException $m
+                 */
+                function templateFirst(object $m): void {
                     try {
                         throw $m;
                     } catch (RuntimeException) {
                     }
-                }
-                /** @param RuntimeException&Marker $m */
-                function exceptionFirst(object $m): void {
-                    try {
-                        throw $m;
-                    } catch (Marker) {
-                    }
-                }',
-        );
-
-        $context = new Context();
-
-        $this->analyzeFile('somefile.php', $context);
-        $this->assertSame(0, IssueBuffer::getErrorCount());
-    }
-
-    public function testDeclaringEitherThrowableMemberOfADirectlyThrownIntersection(): void
-    {
-        Config::getInstance()->check_for_throws_docblock = true;
-
-        $this->addFile(
-            'somefile.php',
-            '<?php
-                interface Marker extends Throwable {}
-                /**
-                 * @param Marker&RuntimeException $m
-                 * @throws RuntimeException
-                 */
-                function markerFirst(object $m): void {
-                    throw $m;
-                }
-                /**
-                 * @param RuntimeException&Marker $m
-                 * @throws Marker
-                 */
-                function exceptionFirst(object $m): void {
-                    throw $m;
                 }',
         );
 
@@ -1110,12 +1037,22 @@ final class ThrowsAnnotationTest extends TestCase
             'somefile.php',
             '<?php
                 interface Marker {}
+                interface A extends Throwable {}
+                interface B extends Throwable {}
                 /**
                  * @param Marker&RuntimeException $m
                  * @throws RuntimeException
                  */
                 function markerFirst(object $m): void {
                     throw $m;
+                }
+                /**
+                 * @template E of RuntimeException|LogicException
+                 * @param E&A&B $e
+                 * @throws E
+                 */
+                function templateFirst(object $e): void {
+                    throw $e;
                 }',
         );
 
@@ -1144,55 +1081,22 @@ final class ThrowsAnnotationTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
-    public function testCatchingAnAlternativeDoesNotClearAnotherThrowOfTheRecordedClass(): void
+    public function testCatchingOneUnionArmDoesNotClearTheOtherArm(): void
     {
-        $this->expectExceptionMessage('Marker is thrown but not caught');
+        $this->expectExceptionMessage('RuntimeException is thrown but not caught');
         $this->expectException(CodeException::class);
         Config::getInstance()->check_for_throws_docblock = true;
 
         $this->addFile(
             'somefile.php',
             '<?php
-                interface Marker extends Throwable {}
-                /**
-                 * @param Marker&RuntimeException $m
-                 * @param Marker $n
-                 */
-                function f(object $m, object $n, bool $c): void {
+                interface Handled extends Throwable {}
+                interface Tag {}
+                /** @param (RuntimeException&Handled)|(RuntimeException&Tag) $e */
+                function f(object $e): void {
                     try {
-                        if ($c) {
-                            throw $m;
-                        } else {
-                            throw $n;
-                        }
-                    } catch (RuntimeException) {
-                    }
-                }',
-        );
-
-        $this->analyzeFile('somefile.php', new Context());
-    }
-
-    public function testDeclaringAnAlternativeDoesNotCoverAnotherThrowOfTheRecordedClass(): void
-    {
-        $this->expectExceptionMessage('Marker is thrown but not caught');
-        $this->expectException(CodeException::class);
-        Config::getInstance()->check_for_throws_docblock = true;
-
-        $this->addFile(
-            'somefile.php',
-            '<?php
-                interface Marker extends Throwable {}
-                /**
-                 * @param Marker&RuntimeException $m
-                 * @param Marker $n
-                 * @throws RuntimeException
-                 */
-                function f(object $m, object $n, bool $c): void {
-                    if ($c) {
-                        throw $m;
-                    } else {
-                        throw $n;
+                        throw $e;
+                    } catch (Handled) {
                     }
                 }',
         );

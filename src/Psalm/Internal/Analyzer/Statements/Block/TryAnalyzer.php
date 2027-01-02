@@ -94,7 +94,6 @@ final class TryAnalyzer
         $old_context = clone $context;
 
         $context->possibly_thrown_exceptions = [];
-        $context->possibly_thrown_exception_alternatives = [];
 
         $try_context = clone $context;
 
@@ -194,7 +193,6 @@ final class TryAnalyzer
         $try_scope->addChanges($context->parent_remove_vars);
         $try_context->markVarsChangedWith($try_scope->parent_remove_vars);
         $try_context->possibly_thrown_exceptions = $context->possibly_thrown_exceptions;
-        $try_context->possibly_thrown_exception_alternatives = $context->possibly_thrown_exception_alternatives;
 
         $try_leaves_loop = $context->loop_scope && ScopeAnalyzer::leavesScope($context->loop_scope->final_actions);
 
@@ -909,42 +907,22 @@ final class TryAnalyzer
             return;
         }
 
-        foreach ($catch_context->possibly_thrown_exceptions as $exception_fqcln => $codelocations) {
-            foreach ($codelocations as $hash => $_) {
-                // a directly thrown intersection is taken by a catch of any of its throwable members,
-                // not only of the member it was recorded as; the alternatives belong to that throw
-                // alone, so they must not clear another throw recorded as the same class
-                $members = [
-                    $exception_fqcln,
-                    ...($catch_context->possibly_thrown_exception_alternatives[$exception_fqcln][$hash] ?? []),
-                ];
-
-                foreach ($fq_catch_classes as $fq_catch_class) {
-                    foreach ($members as $member) {
-                        if (strtolower($member) === strtolower($fq_catch_class)
-                            || ($codebase->classOrInterfaceExists($member, null, $catch_context)
-                                && TypeExpander::isOrExtends($codebase, $member, $fq_catch_class))
-                        ) {
-                            foreach ($contexts as $context) {
-                                unset($context->possibly_thrown_exceptions[$exception_fqcln][$hash]);
-                                if (($context->possibly_thrown_exceptions[$exception_fqcln] ?? []) === []) {
-                                    unset($context->possibly_thrown_exceptions[$exception_fqcln]);
-                                }
-                                unset($context->possibly_thrown_exception_alternatives[$exception_fqcln][$hash]);
-                                if (($context->possibly_thrown_exception_alternatives[$exception_fqcln] ?? []) === []) {
-                                    unset($context->possibly_thrown_exception_alternatives[$exception_fqcln]);
-                                }
-                            }
-
-                            break 2;
-                        }
+        foreach ($catch_context->possibly_thrown_exceptions as $exception_fqcln => $_) {
+            foreach ($fq_catch_classes as $fq_catch_class) {
+                if (strtolower($exception_fqcln) === strtolower($fq_catch_class)
+                    || ($codebase->classOrInterfaceExists($exception_fqcln, null, $catch_context)
+                        && TypeExpander::isOrExtends($codebase, $exception_fqcln, $fq_catch_class))
+                ) {
+                    foreach ($contexts as $context) {
+                        unset($context->possibly_thrown_exceptions[$exception_fqcln]);
                     }
+
+                    break;
                 }
             }
         }
 
         $catch_context->possibly_thrown_exceptions = [];
-        $catch_context->possibly_thrown_exception_alternatives = [];
     }
 
     /**
@@ -1218,7 +1196,6 @@ final class TryAnalyzer
         $finally_context->assigned_var_ids = [];
         $finally_context->possibly_assigned_var_ids = [];
         $finally_context->possibly_thrown_exceptions = [];
-        $finally_context->possibly_thrown_exception_alternatives = [];
 
         // __clone() only separates the variables of a context with references
         $finally_context->vars_in_scope = $finally_context->references_in_scope === []
@@ -1324,7 +1301,6 @@ final class TryAnalyzer
         // a finally that always leaves discards the exception of the body or of a catch
         if ($finally_context->has_returned) {
             $context->possibly_thrown_exceptions = [];
-            $context->possibly_thrown_exception_alternatives = [];
         }
 
         $context->mergeExceptions($finally_context);

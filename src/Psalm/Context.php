@@ -560,14 +560,6 @@ final class Context
      */
     public array $possibly_thrown_exceptions = [];
 
-    /**
-     * The other members of a directly thrown intersection, by the recorded exception and throw location:
-     * a catch or `@throws` naming one of them takes the same throw as one naming the recorded exception
-     *
-     * @var array<string, array<array-key, list<string>>>
-     */
-    public array $possibly_thrown_exception_alternatives = [];
-
     public bool $is_global = false;
 
     /**
@@ -3639,11 +3631,6 @@ final class Context
         foreach ($other_context->possibly_thrown_exceptions as $possibly_thrown_exception => $codelocations) {
             foreach ($codelocations as $hash => $codelocation) {
                 $this->possibly_thrown_exceptions[$possibly_thrown_exception][$hash] = $codelocation;
-            }
-        }
-        foreach ($other_context->possibly_thrown_exception_alternatives as $exception => $alternatives) {
-            foreach ($alternatives as $hash => $members) {
-                $this->possibly_thrown_exception_alternatives[$exception][$hash] = $members;
             }
         }
     }

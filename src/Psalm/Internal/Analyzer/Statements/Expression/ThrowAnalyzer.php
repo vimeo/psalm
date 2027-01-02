@@ -23,10 +23,7 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
 use function array_any;
-use function array_map;
 use function array_pop;
-use function array_slice;
-use function count;
 use function is_string;
 use function strtolower;
 
@@ -130,62 +127,6 @@ final class ThrowAnalyzer
                     $codelocation = new CodeLocation($file_analyzer, $stmt);
                     $hash = $codelocation->getHash();
 
-                    // a directly thrown intersection with several throwable members is recorded as the
-                    // first of them, with the rest kept as alternatives a catch or `@throws` may name
-                    if (($throw_type_part instanceof TNamedObject
-                            || $throw_type_part instanceof TTemplateParam)
-                        && $throw_type_part->extra_types
-                    ) {
-                        $throwable_members = [];
-
-                        foreach ([$throw_type_part, ...$throw_type_part->extra_types] as $member) {
-                            if (!($member instanceof TNamedObject || $member instanceof TTemplateParam)
-                                || !UnionTypeComparator::isContainedBy(
-                                    $codebase,
-                                    new Union([$member->setIntersectionTypes([])]),
-                                    $exception_type,
-                                )
-                            ) {
-                                continue;
-                            }
-
-                            if ($member instanceof TNamedObject) {
-                                $throwable_members[] = [$member->value, null];
-                            } elseif (count($member->as->getAtomicTypes()) === 1) {
-                                $bound = $member->as->getSingleAtomic();
-
-                                if ($bound instanceof TNamedObject) {
-                                    $throwable_members[] = [
-                                        $bound->value,
-                                        [$member->param_name, $member->defining_class],
-                                    ];
-                                }
-                            }
-                        }
-
-                        if (count($throwable_members) > 1) {
-                            [$recorded_exception, $recorded_template] = $throwable_members[0];
-                            $context->possibly_thrown_exceptions[$recorded_exception][$hash] = $codelocation;
-                            $context->possibly_thrown_exception_alternatives[$recorded_exception][$hash] = [
-                                ...array_map(
-                                    static fn(array $member): string => $member[0],
-                                    array_slice($throwable_members, 1),
-                                ),
-                            ];
-
-                            if ($recorded_template !== null) {
-                                $statements_analyzer->markThrownAsTemplate(
-                                    $hash,
-                                    $recorded_exception,
-                                    $recorded_template[0],
-                                    $recorded_template[1],
-                                );
-                            }
-
-                            continue;
-                        }
-                    }
-
                     $throw_atomic_types = [[$throw_type_part, []]];
 
                     // a value of a template type is thrown as what its bound is
@@ -193,7 +134,7 @@ final class ThrowAnalyzer
                         [$throw_atomic_type, $templates] = $throw_atomic;
 
                         // a thrown `Marker&RuntimeException` is caught or declared as the
-                        // RuntimeException it is, not as Marker, whatever order they are written in
+                        // RuntimeException it is, not as the non-throwable Marker
                         if (($throw_atomic_type instanceof TNamedObject
                                 || $throw_atomic_type instanceof TTemplateParam)
                             && $throw_atomic_type->extra_types

@@ -1930,42 +1930,21 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         foreach ($statements_analyzer->getUncaughtThrows($context) as $possibly_thrown_exception => $codelocations) {
             $is_expected = false;
             $declaring_templates = [];
-            // throw locations no `@throws` has covered yet: an alternative member of a directly
-            // thrown intersection covers that throw alone, not every throw of the recorded class
-            $uncovered_codelocations = $codelocations;
 
             foreach ($storage->throws as $expected_exception => $_) {
                 $expected_class = $codebase->classlikes->getUnAliasedName(
                     self::resolveThrownClass($expected_exception, $context),
                 );
 
-                // a directly thrown intersection is declared by a `@throws` naming any of its
-                // throwable members, not only the member it was recorded as
-                $recorded_alternatives = $context->possibly_thrown_exception_alternatives[$possibly_thrown_exception]
-                    ?? [];
-                $alternative_hashes = [];
-                foreach ($recorded_alternatives as $hash => $members) {
-                    if (array_any(
-                        $members,
-                        static fn(string $alternative): bool => $expected_class === $alternative
-                            || ($codebase->classOrInterfaceExists($alternative, null, $context)
-                                && ($codebase->interfaceExtends($alternative, $expected_class)
-                                    || $codebase->classExtendsOrImplements($alternative, $expected_class))),
-                    )) {
-                        $alternative_hashes[] = $hash;
-                    }
-                }
-
-                $matches_recorded = $expected_class === $possibly_thrown_exception
+                if ($expected_class === $possibly_thrown_exception
                     || (
                         $codebase->classOrInterfaceExists($possibly_thrown_exception, null, $context)
                         && (
                             $codebase->interfaceExtends($possibly_thrown_exception, $expected_class)
                             || $codebase->classExtendsOrImplements($possibly_thrown_exception, $expected_class)
                         )
-                    );
-
-                if ($matches_recorded || $alternative_hashes !== []) {
+                    )
+                ) {
                     // `@throws E` covers what is thrown as an `E`, not any class of its bound
                     $expected_templates = [
                         ...($storage->throw_templates[$expected_exception] ?? []),
@@ -2001,24 +1980,14 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         continue;
                     }
 
-                    if ($matches_recorded) {
-                        $uncovered_codelocations = [];
-                    } else {
-                        foreach ($alternative_hashes as $hash) {
-                            unset($uncovered_codelocations[$hash]);
-                        }
-                    }
-
-                    if ($uncovered_codelocations === []) {
-                        $is_expected = true;
-                        break;
-                    }
+                    $is_expected = true;
+                    break;
                 }
             }
 
             if (!$is_expected && $declaring_templates !== []) {
-                $uncovered_codelocations = array_filter(
-                    $uncovered_codelocations,
+                $codelocations = array_filter(
+                    $codelocations,
                     static fn(CodeLocation $codelocation): bool
                         => !$statements_analyzer->isThrownAsTemplate(
                             $codelocation->getHash(),
@@ -2026,10 +1995,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                             $declaring_templates,
                         ),
                 );
-                $is_expected = $uncovered_codelocations === [];
+                $is_expected = $codelocations === [];
             }
-
-            $codelocations = $uncovered_codelocations;
 
             if (!$is_expected) {
                 $add_to_docblock = false;
