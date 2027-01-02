@@ -3306,6 +3306,58 @@ final class TypeAnnotationTest extends TestCase
                     '$first===' => 'int',
                 ],
             ],
+            'recursiveTypeAliasNextToAnArrayOfMixed' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-type Tree = array{a?: array<string, mixed>}|array<string, Tree> */
+                    final class Trees {
+                        /** @param Tree $tree */
+                        public static function f(array $tree): void {
+                            foreach ($tree as $branch) {
+                                /** @psalm-check-type $branch = Trees::Tree|array<string, mixed> */;
+                            }
+                        }
+                    }
+                    PHP,
+            ],
+            'typeOfARecursiveTypeAliasCombinedWithMixedIsMixed' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-type Leaf = array{n?: int}|array<string, Leaf> */
+                    final class Leaves {
+                        /** @return Leaf */
+                        public static function tree(): array {
+                            return [];
+                        }
+                    }
+                    $either = null;
+                    foreach (Leaves::tree() as $branch) {
+                        $either = rand(0, 1) ? $branch : json_decode('1');
+                    }
+                    PHP,
+                'assertions' => [
+                    '$either===' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'recursiveTypeAliasNextToAShapeOfMixedOrNull' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @psalm-type Tree = array{a?: array{b: mixed}}|array<string, Tree>
+                     * @psalm-type MaybeTree = array{a?: array<string, mixed>}|array<string, MaybeTree>|null
+                     */
+                    final class Trees {
+                        /**
+                         * @param Tree $tree
+                         * @param MaybeTree $maybe_tree
+                         */
+                        public static function f(array $tree, ?array $maybe_tree): int {
+                            return count($tree) + count($maybe_tree ?? []);
+                        }
+                    }
+                    PHP,
+            ],
             'parentInARecursiveTypeAlias' => [
                 'code' => <<<'PHP'
                     <?php
