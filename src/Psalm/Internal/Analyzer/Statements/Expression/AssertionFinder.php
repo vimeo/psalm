@@ -92,6 +92,7 @@ use Psalm\Storage\Assertion\NotNonEmptyCountable;
 use Psalm\Storage\Assertion\PassesCtype;
 use Psalm\Storage\Assertion\Truthy;
 use Psalm\Storage\Possibilities;
+use Psalm\Storage\PropertyStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\DependentType;
@@ -2343,6 +2344,7 @@ final class AssertionFinder
                 $source->getNodeTypeProvider()->getType($arg_value),
                 $source->getCodebase(),
                 $arg_var_id,
+                $this_class_name,
             );
 
             if (null !== $failedMessage) {
@@ -7353,6 +7355,7 @@ final class AssertionFinder
     }
 
     /**
+     * @param ?string $calling_class the class of the code the assertion is applied in, null outside any class
      * @psalm-capabilities read-props
      */
     public static function isPropertyImmutableOnArgument(
@@ -7360,6 +7363,7 @@ final class AssertionFinder
         ?Union                       $type,
         Codebase                     $codebase,
         string                       $arg_var_id,
+        ?string                      $calling_class = null,
     ): ?string {
         $name = ltrim($arg_var_id, '$');
 
@@ -7389,15 +7393,25 @@ final class AssertionFinder
                 return "Cannot resolve class {$type->value} so the assertion cannot be applied";
             }
 
-            // a property of a parent is one of the class too, but PHP reads one it can't access outside the class
-            // through __get(), which the @property describes
+            // a property of a parent is one of the class too, but PHP reads one the caller can't access through
+            // __get(), which the @property describes
             $declaring_class = $class_definition->declaring_property_ids[$property] ?? null;
-            if ($declaring_class === null
-                || (isset($class_definition->pseudo_property_get_types['$' . $property])
-                    && ($codebase->classlike_storage_provider->get($declaring_class)->properties[$property]->visibility
-                        ?? null) !== ClassLikeAnalyzer::VISIBILITY_PUBLIC)
+            $magic_type = $class_definition->pseudo_property_get_types['$' . $property] ?? null;
+            $property_definition = $declaring_class === null
+                ? null
+                : $codebase->classlike_storage_provider->get($declaring_class)->properties[$property] ?? null;
+
+            if ($property_definition === null
+                || ($magic_type !== null
+                    && $declaring_class !== null
+                    && !self::isPropertyVisibleFrom(
+                        $codebase,
+                        $declaring_class,
+                        $property,
+                        $property_definition,
+                        $calling_class,
+                    ))
             ) {
-                $magic_type = $class_definition->pseudo_property_get_types['$' . $property] ?? null;
                 if ($magic_type === null) {
                     return sprintf(
                         'Property %s is not defined on variable %s so the assertion cannot be applied',
@@ -7451,5 +7465,33 @@ final class AssertionFinder
         }
 
         return null;
+    }
+
+    /**
+     * Whether the code of $calling_class reads the property itself rather than through __get()
+     *
+     * @psalm-mutation-free
+     */
+    private static function isPropertyVisibleFrom(
+        Codebase $codebase,
+        string $class_name,
+        string $property_name,
+        PropertyStorage $property,
+        ?string $calling_class,
+    ): bool {
+        if ($property->visibility === ClassLikeAnalyzer::VISIBILITY_PUBLIC) {
+            return true;
+        }
+
+        if ($calling_class === null) {
+            return false;
+        }
+
+        if (strtolower($calling_class) === strtolower($class_name)) {
+            return true;
+        }
+
+        return $property->visibility === ClassLikeAnalyzer::VISIBILITY_PROTECTED
+            && ClassLikeAnalyzer::isProtectedPropertyVisible($codebase, $class_name, $property_name, $calling_class);
     }
 }

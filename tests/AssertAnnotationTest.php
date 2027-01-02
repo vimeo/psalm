@@ -7727,10 +7727,49 @@ final class AssertAnnotationTest extends TestCase
                         public function __get(string $name): ?string { return rand(0, 1) ? "a" : null; }
                     }
                     final class Child extends Base {
-                        /** @psalm-assert-if-true !null $this->p */
-                        public function has(): bool { return $this->p !== null; }
+                        /** @psalm-assert-if-true !null $a->p */
+                        public static function has(Child $a): bool { return $a->p !== null; }
 
-                        public function f(): string { return $this->has() ? $this->p : ""; }
+                        public static function f(Child $a): string { return self::has($a) ? $a->p : ""; }
+                    }',
+            ],
+            'assertionOnAPrivatePropertyWithAPropertyTagReadInsideTheClass' => [
+                'code' => '<?php
+                    /** @property ?string $p */
+                    final class A {
+                        private ?string $p = null;
+                        public function __get(string $name): ?string { return rand(0, 1) ? "a" : null; }
+
+                        /** @psalm-assert-if-true !null $a->p */
+                        public static function has(A $a): bool { return $a->p !== null; }
+
+                        public static function f(A $a): string { return self::has($a) ? $a->p : ""; }
+                    }',
+            ],
+            'assertionOnAProtectedPropertyWithAPropertyTagReadInsideTheClass' => [
+                'code' => '<?php
+                    /** @property ?string $p */
+                    final class A {
+                        protected ?string $p = null;
+
+                        /** @psalm-assert-if-true !null $a->p */
+                        public static function has(A $a): bool { return $a->p !== null; }
+
+                        public static function f(A $a): string { return self::has($a) ? $a->p : ""; }
+                    }',
+            ],
+            'assertionOnAProtectedPropertyOfAParentWithAPropertyTagReadInsideTheChild' => [
+                'code' => '<?php
+                    class Base {
+                        protected ?string $p = null;
+                        public function __get(string $name): ?string { return rand(0, 1) ? "a" : null; }
+                    }
+                    /** @property ?string $p */
+                    final class Child extends Base {
+                        /** @psalm-assert-if-true !null $a->p */
+                        public static function has(Child $a): bool { return $a->p !== null; }
+
+                        public static function f(Child $a): string { return self::has($a) ? $a->p : ""; }
                     }',
             ],
             'assertionOnPropertyReturnedByMethod' => [
