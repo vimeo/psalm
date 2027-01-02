@@ -491,6 +491,347 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['InvalidNullableReturnType'],
                 'safe_types' => true,
             ],
+            'returnTypeOfAnOverrideDoesNotNameATemplateOfTheDocblockItInherits' => [
+                'input' => '<?php
+                    interface Call {}
+
+                    interface CallFilter
+                    {
+                        /**
+                         * @template T of Call
+                         * @param T $call
+                         * @return T
+                         */
+                        public function filter(Call $call): Call;
+                    }
+
+                    final class DefinitionCall implements Call {}
+
+                    final class Transformer implements CallFilter
+                    {
+                        public function filter(Call $call): Call
+                        {
+                            if (!$call instanceof DefinitionCall) {
+                                return $call;
+                            }
+
+                            return new DefinitionCall();
+                        }
+                    }',
+                'output' => '<?php
+                    interface Call {}
+
+                    interface CallFilter
+                    {
+                        /**
+                         * @template T of Call
+                         * @param T $call
+                         * @return T
+                         */
+                        public function filter(Call $call): Call;
+                    }
+
+                    final class DefinitionCall implements Call {}
+
+                    final class Transformer implements CallFilter
+                    {
+                        /**
+                         * @return Call
+                         */
+                        public function filter(Call $call): Call
+                        {
+                            if (!$call instanceof DefinitionCall) {
+                                return $call;
+                            }
+
+                            return new DefinitionCall();
+                        }
+                    }',
+                'php_version' => '8.3',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => true,
+            ],
+            'returnTypeOfAnOverrideIsTheBoundOfATemplateOfTheDocblockItInherits' => [
+                'input' => '<?php
+                    interface Call {}
+
+                    interface CallFilter
+                    {
+                        /**
+                         * @template T of Call
+                         * @param T $call
+                         * @return T
+                         */
+                        public function filter(Call $call): object;
+                    }
+
+                    final class DefinitionCall implements Call {}
+
+                    final class Transformer implements CallFilter
+                    {
+                        public function filter(Call $call): object
+                        {
+                            if (!$call instanceof DefinitionCall) {
+                                return $call;
+                            }
+
+                            return new DefinitionCall();
+                        }
+                    }',
+                'output' => '<?php
+                    interface Call {}
+
+                    interface CallFilter
+                    {
+                        /**
+                         * @template T of Call
+                         * @param T $call
+                         * @return T
+                         */
+                        public function filter(Call $call): object;
+                    }
+
+                    final class DefinitionCall implements Call {}
+
+                    final class Transformer implements CallFilter
+                    {
+                        public function filter(Call $call): Call
+                        {
+                            if (!$call instanceof DefinitionCall) {
+                                return $call;
+                            }
+
+                            return new DefinitionCall();
+                        }
+                    }',
+                'php_version' => '8.3',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => false,
+            ],
+            'returnTypeOfAnOverrideNamesATemplateItDeclaresAgain' => [
+                'input' => '<?php
+                    interface Call {}
+
+                    interface Other {}
+
+                    interface CallFilter
+                    {
+                        /**
+                         * @template T of Call
+                         * @param T $call
+                         * @return T
+                         */
+                        public function filter(Call $call, Other $other): object;
+                    }
+
+                    final class Transformer implements CallFilter
+                    {
+                        /**
+                         * @template T of Other
+                         * @param T $other
+                         */
+                        public function filter(Call $call, Other $other): object
+                        {
+                            return $other;
+                        }
+                    }',
+                'output' => '<?php
+                    interface Call {}
+
+                    interface Other {}
+
+                    interface CallFilter
+                    {
+                        /**
+                         * @template T of Call
+                         * @param T $call
+                         * @return T
+                         */
+                        public function filter(Call $call, Other $other): object;
+                    }
+
+                    final class Transformer implements CallFilter
+                    {
+                        /**
+                         * @template T of Other
+                         *
+                         * @param T $other
+                         *
+                         * @return Other
+                         *
+                         * @psalm-return T
+                         */
+                        public function filter(Call $call, Other $other): object
+                        {
+                            return $other;
+                        }
+                    }',
+                'php_version' => '8.3',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => true,
+            ],
+            'returnTypeOfAnOverrideIsTheBoundOfAnInheritedTemplateWhoseBoundNamesAnother' => [
+                'input' => '<?php
+                    interface Call {}
+
+                    /** @template K */
+                    final class Box {}
+
+                    interface BoxFilter
+                    {
+                        /**
+                         * @template K of Call
+                         * @template T of Box<K>
+                         * @param T $box
+                         * @return T
+                         */
+                        public function filter(Box $box): object;
+                    }
+
+                    final class BoxTransformer implements BoxFilter
+                    {
+                        /**
+                         * @return \ArrayObject<int, int>
+                         */
+                        public function filter(Box $box): object
+                        {
+                            return $box;
+                        }
+                    }',
+                'output' => '<?php
+                    interface Call {}
+
+                    /** @template K */
+                    final class Box {}
+
+                    interface BoxFilter
+                    {
+                        /**
+                         * @template K of Call
+                         * @template T of Box<K>
+                         * @param T $box
+                         * @return T
+                         */
+                        public function filter(Box $box): object;
+                    }
+
+                    final class BoxTransformer implements BoxFilter
+                    {
+                        /**
+                         * @return Box
+                         *
+                         * @psalm-return Box<Call>
+                         */
+                        public function filter(Box $box): object
+                        {
+                            return $box;
+                        }
+                    }',
+                'php_version' => '8.3',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => true,
+            ],
+            'returnTypeOfAnOverrideIsTheKeyOfTheBoundOfAnInheritedTemplate' => [
+                'input' => '<?php
+                    interface Keyed
+                    {
+                        /**
+                         * @template T of array{a: int, b: int}
+                         * @param T $row
+                         * @return key-of<T>
+                         */
+                        public function key(array $row): int|string;
+                    }
+
+                    final class RowKeys implements Keyed
+                    {
+                        /**
+                         * @return int
+                         */
+                        public function key(array $row): int|string
+                        {
+                            /** @var key-of<T> $key */
+                            $key = array_key_first($row);
+
+                            return $key;
+                        }
+                    }',
+                'output' => '<?php
+                    interface Keyed
+                    {
+                        /**
+                         * @template T of array{a: int, b: int}
+                         * @param T $row
+                         * @return key-of<T>
+                         */
+                        public function key(array $row): int|string;
+                    }
+
+                    final class RowKeys implements Keyed
+                    {
+                        /**
+                         * @return string
+                         *
+                         * @psalm-return \'a\'|\'b\'
+                         */
+                        public function key(array $row): int|string
+                        {
+                            /** @var key-of<T> $key */
+                            $key = array_key_first($row);
+
+                            return $key;
+                        }
+                    }',
+                'php_version' => '8.3',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => true,
+            ],
+            'returnTypeOfAnOverrideDoesNotNameTheInheritedTemplateOfTheNameOfOneItDeclares' => [
+                'input' => '<?php
+                    class Pair {
+                        /**
+                         * @template T of object
+                         * @param T $a
+                         * @param T $b
+                         * @return T
+                         */
+                        public function pick(object $a, object $b): object { return $a; }
+                    }
+
+                    final class SecondOfPair extends Pair {
+                        /**
+                         * @template T of int
+                         * @param T $x
+                         */
+                        #[Override]
+                        public function pick(object $a, object $b, int $x = 0): object { return $b; }
+                    }',
+                'output' => '<?php
+                    class Pair {
+                        /**
+                         * @template T of object
+                         * @param T $a
+                         * @param T $b
+                         * @return T
+                         */
+                        public function pick(object $a, object $b): object { return $a; }
+                    }
+
+                    final class SecondOfPair extends Pair {
+                        /**
+                         * @template T of int
+                         *
+                         * @param T $x
+                         *
+                         * @return object
+                         */
+                        #[Override]
+                        public function pick(object $a, object $b, int $x = 0): object { return $b; }
+                    }',
+                'php_version' => '8.3',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => true,
+            ],
             'fixInvalidNullableReturnTypeOfIsset' => [
                 'input' => '<?php
                     final class Request

@@ -180,24 +180,38 @@ final class TemplateInferredTypeReplacer
      */
     public static function replaceGeneratedTemplates(Union $type, Codebase $codebase): Union
     {
-        $generated_templates = [];
+        return self::replaceWithBounds(
+            $type,
+            array_values(array_filter(
+                $type->getTemplateTypes(),
+                static fn(TTemplateParam $template_type): bool
+                    => str_starts_with($template_type->param_name, 'TGeneratedFromParam')
+                        || PurityWildcard::isTemplateName($template_type->param_name),
+            )),
+            $codebase,
+        );
+    }
 
-        foreach ($type->getTemplateTypes() as $template_type) {
-            $name = $template_type->param_name;
+    /**
+     * The type with the templates replaced by their bounds, or the type itself when there are none. A parameter
+     * narrowed in between has the same template with another bound: the bounds of a template are combined.
+     *
+     * @param list<TTemplateParam> $templates
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    public static function replaceWithBounds(Union $type, array $templates, Codebase $codebase): Union
+    {
+        $bounds = [];
 
-            if (str_starts_with($name, 'TGeneratedFromParam') || PurityWildcard::isTemplateName($name)) {
-                // a parameter narrowed in between has the same template with another bound
-                $generated_templates[$name][$template_type->defining_class] = Type::combineUnionTypes(
-                    $generated_templates[$name][$template_type->defining_class] ?? null,
-                    $template_type->as,
-                    $codebase,
-                );
-            }
+        foreach ($templates as $template_type) {
+            $bounds[$template_type->param_name][$template_type->defining_class] = Type::combineUnionTypes(
+                $bounds[$template_type->param_name][$template_type->defining_class] ?? null,
+                $template_type->as,
+                $codebase,
+            );
         }
 
-        return $generated_templates === []
-            ? $type
-            : self::replace($type, new TemplateResult([], $generated_templates), $codebase);
+        return $bounds === [] ? $type : self::replace($type, new TemplateResult([], $bounds), $codebase);
     }
 
     /**
