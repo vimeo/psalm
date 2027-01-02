@@ -7436,6 +7436,207 @@ final class MethodCallTest extends TestCase
                 'ignored_issues' => ['UndefinedMethod', 'PossiblyUndefinedMethod', 'MixedMethodCall', 'MixedAssignment'],
                 'php_version' => '8.0',
             ],
+            'argumentsOfAMethodOfAReceiverWithAMixedTypeAreEvaluatedOnce' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function foo(int $x): void {}
+                    }
+
+                    /**
+                     * @param mixed $m
+                     * @return 1
+                     */
+                    function fooOrMixed(Foo $f, $m): int {
+                        $i = 0;
+                        $r = rand(0, 1) ? $f : $m;
+                        $r->foo($i++);
+                        return $i;
+                    }
+
+                    /**
+                     * @param mixed $m
+                     * @return 1
+                     */
+                    function mixedOrFoo(Foo $f, $m): int {
+                        $i = 0;
+                        $r = rand(0, 1) ? $m : $f;
+                        $r->foo($i++);
+                        return $i;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedMethodCall', 'MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'argumentsOfAMethodOfAReceiverWithAClassWithoutTheMethodAreEvaluatedOnce' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function foo(int $x): void {}
+                    }
+                    final class Other {}
+
+                    /** @return 1 */
+                    function missingFirst(Other|Foo $r): int {
+                        $i = 0;
+                        $r->foo($i++);
+                        return $i;
+                    }
+
+                    /** @return 1 */
+                    function existingFirst(Foo|Other $r): int {
+                        $i = 0;
+                        $r->foo($i++);
+                        return $i;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedMethod', 'PossiblyUndefinedMethod'],
+                'php_version' => '8.0',
+            ],
+            'argumentsOfAMagicMethodOfAReceiverWithAMixedTypeAreEvaluatedOnce' => [
+                'code' => '<?php
+                    /** @method void foo(int $x) */
+                    final class Magic {
+                        public function __call(string $name, array $arguments): void {}
+                    }
+                    final class Other {}
+
+                    /**
+                     * @param mixed $m
+                     * @return 1
+                     */
+                    function magicOrMixed(Magic $magic, $m): int {
+                        $i = 0;
+                        $r = rand(0, 1) ? $magic : $m;
+                        $r->foo($i++);
+                        return $i;
+                    }
+
+                    /** @return 1 */
+                    function magicOrOther(Magic|Other $r): int {
+                        $i = 0;
+                        $r->foo($i++);
+                        return $i;
+                    }
+
+                    /** @return 1 */
+                    function otherOrMagic(Other|Magic $r): int {
+                        $i = 0;
+                        $r->foo($i++);
+                        return $i;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedMethodCall', 'MixedAssignment', 'UndefinedMethod', 'PossiblyUndefinedMethod'],
+                'php_version' => '8.0',
+            ],
+            'argumentsOfAMethodOfATemplateBoundedByAUnionAreEvaluatedOnce' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function foo(int $x): void {}
+                    }
+                    final class Other {}
+
+                    /**
+                     * @template T of Other|Foo
+                     * @param T $r
+                     * @return 1
+                     */
+                    function otherOrFoo($r): int {
+                        $i = 0;
+                        $r->foo($i++);
+                        return $i;
+                    }
+
+                    /**
+                     * @template T of Foo|Other
+                     * @param T $r
+                     * @return 1
+                     */
+                    function fooOrOther($r): int {
+                        $i = 0;
+                        $r->foo($i++);
+                        return $i;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedMethod', 'PossiblyUndefinedMethod'],
+                'php_version' => '8.0',
+            ],
+            'argumentsOfAMethodOfAClosureOrInterfaceWithAMixedTypeAreEvaluatedOnce' => [
+                'code' => '<?php
+                    /** @method void foo(int $x) */
+                    interface I {}
+
+                    /**
+                     * @param mixed $m
+                     * @return 1
+                     */
+                    function closureOrMixed(Closure $c, $m): int {
+                        $i = 0;
+                        $r = rand(0, 1) ? $c : $m;
+                        $r->__invoke($i++);
+                        return $i;
+                    }
+
+                    /**
+                     * @param mixed $m
+                     * @return 1
+                     */
+                    function mixedOrClosureCall(Closure $c, $m): int {
+                        $i = 0;
+                        $r = rand(0, 1) ? $m : $c;
+                        $r->call(new stdClass(), $i++);
+                        return $i;
+                    }
+
+                    /**
+                     * @param mixed $m
+                     * @return 1
+                     */
+                    function mixedOrInterfaceMagic(I $magic, $m): int {
+                        $i = 0;
+                        $r = rand(0, 1) ? $m : $magic;
+                        $r->foo($i++);
+                        return $i;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedMethodCall', 'MixedFunctionCall', 'MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'argumentsOfAMethodOfACallableOrObjectReceiverAreEvaluatedOnce' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function foo(int $x, int $v): void {
+                            if ($x < 0) {
+                                echo $v;
+                            }
+                        }
+                    }
+
+                    /**
+                     * @param object $o
+                     * @param callable $c
+                     * @return 1
+                     */
+                    function objectOrCallable($o, $c): int {
+                        $i = 0;
+                        $r = rand(0, 1) ? $o : $c;
+                        $r->foo($i++, $v = 1);
+                        return $i + $v - 1;
+                    }
+
+                    /**
+                     * @param Foo $f
+                     * @param callable $c
+                     * @return 1
+                     */
+                    function fooOrCallable(Foo $f, $c): int {
+                        $j = 0;
+                        $s = rand(0, 1) ? $f : $c;
+                        $s->foo($j++, $w = 1);
+                        return $j + $w - 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedMethodCall', 'PossiblyInvalidMethodCall'],
+                'php_version' => '8.0',
+            ],
             'argumentsOfAMethodCallOnAClassThatMayExistAreEvaluatedOnce' => [
                 'code' => '<?php
                     /** @return 0|1 */
